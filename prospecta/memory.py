@@ -270,7 +270,7 @@ class Memory:
 
         from prospecta.channels import validate_channel_config
 
-        bank_id = bank_id or self._default_bank_id
+        bank_id = self._default_bank_id if bank_id is None else bank_id
         validate_bank_id(bank_id)
         validate_channel_config(config)
         with self._pool.cursor() as cur:
@@ -299,8 +299,9 @@ class Memory:
         import json as _json
 
         from prospecta.stages import validate_recall_config
+        bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(bank_id)
         validate_recall_config(config)
-        bank_id = bank_id or self._default_bank_id
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(

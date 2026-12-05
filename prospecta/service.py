@@ -1348,14 +1348,14 @@ def make_handler(service: Service, token: str | None):
                 if route == ("POST", "/dream"):
                     return self._send(200, service.dream(body))
                 if route == ("GET", "/coverage"):
-                    q = parse_qs(parts.query)
+                    q = parse_qs(parts.query, keep_blank_values=True)
                     return self._send(200, service.coverage(
                         (q.get("kind") or [None])[0], (q.get("project") or [None])[0],
                         (q.get("bank") or [None])[0]))
                 if route == ("POST", "/feedback"):
                     return self._send(200, service.feedback(body))
                 if route == ("GET", "/accounting"):
-                    q = parse_qs(parts.query)
+                    q = parse_qs(parts.query, keep_blank_values=True)
                     raw_limit = (q.get("limit") or [None])[0]
                     if raw_limit is None:
                         limit = 50
