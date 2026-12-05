@@ -1,6 +1,6 @@
 """prospecta.Memory — the public API: write (retain, index_directory), read (search, recall, ask,
 expand_and_recall, recall_for_task), banks (create_bank, set_channel_config, set_recall_config,
-set_profile_config, bank_stats, record_feedback, recall_accounting, dream) and the sweeper.
+set_profile_config, bank_profile, bank_stats, record_feedback, recall_accounting, dream) and the sweeper.
 docs/postgres-hybrid.md is the design."""
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from typing import Literal
 from prospecta.bank_defaults import (
     DEFAULT_BANK_PROFILE,
     NEW_BANK_PROFILE_CONFIG,
+    effective_profile_config,
     new_bank_configs,
     validate_bank_profile,
     validate_profile_config,
@@ -360,6 +361,33 @@ class Memory:
             ensure_kind_hnsw_indexes(conn, bank_id, embedding_dim)
             ensure_kind_lexical_indexes(conn, bank_id)
         logger.info("Created the HNSW and lexical indexes of bank %s", bank_id)
+
+    def bank_profile(self, bank_id: str | None = None) -> dict:
+        """Return a bank's profile, stored `profile_config`, and effective policy config.
+
+        `bank_id` defaults to `default_bank_id`. Returns a dict with keys:
+        `bank_id`, `profile`, `profile_config` (a fresh dict copy of the stored
+        `banks.profile_config`), and `effective_profile_config`
+        (`effective_profile_config(profile, profile_config)`).
+        Raises `ValueError` if `bank_id` is invalid or the bank does not exist.
+        """
+        target_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(target_bank_id)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": target_bank_id})
+                row = cur.fetchone()
+            conn.rollback()
+        if row is None:
+            raise ValueError(f"No such bank: {target_bank_id!r}")
+        profile = row[7] if len(row) > 7 and row[7] is not None else DEFAULT_BANK_PROFILE
+        stored_config = dict(row[8]) if len(row) > 8 and isinstance(row[8], dict) else {}
+        return {
+            "bank_id": row[0],
+            "profile": profile,
+            "profile_config": stored_config,
+            "effective_profile_config": effective_profile_config(profile, stored_config),
+        }
 
     def bank_stats(self, bank_id: str | None = None) -> BankStats:
         """Return basic counts for a bank (defaults to default_bank_id)."""
