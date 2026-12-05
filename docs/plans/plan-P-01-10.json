@@ -1,0 +1,47 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 9 landed recall_allowed enforcement on POST /lookup (6be3697), the `prospecta feedback` CLI subcommand (9c7078f), and source-contract/CHANGELOG documentation (d7a1370). Three small, concrete PROSPECTA-P0 contract-completeness gaps remain: (1) `prospecta/dream.py` does not yet enforce `effective_profile_config(profile, profile_config)['window']` (the one remaining `PROFILE_CONFIG_KEYS` policy key validated in `bank_defaults.py` and documented in `docs/schema.md`/`docs/source-contract.md`); (2) `Memory` in `prospecta/memory.py` (the sole public export in `prospecta/__init__.py`) does not yet expose `record_feedback` or `recall_accounting` methods (forcing Python library callers to import `prospecta.db.queries` directly); and (3) `skills/recall/SKILL.md` and `skills/search-and-ask/SKILL.md` do not yet document `include_superseded` (default false, opt-in) or `staging`/`recall_allowed=false` refusal, and `docs/source-contract.md` + `CHANGELOG.md` do not yet reflect `profile_config.window` dreaming semantics or `Memory.record_feedback` / `Memory.recall_accounting`.",
+    "rationale": "Factor the remaining `profile_config.window` dreaming policy enforcement, `Memory` Python-API accounting methods, and recall/search-and-ask skill + contract documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under `PROSPECTA_TIER1=1` without Postgres access.",
+    "priorities": "Priority 0: enforce `effective_profile_config['window']` in `prospecta/dream.py`. Priority 1: expose `record_feedback` and `recall_accounting` on `Memory` in `prospecta/memory.py`. Priority 2: update `skills/recall/SKILL.md`, `skills/search-and-ask/SKILL.md`, `docs/source-contract.md`, and `CHANGELOG.md` to document `include_superseded`, `recall_allowed`, `profile_config.window`, and `Memory` accounting methods.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so `dream.py` `window` enforcement and `Memory.record_feedback` / `Memory.recall_accounting` must be verified with unit/mock tests under `PROSPECTA_TIER1=1`. Documentation and skill updates must pass `tests/test_docs_links.py` and `tests/test_skills.py` with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w10-dream-window-policy",
+      "title": "Enforce effective_profile_config window policy in prospecta/dream.py",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream_window.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w10-memory-feedback-accounting",
+      "title": "Expose record_feedback and recall_accounting methods on Memory in prospecta/memory.py",
+      "files": [
+        "prospecta/memory.py",
+        "tests/test_memory_accounting.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w10-skills-recall-superseded-and-policy",
+      "title": "Document include_superseded, recall_allowed, window policy, and Memory accounting in skills and docs",
+      "files": [
+        "skills/recall/SKILL.md",
+        "skills/search-and-ask/SKILL.md",
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w10-dream-window-policy",
+        "p01-w10-memory-feedback-accounting"
+      ],
+      "priority": 2
+    }
+  ]
+}
