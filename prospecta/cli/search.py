@@ -20,6 +20,9 @@ def cmd_search(args) -> int:
             depth=getattr(args, "depth", None),
             include_superseded=bool(getattr(args, "include_superseded", False)),
         )
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
     except Exception as e:
         print(f"error: search failed: {e}", file=sys.stderr)
         return 2

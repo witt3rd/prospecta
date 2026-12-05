@@ -19,10 +19,17 @@ def cmd_stats(args) -> int:
     accounting = None
     profile_info = None
     try:
+        want_accounting = bool(getattr(args, "accounting", False))
+        recall_accounting_fn = getattr(memory, "recall_accounting", None)
         with memory._pool.connection() as conn:  # type: ignore[attr-defined]
             counters = stats_query(conn, bank_id=bank_id)
-            if getattr(args, "accounting", False):
+            if want_accounting and not callable(recall_accounting_fn):
                 accounting = recall_accounting_summary(conn, bank_id=bank_id)
+        if want_accounting and callable(recall_accounting_fn):
+            accounting = recall_accounting_fn(
+                bank_id=bank_id,
+                all_banks=not bank_only,
+            )
         if bank_only:
             bank_profile_fn = getattr(memory, "bank_profile", None)
             if callable(bank_profile_fn):
