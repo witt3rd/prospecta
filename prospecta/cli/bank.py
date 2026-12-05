@@ -67,9 +67,15 @@ def run_create_bank(args) -> int:
     except BankConfigConflict as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 4
+    except Exception as e:
+        print(f"error: create-bank failed: {e}", file=sys.stderr)
+        return 2
     finally:
         mem.close()
     print(f"Bank {args.id!r} ready (embedding_dim={args.embedding_dim}, profile={profile})")

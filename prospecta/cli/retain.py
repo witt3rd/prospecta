@@ -35,6 +35,15 @@ def cmd_retain(args) -> int:
             path=args.path,
             tags=tags,
         )
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
+    except ValueError as e:
+        msg = str(e)
+        print(f"error: {msg}", file=sys.stderr)
+        if "no such" in msg.lower():
+            return 3
+        return 4
     except Exception as e:
         print(f"error: retain failed: {e}", file=sys.stderr)
         return 2
