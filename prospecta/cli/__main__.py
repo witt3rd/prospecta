@@ -128,6 +128,11 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="Recall depth = rerank pool cut: standard 0.15, deep 0.05 "
                          "(default: the bank's recall_config.depth, else standard)")
     sr.add_argument(
+        "--include-superseded",
+        action="store_true",
+        help="Include notes marked superseded (default: excluded)",
+    )
+    sr.add_argument(
         "--json", action="store_true", help="Emit JSON (else pretty output)"
     )
 

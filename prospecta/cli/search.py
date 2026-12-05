@@ -18,6 +18,7 @@ def cmd_search(args) -> int:
             limit=args.limit,
             rrf_k=args.rrf_k,
             depth=getattr(args, "depth", None),
+            include_superseded=bool(getattr(args, "include_superseded", False)),
         )
     except Exception as e:
         print(f"error: search failed: {e}", file=sys.stderr)
