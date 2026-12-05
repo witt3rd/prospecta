@@ -18,6 +18,7 @@ from prospecta.bank_defaults import (
     NEW_BANK_PROFILE_CONFIG,
     new_bank_configs,
     validate_bank_profile,
+    validate_profile_config,
 )
 from prospecta._types import (
     AskResult, EmbedCallable, ExpandedRecall, LLMCallable, Query, RecalledMemory, TaskBrief, Tracer,
@@ -217,8 +218,8 @@ class Memory:
         validate_bank_profile(profile)
         if profile_config is None:
             profile_config = dict(NEW_BANK_PROFILE_CONFIG)
-        elif not isinstance(profile_config, dict):
-            raise ValueError("profile_config must be a dict")
+        else:
+            profile_config = validate_profile_config(profile_config, profile=profile)
 
         with self._pool.cursor() as cur:
             cur.execute(SELECT_BANK, {"bank_id": bank_id})
@@ -297,6 +298,48 @@ class Memory:
                 cur.execute(
                     "UPDATE banks SET recall_config = %s::jsonb, updated_at = now() "
                     "WHERE bank_id = %s", (_json.dumps(config), bank_id))
+            conn.commit()
+
+    def set_profile_config(
+        self,
+        config: dict,
+        bank_id: str | None = None,
+        *,
+        profile: str | None = None,
+    ) -> None:
+        """Validate and update a bank's `profile_config` (and optionally `profile`).
+
+        Reads the bank's current `profile` when `profile` is None so profile-level invariants
+        (e.g. `lived_experience` cannot enable `auto_retire`) are enforced against the effective
+        profile. Raises `ValueError` if the bank does not exist or validation fails.
+        """
+        bank_id = bank_id or self._default_bank_id
+        validate_bank_id(bank_id)
+        if profile is not None:
+            validate_bank_profile(profile)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT profile FROM banks WHERE bank_id = %s",
+                    (bank_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError(f"No such bank: {bank_id!r}")
+                effective_profile = profile if profile is not None else row[0]
+                validated = validate_profile_config(config, profile=effective_profile)
+                if profile is not None:
+                    cur.execute(
+                        "UPDATE banks SET profile = %s, profile_config = %s::jsonb, "
+                        "updated_at = now() WHERE bank_id = %s",
+                        (profile, json.dumps(validated), bank_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE banks SET profile_config = %s::jsonb, "
+                        "updated_at = now() WHERE bank_id = %s",
+                        (json.dumps(validated), bank_id),
+                    )
             conn.commit()
 
     def _create_hnsw_index(self, bank_id: str, embedding_dim: int) -> None:
