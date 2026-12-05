@@ -188,9 +188,9 @@ read a bank's profile, stored `profile_config`, and `effective_profile_config` v
 superseded controls:
 - `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']`
 - `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']`
-- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set)
+- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
 - `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
@@ -232,7 +232,10 @@ on first use (a recall or search of a bank that does not exist is an error, belo
 | `{"op":"accounting","bank"?:"b1","banks"?:["b1"],"limit"?:50}` | returns aggregate recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` (`harmful >= 1`, `verification_status = 'harmful'`, or `recalled >= 3` with `used = 0` and `unverified`). `limit` is 1..500 (default 50) | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]},"retention":"..."}` |
 
 On `recall` and `search`, `/lung-memory/1` also emits best-effort `considered` and `recalled`
-accounting signals (`source: "lung-memory/1"`) without failing the request on accounting errors.
+accounting signals (`source: "lung-memory/1"`) via `Memory.record_feedback` without failing the
+request on accounting errors. Likewise, `/lung-memory/1` `record_feedback` delegates to
+`Memory.record_feedback`, and `/lung-memory/1` `accounting` delegates to `Memory.recall_accounting`
+(merging per-bank summaries when multiple `banks` are requested).
 For `recall`, every named bank must also permit recall under
 `effective_profile_config(profile, profile_config)['recall_allowed']` (e.g. `staging` banks are
 refused with `unavailable` / `scope`).
@@ -311,8 +314,9 @@ counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or
 when omitted, with `?limit=` in `1..500` (default `50`; `400` for an invalid bank or limit, `404`
 for an unknown bank). Python callers have the same operations on `Memory`:
 `Memory.record_feedback(document_id, signal, *, bank_id=None, context=None)` and
-`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)` (and
-`GET /accounting` delegates to `Memory.recall_accounting`).
+`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)` (`POST /feedback`
+delegates to `Memory.record_feedback`, and `GET /accounting` delegates to
+`Memory.recall_accounting`).
 
 ### Offline dreaming (`POST /dream`)
 
