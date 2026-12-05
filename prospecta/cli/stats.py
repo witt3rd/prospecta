@@ -14,13 +14,19 @@ def cmd_stats(args) -> int:
     except SystemExit as e:
         return int(e.code) if isinstance(e.code, int) else 1
 
-    bank_id = memory.default_bank_id if args.bank_only else None
+    bank_only = bool(getattr(args, "bank_only", False))
+    bank_id = memory.default_bank_id if bank_only else None
     accounting = None
+    profile_info = None
     try:
         with memory._pool.connection() as conn:  # type: ignore[attr-defined]
             counters = stats_query(conn, bank_id=bank_id)
             if getattr(args, "accounting", False):
                 accounting = recall_accounting_summary(conn, bank_id=bank_id)
+        if bank_only:
+            bank_profile_fn = getattr(memory, "bank_profile", None)
+            if callable(bank_profile_fn):
+                profile_info = bank_profile_fn(bank_id)
     except Exception as e:
         print(f"error: stats failed: {e}", file=sys.stderr)
         return 2
@@ -28,9 +34,15 @@ def cmd_stats(args) -> int:
     if getattr(args, "json", False):
         payload: dict = {
             "bank": memory.default_bank_id,
-            "bank_only": bool(getattr(args, "bank_only", False)),
+            "bank_only": bank_only,
             "counters": counters,
         }
+        if isinstance(profile_info, dict):
+            payload["profile"] = profile_info.get("profile")
+            payload["profile_config"] = profile_info.get("profile_config", {})
+            payload["effective_profile_config"] = profile_info.get(
+                "effective_profile_config", {}
+            )
         if accounting is not None:
             payload["accounting"] = accounting
         print(json.dumps(payload, indent=2, default=str))
@@ -38,8 +50,14 @@ def cmd_stats(args) -> int:
 
     print(
         f"bank: {memory.default_bank_id}"
-        + (" (scoped)" if args.bank_only else "")
+        + (" (scoped)" if bank_only else "")
     )
+    if isinstance(profile_info, dict):
+        print(f"profile: {profile_info.get('profile')}")
+        print(
+            "effective_profile_config: "
+            + json.dumps(profile_info.get("effective_profile_config", {}), sort_keys=True)
+        )
     _common.pretty_print_stats_table(counters)
 
     if accounting is not None:

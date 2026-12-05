@@ -108,7 +108,14 @@ def run_set_profile(args) -> int:
 
 
 def _fetch_bank_profile(mem: Memory, bank_id: str) -> tuple[str | None, dict]:
-    """Read `(profile, profile_config)` for `bank_id` from the `banks` table."""
+    """Read `(profile, profile_config)` via `Memory.bank_profile` (with `_pool` fallback for legacy test doubles)."""
+    bank_profile_fn = getattr(mem, "bank_profile", None)
+    if callable(bank_profile_fn):
+        info = bank_profile_fn(bank_id)
+        profile = info.get("profile") if isinstance(info, dict) else None
+        raw_cfg = info.get("profile_config") if isinstance(info, dict) else None
+        cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+        return profile, cfg
     with mem._pool.cursor() as cur:  # type: ignore[attr-defined]
         cur.execute(SELECT_BANK, {"bank_id": bank_id})
         row = cur.fetchone()
@@ -232,28 +239,41 @@ def run_feedback(args) -> int:
 
     mem = Memory(database_url=args.database_url, bank_id=bank_id)
     try:
-        with mem._pool.connection() as conn:  # type: ignore[attr-defined]
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
-                    (bank_id, doc_uuid),
-                )
-                if cur.fetchone() is None:
-                    conn.rollback()
-                    print(
-                        f"error: no such document {doc_uuid!r} in bank {bank_id!r}",
-                        file=sys.stderr,
-                    )
-                    return 3
-            accounting = record_recall_feedback(
-                conn,
+        record_feedback_fn = getattr(mem, "record_feedback", None)
+        if callable(record_feedback_fn):
+            accounting = record_feedback_fn(
+                doc_uuid,
+                signal,
                 bank_id=bank_id,
-                document_id=doc_uuid,
-                signal=signal,
                 context=context,
             )
-            conn.commit()
+        else:
+            with mem._pool.connection() as conn:  # type: ignore[attr-defined]
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
+                        (bank_id, doc_uuid),
+                    )
+                    if cur.fetchone() is None:
+                        conn.rollback()
+                        print(
+                            f"error: no such document {doc_uuid!r} in bank {bank_id!r}",
+                            file=sys.stderr,
+                        )
+                        return 3
+                accounting = record_recall_feedback(
+                    conn,
+                    bank_id=bank_id,
+                    document_id=doc_uuid,
+                    signal=signal,
+                    context=context,
+                )
+                conn.commit()
     except ValueError as e:
+        msg = str(e)
+        if "no such document" in msg.lower():
+            print(f"error: no such document {doc_uuid!r} in bank {bank_id!r}", file=sys.stderr)
+            return 3
         print(f"error: {e}", file=sys.stderr)
         return 4
     except Exception as e:
