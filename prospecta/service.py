@@ -264,8 +264,31 @@ class Service:
                          "results": [_cited_hit(h) for h in got.items],
                          "fallbacks": got.fallbacks, "error": got.error}}
 
+    def _enforce_lookup_recall_allowed(self, memory) -> None:
+        """Refuse POST /lookup when the target bank's effective profile config sets recall_allowed=false."""
+        bank_id = getattr(memory, "_default_bank_id", None) or getattr(memory, "default_bank_id", None)
+        if not bank_id:
+            return
+        with memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                row = cur.fetchone()
+            conn.rollback()
+        if row is None:
+            return
+        profile = row[7] if len(row) > 7 and row[7] else DEFAULT_BANK_PROFILE
+        cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
+        if not effective_profile_config(profile, cfg).get("recall_allowed", True):
+            detail = (
+                f"staging bank cannot be queried for recall: {bank_id}"
+                if profile == "staging"
+                else f"{profile} bank cannot be queried for recall (recall_allowed=false): {bank_id}"
+            )
+            raise ApiError(403, detail)
+
     def lookup(self, body: dict) -> dict:
         memory = self._bank(body)
+        self._enforce_lookup_recall_allowed(memory)
         if body.get("task") is not None:
             return self._lookup_task(body, memory)
         qs = body.get("questions")
