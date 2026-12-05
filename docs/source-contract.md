@@ -107,6 +107,7 @@ All idempotent; they take the record's reference, never its text.
 | `POST /lung-memory/1` | lung's wire: `{"op":"recall"|"search"|"retain"|"delete_bank"|"record_feedback"|"accounting", ...}` (see "The `lung-memory/1` adapter") | `{"status":"ok","records":[...]}`, `{"status":"retained","id"}`, `{"status":"ok","accounting":{...}}` or `{"status":"unavailable","reason"}`, each with `"retention"` |
 | `GET /banks` | | `{"banks":[{"bank_id","embedding_dim","embedding_model_id","mission","retain_mission","profile","profile_config","created_at","updated_at"}]}` |
 | `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
+| `POST /banks/profile` | `{"bank"\|"bank_id"?,"profile"?,"profile_config"?}` (at least one of `profile` or `profile_config`) | `{"bank":{...}}` |
 | `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
 | `POST /index` | `{"kind","record_id"}` or `{"kind","reindex":true,"concurrency"?}` | status per above |
 | `POST /remove` | `{"kind","record_id"}` | status |
@@ -154,6 +155,22 @@ call. An unknown bank is `404`; `/retain` with `"create": true` makes it first (
 the embedder's dimension, or `PROSPECTA_EMBEDDING_DIM`, and the new-bank defaults). A bank whose
 `embedding_dim` differs from the service's embedder is `409`; an invalid name is `400`. The service
 has one bearer token for every bank; it does not authorize per bank.
+
+**Bank profiles (`POST /banks/profile`).** `POST /banks/profile` updates an existing bank's
+`profile` (`task_domain`, `lived_experience`, or `staging`) and/or `profile_config` via
+`Memory.set_profile_config` (returns `404` for an unknown bank, `400` for an invalid profile,
+unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). When `profile_config`
+is omitted, the bank's existing `profile_config` is preserved; when supplied, it replaces the stored
+object. Known `profile_config` keys: `recall_allowed` (bool), `auto_retire` (bool), `promote_to`
+(non-empty string), `retention_days` (positive int), `window` (positive int).
+
+**CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
+superseded controls:
+- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']`
+- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']`
+- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`)
+- `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--limit 500] [--include-superseded] [--no-include-harmful] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
 `docs/schema.md`; no model is called). `source` is the key and is required:

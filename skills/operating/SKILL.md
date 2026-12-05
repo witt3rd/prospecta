@@ -21,12 +21,14 @@ the sha256 and keep-latest habit is house practice. A dump holds real data: remo
 
 ## Migrations
 
-Schema version **20**. Migration `0020` adds `memory_items.exact_tsv` and **rewrites the table under an
+Schema version **22**. Migration `0020` adds `memory_items.exact_tsv` and **rewrites the table under an
 `ACCESS EXCLUSIVE` lock** (172 s on a synthetic 73,000-chunk bank; expect minutes live). Both gateways are
 **stopped**, the rewrite is **timed on a copy first**, and `prospecta migrate` is run **by hand with nothing
 else starting**: any process that calls `run_migrations` (the service at start-up, `prospecta init`) applies
 it, so a gateway must never be the first to start on a new release. *Why:* every query on the table waits;
 a recall that arrives mid-rewrite hangs until its timeout. *Evidence:* `docs/exact-tsv.md` (runbook), `CHANGELOG.md` 1.0.0.
+Migrations `0021` (`banks.profile`, `banks.profile_config`) and `0022` (`recall_feedback`, `note_accounting`)
+are **additive only** (constant-default `ADD COLUMN` and `CREATE TABLE IF NOT EXISTS`, no table rewrite).
 
 ## Restarts
 
@@ -52,8 +54,13 @@ A value stored in the bank's `recall_config` / `channel_config` **wins over a co
 default changes only banks that do not pin their own. A new bank stores only `hybrid_chunk` and
 `rerank = cross_encoder`; the model, floor, `top_n` and timeout come from code and environment. A change to
 one bank is a one-row update (`Memory.set_recall_config`; it replaces the whole value) and is read on every
-recall, so it needs no restart. *Evidence:* `docs/recall-stages.md` (top), `read_recall_config` in
-`prospecta/stages.py`, `docs/schema.md` (banks). Resolution order: per call, bank, environment, default.
+recall, so it needs no restart. Bank profiles (`task_domain`, `lived_experience`, `staging`) and
+`profile_config` (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) are updated live
+via `prospecta set-profile`, `POST /banks/profile`, or `Memory.set_profile_config` (`lived_experience` never
+allows `auto_retire = true`). Offline consolidation (`prospecta dream` / `POST /dream`) is dry-run by default
+(`--apply` / `dry_run: false`); inspect `prospecta stats --accounting` before applying. *Evidence:*
+`docs/recall-stages.md` (top), `read_recall_config` in `prospecta/stages.py`, `docs/schema.md` (banks),
+`prospecta/bank_defaults.py`, `docs/source-contract.md`. Resolution order: per call, bank, environment, default.
 
 ## Connections
 
