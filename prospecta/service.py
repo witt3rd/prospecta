@@ -602,6 +602,17 @@ class Service:
             "updated_at": updated_at.isoformat() if updated_at is not None else None,
         }
 
+    def _read_bank_dict(self, bank_id: str) -> dict:
+        """Read and serialize one bank row via `SELECT_BANK` (raises ApiError(404) if missing)."""
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                row = cur.fetchone()
+            conn.rollback()
+        if row is None:
+            raise ApiError(404, f"no such bank: {bank_id}")
+        return self._bank_dict(row)
+
     def list_banks(self) -> dict:
         with self.memory._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -651,12 +662,7 @@ class Service:
             raise ApiError(409, str(e)) from None
         except ValueError as e:
             raise ApiError(400, str(e)) from None
-        with self.memory._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(SELECT_BANK, {"bank_id": bank_id})
-                row = cur.fetchone()
-            conn.rollback()
-        return {"bank": self._bank_dict(row)}
+        return {"bank": self._read_bank_dict(bank_id)}
 
     def get_bank_profile(self, bank: str | None = None) -> dict:
         """Return a bank's `profile`, stored `profile_config`, and `effective_profile_config`.
@@ -776,12 +782,7 @@ class Service:
                 raise ApiError(404, f"no such bank: {bank_id}") from None
             raise ApiError(400, msg) from None
 
-        with self.memory._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(SELECT_BANK, {"bank_id": bank_id})
-                row = cur.fetchone()
-            conn.rollback()
-        return {"bank": self._bank_dict(row)}
+        return {"bank": self._read_bank_dict(bank_id)}
 
     def retain(self, body: dict) -> dict:
         """Save a standalone note, keyed by `source` (see the module docstring)."""
@@ -991,9 +992,12 @@ class Service:
                 raise _LungUnavailable("provider") from None
             bank_considered: list[str] = []
             try:
-                hits = fetch(mem, bank_considered)
-            except TypeError:
-                hits = fetch(mem)
+                try:
+                    hits = fetch(mem, bank_considered)
+                except TypeError:
+                    hits = fetch(mem)
+            except PermissionError as e:
+                raise _LungUnavailable("scope", str(e)) from None
             for doc_id in bank_considered:
                 key = (name, str(doc_id))
                 if doc_id and key not in seen_considered:
