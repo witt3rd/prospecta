@@ -66,6 +66,12 @@ def _build_parser() -> argparse.ArgumentParser:
     cb.add_argument("--embedding-model-id", default=None)
     cb.add_argument("--mission", default=None)
     cb.add_argument("--retain-mission", default=None)
+    cb.add_argument(
+        "--profile",
+        choices=("task_domain", "lived_experience", "staging"),
+        default="task_domain",
+        help="Bank profile (default: task_domain)",
+    )
 
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(

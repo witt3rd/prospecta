@@ -78,9 +78,10 @@ import psycopg
 
 from prospecta._index import _delete_prior_docs_at_source_diff_hash
 from prospecta._types import DocumentSourceConflictError
+from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_bank_profile
 from prospecta.memory import BankConfigConflict
 from prospecta.db.pool import PoolTimeout
-from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, SELECT_BANK,
+from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_BANKS, SELECT_BANK,
                                   hnsw_kind_index_name, lexical_kind_index_name, validate_bank_id)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
 
@@ -355,6 +356,77 @@ class Service:
         ix = self._indexer_for(self._bank({"bank": bank}, embeds=False))
         return {"coverage": [c.as_dict() for c in ix.coverage(kind, project)]}
 
+    @staticmethod
+    def _bank_dict(row) -> dict:
+        bank_id, embedding_dim, embedding_model_id, mission, retain_mission, created_at, updated_at, profile, profile_config = row
+        return {
+            "bank_id": bank_id,
+            "embedding_dim": embedding_dim,
+            "embedding_model_id": embedding_model_id,
+            "mission": mission,
+            "retain_mission": retain_mission,
+            "profile": profile,
+            "profile_config": profile_config if profile_config is not None else {},
+            "created_at": created_at.isoformat() if created_at is not None else None,
+            "updated_at": updated_at.isoformat() if updated_at is not None else None,
+        }
+
+    def list_banks(self) -> dict:
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(LIST_BANKS)
+                rows = cur.fetchall()
+            conn.rollback()
+        return {"banks": [self._bank_dict(r) for r in rows]}
+
+    def create_bank(self, body: dict) -> dict:
+        bank_id = _str(body, "bank_id")
+        try:
+            validate_bank_id(bank_id)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        profile = body.get("profile", DEFAULT_BANK_PROFILE)
+        if not isinstance(profile, str):
+            raise ApiError(400, "profile must be a string")
+        try:
+            validate_bank_profile(profile)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        profile_config = body.get("profile_config")
+        if profile_config is not None and not isinstance(profile_config, dict):
+            raise ApiError(400, "profile_config must be a JSON object")
+        embedding_dim = body.get("embedding_dim")
+        if embedding_dim is None:
+            if self.memory._embed is None:
+                raise ApiError(503, "no embedder available to determine embedding_dim")
+            embedding_dim = self._embedding_dim()
+        elif not isinstance(embedding_dim, int) or isinstance(embedding_dim, bool) or embedding_dim <= 0:
+            raise ApiError(400, "embedding_dim must be a positive integer")
+        for opt in ("embedding_model_id", "mission", "retain_mission"):
+            v = body.get(opt)
+            if v is not None and not isinstance(v, str):
+                raise ApiError(400, f"{opt} must be a string")
+        try:
+            self.memory.create_bank(
+                bank_id,
+                embedding_dim=embedding_dim,
+                embedding_model_id=body.get("embedding_model_id"),
+                mission=body.get("mission"),
+                retain_mission=body.get("retain_mission"),
+                profile=profile,
+                profile_config=profile_config,
+            )
+        except BankConfigConflict as e:
+            raise ApiError(409, str(e)) from None
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                row = cur.fetchone()
+            conn.rollback()
+        return {"bank": self._bank_dict(row)}
+
     def retain(self, body: dict) -> dict:
         """Save a standalone note, keyed by `source` (see the module docstring)."""
         content, source = body.get("content"), body.get("source")
@@ -459,7 +531,8 @@ class Service:
                 return self._lung_retain(*req[1:])
             if req[0] == "delete_bank":
                 return self._lung_delete_bank(req[1])
-            self._lung_need_banks(req[2])       # one unknown bank fails the request, before anything runs
+            # one unknown bank (or a staging bank on recall) fails the request, before anything runs
+            self._lung_need_banks(req[2], allow_staging=(req[0] != "recall"))
             if req[0] == "recall":
                 records = self._lung_records(req[2], lambda mem: self._lung_task_hits(mem, req[1]))
             else:
@@ -541,22 +614,25 @@ class Service:
         return {"status": "retained", "id": out["document_id"], "retention": self._lung_retention()}
 
 
-    def _lung_existing_banks(self, names: list[str]) -> set[str]:
+    def _lung_existing_banks(self, names: list[str]) -> dict[str, str]:
         with self.memory._pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT bank_id FROM banks WHERE bank_id = ANY(%s)", (list(names),))
-                found = {r[0] for r in cur.fetchall()}
+                cur.execute("SELECT bank_id, profile FROM banks WHERE bank_id = ANY(%s)", (list(names),))
+                found = {r[0]: r[1] for r in cur.fetchall()}
             conn.rollback()
         return found
 
-    def _lung_need_banks(self, banks: list[str]) -> None:
-        """Every named bank must exist, else the whole request is `unavailable scope` naming the first
-        that does not (in request order). A name that is no valid bank id cannot exist."""
+    def _lung_need_banks(self, banks: list[str], *, allow_staging: bool = True) -> None:
+        """Every named bank must exist (and when `allow_staging=False`, none may have profile
+        `staging`), else the whole request is `unavailable scope` naming the first offender
+        (in request order). A name that is no valid bank id cannot exist."""
         names = [b for b in dict.fromkeys(banks)]
-        found = self._lung_existing_banks(names) if names else set()
+        found = self._lung_existing_banks(names) if names else {}
         for b in names:
             if b not in found:
                 raise _LungUnavailable("scope", f"unknown bank: {b}")
+            if not allow_staging and found[b] == "staging":
+                raise _LungUnavailable("scope", f"staging bank cannot be attached for recall: {b}")
 
     def _lung_delete_bank(self, bank: str) -> dict:
         """Remove a scratch bank: its per-bank partial indexes, then in ONE transaction its documents
@@ -670,6 +746,10 @@ def make_handler(service: Service, token: str | None):
                     return self._send(200, service.remove(body))
                 if route == ("POST", "/reconcile"):
                     return self._send(200, service.reconcile(body))
+                if route == ("GET", "/banks"):
+                    return self._send(200, service.list_banks())
+                if route == ("POST", "/banks"):
+                    return self._send(200, service.create_bank(body))
                 if route == ("GET", "/coverage"):
                     q = parse_qs(parts.query)
                     return self._send(200, service.coverage(

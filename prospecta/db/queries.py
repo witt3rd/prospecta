@@ -17,18 +17,25 @@ from prospecta.db.exact_tsv import COLUMN as EXACT_TSV_COLUMN
 # touched. link_config is not written: nothing reads it (the column stays in the schema).
 INSERT_BANK = """
     INSERT INTO banks (bank_id, embedding_dim, embedding_model_id, mission, retain_mission,
-                       channel_config, recall_config)
+                       channel_config, recall_config, profile, profile_config)
     VALUES (%(bank_id)s, %(embedding_dim)s, %(embedding_model_id)s, %(mission)s, %(retain_mission)s,
-            %(channel_config)s::jsonb, %(recall_config)s::jsonb)
+            %(channel_config)s::jsonb, %(recall_config)s::jsonb, %(profile)s, %(profile_config)s::jsonb)
     ON CONFLICT (bank_id) DO NOTHING
     RETURNING bank_id, embedding_dim
 """
 
 SELECT_BANK = """
     SELECT bank_id, embedding_dim, embedding_model_id, mission, retain_mission,
-           created_at, updated_at
+           created_at, updated_at, profile, profile_config
     FROM banks
     WHERE bank_id = %(bank_id)s
+"""
+
+LIST_BANKS = """
+    SELECT bank_id, embedding_dim, embedding_model_id, mission, retain_mission,
+           created_at, updated_at, profile, profile_config
+    FROM banks
+    ORDER BY bank_id
 """
 
 SELECT_BANK_STATS = """

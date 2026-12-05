@@ -13,7 +13,12 @@ import psycopg
 
 from typing import Literal
 
-from prospecta.bank_defaults import new_bank_configs
+from prospecta.bank_defaults import (
+    DEFAULT_BANK_PROFILE,
+    NEW_BANK_PROFILE_CONFIG,
+    new_bank_configs,
+    validate_bank_profile,
+)
 from prospecta._types import (
     AskResult, EmbedCallable, ExpandedRecall, LLMCallable, Query, RecalledMemory, TaskBrief, Tracer,
 )
@@ -189,13 +194,15 @@ class Memory:
         embedding_model_id: str | None = None,
         mission: str | None = None,
         retain_mission: str | None = None,
+        profile: str = DEFAULT_BANK_PROFILE,
+        profile_config: dict | None = None,
     ) -> None:
         """Create a bank with the given embedding dimensionality.
 
         Idempotent for identical configs (same bank_id + same embedding_dim
         is a no-op). Raises BankConfigConflict if bank exists with different
         embedding_dim. A bank that exists is never changed (its stored
-        channel_config / recall_config stay as they are).
+        channel_config / recall_config / profile stay as they are).
 
         A bank created here runs the hybrid architecture out of the box
         (prospecta.bank_defaults): channel_config = [hybrid_chunk] (Stage 1),
@@ -207,6 +214,11 @@ class Memory:
         validate_bank_id(bank_id)
         if not isinstance(embedding_dim, int) or embedding_dim <= 0:
             raise ValueError(f"embedding_dim must be positive int, got {embedding_dim!r}")
+        validate_bank_profile(profile)
+        if profile_config is None:
+            profile_config = dict(NEW_BANK_PROFILE_CONFIG)
+        elif not isinstance(profile_config, dict):
+            raise ValueError("profile_config must be a dict")
 
         with self._pool.cursor() as cur:
             cur.execute(SELECT_BANK, {"bank_id": bank_id})
@@ -230,6 +242,8 @@ class Memory:
                     "embedding_model_id": embedding_model_id,
                     "mission": mission,
                     "retain_mission": retain_mission,
+                    "profile": profile,
+                    "profile_config": json.dumps(profile_config),
                     **{k: json.dumps(v) for k, v in new_bank_configs().items()},
                 },
             )

@@ -28,6 +28,17 @@ NEW_BANK_CHANNEL_CONFIG: list[dict] = [
 NEW_BANK_RECALL_CONFIG: dict = {
     "rerank": {"enabled": True, "stage": "cross_encoder"},
 }
+BANK_PROFILES: tuple[str, ...] = ("task_domain", "lived_experience", "staging")
+DEFAULT_BANK_PROFILE: str = "task_domain"
+NEW_BANK_PROFILE_CONFIG: dict = {}
+
+
+def validate_bank_profile(profile: str) -> str:
+    if not isinstance(profile, str) or profile not in BANK_PROFILES:
+        raise ValueError(
+            f"Invalid bank profile {profile!r}: must be one of {', '.join(BANK_PROFILES)}"
+        )
+    return profile
 
 
 def new_bank_configs() -> dict:

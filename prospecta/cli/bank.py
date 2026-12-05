@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
+from prospecta.bank_defaults import DEFAULT_BANK_PROFILE
 from prospecta.memory import BankConfigConflict, Memory
 
 
@@ -11,6 +12,7 @@ def run_create_bank(args) -> int:
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
+    profile = getattr(args, "profile", DEFAULT_BANK_PROFILE) or DEFAULT_BANK_PROFILE
     mem = Memory(database_url=args.database_url, bank_id=args.id)
     try:
         mem.create_bank(
@@ -19,6 +21,7 @@ def run_create_bank(args) -> int:
             embedding_model_id=args.embedding_model_id,
             mission=args.mission,
             retain_mission=args.retain_mission,
+            profile=profile,
         )
     except BankConfigConflict as e:
         print(f"error: {e}", file=sys.stderr)
@@ -28,7 +31,7 @@ def run_create_bank(args) -> int:
         return 4
     finally:
         mem.close()
-    print(f"Bank {args.id!r} ready (embedding_dim={args.embedding_dim})")
+    print(f"Bank {args.id!r} ready (embedding_dim={args.embedding_dim}, profile={profile})")
     return 0
 
 
