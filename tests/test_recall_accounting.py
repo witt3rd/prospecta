@@ -100,9 +100,9 @@ class _FakeAccountingCursor:
         s = " ".join(sql.split()).lower()
         self._one = None
         self._all = []
-        if "select bank_id, profile from banks where bank_id = any" in s:
+        if "from banks where bank_id = any" in s:
             names = params[0]
-            self._all = [(b, self._state["banks"][b]) for b in names if b in self._state["banks"]]
+            self._all = [(b, self._state["banks"][b], {}) for b in names if b in self._state["banks"]]
         elif "select 1 from documents where bank_id = %s and id = %s::uuid" in s:
             bank_id, doc_id = params
             ok = (bank_id, str(doc_id)) in self._state["documents"]

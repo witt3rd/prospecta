@@ -122,7 +122,7 @@ class _FakeCursor:
             self._one = None
         elif "from banks where bank_id = any" in s:
             names = params[0]
-            self._result = [(k, self._rows[k][7]) for k in names if k in self._rows]
+            self._result = [(k, self._rows[k][7], self._rows[k][8]) for k in names if k in self._rows]
             self._one = None
         elif "from banks where bank_id =" in s:
             key = params["bank_id"] if isinstance(params, dict) else params[0]
