@@ -42,6 +42,7 @@ class RecallState:
     date_from: date | str | None = None
     date_to: date | str | None = None
     excluded_sources: list[str] | None = None
+    include_superseded: bool = False
     channel_lists: dict[str, list[Candidate]] = field(default_factory=dict)  # set by run_channels
     _embeddings: dict[str, list[float]] = field(default_factory=dict)
 

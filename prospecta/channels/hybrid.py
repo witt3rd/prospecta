@@ -50,7 +50,8 @@ class HybridChunks:
             query_embedding=lambda: state.embed_query(plan.text),   # only when a retriever needs it
             date_from=state.date_from, date_to=state.date_to,
             excluded_sources=state.excluded_sources, exact_text=plan.exact_text,
-            metadata_filter=state.metadata_filter, **self.limits)
+            metadata_filter=state.metadata_filter,
+            include_superseded=state.include_superseded, **self.limits)
         out: list[Candidate] = []
         seen: set[str] = set()
         for r in rows:  # fused order; best chunk per document, document-level rank
