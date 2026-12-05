@@ -25,7 +25,10 @@ OR of all its stemmed words (no cap) and ranks by coverage, the exact retriever 
 Three retrievers over the chunks in **one statement**, each with its own reserved slots: semantic
 (pgvector HNSW, 25), stemmed OR (20) and exact / phrase over the stored `exact_tsv` vector (20). They fuse
 into the top 50 (RRF, weights 0.45 / 0.25 / 0.30), each hit with an `exact_snippet` (`ts_headline`). The date
-window, `excluded_sources` and scope are pushed into **every** retriever before its slots are cut.
+window, `excluded_sources`, scope and the `superseded` filter (`include_superseded=False` by default) are
+pushed into **every** retriever before its slots are cut. Notes marked `verification_status = 'superseded'`
+in `note_accounting` stay out unless `include_superseded=True` (`--include-superseded` on `prospecta search`,
+`"include_superseded": true` on `POST /lookup`).
 *Why reserved slots:* in pure RRF a note that is first in exact search but missing from the semantic list
 loses to a mediocre note that is 15th in both, so an exact hit could never reach the reranker; the
 cross-encoder re-scores all 50, so only membership of the 50 matters. *Evidence:* `docs/postgres-hybrid.md`,
@@ -89,6 +92,13 @@ not evidence. *Evidence:* `prospecta/prompts/ask-cited.md`, `Memory.ask`.
 decision model scores `evidence_sufficient` (0..3, verdict score / 3); under 0.70 ONE broadened retrieval
 runs (deep pool, twice the limit, the date window dropped) and the model answers either way. *Why off:* it
 is one more model call on every ask. *Evidence:* `docs/recall-stages.md`, "Stage 3".
+
+## Bank recall policy (`recall_allowed`)
+
+`POST /lookup` (both questions and task forms) enforces `effective_profile_config(profile,
+profile_config)['recall_allowed']`: when `false` (`staging` banks by default, or any bank configured with
+`recall_allowed: false`), `/lookup` returns `403` (`POST /lung-memory/1` `recall` returns
+`unavailable` / `scope`).
 
 ## Pitfalls
 

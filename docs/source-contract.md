@@ -170,7 +170,8 @@ has one bearer token for every bank; it does not authorize per bank.
 unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). When `profile_config`
 is omitted, the bank's existing `profile_config` is preserved; when supplied, it replaces the stored
 object. Known `profile_config` keys: `recall_allowed` (bool), `auto_retire` (bool), `promote_to`
-(non-empty string), `retention_days` (positive int), `window` (positive int).
+(non-empty string), `retention_days` (positive int), `window` (positive int, restricting dreaming
+scans to notes dated within `[as_of - window, as_of]`).
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
@@ -289,7 +290,7 @@ POST /lung-memory/1  {"op":"search","query":"x","banks":["narrow"]}          (a 
 -> {"status":"unavailable","reason":"provider","retention":"unattested"}
 ```
 
-**Recall feedback and accounting (`POST /feedback`, `GET /accounting`).** `POST /feedback`
+**Recall feedback and accounting (`POST /feedback`, `GET /accounting`, `Memory`).** `POST /feedback`
 appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verified"`, `"unverified"`,
 `"superseded"`, `"considered"`, or `"recalled"`) for `document_id` in `bank` (default
 `PROSPECTA_BANK`) and updates `note_accounting`, returning `{"status": "ok", "accounting": {...}}`
@@ -297,7 +298,9 @@ appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verifie
 document does not exist). `GET /accounting` returns aggregate `note_accounting` totals, `by_status`
 counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or across all banks
 when omitted, with `?limit=` in `1..500` (default `50`; `400` for an invalid bank or limit, `404`
-for an unknown bank).
+for an unknown bank). Python callers have the same operations on `Memory`:
+`Memory.record_feedback(document_id, signal, *, bank_id=None, context=None)` and
+`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)`.
 
 ### Offline dreaming (`POST /dream`)
 
@@ -312,7 +315,10 @@ for an unknown bank).
 
 `dry_run` defaults to `true`. Even when `dry_run` is `false`, auto-retirement is gated by
 `effective_profile_config(profile, profile_config)['auto_retire']`, so `lived_experience` banks
-never auto-retire. By default `include_superseded` is `false` and `include_harmful` is `true`;
+never auto-retire. When `effective_profile_config(profile, profile_config)['window']` is set (a
+positive integer number of days), `plan_dream` / `run_dream` restrict clustering, retirement, and
+staging promotion to notes dated within `[as_of - window, as_of]` (notes without a date or outside
+the window are skipped). By default `include_superseded` is `false` and `include_harmful` is `true`;
 `limit` accepts `1..5000` (default `500`).
 
 ### Reconcile

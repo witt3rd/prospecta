@@ -66,6 +66,19 @@ Near-copies merge by wording, then by meaning; the block is sized by relevance, 
 already in the agent's context is excluded in SQL; every item is cited.
 [`references/merge-and-block.md`](references/merge-and-block.md).
 
+## 5. Superseded notes and bank recall policy
+
+- **Superseded notes are excluded by default (`include_superseded=False`).** Notes marked
+  `verification_status = 'superseded'` in `note_accounting` are filtered out in Stage 1 unless a caller
+  explicitly opts in (`include_superseded=True` on `Memory.expand_and_recall` / `Memory.recall_for_task` or
+  `"include_superseded": true` on `POST /lookup`). *Why:* retired or replaced notes must not re-enter
+  automatic context unless an audit or replay asks for them.
+- **Banks with `recall_allowed=False` cannot be recalled.** `effective_profile_config(profile,
+  profile_config)['recall_allowed']` defaults to `false` on `staging` banks (and `true` on `task_domain`
+  and `lived_experience`). `POST /lookup` refuses with `403` and `POST /lung-memory/1` `recall` refuses
+  with `unavailable` / `scope` unless `recall_allowed` is overridden to `true`. *Why:* unpromoted staging
+  notes are isolated from live agent context.
+
 ## Related
 
 [`search-and-ask`](../search-and-ask/SKILL.md) (what each search does),
