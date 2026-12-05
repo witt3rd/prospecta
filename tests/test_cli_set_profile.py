@@ -191,6 +191,12 @@ class TestSetProfileCLI(unittest.TestCase):
                 "bank_id": "stage-notes",
                 "profile": "staging",
                 "profile_config": {"promote_to": "harbour-notes", "retention_days": 14},
+                "effective_profile_config": {
+                    "recall_allowed": False,
+                    "auto_retire": True,
+                    "promote_to": "harbour-notes",
+                    "retention_days": 14,
+                },
             },
         )
 

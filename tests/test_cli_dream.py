@@ -10,7 +10,7 @@ Covers:
   - `--as-of-date` and `--promote-used-min` forwarding and end-to-end
     window/threshold gating through real `Memory.dream` on in-memory fakes
   - `--json` vs human-readable output formats
-  - Validation & error handling: invalid `--as-of-date`, `--promote-used-min < 1`,
+  - Validation & error handling: invalid `--as-of-date` / `--promote-used-min < 1` (exit 4),
     missing `DATABASE_URL` (exit 1 from make_memory), unexpected errors (exit 2)
 
 Uses unittest + invented examples only (pytest-compatible without Postgres).
@@ -304,7 +304,7 @@ class TestCliDreamDispatch(unittest.TestCase):
             contextlib.redirect_stderr(err_date),
         ):
             rc_date = main(["dream", "--as-of-date", "not-a-date"])
-        self.assertEqual(rc_date, 2)
+        self.assertEqual(rc_date, 4)
         self.assertIn("as_of_date", err_date.getvalue())
 
         err_min = io.StringIO()
@@ -313,7 +313,7 @@ class TestCliDreamDispatch(unittest.TestCase):
             contextlib.redirect_stderr(err_min),
         ):
             rc_min = main(["dream", "--promote-used-min", "0"])
-        self.assertEqual(rc_min, 2)
+        self.assertEqual(rc_min, 4)
         self.assertIn("promote_used_min", err_min.getvalue())
 
         err_db = io.StringIO()

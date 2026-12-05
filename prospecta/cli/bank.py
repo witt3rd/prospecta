@@ -102,7 +102,7 @@ def run_set_profile(args) -> int:
         else:
             config_to_set = parsed_config
         mem.set_profile_config(config_to_set, bank_id=bank_id, profile=profile)
-        updated_profile, updated_config = _fetch_bank_profile(mem, bank_id)
+        updated_profile, updated_config, updated_eff_cfg = _fetch_bank_profile_info(mem, bank_id)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 4
@@ -115,10 +115,15 @@ def run_set_profile(args) -> int:
     finally:
         mem.close()
 
+    resolved_profile = updated_profile if updated_profile is not None else profile
+    if not updated_eff_cfg and resolved_profile is not None:
+        updated_eff_cfg = _effective_cfg_for_profile(resolved_profile, updated_config)
+
     output = {
         "bank_id": bank_id,
-        "profile": updated_profile if updated_profile is not None else profile,
+        "profile": resolved_profile,
         "profile_config": updated_config,
+        "effective_profile_config": updated_eff_cfg,
     }
     print(json.dumps(output, indent=2))
     return 0

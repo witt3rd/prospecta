@@ -22,12 +22,21 @@ def cmd_dream(args) -> int:
 
     dry_run = not bool(getattr(args, "apply", False))
     target_bank = getattr(args, "target_bank", None)
-    cosine_threshold = float(getattr(args, "cosine_threshold", DEFAULT_COSINE_THRESHOLD))
-    jaccard_threshold = float(getattr(args, "jaccard_threshold", DEFAULT_JACCARD_THRESHOLD))
-    promote_used_min = getattr(args, "promote_used_min", DEFAULT_PROMOTE_USED_MIN)
-    if promote_used_min is None:
-        promote_used_min = DEFAULT_PROMOTE_USED_MIN
-    limit = int(getattr(args, "limit", DEFAULT_SCAN_LIMIT))
+    try:
+        cosine_threshold = float(getattr(args, "cosine_threshold", DEFAULT_COSINE_THRESHOLD))
+        jaccard_threshold = float(getattr(args, "jaccard_threshold", DEFAULT_JACCARD_THRESHOLD))
+        promote_used_min = getattr(args, "promote_used_min", DEFAULT_PROMOTE_USED_MIN)
+        if promote_used_min is None:
+            promote_used_min = DEFAULT_PROMOTE_USED_MIN
+        elif isinstance(promote_used_min, bool) or not isinstance(promote_used_min, int):
+            promote_used_min = int(promote_used_min)
+        limit_raw = getattr(args, "limit", DEFAULT_SCAN_LIMIT)
+        if isinstance(limit_raw, bool):
+            raise ValueError("limit must be an integer 1..5000")
+        limit = int(limit_raw)
+    except (TypeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
     include_superseded = bool(getattr(args, "include_superseded", False))
     include_harmful_raw = getattr(args, "include_harmful", True)
     include_harmful = True if include_harmful_raw is None else bool(include_harmful_raw)
@@ -45,9 +54,15 @@ def cmd_dream(args) -> int:
             include_harmful=include_harmful,
             as_of_date=as_of_date,
         )
-    except ValueError as e:
+    except PermissionError as e:
         print(f"error: {e}", file=sys.stderr)
-        return 2
+        return 3
+    except ValueError as e:
+        msg = str(e)
+        print(f"error: {msg}", file=sys.stderr)
+        if "no such" in msg.lower():
+            return 3
+        return 4
     except Exception as e:
         print(f"error: dream failed: {e}", file=sys.stderr)
         return 2
