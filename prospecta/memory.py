@@ -321,7 +321,7 @@ class Memory:
         (e.g. `lived_experience` cannot enable `auto_retire`) are enforced against the effective
         profile. Raises `ValueError` if the bank does not exist or validation fails.
         """
-        bank_id = bank_id or self._default_bank_id
+        bank_id = self._default_bank_id if bank_id is None else bank_id
         validate_bank_id(bank_id)
         if profile is not None:
             validate_bank_profile(profile)
@@ -391,7 +391,7 @@ class Memory:
 
     def bank_stats(self, bank_id: str | None = None) -> BankStats:
         """Return basic counts for a bank (defaults to default_bank_id)."""
-        bank_id = bank_id or self._default_bank_id
+        bank_id = self._default_bank_id if bank_id is None else bank_id
         validate_bank_id(bank_id)
         with self._pool.cursor() as cur:
             cur.execute(SELECT_BANK_STATS, {"bank_id": bank_id})
