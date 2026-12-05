@@ -1,0 +1,45 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 8 landed include_superseded forwarding in Memory.ask (aaaccff), POST /feedback and GET /accounting HTTP endpoints in prospecta/service.py (e4c409c), and `prospecta stats --json` (including `--accounting`) in prospecta/cli/stats.py (458dc78). Three small, concrete PROSPECTA-P0 reliability and contract-alignment gaps remain: (1) `prospecta/service.py` `POST /lookup` (questions and task forms) does not yet enforce `effective_profile_config(profile, profile_config)['recall_allowed']` (currently only `/lung-memory/1` `recall` checks it, so direct HTTP `/lookup` callers can still query `staging` banks); (2) `prospecta/cli/__main__.py` and `prospecta/cli/bank.py` do not yet expose a `feedback` CLI subcommand (calling `record_recall_feedback`) for operators to record `used`/`harmful`/`verified`/`unverified`/`superseded` signals without HTTP or raw SQL; and (3) `docs/source-contract.md` and `CHANGELOG.md` do not yet document HTTP `POST /feedback`, `GET /accounting`, `POST /lookup` `include_superseded` / `recall_allowed`, `Memory.ask(include_superseded=...)`, or `prospecta stats --json`.",
+    "rationale": "Factor the remaining HTTP `recall_allowed` enforcement, CLI `feedback` operator command, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under `PROSPECTA_TIER1=1` without Postgres access.",
+    "priorities": "Priority 0: enforce `effective_profile_config['recall_allowed']` on `POST /lookup` in `prospecta/service.py`. Priority 1: add `prospecta feedback` CLI subcommand backed by `record_recall_feedback` in `prospecta/cli/__main__.py` and `prospecta/cli/bank.py`. Priority 2: document `POST /feedback`, `GET /accounting`, `POST /lookup` `include_superseded` and `recall_allowed` enforcement, `Memory.ask(include_superseded=...)`, and `prospecta stats --json` in `docs/source-contract.md` and `CHANGELOG.md`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so `POST /lookup` `recall_allowed` enforcement and `prospecta feedback` CLI must be verified with unit/mock tests under `PROSPECTA_TIER1=1`. Documentation updates must pass `tests/test_docs_links.py` and `tests/test_skills.py` with zero broken links or anchors."
+  },
+  "items": [
+    {
+      "slug": "p01-w9-service-lookup-recall-allowed",
+      "title": "Enforce effective_profile_config recall_allowed on POST /lookup in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_lookup_recall_allowed.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w9-cli-feedback",
+      "title": "Add feedback CLI subcommand backed by record_recall_feedback",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/bank.py",
+        "tests/test_cli_feedback.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w9-docs-feedback-accounting-contract",
+      "title": "Document POST /feedback, GET /accounting, stats --json, and lookup recall_allowed/include_superseded in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w9-service-lookup-recall-allowed"
+      ],
+      "priority": 2
+    }
+  ]
+}
