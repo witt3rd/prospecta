@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 17 landed Memory PermissionError -> _LungUnavailable('scope', ...) mapping and shared _read_bank_dict in prospecta/service.py (793f51a), effective_profile_config in run_stats and ValueError/PermissionError exit-3 parity in prospecta/cli/bank.py and prospecta/cli/stats.py (334e34f), and source-contract/CHANGELOG documentation (f05f3ac). Three small PROSPECTA-P0 parity and deduplication gaps remain: (1) in prospecta/service.py, Service.feedback and Service._lung_record_feedback duplicate the same Memory.record_feedback / SQL fallback logic, and Service.accounting and Service._lung_accounting duplicate the same Memory.recall_accounting / SQL fallback logic (and Service._lung_accounting / Service.feedback could share small internal helpers cleanly without breaking _FakeMemory test doubles); (2) in prospecta/cli/bank.py (run_set_profile) and prospecta/cli/dream.py (cmd_dream), run_set_profile omits effective_profile_config in its JSON output (unlike run_stats, cmd_stats --bank-only --json, and GET /banks/profile), and cmd_dream maps ValueError (such as unknown bank/target bank or invalid thresholds/as_of_date) to exit 2 instead of exit 3/4 and does not validate --bank via validate_bank_id or handle PermissionError -> exit 3; (3) docs/source-contract.md and CHANGELOG.md do not yet document set-profile effective_profile_config JSON output and prospecta dream CLI bank/error-code parity.",
+    "rationale": "Factor Service feedback/accounting helper deduplication in prospecta/service.py, CLI set-profile effective_profile_config output and prospecta dream error-code/validation parity in prospecta/cli/bank.py and prospecta/cli/dream.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/service.py, extract shared internal helpers for recording feedback (used by both Service.feedback and Service._lung_record_feedback) and reading recall accounting (used by both Service.accounting and Service._lung_accounting) while preserving all existing HTTP status codes, lung-memory/1 unavailable reasons, and _FakeMemory test-double compatibility. Priority 1: in prospecta/cli/bank.py (run_set_profile), include effective_profile_config in the JSON output via _fetch_bank_profile_info (consistent with run_stats and GET /banks/profile), and in prospecta/cli/dream.py (cmd_dream), validate memory.default_bank_id with validate_bank_id and map PermissionError and unknown-bank ValueError to exit 3 (other ValueError to exit 4, RuntimeError/unexpected errors to exit 2) with unit tests. Priority 2: document set-profile effective_profile_config output and prospecta dream CLI exit-code parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Service and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while preserving backward compatibility with existing _FakeMemory test doubles in test_service_feedback_delegation.py, test_service_accounting_endpoints.py, test_service_lung_memory.py, test_cli_set_profile.py, and test_cli_dream.py (in particular, test_cli_dream.py should be checked so existing assertions on ValueError/RuntimeError exit codes are respected or updated cleanly). Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w18-service-feedback-accounting-helpers",
+      "title": "Share feedback and accounting helpers between HTTP endpoints and lung-memory/1 in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_feedback_accounting_helpers.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w18-cli-set-profile-and-dream-parity",
+      "title": "Include effective_profile_config in set-profile output and unify dream CLI validation/exit parity",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/dream.py",
+        "tests/test_cli_set_profile_and_dream_parity.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w18-docs-cli-set-profile-and-dream-parity",
+      "title": "Document set-profile effective_profile_config output and dream CLI exit parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w18-service-feedback-accounting-helpers",
+        "p01-w18-cli-set-profile-and-dream-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
