@@ -689,6 +689,11 @@ _STAGE1_FILTERS = """
       AND (%(date_to)s::date IS NULL OR __NOTE_DATE__ <= %(date_to)s::date)
       AND (%(excluded)s::text[] IS NULL OR d.source IS NULL
            OR NOT (d.source = ANY(%(excluded)s::text[])))
+      AND (%(include_superseded)s::boolean OR NOT EXISTS (
+            SELECT 1 FROM note_accounting na
+            WHERE na.bank_id = m.bank_id
+              AND na.document_id = m.document_id
+              AND na.verification_status = 'superseded'))
       AND (%(meta)s::jsonb IS NULL OR m.metadata @> (%(meta)s::jsonb - '_allow'))
       AND (%(meta)s::jsonb->'_allow' IS NULL OR (
             (%(meta)s::jsonb->'_allow'->'audience_key' IS NULL OR COALESCE(m.metadata->>'audience_key','') IN
@@ -799,7 +804,7 @@ def _stage1_statement(
     metadata_filter: dict | None = None,
     semantic_limit: int = STAGE1_SEMANTIC_LIMIT, stemmed_limit: int = STAGE1_STEMMED_LIMIT,
     exact_limit: int = STAGE1_EXACT_LIMIT, fused_limit: int = STAGE1_FUSED_LIMIT,
-    exact_text: str | None = None,
+    exact_text: str | None = None, include_superseded: bool = False,
 ) -> tuple[str, dict]:
     sql = (_STAGE1_SQL
            .replace("__STEM__", _STEM_WEBSEARCH if has_websearch_operators(query_text) else _STEM_OR)
@@ -812,6 +817,7 @@ def _stage1_statement(
         "qx": query_text if exact_text is None else exact_text,
         "date_from": date_from, "date_to": date_to,
         "excluded": list(excluded_sources) if excluded_sources is not None else None,
+        "include_superseded": bool(include_superseded),
         "meta": _meta_param(metadata_filter), "headline": STAGE1_HEADLINE_OPTIONS,
         "semantic_limit": int(semantic_limit), "stemmed_limit": int(stemmed_limit),
         "exact_limit": int(exact_limit), "fused_limit": int(fused_limit),
@@ -871,12 +877,14 @@ def _stage1_mode(cur, query_text: str, date_from, date_to, exact_text: str | Non
 
 def _stage1_date_statement(
     *, bank_id: str, date_from=None, date_to=None, excluded_sources: list[str] | None = None,
-    metadata_filter: dict | None = None, fused_limit: int = STAGE1_FUSED_LIMIT, **_unused,
+    metadata_filter: dict | None = None, fused_limit: int = STAGE1_FUSED_LIMIT,
+    include_superseded: bool = False, **_unused,
 ) -> tuple[str, dict]:
     sql = _STAGE1_DATE_SQL.replace("__FILTERS__", _STAGE1_FILTERS).replace("__NOTE_DATE__", _NOTE_DATE)
     params = {
         "bank_id": bank_id, "date_from": date_from, "date_to": date_to,
         "excluded": list(excluded_sources) if excluded_sources is not None else None,
+        "include_superseded": bool(include_superseded),
         "meta": _meta_param(metadata_filter), "fused_limit": int(fused_limit),
     }
     return sql, params
@@ -888,7 +896,9 @@ def stage1_search(conn, *, hnsw_ef_search: int = STAGE1_HNSW_EF_SEARCH, **query)
     `query` is bank_id, query_text, query_embedding (the vector, or a callable that returns
     it: called only when the semantic retriever runs) and optionally date_from /
     date_to (the note's date, inclusive), excluded_sources (the anti-echo list of
-    documents.source values), metadata_filter (the metadata / `_allow` filter of the
+    documents.source values), include_superseded (bool, default False: notes whose
+    note_accounting.verification_status = 'superseded' are excluded unless True),
+    metadata_filter (the metadata / `_allow` filter of the
     other channels) and the slot counts semantic_limit / stemmed_limit / exact_limit /
     fused_limit (defaults 25 / 20 / 20 / 50). The filters apply inside every retriever,
     before its slots are cut. `query_text` is read by websearch_to_tsquery:
