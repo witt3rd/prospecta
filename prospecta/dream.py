@@ -13,7 +13,8 @@ consolidation proposals driven by Slice 2 recall accounting (`note_accounting`):
 Invariants:
   - `dry_run=True` is the default everywhere (library, CLI, HTTP).
   - Provenance is always preserved (`source_document_ids`, `sources`, origin bank/source).
-  - `lived_experience` banks are NEVER auto-retired, even when `dry_run=False`.
+  - Auto-retirement is gated by `effective_profile_config(profile, profile_config)["auto_retire"]`;
+    `lived_experience` banks are NEVER auto-retired, even when `dry_run=False`.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
+from prospecta.bank_defaults import effective_profile_config
 from prospecta.db.queries import (
     REVIEW_HARMFUL_MIN,
     REVIEW_RECALLED_WITHOUT_USE_MIN,
@@ -389,6 +391,7 @@ def plan_dream(
     *,
     bank_id: str,
     profile: str,
+    profile_config: dict[str, Any] | None = None,
     target_bank_id: str | None = None,
     dry_run: bool = True,
     cosine_threshold: float = DEFAULT_COSINE_THRESHOLD,
@@ -451,7 +454,15 @@ def plan_dream(
             )
         )
 
-    is_lived_experience = profile == "lived_experience"
+    eff_cfg = effective_profile_config(profile, profile_config)
+    auto_retire = bool(eff_cfg.get("auto_retire", True))
+    retire_blocked_reason: str | None = None
+    if not auto_retire:
+        retire_blocked_reason = (
+            "lived_experience_protected"
+            if profile == "lived_experience"
+            else "auto_retire_disabled"
+        )
     eligible_notes = _filter_notes(
         notes,
         include_superseded=include_superseded,
@@ -483,8 +494,8 @@ def plan_dream(
                     reason=retire_reason,
                     dry_run=dry_run,
                     applied=False,
-                    auto_apply_allowed=not is_lived_experience,
-                    blocked_reason="lived_experience_protected" if is_lived_experience else None,
+                    auto_apply_allowed=auto_retire,
+                    blocked_reason=retire_blocked_reason,
                     evidence={
                         "considered": n.considered,
                         "recalled": n.recalled,
@@ -623,11 +634,14 @@ def _apply_proposals(
     *,
     bank_id: str,
     profile: str,
+    profile_config: dict[str, Any] | None = None,
     proposals: list[DreamProposal],
     notes_by_id: dict[str, NoteSnapshot],
     promote_fn: Callable[[NoteSnapshot, str], str] | None = None,
 ) -> None:
-    """Apply eligible proposals when dry_run=False. Never auto-retires lived_experience."""
+    """Apply eligible proposals when dry_run=False. Enforces effective_profile_config['auto_retire']."""
+    eff_cfg = effective_profile_config(profile, profile_config)
+    auto_retire = bool(eff_cfg.get("auto_retire", True))
     for p in proposals:
         if not p.auto_apply_allowed:
             continue
@@ -671,10 +685,14 @@ def _apply_proposals(
             p.applied = True
 
         elif p.kind == "retire":
-            if profile == "lived_experience":
-                # Belt-and-suspenders guard: lived_experience banks are never auto-retired.
+            if not auto_retire:
+                # Belt-and-suspenders guard: never auto-retire when policy forbids it.
                 p.auto_apply_allowed = False
-                p.blocked_reason = "lived_experience_protected"
+                p.blocked_reason = (
+                    "lived_experience_protected"
+                    if profile == "lived_experience"
+                    else "auto_retire_disabled"
+                )
                 p.applied = False
                 continue
             doc_id = p.provenance["source_document_ids"][0]
@@ -741,7 +759,8 @@ def run_dream(
             raise ValueError("target_bank_id must differ from bank_id")
 
     profile, profile_config, notes = fetch_dream_notes(conn, bank_id=bank_id, limit=limit)
-    effective_target = target_bank_id or profile_config.get("promote_to")
+    eff_cfg = effective_profile_config(profile, profile_config)
+    effective_target = target_bank_id or eff_cfg.get("promote_to")
     if effective_target is not None:
         validate_bank_id(effective_target)
 
@@ -764,6 +783,7 @@ def run_dream(
         notes,
         bank_id=bank_id,
         profile=profile,
+        profile_config=profile_config,
         target_bank_id=effective_target,
         dry_run=dry_run,
         cosine_threshold=cosine_threshold,
@@ -779,6 +799,7 @@ def run_dream(
             conn,
             bank_id=bank_id,
             profile=profile,
+            profile_config=profile_config,
             proposals=proposals,
             notes_by_id=notes_by_id,
             promote_fn=promote_fn,
