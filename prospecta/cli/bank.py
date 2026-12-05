@@ -4,8 +4,15 @@ from __future__ import annotations
 import json
 import sys
 
+import uuid
+
 from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_profile_config
-from prospecta.db.queries import SELECT_BANK
+from prospecta.db.queries import (
+    RECALL_FEEDBACK_SIGNALS,
+    SELECT_BANK,
+    record_recall_feedback,
+    validate_bank_id,
+)
 from prospecta.memory import BankConfigConflict, Memory
 
 
@@ -171,3 +178,101 @@ def run_migrate_bank(args) -> int:
         mem.close()
     print(json.dumps(report.__dict__, indent=2))
     return 0 if report.remaining == 0 else 5
+
+
+def _parse_context_arg(raw: str | None) -> dict:
+    """Parse optional `--context` JSON string into a dict."""
+    if raw is None:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"--context must be valid JSON: {e}") from e
+    if not isinstance(parsed, dict):
+        raise ValueError("--context must be a JSON object")
+    return parsed
+
+
+def run_feedback(args) -> int:
+    """`prospecta feedback`: record a recall/verification feedback signal."""
+    if not getattr(args, "database_url", None):
+        print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
+        return 2
+
+    bank_id = getattr(args, "bank", None) or "prospecta"
+    try:
+        validate_bank_id(bank_id)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+
+    raw_doc_id = getattr(args, "document_id", None)
+    if not isinstance(raw_doc_id, str) or not raw_doc_id.strip():
+        print("error: --document-id is required", file=sys.stderr)
+        return 4
+    try:
+        doc_uuid = str(uuid.UUID(raw_doc_id.strip()))
+    except ValueError:
+        print(f"error: invalid --document-id: {raw_doc_id!r}", file=sys.stderr)
+        return 4
+
+    signal = getattr(args, "signal", None)
+    if signal not in RECALL_FEEDBACK_SIGNALS:
+        print(
+            f"error: invalid --signal {signal!r}; expected one of {', '.join(RECALL_FEEDBACK_SIGNALS)}",
+            file=sys.stderr,
+        )
+        return 4
+
+    try:
+        context = _parse_context_arg(getattr(args, "context", None))
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+
+    mem = Memory(database_url=args.database_url, bank_id=bank_id)
+    try:
+        with mem._pool.connection() as conn:  # type: ignore[attr-defined]
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
+                    (bank_id, doc_uuid),
+                )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    print(
+                        f"error: no such document {doc_uuid!r} in bank {bank_id!r}",
+                        file=sys.stderr,
+                    )
+                    return 3
+            accounting = record_recall_feedback(
+                conn,
+                bank_id=bank_id,
+                document_id=doc_uuid,
+                signal=signal,
+                context=context,
+            )
+            conn.commit()
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+    except Exception as e:
+        print(f"error: feedback failed: {e}", file=sys.stderr)
+        return 2
+    finally:
+        mem.close()
+
+    if getattr(args, "json", False):
+        print(json.dumps({"status": "ok", "accounting": accounting}, indent=2, default=str))
+    else:
+        print(
+            f"feedback recorded: bank={accounting['bank_id']} "
+            f"document_id={accounting['document_id']} "
+            f"signal={signal} "
+            f"status={accounting['verification_status']} "
+            f"considered={accounting['considered']} "
+            f"recalled={accounting['recalled']} "
+            f"used={accounting['used']} "
+            f"harmful={accounting['harmful']}"
+        )
+    return 0

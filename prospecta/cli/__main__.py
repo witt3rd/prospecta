@@ -195,6 +195,35 @@ def _build_parser() -> argparse.ArgumentParser:
     # ---- config (T15) ---------------------------------------------------
     sub.add_parser("config", help="Print loaded config (redacted)")
 
+    # ---- feedback (PROSPECTA-P0) ---------------------------------------
+    from prospecta.db.queries import RECALL_FEEDBACK_SIGNALS
+
+    fb = sub.add_parser(
+        "feedback",
+        help="Record a recall/verification feedback signal for a document",
+    )
+    fb.add_argument(
+        "--document-id",
+        required=True,
+        help="Target document UUID",
+    )
+    fb.add_argument(
+        "--signal",
+        required=True,
+        choices=RECALL_FEEDBACK_SIGNALS,
+        help="Feedback signal (" + ", ".join(RECALL_FEEDBACK_SIGNALS) + ")",
+    )
+    fb.add_argument(
+        "--context",
+        default=None,
+        help='Optional JSON object for feedback context (e.g. {"reason": "stale"})',
+    )
+    fb.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit JSON (else pretty output)",
+    )
+
     # ---- dream (PROSPECTA-P0 Slice 3) ----------------------------------
     dr = sub.add_parser(
         "dream",
@@ -315,6 +344,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "config":
         from prospecta.cli.config import cmd_config
         return cmd_config(args)
+    if args.command == "feedback":
+        from prospecta.cli.bank import run_feedback
+        return run_feedback(args)
     if args.command == "dream":
         from prospecta.cli.dream import cmd_dream
         return cmd_dream(args)
