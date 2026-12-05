@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 11 landed Memory.dream(...) in prospecta/memory.py (9536fa0), as_of_date and promote_used_min on POST /dream in prospecta/service.py (e677a85), and source-contract/CHANGELOG documentation (7d46049). Three small PROSPECTA-P0 CLI-parity and recall-accounting gaps remain: (1) `prospecta dream` CLI (`prospecta/cli/__main__.py` and `prospecta/cli/dream.py`) does not yet expose `--as-of-date` (`YYYY-MM-DD`) or `--promote-used-min` (`int >= 1`), and still calls `run_dream(...)` directly with duplicated `_promote_via_memory` wiring instead of delegating through `Memory.dream(...)` (missing `as_of_date` and `promote_used_min` parity with `Memory.dream` and `POST /dream`); (2) `prospecta search` CLI (`prospecta/cli/search.py`) and `prospecta/cli/__main__.py` accept `--include-superseded`, and `POST /lookup` enforces `recall_allowed`, but `prospecta/cli/dream.py` has no dedicated unit tests covering `cmd_dream` / `_build_parser` CLI flags (`--apply`, `--target-bank`, `--cosine-threshold`, `--jaccard-threshold`, `--limit`, `--include-superseded`, `--no-include-harmful`, `--as-of-date`, `--promote-used-min`, `--json`); (3) `prospecta/memory.py`'s `Memory.search(...)` / `Memory.recall(...)` / `Memory.expand_and_recall(...)` and `Memory.ask(...)` have no `profile` / `recall_allowed` guardrail or `Memory.get_profile(...)` helper, forcing callers (`service.py`, `cli/bank.py`) to query `SELECT_BANK` directly on `mem._pool` to inspect a bank's `profile` and `effective_profile_config`, and `docs/source-contract.md` does not yet document `--as-of-date` and `--promote-used-min` on `prospecta dream`.",
+    "rationale": "Factor the `prospecta dream` CLI `--as-of-date`/`--promote-used-min` + `Memory.dream` delegation, `Memory.bank_profile` read/policy helper in `prospecta/memory.py`, and CLI/source-contract documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: add `--as-of-date` and `--promote-used-min` to `prospecta dream` CLI (`prospecta/cli/__main__.py` and `prospecta/cli/dream.py`) and delegate through `Memory.dream(...)`. Priority 1: expose `Memory.bank_profile(bank_id=None)` in `prospecta/memory.py` returning the bank's `profile`, stored `profile_config`, and `effective_profile_config(profile, profile_config)` so callers do not have to reach into `mem._pool` + `SELECT_BANK` row offsets. Priority 2: document `--as-of-date` and `--promote-used-min` on `prospecta dream` and `Memory.bank_profile` in `docs/source-contract.md` and `CHANGELOG.md`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so `prospecta dream` CLI flag wiring/execution and `Memory.bank_profile` must be verified with unit/mock tests under `PROSPECTA_TIER1=1`. Documentation updates must pass `tests/test_docs_links.py` and `tests/test_skills.py` with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w12-cli-dream-params",
+      "title": "Add --as-of-date and --promote-used-min to prospecta dream CLI and delegate to Memory.dream",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/dream.py",
+        "tests/test_cli_dream.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w12-memory-bank-profile",
+      "title": "Expose bank_profile helper on Memory in prospecta/memory.py",
+      "files": [
+        "prospecta/memory.py",
+        "tests/test_memory_bank_profile.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w12-docs-cli-dream-and-bank-profile",
+      "title": "Document prospecta dream --as-of-date/--promote-used-min and Memory.bank_profile in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w12-cli-dream-params",
+        "p01-w12-memory-bank-profile"
+      ],
+      "priority": 2
+    }
+  ]
+}
