@@ -143,6 +143,10 @@ class NoteSnapshot:
     def is_superseded(self) -> bool:
         return self.verification_status == "superseded"
 
+    @property
+    def is_harmful(self) -> bool:
+        return self.harmful >= REVIEW_HARMFUL_MIN or self.verification_status == "harmful"
+
 
 @dataclass
 class DreamCluster:
@@ -201,6 +205,13 @@ class DreamReport:
     notes_scanned: int
     clusters_found: int
     proposals: list[DreamProposal]
+    include_superseded: bool = False
+    include_harmful: bool = True
+    notes_active: int = 0
+    notes_superseded: int = 0
+    notes_harmful: int = 0
+    superseded_excluded: int = 0
+    harmful_excluded: int = 0
 
     def summary(self) -> dict[str, int]:
         by_kind = {k: 0 for k in PROPOSAL_TYPES}
@@ -214,6 +225,11 @@ class DreamReport:
                 blocked += 1
         return {
             "notes_scanned": self.notes_scanned,
+            "notes_active": self.notes_active,
+            "notes_superseded": self.notes_superseded,
+            "notes_harmful": self.notes_harmful,
+            "superseded_excluded": self.superseded_excluded,
+            "harmful_excluded": self.harmful_excluded,
             "clusters_found": self.clusters_found,
             "total_proposals": len(self.proposals),
             "merge": by_kind["merge"],
@@ -233,6 +249,8 @@ class DreamReport:
             "profile": self.profile,
             "target_bank_id": self.target_bank_id,
             "dry_run": self.dry_run,
+            "include_superseded": self.include_superseded,
+            "include_harmful": self.include_harmful,
             "notes_scanned": self.notes_scanned,
             "clusters_found": self.clusters_found,
             "summary": self.summary(),
@@ -241,10 +259,12 @@ class DreamReport:
 
 
 def _canonical_rank_key(note: NoteSnapshot) -> tuple:
-    """Higher-quality notes sort first: non-harmful, verified, most used, most recalled."""
-    is_harmful = 1 if (note.harmful > 0 or note.verification_status == "harmful") else 0
+    """Higher-quality notes sort first: non-superseded, non-harmful, verified, most used, most recalled."""
+    is_superseded = 1 if note.is_superseded else 0
+    is_harmful = 1 if note.is_harmful else 0
     is_verified = 0 if note.verification_status == "verified" else 1
     return (
+        is_superseded,
         is_harmful,
         is_verified,
         -note.used,
@@ -256,14 +276,37 @@ def _canonical_rank_key(note: NoteSnapshot) -> tuple:
     )
 
 
+def _filter_notes(
+    notes: Sequence[NoteSnapshot],
+    *,
+    include_superseded: bool = False,
+    include_harmful: bool = True,
+) -> list[NoteSnapshot]:
+    """Apply superseded and harmful guardrails to a note sequence."""
+    out: list[NoteSnapshot] = []
+    for n in notes:
+        if n.is_superseded and not include_superseded:
+            continue
+        if n.is_harmful and not include_harmful:
+            continue
+        out.append(n)
+    return out
+
+
 def cluster_near_duplicates(
     notes: Sequence[NoteSnapshot],
     *,
     cosine_threshold: float = DEFAULT_COSINE_THRESHOLD,
     jaccard_threshold: float = DEFAULT_JACCARD_THRESHOLD,
+    include_superseded: bool = False,
+    include_harmful: bool = True,
 ) -> list[DreamCluster]:
-    """Cluster active notes into near-duplicate groups using pgvector cosine + exact_tsv Jaccard."""
-    active = [n for n in notes if not n.is_superseded]
+    """Cluster eligible notes into near-duplicate groups using pgvector cosine + exact_tsv Jaccard."""
+    active = _filter_notes(
+        notes,
+        include_superseded=include_superseded,
+        include_harmful=include_harmful,
+    )
     n_count = len(active)
     if n_count < 2:
         return []
@@ -351,12 +394,16 @@ def plan_dream(
     cosine_threshold: float = DEFAULT_COSINE_THRESHOLD,
     jaccard_threshold: float = DEFAULT_JACCARD_THRESHOLD,
     promote_used_min: int = DEFAULT_PROMOTE_USED_MIN,
+    include_superseded: bool = False,
+    include_harmful: bool = True,
 ) -> tuple[list[DreamCluster], list[DreamProposal]]:
     """Build typed merge, retire, and promote_from_staging proposals from notes + Slice 2 accounting."""
     clusters = cluster_near_duplicates(
         notes,
         cosine_threshold=cosine_threshold,
         jaccard_threshold=jaccard_threshold,
+        include_superseded=include_superseded,
+        include_harmful=include_harmful,
     )
     proposals: list[DreamProposal] = []
     duplicate_doc_ids: set[str] = set()
@@ -405,8 +452,13 @@ def plan_dream(
         )
 
     is_lived_experience = profile == "lived_experience"
-    for n in sorted(notes, key=lambda x: (x.source, x.document_id)):
-        if n.is_superseded or n.document_id in duplicate_doc_ids:
+    eligible_notes = _filter_notes(
+        notes,
+        include_superseded=include_superseded,
+        include_harmful=include_harmful,
+    )
+    for n in sorted(eligible_notes, key=lambda x: (x.source, x.document_id)):
+        if n.document_id in duplicate_doc_ids:
             continue
 
         # Evidence-gated retirements (never calendar-based)
@@ -677,6 +729,8 @@ def run_dream(
     jaccard_threshold: float = DEFAULT_JACCARD_THRESHOLD,
     promote_used_min: int = DEFAULT_PROMOTE_USED_MIN,
     limit: int = DEFAULT_SCAN_LIMIT,
+    include_superseded: bool = False,
+    include_harmful: bool = True,
     promote_fn: Callable[[NoteSnapshot, str], str] | None = None,
 ) -> DreamReport:
     """Run one offline dreaming pass on `bank_id` (dry-run by default)."""
@@ -700,6 +754,12 @@ def run_dream(
             if trow[1] == "staging":
                 raise ValueError(f"target bank cannot be staging: {effective_target}")
 
+    notes_superseded = sum(1 for n in notes if n.is_superseded)
+    notes_harmful = sum(1 for n in notes if not n.is_superseded and n.is_harmful)
+    notes_active = len(notes) - notes_superseded
+    superseded_excluded = 0 if include_superseded else notes_superseded
+    harmful_excluded = 0 if include_harmful else notes_harmful
+
     clusters, proposals = plan_dream(
         notes,
         bank_id=bank_id,
@@ -709,6 +769,8 @@ def run_dream(
         cosine_threshold=cosine_threshold,
         jaccard_threshold=jaccard_threshold,
         promote_used_min=promote_used_min,
+        include_superseded=include_superseded,
+        include_harmful=include_harmful,
     )
 
     if not dry_run:
@@ -730,4 +792,11 @@ def run_dream(
         notes_scanned=len(notes),
         clusters_found=len(clusters),
         proposals=proposals,
+        include_superseded=bool(include_superseded),
+        include_harmful=bool(include_harmful),
+        notes_active=notes_active,
+        notes_superseded=notes_superseded,
+        notes_harmful=notes_harmful,
+        superseded_excluded=superseded_excluded,
+        harmful_excluded=harmful_excluded,
     )

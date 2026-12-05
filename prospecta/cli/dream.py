@@ -44,6 +44,9 @@ def cmd_dream(args) -> int:
     cosine_threshold = float(getattr(args, "cosine_threshold", DEFAULT_COSINE_THRESHOLD))
     jaccard_threshold = float(getattr(args, "jaccard_threshold", DEFAULT_JACCARD_THRESHOLD))
     limit = int(getattr(args, "limit", DEFAULT_SCAN_LIMIT))
+    include_superseded = bool(getattr(args, "include_superseded", False))
+    include_harmful_raw = getattr(args, "include_harmful", True)
+    include_harmful = True if include_harmful_raw is None else bool(include_harmful_raw)
 
     try:
         with memory._pool.connection() as conn:  # type: ignore[attr-defined]
@@ -55,6 +58,8 @@ def cmd_dream(args) -> int:
                 cosine_threshold=cosine_threshold,
                 jaccard_threshold=jaccard_threshold,
                 limit=limit,
+                include_superseded=include_superseded,
+                include_harmful=include_harmful,
                 promote_fn=lambda note, tgt: _promote_via_memory(memory, note, tgt),
             )
             if dry_run:
@@ -76,7 +81,11 @@ def cmd_dream(args) -> int:
     mode = "dry-run" if report.dry_run else "apply"
     print(
         f"dream [{mode}] bank={report.bank_id} profile={report.profile} "
-        f"notes={s['notes_scanned']} clusters={s['clusters_found']} "
+        f"notes={s['notes_scanned']} "
+        f"(active={s['notes_active']} superseded={s['notes_superseded']} "
+        f"harmful={s['notes_harmful']} excluded_superseded={s['superseded_excluded']} "
+        f"excluded_harmful={s['harmful_excluded']}) "
+        f"clusters={s['clusters_found']} "
         f"proposals={s['total_proposals']} "
         f"(merge={s['merge']} retire={s['retire']} promote_from_staging={s['promote_from_staging']} "
         f"applied={s['applied_total']} blocked={s['blocked']})"

@@ -197,6 +197,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Max notes to scan (default: 500)",
     )
     dr.add_argument(
+        "--include-superseded",
+        action="store_true",
+        help="Include notes already marked superseded (default: excluded)",
+    )
+    dr.add_argument(
+        "--include-harmful",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Include harmful notes for retirement/clustering (default: true; use --no-include-harmful to exclude)",
+    )
+    dr.add_argument(
         "--json",
         action="store_true",
         help="Emit full DreamReport as JSON",
