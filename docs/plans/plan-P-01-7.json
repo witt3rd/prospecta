@@ -1,0 +1,43 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 6 landed the `set-profile` CLI subcommand (3942ee4), `POST /banks/profile` HTTP endpoint (d34f01c), and `--include-superseded` on `prospecta search` (75eb32c). Three targeted gaps remain to close out PROSPECTA-P0 cleanly: (1) `docs/source-contract.md` documents `POST /banks` and `POST /dream`, and `skills/operating/SKILL.md` documents migrations and per-bank settings, but neither documents `POST /banks/profile`, `prospecta set-profile`, `prospecta search --include-superseded`, `prospecta stats --accounting`, `prospecta dream`, or migrations 0021/0022 in the operating runbook; (2) `Memory.expand_and_recall` / `prospecta/_expand_run.py` do not yet accept `include_superseded` (unlike `Memory.recall` and `Memory.search`), so task-form `POST /lookup` calls that pass `include_superseded` fail with `TypeError` when forwarding it to `recall_for_task`; (3) `prospecta/dream.py` validates `retention_days` in `profile_config` and excludes superseded/harmful notes by policy, but does not yet enforce `retention_days` when scanning or planning staging/task_domain retirement proposals.",
+    "rationale": "Factor the remaining PROSPECTA-P0 task-recall `include_superseded` wiring bug, `retention_days` dreaming policy enforcement, and operator/contract documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: wire `include_superseded` through `Memory.expand_and_recall` and `prospecta/_expand_run.py` so task-form `POST /lookup` and `recall_for_task` honor it without raising TypeError. Priority 1: enforce `profile_config.retention_days` in `prospecta/dream.py`. Priority 2: document `POST /banks/profile`, CLI profile/dream/accounting/superseded flags, and migrations 0021/0022 in `docs/source-contract.md` and `skills/operating/SKILL.md`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so expansion and dream changes must be verified with unit/mock tests under PROSPECTA_TIER1=1. Documentation and skill updates must pass `tests/test_docs_links.py` and `tests/test_skills.py` with zero broken links or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w7-expand-include-superseded",
+      "title": "Forward include_superseded through Memory.expand_and_recall and prospecta/_expand_run.py",
+      "files": [
+        "prospecta/_expand_run.py",
+        "prospecta/memory.py",
+        "tests/test_expand_include_superseded.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w7-dream-retention-days",
+      "title": "Enforce effective_profile_config retention_days policy in prospecta/dream.py",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream_retention.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w7-docs-profile-and-operating",
+      "title": "Document POST /banks/profile, CLI profile/dream/accounting flags, and migrations 0021/0022 in source-contract and operating skill",
+      "files": [
+        "docs/source-contract.md",
+        "skills/operating/SKILL.md"
+      ],
+      "deps": [],
+      "priority": 2
+    }
+  ]
+}
