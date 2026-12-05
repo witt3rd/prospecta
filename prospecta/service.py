@@ -366,12 +366,19 @@ class Service:
         """Offline dreaming/consolidation pass (dry-run by default).
 
         Body: {"bank"?, "target_bank"?, "dry_run"?: true, "cosine_threshold"?,
-               "jaccard_threshold"?, "limit"?}
+               "jaccard_threshold"?, "limit"?, "include_superseded"?: false,
+               "include_harmful"?: true}
         """
         mem = self._bank(body, embeds=False)
         dry_run = body.get("dry_run", True)
         if not isinstance(dry_run, bool):
             raise ApiError(400, "dry_run must be true or false")
+        include_superseded = body.get("include_superseded", False)
+        if not isinstance(include_superseded, bool):
+            raise ApiError(400, "include_superseded must be true or false")
+        include_harmful = body.get("include_harmful", True)
+        if not isinstance(include_harmful, bool):
+            raise ApiError(400, "include_harmful must be true or false")
         target_bank = body.get("target_bank")
         if target_bank is not None:
             if not isinstance(target_bank, str) or not target_bank:
@@ -423,6 +430,8 @@ class Service:
                     cosine_threshold=float(cosine_threshold),
                     jaccard_threshold=float(jaccard_threshold),
                     limit=limit,
+                    include_superseded=include_superseded,
+                    include_harmful=include_harmful,
                     promote_fn=_promote,
                 )
             except ValueError as e:
