@@ -1,0 +1,47 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 18 landed shared feedback/accounting helpers in prospecta/service.py (0e90809), effective_profile_config output in set-profile and dream CLI validation/exit parity in prospecta/cli/bank.py and prospecta/cli/dream.py (d0fb4ab), and source-contract/CHANGELOG documentation (a1cbebf). Three small PROSPECTA-P0 parity and cleanup gaps remain: (1) in prospecta/memory.py, set_profile_config and bank_stats still use `bank_id or self._default_bank_id` so an explicit empty string '' silently falls back to the default bank instead of raising ValueError via validate_bank_id (unlike bank_profile, record_feedback, recall_accounting, and dream), and in prospecta/service.py, get_bank_profile and set_bank_profile duplicate the Memory.bank_profile / SELECT_BANK fallback lookup while Service.dream maps missing target_bank ValueError to 400 instead of 404 and does not map PermissionError to 403; (2) in prospecta/cli/bank.py (run_create_bank) and prospecta/cli/retain.py (cmd_retain), PermissionError and unexpected errors in run_create_bank and ValueError/PermissionError in cmd_retain are not mapped to the standard CLI exit codes (3 for PermissionError, 4 for ValueError, 2 for unexpected errors); (3) docs/source-contract.md and CHANGELOG.md do not yet document POST /dream 403/404 parity, set_profile_config/bank_stats empty bank_id validation, and create-bank/retain CLI exit-code parity.",
+    "rationale": "Factor Memory empty-bank validation and Service dream/profile-lookup parity in prospecta/memory.py and prospecta/service.py, CLI create-bank and retain exit-code parity in prospecta/cli/bank.py and prospecta/cli/retain.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/memory.py, validate explicit bank_id='' in set_profile_config and bank_stats (`self._default_bank_id if bank_id is None else bank_id`), and in prospecta/service.py, extract a shared _read_bank_profile_info helper for get_bank_profile and set_bank_profile and map PermissionError -> 403 and 'No such' ValueError -> 404 in Service.dream while preserving all existing test doubles. Priority 1: in prospecta/cli/bank.py (run_create_bank) and prospecta/cli/retain.py (cmd_retain), map PermissionError to exit 3, ValueError to exit 4, and unexpected Exception to exit 2 (preserving BankConfigConflict -> exit 3 in run_create_bank) with offline unit tests. Priority 2: document POST /dream 403/404 parity, empty bank_id validation, and create-bank/retain CLI exit-code parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Memory, Service, and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while preserving backward compatibility with existing _FakeMemory test doubles in test_service_bank_profile.py, test_service_set_profile.py, test_service_memory_delegation.py, test_service_dream_params.py, test_cli_profile_config.py, and test_cli.py. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w19-memory-and-service-dream-profile-parity",
+      "title": "Enforce explicit bank_id validation in Memory and unify Service profile-lookup and dream error parity",
+      "files": [
+        "prospecta/memory.py",
+        "prospecta/service.py",
+        "tests/test_memory_and_service_dream_parity.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w19-cli-create-bank-and-retain-parity",
+      "title": "Unify PermissionError, ValueError, and unexpected-error exit codes in create-bank and retain CLI",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/retain.py",
+        "tests/test_cli_create_bank_and_retain_parity.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w19-docs-dream-and-cli-parity",
+      "title": "Document POST /dream 403/404 parity and create-bank/retain CLI exit parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w19-memory-and-service-dream-profile-parity",
+        "p01-w19-cli-create-bank-and-retain-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
