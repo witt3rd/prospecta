@@ -1,0 +1,47 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 19 landed explicit bank_id='' validation in Memory.set_profile_config/bank_stats and Service._read_bank_profile_info / POST /dream 403/404 parity (2d3856f), create-bank and retain CLI exit-code parity (53095fb), and source-contract/CHANGELOG documentation (58cdc7c). Three small PROSPECTA-P0 validation and parity gaps remain: (1) in prospecta/memory.py, set_channel_config and set_recall_config still use `bank_id or self._default_bank_id` so an explicit empty string '' silently falls back to the default bank, and set_recall_config omits validate_bank_id and rowcount == 0 -> ValueError('No such bank: ...'); meanwhile in prospecta/service.py, Handler._handle parses GET /accounting and GET /coverage query strings without keep_blank_values=True (unlike GET /banks/profile), so `?bank=` or `?limit=` is silently dropped instead of returning 400; (2) in prospecta/cli/bank.py (run_set_profile, run_stats, run_feedback), `getattr(args, 'bank', None) or 'prospecta'` silently treats `--bank ''` as 'prospecta' instead of failing validate_bank_id with exit 4, and in prospecta/cli/search.py (cmd_search), ValueError is mapped to exit 2 instead of exit 4; (3) docs/source-contract.md and CHANGELOG.md do not yet document these remaining query-param, config-method, and CLI validation parities.",
+    "rationale": "Factor Memory config-method validation and Service GET /accounting & /coverage blank-query handling in prospecta/memory.py and prospecta/service.py, CLI --bank '' and search ValueError exit-4 parity in prospecta/cli/bank.py and prospecta/cli/search.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/memory.py, update set_channel_config and set_recall_config to use `self._default_bank_id if bank_id is None else bank_id`, call validate_bank_id(bank_id) in set_recall_config, and raise ValueError(f'No such bank: {bank_id!r}') when cur.rowcount == 0 in set_recall_config; and in prospecta/service.py, parse GET /accounting and GET /coverage query strings with `keep_blank_values=True` (consistent with GET /banks/profile) so blank `bank=` or `limit=` returns 400. Priority 1: in prospecta/cli/bank.py (run_set_profile, run_stats, run_feedback), treat `None` as 'prospecta' while passing explicit `''` to validate_bank_id (exit 4), and in prospecta/cli/search.py (cmd_search), map ValueError to exit 4 (preserving PermissionError -> 3 and unexpected Exception -> 2) with offline unit tests. Priority 2: document GET /accounting & /coverage blank query validation, Memory config bank_id validation, and CLI --bank '' / search exit-4 parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Memory, Service, and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while preserving backward compatibility with existing _FakeMemory test doubles in test_service_accounting_endpoints.py, test_service_bank_retain.py, test_cli_set_profile.py, test_cli_stats_profile_parity.py, and test_cli_accounting_and_search_policy.py. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w20-memory-config-and-service-query-parity",
+      "title": "Enforce explicit bank_id validation in Memory config methods and blank query 400s in Service",
+      "files": [
+        "prospecta/memory.py",
+        "prospecta/service.py",
+        "tests/test_memory_and_service_config_parity.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w20-cli-bank-empty-and-search-exit-parity",
+      "title": "Reject empty --bank in bank CLI subcommands and map ValueError to exit 4 in search CLI",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/search.py",
+        "tests/test_cli_bank_and_search_parity.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w20-docs-config-and-cli-parity",
+      "title": "Document blank query 400s, Memory config bank_id validation, and CLI --bank/search parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w20-memory-config-and-service-query-parity",
+        "p01-w20-cli-bank-empty-and-search-exit-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
