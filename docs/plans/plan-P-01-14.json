@@ -1,0 +1,45 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 13 landed GET /banks/profile?bank=... in prospecta/service.py (c6dd78e), CLI bank profile/feedback and stats --bank-only delegation in prospecta/cli/bank.py and prospecta/cli/stats.py (3ba602e), and source-contract/CHANGELOG documentation (966892d). Three small PROSPECTA-P0 gaps remain: (1) prospecta/memory.py's Memory.search/recall/expand_and_recall/ask have no recall_allowed policy check, so Python callers (and prospecta search CLI) can still recall from a staging bank or any bank with effective_profile_config['recall_allowed']==False even though POST /lookup and /lung-memory/1 enforce it; (2) prospecta/service.py's Service.dream and Service.accounting duplicate validation and query/commit boilerplate instead of delegating to Memory.dream and Memory.recall_accounting, and POST /banks/profile still issues raw SELECT_BANK queries instead of calling Memory.bank_profile; (3) docs/source-contract.md and CHANGELOG.md do not yet document Memory-level recall_allowed enforcement or Service.dream/accounting/set_bank_profile delegation parity.",
+    "rationale": "Factor Python-API recall_allowed enforcement in prospecta/memory.py (with an explicit opt-in escape hatch if needed or consistent ValueError/PermissionError contract), Service.dream/Service.accounting/Service.set_bank_profile delegation to Memory helpers in prospecta/service.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: enforce effective_profile_config['recall_allowed'] in Memory.search / Memory.recall / Memory.expand_and_recall / Memory.ask in prospecta/memory.py (refusing staging / recall_allowed=False banks consistently with POST /lookup and /lung-memory/1, while preserving P7/P22 no-raise degradation or explicit refusal contract). Priority 1: delegate Service.dream, Service.accounting, and Service.set_bank_profile in prospecta/service.py to Memory.dream, Memory.recall_accounting, and Memory.bank_profile (with fallbacks for minimal _FakeMemory test doubles). Priority 2: document Python-API recall_allowed enforcement and Service delegation parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Memory.recall_allowed enforcement and Service delegation must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 (preserving compatibility with existing _FakeMemory test doubles in test_service_profile_policy.py, test_service_dream_params.py, and test_service_accounting_endpoints.py). In particular, Memory.expand_and_recall has a P7/P22 'never raises' contract for recall_allowed vs. explicit refusal on Memory.search/recall \u2014 workers should check existing tests and docstrings carefully. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w14-memory-recall-allowed",
+      "title": "Enforce effective_profile_config recall_allowed on Memory read paths in prospecta/memory.py",
+      "files": [
+        "prospecta/memory.py",
+        "tests/test_memory_recall_allowed.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w14-service-memory-delegation",
+      "title": "Delegate Service.dream, Service.accounting, and Service.set_bank_profile to Memory helpers in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_memory_delegation.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w14-docs-recall-allowed-and-delegation",
+      "title": "Document Memory recall_allowed enforcement and Service delegation parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w14-memory-recall-allowed",
+        "p01-w14-service-memory-delegation"
+      ],
+      "priority": 2
+    }
+  ]
+}
