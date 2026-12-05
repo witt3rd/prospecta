@@ -107,6 +107,7 @@ All idempotent; they take the record's reference, never its text.
 | `POST /lung-memory/1` | lung's wire: `{"op":"recall"|"search"|"retain"|"delete_bank"|"record_feedback"|"accounting", ...}` (see "The `lung-memory/1` adapter") | `{"status":"ok","records":[...]}`, `{"status":"retained","id"}`, `{"status":"ok","accounting":{...}}` or `{"status":"unavailable","reason"}`, each with `"retention"` |
 | `GET /banks` | | `{"banks":[{"bank_id","embedding_dim","embedding_model_id","mission","retain_mission","profile","profile_config","created_at","updated_at"}]}` |
 | `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
+| `GET /banks/profile?bank=` | | `{"bank_id","profile","profile_config","effective_profile_config"}` |
 | `POST /banks/profile` | `{"bank"\|"bank_id"?,"profile"?,"profile_config"?}` (at least one of `profile` or `profile_config`) | `{"bank":{...}}` |
 | `POST /feedback` | `{"document_id","signal","bank"?,"context"?:{...}}` | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"}}` |
 | `GET /accounting?bank=&limit=` | | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]}}` |
@@ -164,7 +165,10 @@ the embedder's dimension, or `PROSPECTA_EMBEDDING_DIM`, and the new-bank default
 `embedding_dim` differs from the service's embedder is `409`; an invalid name is `400`. The service
 has one bearer token for every bank; it does not authorize per bank.
 
-**Bank profiles (`POST /banks/profile`).** `POST /banks/profile` updates an existing bank's
+**Bank profiles (`GET /banks/profile`, `POST /banks/profile`).** `GET /banks/profile` (with optional
+`?bank=`, defaulting to `PROSPECTA_BANK`) returns a bank's `profile`, stored `profile_config`, and
+`effective_profile_config` via `Memory.bank_profile` (`400` for an empty or invalid bank name, `404`
+for an unknown bank). `POST /banks/profile` updates an existing bank's
 `profile` (`task_domain`, `lived_experience`, or `staging`) and/or `profile_config` via
 `Memory.set_profile_config` (returns `404` for an unknown bank, `400` for an invalid profile,
 unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). When `profile_config`
@@ -182,7 +186,7 @@ superseded controls:
 - `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']`
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set)
 - `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`; `--json` emits `{"bank", "bank_only", "counters", "accounting"?}`)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
