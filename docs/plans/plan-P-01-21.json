@@ -1,0 +1,47 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 20 landed explicit bank_id validation in Memory.set_channel_config and Memory.set_recall_config plus blank query 400s in Service GET /coverage and GET /accounting (83591be), empty --bank rejection in bank CLI subcommands and ValueError exit-4 parity in search CLI (41352ec), and source-contract/CHANGELOG documentation (8e7ace1). Three small PROSPECTA-P0 validation and parity gaps remain: (1) in prospecta/memory.py, Memory.set_recall_config still omits the cur.rowcount == 0 -> ValueError('No such bank: ...') check (unlike set_channel_config and set_profile_config), and in prospecta/service.py, Service._enforce_lookup_recall_allowed duplicates the bank_profile / SELECT_BANK fallback already implemented in Service._read_bank_profile_info; (2) in prospecta/cli/bank.py, run_create_bank silently coerces an explicit empty --profile '' to DEFAULT_BANK_PROFILE instead of failing validate_bank_profile with exit 4, run_migrate_bank omits validate_bank_id on source/target banks, and run_feedback maps 'no such bank' ValueError to exit 4 instead of exit 3, while in prospecta/cli/evaluate.py, cmd_eval maps ValueError to exit 2 instead of exit 4; (3) docs/source-contract.md and CHANGELOG.md do not yet document set_recall_config unknown-bank ValueError and these remaining CLI validation and exit-code parities.",
+    "rationale": "Factor Memory.set_recall_config unknown-bank validation and Service lookup profile helper deduplication in prospecta/memory.py and prospecta/service.py, CLI create-bank/migrate-bank/feedback/eval validation and exit-code parity in prospecta/cli/bank.py and prospecta/cli/evaluate.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/memory.py, raise ValueError(f'No such bank: {bank_id!r}') and roll back when cur.rowcount == 0 in set_recall_config, and in prospecta/service.py, have Service._enforce_lookup_recall_allowed reuse Service._read_bank_profile_info (while keeping ApiError(404) and KeyError non-fatal for minimal Stage 1 test doubles). Priority 1: in prospecta/cli/bank.py, reject explicit empty --profile '' in run_create_bank via validate_bank_profile (exit 4), validate source_bank/target_bank in run_migrate_bank via validate_bank_id (exit 4), and map 'no such bank' ValueError to exit 3 in run_feedback; in prospecta/cli/evaluate.py, map ValueError to exit 4 in cmd_eval (preserving PermissionError -> 3 and unexpected Exception -> 2) with offline unit tests. Priority 2: document set_recall_config unknown-bank ValueError and create-bank/migrate-bank/feedback/eval CLI parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Memory, Service, and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while preserving backward compatibility with existing _FakeMemory and minimal SQL test doubles in test_stages.py, test_depth.py, test_expand.py, test_service_bank_profile.py, test_cli_eval_and_bank_policy.py, and test_cli_set_profile.py. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w21-memory-recall-config-and-service-profile-helper",
+      "title": "Raise ValueError for unknown bank in Memory.set_recall_config and reuse _read_bank_profile_info in Service",
+      "files": [
+        "prospecta/memory.py",
+        "prospecta/service.py",
+        "tests/test_memory_and_service_recall_config_parity.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w21-cli-create-bank-feedback-and-eval-parity",
+      "title": "Enforce profile/bank-id validation and exit-code parity in create-bank, migrate-bank, feedback, and eval CLI",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/evaluate.py",
+        "tests/test_cli_bank_profile_and_eval_parity.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w21-docs-recall-config-and-cli-parity",
+      "title": "Document Memory.set_recall_config unknown-bank ValueError and CLI validation/exit parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w21-memory-recall-config-and-service-profile-helper",
+        "p01-w21-cli-create-bank-feedback-and-eval-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
