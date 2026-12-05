@@ -108,6 +108,8 @@ All idempotent; they take the record's reference, never its text.
 | `GET /banks` | | `{"banks":[{"bank_id","embedding_dim","embedding_model_id","mission","retain_mission","profile","profile_config","created_at","updated_at"}]}` |
 | `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
 | `POST /banks/profile` | `{"bank"\|"bank_id"?,"profile"?,"profile_config"?}` (at least one of `profile` or `profile_config`) | `{"bank":{...}}` |
+| `POST /feedback` | `{"document_id","signal","bank"?,"context"?:{...}}` | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"}}` |
+| `GET /accounting?bank=&limit=` | | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]}}` |
 | `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
 | `POST /index` | `{"kind","record_id"}` or `{"kind","reindex":true,"concurrency"?}` | status per above |
 | `POST /remove` | `{"kind","record_id"}` | status |
@@ -122,7 +124,13 @@ runs stage 2 with it, else the fused `score`). `date_from` / `date_to` (`YYYY-MM
 date, inclusive) and `excluded_sources` (document sources to leave out, the anti-echo list) apply
 inside Stage 1 and need the `hybrid_chunk` channel in the bank's config (else 400; every bank created
 fresh has it);
+`include_superseded` (boolean, default `false`; non-booleans return `400`) controls whether notes
+marked `verification_status = 'superseded'` in `note_accounting` are excluded (`false`) or
+included (`true`) in Stage 1 for both the questions and task forms;
 `reranker_model` / `decision_model` override the stage 2 / decision model for the call.
+Both `/lookup` forms enforce the target bank's `effective_profile_config(profile, profile_config)['recall_allowed']`
+policy: when `recall_allowed` is `false` (for example, `staging` banks by default), `/lookup` returns
+`403`.
 
 **The questions form** runs each question through Stage 1 + Stage 2 (no Stage 0 gate) and returns the
 best hit per record.
@@ -169,7 +177,8 @@ superseded controls:
 - `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']`
 - `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']`
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`)
+- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`; `--json` emits `{"bank", "bank_only", "counters", "accounting"?}`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--limit 500] [--include-superseded] [--no-include-harmful] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
@@ -279,6 +288,16 @@ POST /lung-memory/1  {"op":"search","query":"x","banks":["lung-class-wrk"]}     
 POST /lung-memory/1  {"op":"search","query":"x","banks":["narrow"]}          (a bank of another embedding dimension)
 -> {"status":"unavailable","reason":"provider","retention":"unattested"}
 ```
+
+**Recall feedback and accounting (`POST /feedback`, `GET /accounting`).** `POST /feedback`
+appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verified"`, `"unverified"`,
+`"superseded"`, `"considered"`, or `"recalled"`) for `document_id` in `bank` (default
+`PROSPECTA_BANK`) and updates `note_accounting`, returning `{"status": "ok", "accounting": {...}}`
+(`400` for an invalid UUID, unknown `signal`, or non-object `context`; `404` when the bank or
+document does not exist). `GET /accounting` returns aggregate `note_accounting` totals, `by_status`
+counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or across all banks
+when omitted, with `?limit=` in `1..500` (default `50`; `400` for an invalid bank or limit, `404`
+for an unknown bank).
 
 ### Offline dreaming (`POST /dream`)
 
