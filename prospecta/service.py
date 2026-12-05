@@ -87,6 +87,8 @@ from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_
                                   RECALL_FEEDBACK_SIGNALS, SELECT_BANK, hnsw_kind_index_name,
                                   lexical_kind_index_name, recall_accounting_summary,
                                   record_recall_feedback, validate_bank_id)
+from prospecta.dream import (DEFAULT_COSINE_THRESHOLD, DEFAULT_JACCARD_THRESHOLD,
+                             DEFAULT_SCAN_LIMIT, NoteSnapshot, run_dream)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
 
 logger = logging.getLogger("prospecta.service")
@@ -359,6 +361,78 @@ class Service:
     def coverage(self, kind: str | None, project: str | None, bank: str | None = None) -> dict:
         ix = self._indexer_for(self._bank({"bank": bank}, embeds=False))
         return {"coverage": [c.as_dict() for c in ix.coverage(kind, project)]}
+
+    def dream(self, body: dict) -> dict:
+        """Offline dreaming/consolidation pass (dry-run by default).
+
+        Body: {"bank"?, "target_bank"?, "dry_run"?: true, "cosine_threshold"?,
+               "jaccard_threshold"?, "limit"?}
+        """
+        mem = self._bank(body, embeds=False)
+        dry_run = body.get("dry_run", True)
+        if not isinstance(dry_run, bool):
+            raise ApiError(400, "dry_run must be true or false")
+        target_bank = body.get("target_bank")
+        if target_bank is not None:
+            if not isinstance(target_bank, str) or not target_bank:
+                raise ApiError(400, "target_bank must be a non-empty string")
+            try:
+                validate_bank_id(target_bank)
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+        cosine_threshold = body.get("cosine_threshold", DEFAULT_COSINE_THRESHOLD)
+        if (
+            isinstance(cosine_threshold, bool)
+            or not isinstance(cosine_threshold, (int, float))
+            or not (0.0 < float(cosine_threshold) <= 1.0)
+        ):
+            raise ApiError(400, "cosine_threshold must be a number in (0, 1]")
+        jaccard_threshold = body.get("jaccard_threshold", DEFAULT_JACCARD_THRESHOLD)
+        if (
+            isinstance(jaccard_threshold, bool)
+            or not isinstance(jaccard_threshold, (int, float))
+            or not (0.0 < float(jaccard_threshold) <= 1.0)
+        ):
+            raise ApiError(400, "jaccard_threshold must be a number in (0, 1]")
+        limit = body.get("limit", DEFAULT_SCAN_LIMIT)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 5000:
+            raise ApiError(400, "limit must be an integer 1..5000")
+
+        def _promote(note: NoteSnapshot, tgt: str) -> str:
+            target_mem = self._bank({"bank": tgt}, embeds=True)
+            if target_mem._embed is None:
+                raise ApiError(503, "no embedder available to promote note")
+            meta = dict(note.metadata or {})
+            meta["promoted_from_bank"] = note.bank_id
+            meta["promoted_from_document_id"] = note.document_id
+            meta["promoted_from_source"] = note.source
+            return target_mem.retain(
+                note.content,
+                source=note.source,
+                tags=list(note.tags or []),
+                metadata=meta,
+            )
+
+        with mem._pool.connection() as conn:
+            try:
+                report = run_dream(
+                    conn,
+                    bank_id=mem.default_bank_id,
+                    target_bank_id=target_bank,
+                    dry_run=dry_run,
+                    cosine_threshold=float(cosine_threshold),
+                    jaccard_threshold=float(jaccard_threshold),
+                    limit=limit,
+                    promote_fn=_promote,
+                )
+            except ValueError as e:
+                conn.rollback()
+                raise ApiError(400, str(e)) from None
+            if dry_run:
+                conn.rollback()
+            else:
+                conn.commit()
+        return report.to_dict()
 
     @staticmethod
     def _bank_dict(row) -> dict:
@@ -856,6 +930,8 @@ def make_handler(service: Service, token: str | None):
                     return self._send(200, service.list_banks())
                 if route == ("POST", "/banks"):
                     return self._send(200, service.create_bank(body))
+                if route == ("POST", "/dream"):
+                    return self._send(200, service.dream(body))
                 if route == ("GET", "/coverage"):
                     q = parse_qs(parts.query)
                     return self._send(200, service.coverage(

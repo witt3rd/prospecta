@@ -163,6 +163,45 @@ def _build_parser() -> argparse.ArgumentParser:
     # ---- config (T15) ---------------------------------------------------
     sub.add_parser("config", help="Print loaded config (redacted)")
 
+    # ---- dream (PROSPECTA-P0 Slice 3) ----------------------------------
+    dr = sub.add_parser(
+        "dream",
+        help="Offline dreaming/consolidation pass (dry-run by default)",
+    )
+    dr.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply eligible proposals (default: dry-run only; lived_experience never auto-retires)",
+    )
+    dr.add_argument(
+        "--target-bank",
+        default=None,
+        help="Target bank for promote_from_staging proposals",
+    )
+    dr.add_argument(
+        "--cosine-threshold",
+        type=float,
+        default=0.90,
+        help="pgvector cosine threshold for near-duplicate clustering (default: 0.90)",
+    )
+    dr.add_argument(
+        "--jaccard-threshold",
+        type=float,
+        default=0.85,
+        help="exact_tsv Jaccard threshold for near-duplicate clustering (default: 0.85)",
+    )
+    dr.add_argument(
+        "--limit",
+        type=int,
+        default=500,
+        help="Max notes to scan (default: 500)",
+    )
+    dr.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit full DreamReport as JSON",
+    )
+
     # ---- sweep (T15) ----------------------------------------------------
     sw = sub.add_parser("sweep", help="Run sweeper")
     sw.add_argument("path", type=Path, nargs="+", help="Corpus path(s)")
@@ -230,6 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "config":
         from prospecta.cli.config import cmd_config
         return cmd_config(args)
+    if args.command == "dream":
+        from prospecta.cli.dream import cmd_dream
+        return cmd_dream(args)
     if args.command == "sweep":
         from prospecta.cli.sweep import cmd_sweep
         return cmd_sweep(args)
