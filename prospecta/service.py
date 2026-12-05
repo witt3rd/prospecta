@@ -36,6 +36,9 @@ Endpoints (JSON):
     POST /remove    {"kind", "record_id"}
     POST /reconcile {"references": [{"kind","record_id"} | {"kind","project","title"}], "concurrency"?}
     GET  /coverage?kind=&project=&bank=
+    POST /feedback  {"document_id", "signal", "bank"?, "context"?}
+                                          -> {"status": "ok", "accounting": {...}}
+    GET  /accounting?bank=&limit=         -> {"status": "ok", "accounting": {...}}
     POST /lung-memory/1                   the adapter for lung's `lung-memory/1` wire (the Lean spec
                                           lung/spec/LungSpec/MemoryWire.lean, PART B): the request is
                                           {"op": "recall", "task", "banks": [...]},
@@ -366,6 +369,62 @@ class Service:
     def coverage(self, kind: str | None, project: str | None, bank: str | None = None) -> dict:
         ix = self._indexer_for(self._bank({"bank": bank}, embeds=False))
         return {"coverage": [c.as_dict() for c in ix.coverage(kind, project)]}
+
+    def feedback(self, body: dict) -> dict:
+        """Record one recall/verification feedback event and return updated note accounting.
+
+        Body: {"document_id", "signal", "bank"?, "context"?}
+        """
+        document_id = _str(body, "document_id")
+        try:
+            doc_uuid = str(uuid.UUID(document_id))
+        except ValueError:
+            raise ApiError(400, f"invalid document_id: {document_id}") from None
+        signal = _str(body, "signal")
+        if signal not in RECALL_FEEDBACK_SIGNALS:
+            raise ApiError(
+                400,
+                f"invalid signal {signal!r}; expected one of {', '.join(RECALL_FEEDBACK_SIGNALS)}",
+            )
+        context = body.get("context")
+        if context is not None and not isinstance(context, dict):
+            raise ApiError(400, "context must be a JSON object")
+
+        mem = self._bank(body, embeds=False)
+        bank_id = mem.default_bank_id
+        with mem._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
+                    (bank_id, doc_uuid),
+                )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    raise ApiError(404, f"no such document: {doc_uuid}")
+            accounting = record_recall_feedback(
+                conn,
+                bank_id=bank_id,
+                document_id=doc_uuid,
+                signal=signal,
+                context=context or {},
+            )
+            conn.commit()
+        return {"status": "ok", "accounting": accounting}
+
+    def accounting(self, bank: str | None = None, limit: int = 50) -> dict:
+        """Return aggregate recall accounting totals and evidence-gated review candidates."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ApiError(400, "limit must be an integer 1..500")
+        if bank is not None:
+            mem = self._bank({"bank": bank}, embeds=False)
+            bank_id: str | None = mem.default_bank_id
+        else:
+            mem = self.memory
+            bank_id = None
+        with mem._pool.connection() as conn:
+            summary = recall_accounting_summary(conn, bank_id=bank_id, review_limit=limit)
+            conn.rollback()
+        return {"status": "ok", "accounting": summary}
 
     def dream(self, body: dict) -> dict:
         """Offline dreaming/consolidation pass (dry-run by default).
@@ -1115,6 +1174,20 @@ def make_handler(service: Service, token: str | None):
                     return self._send(200, service.coverage(
                         (q.get("kind") or [None])[0], (q.get("project") or [None])[0],
                         (q.get("bank") or [None])[0]))
+                if route == ("POST", "/feedback"):
+                    return self._send(200, service.feedback(body))
+                if route == ("GET", "/accounting"):
+                    q = parse_qs(parts.query)
+                    raw_limit = (q.get("limit") or [None])[0]
+                    if raw_limit is None:
+                        limit = 50
+                    else:
+                        try:
+                            limit = int(raw_limit)
+                        except ValueError:
+                            raise ApiError(400, "limit must be an integer 1..500") from None
+                    return self._send(200, service.accounting(
+                        (q.get("bank") or [None])[0], limit=limit))
                 raise ApiError(404, "not found")
             except ApiError as e:
                 if parts.path == LUNG_PATH and e.status == 400:     # lung reads one shape, always
