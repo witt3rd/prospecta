@@ -183,6 +183,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show recall accounting counters and evidence-gated review candidates",
     )
+    st.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit JSON (else pretty output)",
+    )
 
     # ---- health ---------------------------------------------------------
     sub.add_parser("health", help="Check database + embedder; non-zero if down")

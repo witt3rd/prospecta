@@ -1,6 +1,7 @@
 """`prospecta stats` — show counters across substrate."""
 from __future__ import annotations
 
+import json
 import sys
 
 
@@ -23,6 +24,17 @@ def cmd_stats(args) -> int:
     except Exception as e:
         print(f"error: stats failed: {e}", file=sys.stderr)
         return 2
+
+    if getattr(args, "json", False):
+        payload: dict = {
+            "bank": memory.default_bank_id,
+            "bank_only": bool(getattr(args, "bank_only", False)),
+            "counters": counters,
+        }
+        if accounting is not None:
+            payload["accounting"] = accounting
+        print(json.dumps(payload, indent=2, default=str))
+        return 0
 
     print(
         f"bank: {memory.default_bank_id}"
