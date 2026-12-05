@@ -551,6 +551,7 @@ class Memory:
         date_from: "date | str | None" = None,
         date_to: "date | str | None" = None,
         excluded_sources: "list[str] | None" = None,
+        include_superseded: bool = False,
         metadata_filter: dict | None = None,
         deadline: float | None = None,
         max_searches: int | None = None,
@@ -593,7 +594,8 @@ class Memory:
         3. Every search runs Stage 1 (the bank's hybrid_chunk channel; its `terms` feed the exact
            retriever, its `query` the semantic and stemmed ones) in parallel, at most
            `max_concurrency` (8, and never more than the pool) at once, each with the same filters:
-           `metadata_filter` (scope), `excluded_sources` (anti-echo), and the search's own period, else
+           `metadata_filter` (scope), `excluded_sources` (anti-echo), `include_superseded` (bool,
+           default False: exclude superseded notes unless opted in), and the search's own period, else
            the caller's `date_from` / `date_to`.
         4. Each search's candidates are reranked against its OWN query (the cross-encoder when the
            bank's recall_config.rerank is a cross_encoder stage; `min_score` is its floor); a search
@@ -618,7 +620,8 @@ class Memory:
         from prospecta._expand_run import run_expansion
         return run_expansion(
             self, prompt, kind, agent_last=agent_last, project=project, date_from=date_from,
-            date_to=date_to, excluded_sources=excluded_sources, metadata_filter=metadata_filter,
+            date_to=date_to, excluded_sources=excluded_sources,
+            include_superseded=include_superseded, metadata_filter=metadata_filter,
             deadline=deadline, max_searches=max_searches, max_concurrency=max_concurrency,
             max_tokens=max_tokens, query_writer_model=query_writer_model, decision_model=decision_model,
             reranker_model=reranker_model, decision=decision, gate=gate,

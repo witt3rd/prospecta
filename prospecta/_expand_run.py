@@ -114,13 +114,15 @@ class _Plan:
     depth: str | None
     near_copy_cosine: float
     excluded: list[str] | None
+    include_superseded: bool
     meta: dict | None
     window: tuple[str | None, str | None]
 
 
 def run_expansion(memory, prompt, kind: str = "chat", *, agent_last: str | None = None,
                   project: str | None = None, date_from=None, date_to=None,
-                  excluded_sources: list[str] | None = None, metadata_filter: dict | None = None,
+                  excluded_sources: list[str] | None = None, include_superseded: bool = False,
+                  metadata_filter: dict | None = None,
                   deadline: float | None = None, max_searches: int | None = None,
                   max_concurrency: int | None = None, max_tokens: int | None = None,
                   query_writer_model: str | None = None, decision_model: str | None = None,
@@ -134,7 +136,8 @@ def run_expansion(memory, prompt, kind: str = "chat", *, agent_last: str | None 
     try:
         return run.go(prompt, agent_last=agent_last, project=project, date_from=date_from,
                       date_to=date_to, excluded_sources=excluded_sources,
-                      metadata_filter=metadata_filter, deadline=deadline, max_searches=max_searches,
+                      include_superseded=include_superseded, metadata_filter=metadata_filter,
+                      deadline=deadline, max_searches=max_searches,
                       max_concurrency=max_concurrency, max_tokens=max_tokens,
                       query_writer_model=query_writer_model, decision_model=decision_model,
                       reranker_model=reranker_model, decision=decision, gate=gate,
@@ -173,7 +176,8 @@ class _Run:
     # ------------------------------------------------------------------ the run
 
     def go(self, prompt, *, agent_last, project, date_from, date_to, excluded_sources,
-           metadata_filter, deadline, max_searches, max_concurrency, max_tokens, query_writer_model,
+           include_superseded, metadata_filter, deadline, max_searches, max_concurrency, max_tokens,
+           query_writer_model,
            decision_model, reranker_model, decision, gate, needs_memory_threshold, min_score,
            depth, near_copy_cosine, record, now) -> ExpandedRecall:
         memory = self.memory
@@ -234,8 +238,8 @@ class _Run:
             rr_retries=int(rr.get("retries", RERANK_RETRIES)),
             rr_dedupe=bool(rr.get("deduplicate_near_copies", True)), depth=depth,
             near_copy_cosine=ex.resolve_near_copy_cosine(near_copy_cosine, xcfg.get("near_copy_cosine")),
-            excluded=excluded_sources, meta=metadata_filter,
-            window=(_day(date_from, "date_from"), _day(date_to, "date_to")))
+            excluded=excluded_sources, include_superseded=bool(include_superseded),
+            meta=metadata_filter, window=(_day(date_from, "date_from"), _day(date_to, "date_to")))
 
         # ---- stage 0 gate (chat messages only)
         if use_gate:
@@ -509,7 +513,8 @@ def _search(memory, spec: SearchSpec, p: _Plan, cancelled: threading.Event, db) 
                 conn.execute(f"SET LOCAL statement_timeout = {left_ms}")     # ends with the transaction
                 state = RecallState(conn=conn, bank_id=p.bank_id, embed=memory._embed,
                                     metadata_filter=p.meta, date_from=window[0], date_to=window[1],
-                                    excluded_sources=p.excluded)
+                                    excluded_sources=p.excluded,
+                                    include_superseded=p.include_superseded)
                 state._embeddings[spec.query] = qvec
                 fused, tr = run_channels(
                     state, QueryPlan(text=spec.query, exact_text=ex.exact_query(spec.terms)), [p.entry])
