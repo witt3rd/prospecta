@@ -661,6 +661,7 @@ class Memory:
         date_from: "date | str | None" = None,
         date_to: "date | str | None" = None,
         excluded_sources: "list[str] | None" = None,
+        include_superseded: bool = False,
         reranker_model: str | None = None,
         decision_model: str | None = None,
     ) -> "AskResult":
@@ -671,16 +672,19 @@ class Memory:
         sentence of the chunk that supports it (plus the exact-match snippet when a lexical
         retriever fired); `rendered` is the answer followed by its sources.
 
+        `include_superseded` (bool, default False: exclude superseded notes unless opted
+        in) is forwarded to Stage 1 retrieval (including the Stage 3 broadened retry).
+
         Stage 3 (off unless `sufficiency=True` or recall_config.stage3_sufficiency.enabled):
         the decision model (`decision_model`, else the Memory's, else recall_config.models
         .decision_model, else PROSPECTA_DECISION_MODEL, else typesafe/jev-1.14; needs
         Memory(jev=...)) scores whether the evidence suffices; under the threshold
         (`sufficiency_threshold`, else recall_config.stage3_sufficiency.threshold, else 0.70)
         ONE broadened retrieval runs (deep rerank pool, twice the limit, the date window
-        dropped; excluded_sources and the metadata filter stay), its notes join the
-        evidence, and the model answers. A failing gate never blocks the answer: it is
-        recorded in AskResult.gate and `sufficient` is None. With no evidence at all the
-        answer is `not in memory` and no model is called.
+        dropped; excluded_sources, include_superseded, and the metadata filter stay), its
+        notes join the evidence, and the model answers. A failing gate never blocks the
+        answer: it is recorded in AskResult.gate and `sufficient` is None. With no evidence
+        at all the answer is `not in memory` and no model is called.
         """
         import time as _time
 
@@ -701,8 +705,8 @@ class Memory:
         gate_on = gate_cfg.get("enabled", False) if sufficiency is None else sufficiency
         threshold = next(v for v in (sufficiency_threshold, gate_cfg.get("threshold"),
                                      STAGE3_THRESHOLD) if v is not None)
-        common = dict(metadata_filter=metadata_filter, reranker_model=reranker_model,
-                      decision_model=decision_model)
+        common = dict(metadata_filter=metadata_filter, include_superseded=include_superseded,
+                      reranker_model=reranker_model, decision_model=decision_model)
         items = self.recall([question], limit=limit, depth=depth, date_from=date_from,
                             date_to=date_to, excluded_sources=excluded_sources, **common)
         gate, sufficient, retried = None, None, False
