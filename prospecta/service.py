@@ -634,10 +634,21 @@ class Service:
                 return self._lung_accounting(*req[1:])
             # one unknown bank (or a staging bank on recall) fails the request, before anything runs
             self._lung_need_banks(req[2], allow_staging=(req[0] != "recall"))
+            considered: list[tuple[str, str]] = []
             if req[0] == "recall":
-                records = self._lung_records(req[2], lambda mem: self._lung_task_hits(mem, req[1]))
+                records = self._lung_records(
+                    req[2],
+                    lambda mem, ids: self._lung_task_hits(mem, req[1], considered_ids=ids),
+                    considered_out=considered,
+                )
             else:
-                records = self._lung_records(req[2], lambda mem: self._lung_search_hits(mem, req[1]))
+                records = self._lung_records(
+                    req[2],
+                    lambda mem, ids: self._lung_search_hits(mem, req[1], considered_ids=ids),
+                    considered_out=considered,
+                )
+            recalled = [(r["bank"], r["id"]) for r in records]
+            self._record_lung_accounting(req[0], considered=considered, recalled=recalled)
         except _LungUnavailable as e:
             return self.lung_unavailable(e.reason, e.detail)
         except PoolTimeout:
@@ -648,7 +659,7 @@ class Service:
         return {"status": "ok", "records": records, "retention": self._lung_retention()}
 
     @staticmethod
-    def _lung_task_hits(mem, task: str) -> list:
+    def _lung_task_hits(mem, task: str, *, considered_ids: list[str] | None = None) -> list:
         """Mode 1 for a task: the writer's searches over the bank, merged (a blank task finds nothing)."""
         got = mem.expand_and_recall(task, kind="task")
         if got.error:
@@ -656,26 +667,42 @@ class Service:
             raise _LungUnavailable("provider")
         if got.deadline_hit:
             raise _LungUnavailable("timeout")
+        if considered_ids is not None:
+            for item in got.items:
+                if item.document_id:
+                    considered_ids.append(str(item.document_id))
+                for cid in item.collapsed_ids or ():
+                    if cid:
+                        considered_ids.append(str(cid))
         return got.items
 
     @staticmethod
-    def _lung_search_hits(mem, query: str) -> list:
+    def _lung_search_hits(mem, query: str, *, considered_ids: list[str] | None = None) -> list:
         """The questions recall of /lookup for one query: best chunk per note, best first."""
         if not query.strip():
             return []
         hits = mem.recall([query], limit=LUNG_SEARCH_LIMIT * 3)
         best: dict[str, object] = {}
         for h in hits:
+            if h.document_id and considered_ids is not None:
+                considered_ids.append(str(h.document_id))
             if h.document_id not in best or h.score > best[h.document_id].score:
                 best[h.document_id] = h
         return sorted(best.values(), key=lambda h: -h.score)[:LUNG_SEARCH_LIMIT]
 
-    def _lung_records(self, banks: list[str], fetch) -> list[dict]:
-        """`fetch(memory)` over each named bank (once each), as records. A bank that does not exist
+    def _lung_records(
+        self,
+        banks: list[str],
+        fetch,
+        *,
+        considered_out: list[tuple[str, str]] | None = None,
+    ) -> list[dict]:
+        """`fetch(memory, considered_ids)` over each named bank (once each), as records. A bank that does not exist
         is refused earlier (_lung_need_banks). A record needs an id, a source and a date: a hit without one is dropped, never
         defaulted. Ids are distinct. Every record's bank is the name the request used."""
         records: list[dict] = []
         seen: set[str] = set()
+        seen_considered: set[tuple[str, str]] = set()
         dropped = 0
         for name in dict.fromkeys(banks):
             try:
@@ -684,7 +711,18 @@ class Service:
                 if e.status in (400, 404):      # gone since the check, or never a bank name
                     raise _LungUnavailable("scope", f"unknown bank: {name}") from None
                 raise _LungUnavailable("provider") from None
-            for h in fetch(mem):
+            bank_considered: list[str] = []
+            try:
+                hits = fetch(mem, bank_considered)
+            except TypeError:
+                hits = fetch(mem)
+            for doc_id in bank_considered:
+                key = (name, str(doc_id))
+                if doc_id and key not in seen_considered:
+                    seen_considered.add(key)
+                    if considered_out is not None:
+                        considered_out.append(key)
+            for h in hits:
                 doc_id, source, day = str(h.document_id or ""), h.source, h.created_on
                 if not (doc_id and source and day):
                     dropped += 1
@@ -697,6 +735,41 @@ class Service:
         if dropped:
             logger.warning("lung-memory/1: %d hit(s) without an id, source or date left out", dropped)
         return records
+
+    def _record_lung_accounting(
+        self,
+        op: str,
+        *,
+        considered: list[tuple[str, str]],
+        recalled: list[tuple[str, str]],
+    ) -> None:
+        """Best-effort emission of `considered` and `recalled` feedback signals for /lung-memory/1.
+        Never raises into the caller (P7, P22)."""
+        if not considered and not recalled:
+            return
+        events: list[tuple[str, str, str]] = []
+        for bank_id, doc_id in dict.fromkeys(considered):
+            events.append((bank_id, doc_id, "considered"))
+        for bank_id, doc_id in dict.fromkeys(recalled):
+            events.append((bank_id, doc_id, "recalled"))
+        ctx = {"op": op, "source": "lung-memory/1"}
+        try:
+            with self.memory._pool.connection() as conn:
+                for bank_id, doc_id, signal in events:
+                    try:
+                        uuid.UUID(doc_id)
+                    except ValueError:
+                        continue
+                    record_recall_feedback(
+                        conn,
+                        bank_id=bank_id,
+                        document_id=doc_id,
+                        signal=signal,
+                        context=ctx,
+                    )
+                conn.commit()
+        except Exception:
+            logger.warning("lung-memory/1: failed to record recall accounting", exc_info=True)
 
     def _lung_retain(self, bank: str, text: str, source: str) -> dict:
         """/retain with `create`: the note keyed by `source` in `bank`, the bank made on first use (the
