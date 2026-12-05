@@ -171,7 +171,10 @@ unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). Wh
 is omitted, the bank's existing `profile_config` is preserved; when supplied, it replaces the stored
 object. Known `profile_config` keys: `recall_allowed` (bool), `auto_retire` (bool), `promote_to`
 (non-empty string), `retention_days` (positive int), `window` (positive int, restricting dreaming
-scans to notes dated within `[as_of - window, as_of]`).
+scans to notes dated within `[as_of - window, as_of]`). Python callers can read a bank's profile,
+stored `profile_config`, and `effective_profile_config` via `Memory.bank_profile(bank_id=None)`
+(returning `{"bank_id", "profile", "profile_config", "effective_profile_config"}`, or raising
+`ValueError` if `bank_id` is invalid or unknown).
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
@@ -180,7 +183,7 @@ superseded controls:
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set)
 - `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`)
 - `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates`; `--json` emits `{"bank", "bank_only", "counters", "accounting"?}`)
-- `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--limit 500] [--include-superseded] [--no-include-harmful] [--json]`
+- `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
 `docs/schema.md`; no model is called). `source` is the key and is required:
