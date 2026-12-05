@@ -9,6 +9,7 @@ import uuid
 from prospecta.bank_defaults import (
     DEFAULT_BANK_PROFILE,
     effective_profile_config,
+    validate_bank_profile,
     validate_profile_config,
 )
 from prospecta.db.queries import (
@@ -50,10 +51,12 @@ def run_create_bank(args) -> int:
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
-    profile = getattr(args, "profile", DEFAULT_BANK_PROFILE) or DEFAULT_BANK_PROFILE
+    raw_profile = getattr(args, "profile", DEFAULT_BANK_PROFILE)
+    profile = DEFAULT_BANK_PROFILE if raw_profile is None else raw_profile
     raw_profile_config = getattr(args, "profile_config", None)
     try:
         validate_bank_id(args.id)
+        validate_bank_profile(profile)
         profile_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
@@ -216,11 +219,18 @@ def run_stats(args) -> int:
 
 def run_migrate_bank(args) -> int:
     """`prospecta migrate-bank`: see docs/embedding-migration.md (dump first)."""
-    from prospecta._embed_migrate import migrate_bank
+    from prospecta._embed_migrate import default_target_bank, migrate_bank
 
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
+    target_bank = default_target_bank(args.source_bank) if args.target_bank is None else args.target_bank
+    try:
+        validate_bank_id(args.source_bank)
+        validate_bank_id(target_bank)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
     try:
         from prospecta import defaults
         embed = defaults.make_default_embedder(
@@ -232,7 +242,7 @@ def run_migrate_bank(args) -> int:
     mem = _open_memory(database_url=args.database_url, bank_id=args.source_bank)
     try:
         report = migrate_bank(
-            mem, args.source_bank, target_bank=args.target_bank, embed=embed,
+            mem, args.source_bank, target_bank=target_bank, embed=embed,
             embedding_dim=args.embedding_dim,
             embedding_model_id=args.embedding_model_id,
             batch_size=args.batch_size, max_documents=args.max_documents,
@@ -240,9 +250,18 @@ def run_migrate_bank(args) -> int:
     except BankConfigConflict as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
+    except ValueError as e:
+        msg = str(e)
+        print(f"error: {msg}", file=sys.stderr)
+        if "does not exist" in msg.lower() or "no such" in msg.lower():
+            return 3
+        return 4
     except Exception as e:
         print(f"error: {e} (re-run the same command to resume)", file=sys.stderr)
-        return 4
+        return 2
     finally:
         mem.close()
     print(json.dumps(report.__dict__, indent=2))
@@ -336,7 +355,10 @@ def run_feedback(args) -> int:
         if "no such document" in msg.lower():
             print(f"error: no such document {doc_uuid!r} in bank {bank_id!r}", file=sys.stderr)
             return 3
-        print(f"error: {e}", file=sys.stderr)
+        if "no such" in msg.lower():
+            print(f"error: {msg}", file=sys.stderr)
+            return 3
+        print(f"error: {msg}", file=sys.stderr)
         return 4
     except PermissionError as e:
         print(f"error: {e}", file=sys.stderr)
