@@ -172,13 +172,17 @@ for an unknown bank). `POST /banks/profile` updates an existing bank's
 `profile` (`task_domain`, `lived_experience`, or `staging`) and/or `profile_config` via
 `Memory.set_profile_config` (returns `404` for an unknown bank, `400` for an invalid profile,
 unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). When `profile_config`
-is omitted, the bank's existing `profile_config` is preserved; when supplied, it replaces the stored
-object. Known `profile_config` keys: `recall_allowed` (bool), `auto_retire` (bool), `promote_to`
-(non-empty string), `retention_days` (positive int), `window` (positive int, restricting dreaming
-scans to notes dated within `[as_of - window, as_of]`). Python callers can read a bank's profile,
-stored `profile_config`, and `effective_profile_config` via `Memory.bank_profile(bank_id=None)`
-(returning `{"bank_id", "profile", "profile_config", "effective_profile_config"}`, or raising
-`ValueError` if `bank_id` is invalid or unknown).
+is omitted, `Service.set_bank_profile` preserves the bank's existing `profile_config` (reading it via
+`Memory.bank_profile`); when supplied, it replaces the stored object. Known `profile_config` keys:
+`recall_allowed` (bool), `auto_retire` (bool), `promote_to` (non-empty string), `retention_days`
+(positive int), `window` (positive int, restricting dreaming scans to notes dated within
+`[as_of - window, as_of]`). When `effective_profile_config['recall_allowed']` is `false` (for example,
+`staging` banks by default), Python `Memory` read paths enforce it too: `Memory.search`,
+`Memory.recall`, and `Memory.ask` raise `PermissionError`, while `Memory.expand_and_recall` (and
+`Memory.recall_for_task`) returns an empty `ExpandedRecall` with `error` set. Python callers can
+read a bank's profile, stored `profile_config`, and `effective_profile_config` via
+`Memory.bank_profile(bank_id=None)` (returning `{"bank_id", "profile", "profile_config",
+"effective_profile_config"}`, or raising `ValueError` if `bank_id` is invalid or unknown).
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
@@ -307,7 +311,8 @@ counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or
 when omitted, with `?limit=` in `1..500` (default `50`; `400` for an invalid bank or limit, `404`
 for an unknown bank). Python callers have the same operations on `Memory`:
 `Memory.record_feedback(document_id, signal, *, bank_id=None, context=None)` and
-`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)`.
+`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)` (and
+`GET /accounting` delegates to `Memory.recall_accounting`).
 
 ### Offline dreaming (`POST /dream`)
 
@@ -337,7 +342,8 @@ Python callers have the same operation on `Memory`:
 `Memory.dream(bank_id=None, *, target_bank_id=None, dry_run=True, cosine_threshold=0.90, jaccard_threshold=0.85, promote_used_min=1, limit=500, include_superseded=False, include_harmful=True, as_of_date=None)`
 returns a `DreamReport` (`dry_run=True` rolls back the transaction; `dry_run=False` commits and
 promotes qualified staging notes via `Memory.retain` using `self`'s `embed` callable, raising
-`RuntimeError` if promotion is needed without an embedder).
+`RuntimeError` if promotion is needed without an embedder), and `POST /dream` delegates directly to
+`Memory.dream`.
 
 ### Reconcile
 
