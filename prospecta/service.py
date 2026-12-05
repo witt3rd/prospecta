@@ -81,8 +81,12 @@ from prospecta._types import DocumentSourceConflictError
 from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_bank_profile
 from prospecta.memory import BankConfigConflict
 from prospecta.db.pool import PoolTimeout
-from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_BANKS, SELECT_BANK,
-                                  hnsw_kind_index_name, lexical_kind_index_name, validate_bank_id)
+import uuid
+
+from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_BANKS,
+                                  RECALL_FEEDBACK_SIGNALS, SELECT_BANK, hnsw_kind_index_name,
+                                  lexical_kind_index_name, recall_accounting_summary,
+                                  record_recall_feedback, validate_bank_id)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
 
 logger = logging.getLogger("prospecta.service")
@@ -504,8 +508,8 @@ class Service:
     def lung_parse(body: dict) -> tuple:
         """The request as the Lean `Request.ofJson` reads it, or ApiError(400): an op of recall
         (task, banks), search (query, banks) or retain (bank, text, source; bank and source non-empty),
-        or delete_bank (bank, non-empty; this service's own op, not in the Lean spec). Other fields are
-        ignored."""
+        delete_bank (bank, non-empty), record_feedback (bank, document_id, signal, context?), or
+        accounting (banks? / bank?). Other fields are ignored."""
         def strs(v):
             return isinstance(v, list) and all(isinstance(x, str) for x in v)
         op = body.get("op")
@@ -520,17 +524,40 @@ class Service:
             bank, text, source = body.get("bank"), body.get("text"), body.get("source")
             if all(isinstance(x, str) for x in (bank, text, source)) and bank and source:
                 return op, bank, text, source
+        elif op == "record_feedback":
+            bank, doc_id, signal = body.get("bank"), body.get("document_id"), body.get("signal")
+            ctx = body.get("context")
+            if (
+                all(isinstance(x, str) and x for x in (bank, doc_id, signal))
+                and (ctx is None or isinstance(ctx, dict))
+            ):
+                return op, bank, doc_id, signal, ctx or {}
+        elif op == "accounting":
+            bank = body.get("bank")
+            banks = body.get("banks")
+            limit = body.get("limit", 50)
+            valid_limit = isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 500
+            if valid_limit:
+                if banks is not None:
+                    if strs(banks):
+                        return op, banks, limit
+                elif bank is None or (isinstance(bank, str) and bank):
+                    return op, ([bank] if bank is not None else None), limit
         raise ApiError(400, "not a lung-memory/1 request")
 
     def lung_memory(self, body: dict) -> dict:
         """One lung-memory/1 call: the reply as lung's decoder reads it. Raises ApiError(400) only for
-        a request that is none of the three ops; every other outcome, a failure included, is a reply."""
+        a request that is none of the supported ops; every other outcome, a failure included, is a reply."""
         req = self.lung_parse(body)
         try:
             if req[0] == "retain":
                 return self._lung_retain(*req[1:])
             if req[0] == "delete_bank":
                 return self._lung_delete_bank(req[1])
+            if req[0] == "record_feedback":
+                return self._lung_record_feedback(*req[1:])
+            if req[0] == "accounting":
+                return self._lung_accounting(*req[1:])
             # one unknown bank (or a staging bank on recall) fails the request, before anything runs
             self._lung_need_banks(req[2], allow_staging=(req[0] != "recall"))
             if req[0] == "recall":
@@ -670,6 +697,85 @@ class Service:
         return {"status": "deleted", "bank": bank, "documents": documents,
                 "retention": self._lung_retention()}
 
+
+
+    def _lung_record_feedback(self, bank: str, document_id: str, signal: str, context: dict) -> dict:
+        try:
+            validate_bank_id(bank)
+        except ValueError:
+            raise _LungUnavailable("scope", f"unknown bank: {bank}") from None
+        try:
+            doc_uuid = str(uuid.UUID(document_id))
+        except ValueError:
+            return self.lung_unavailable("malformed", f"invalid document_id: {document_id}")
+        if signal not in RECALL_FEEDBACK_SIGNALS:
+            return self.lung_unavailable("malformed", f"invalid signal: {signal}")
+        self._lung_need_banks([bank])
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
+                    (bank, doc_uuid),
+                )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    return self.lung_unavailable("scope", f"unknown document: {doc_uuid}")
+            accounting = record_recall_feedback(
+                conn,
+                bank_id=bank,
+                document_id=doc_uuid,
+                signal=signal,
+                context=context,
+            )
+            conn.commit()
+        return {
+            "status": "ok",
+            "accounting": accounting,
+            "retention": self._lung_retention(),
+        }
+
+    def _lung_accounting(self, banks: list[str] | None, limit: int) -> dict:
+        if banks is not None:
+            for b in banks:
+                try:
+                    validate_bank_id(b)
+                except ValueError:
+                    raise _LungUnavailable("scope", f"unknown bank: {b}") from None
+            self._lung_need_banks(banks)
+        with self.memory._pool.connection() as conn:
+            if banks is None:
+                summary = recall_accounting_summary(conn, bank_id=None, review_limit=limit)
+            elif len(banks) == 1:
+                summary = recall_accounting_summary(conn, bank_id=banks[0], review_limit=limit)
+            else:
+                per_bank = [
+                    recall_accounting_summary(conn, bank_id=b, review_limit=limit)
+                    for b in dict.fromkeys(banks)
+                ]
+                merged_candidates = []
+                for s in per_bank:
+                    merged_candidates.extend(s["review_candidates"])
+                merged_candidates.sort(
+                    key=lambda c: (-c["harmful"], -c["recalled"], c["bank_id"], c["document_id"])
+                )
+                summary = {
+                    "notes_tracked": sum(s["notes_tracked"] for s in per_bank),
+                    "considered": sum(s["considered"] for s in per_bank),
+                    "recalled": sum(s["recalled"] for s in per_bank),
+                    "used": sum(s["used"] for s in per_bank),
+                    "harmful": sum(s["harmful"] for s in per_bank),
+                    "by_status": {
+                        k: sum(s["by_status"][k] for s in per_bank)
+                        for k in ("unverified", "verified", "harmful", "superseded")
+                    },
+                    "review_candidates": merged_candidates[:limit],
+                }
+            conn.rollback()
+        return {
+            "status": "ok",
+            "accounting": summary,
+            "retention": self._lung_retention(),
+        }
 
 def _embedding_dim(memory) -> int:
     """The dimension a bank made by this service has: PROSPECTA_EMBEDDING_DIM, else what the embedder makes."""

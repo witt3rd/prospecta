@@ -978,3 +978,269 @@ def stats(conn, *, bank_id: str | None = None) -> dict:
             cur.execute("SELECT COUNT(*) FROM sweep_passes WHERE bank_id = %s", (bank_id,))
             out["sweep_passes"] = cur.fetchone()[0]
     return out
+
+
+# ---------------------------------------------------------------------------
+# P0 Slice 2 — Recall accounting (recall_feedback + note_accounting)
+# ---------------------------------------------------------------------------
+
+RECALL_FEEDBACK_SIGNALS = (
+    "considered",
+    "recalled",
+    "used",
+    "harmful",
+    "verified",
+    "unverified",
+    "superseded",
+)
+
+VERIFICATION_STATUSES = ("unverified", "verified", "harmful", "superseded")
+
+# Evidence-gated thresholds (never calendar-based):
+# - any harmful feedback flags for review (harmful >= 1)
+# - recalled >= 3 times with 0 used and status still unverified -> stale/unused candidate
+REVIEW_HARMFUL_MIN = 1
+REVIEW_RECALLED_WITHOUT_USE_MIN = 3
+
+INSERT_RECALL_FEEDBACK = """
+    INSERT INTO recall_feedback (bank_id, document_id, signal, context)
+    VALUES (%(bank_id)s, %(document_id)s::uuid, %(signal)s, %(context)s::jsonb)
+    RETURNING id, created_at
+"""
+
+UPSERT_NOTE_ACCOUNTING = """
+    INSERT INTO note_accounting (
+        bank_id, document_id, considered, recalled, used, harmful,
+        verification_status, last_feedback_at
+    )
+    VALUES (
+        %(bank_id)s, %(document_id)s::uuid,
+        %(d_considered)s, %(d_recalled)s, %(d_used)s, %(d_harmful)s,
+        COALESCE(%(next_status)s, 'unverified'),
+        now()
+    )
+    ON CONFLICT (bank_id, document_id) DO UPDATE SET
+        considered = note_accounting.considered + EXCLUDED.considered,
+        recalled   = note_accounting.recalled   + EXCLUDED.recalled,
+        used       = note_accounting.used       + EXCLUDED.used,
+        harmful    = note_accounting.harmful    + EXCLUDED.harmful,
+        verification_status = CASE
+            WHEN %(next_status)s IS NOT NULL THEN %(next_status)s
+            ELSE note_accounting.verification_status
+        END,
+        last_feedback_at = now()
+    RETURNING bank_id, document_id, considered, recalled, used, harmful,
+              verification_status, last_feedback_at
+"""
+
+
+def _validate_signal(signal: str) -> str:
+    if not isinstance(signal, str) or signal not in RECALL_FEEDBACK_SIGNALS:
+        raise ValueError(
+            f"invalid feedback signal {signal!r}; expected one of {RECALL_FEEDBACK_SIGNALS}"
+        )
+    return signal
+
+
+def _signal_effects(signal: str) -> tuple[int, int, int, int, str | None]:
+    """Map one feedback signal to (d_considered, d_recalled, d_used, d_harmful, next_status)."""
+    _validate_signal(signal)
+    if signal == "considered":
+        return (1, 0, 0, 0, None)
+    if signal == "recalled":
+        return (0, 1, 0, 0, None)
+    if signal == "used":
+        return (0, 0, 1, 0, None)
+    if signal == "harmful":
+        return (0, 0, 0, 1, "harmful")
+    if signal in ("verified", "unverified", "superseded"):
+        return (0, 0, 0, 0, signal)
+    raise ValueError(f"unhandled signal: {signal!r}")
+
+
+def record_recall_feedback(
+    conn,
+    *,
+    bank_id: str,
+    document_id: str,
+    signal: str,
+    context: dict | None = None,
+) -> dict:
+    """Append one feedback row and atomically update note_accounting."""
+    import json as _json
+
+    validate_bank_id(bank_id)
+    d_cons, d_rec, d_used, d_harm, next_status = _signal_effects(signal)
+    ctx_json = _json.dumps(context or {})
+
+    with conn.cursor() as cur:
+        cur.execute(
+            INSERT_RECALL_FEEDBACK,
+            {
+                "bank_id": bank_id,
+                "document_id": str(document_id),
+                "signal": signal,
+                "context": ctx_json,
+            },
+        )
+        fb_id, fb_at = cur.fetchone()
+        cur.execute(
+            UPSERT_NOTE_ACCOUNTING,
+            {
+                "bank_id": bank_id,
+                "document_id": str(document_id),
+                "d_considered": d_cons,
+                "d_recalled": d_rec,
+                "d_used": d_used,
+                "d_harmful": d_harm,
+                "next_status": next_status,
+            },
+        )
+        row = cur.fetchone()
+    return {
+        "feedback_id": fb_id,
+        "feedback_at": fb_at.isoformat() if fb_at is not None else None,
+        "bank_id": row[0],
+        "document_id": str(row[1]),
+        "considered": int(row[2]),
+        "recalled": int(row[3]),
+        "used": int(row[4]),
+        "harmful": int(row[5]),
+        "verification_status": row[6],
+        "last_feedback_at": row[7].isoformat() if row[7] is not None else None,
+    }
+
+
+def review_reasons_for_note(
+    *,
+    considered: int,
+    recalled: int,
+    used: int,
+    harmful: int,
+    verification_status: str,
+) -> list[str]:
+    """Pure evidence-gated review classification (never calendar-based).
+
+    A note is surfaced for review only from recorded recall/use/harm evidence:
+      - `harmful_feedback`: harmful >= 1 or verification_status == 'harmful'
+      - `recalled_without_use`: recalled >= 3 and used == 0 and verification_status == 'unverified'
+    """
+    reasons: list[str] = []
+    if harmful >= REVIEW_HARMFUL_MIN or verification_status == "harmful":
+        reasons.append("harmful_feedback")
+    if (
+        recalled >= REVIEW_RECALLED_WITHOUT_USE_MIN
+        and used == 0
+        and verification_status == "unverified"
+    ):
+        reasons.append("recalled_without_use")
+    return reasons
+
+
+def recall_accounting_summary(
+    conn,
+    *,
+    bank_id: str | None = None,
+    review_limit: int = 50,
+) -> dict:
+    """Return aggregate accounting totals, status breakdown, and evidence-gated review candidates."""
+    if bank_id is not None:
+        validate_bank_id(bank_id)
+    where = "WHERE na.bank_id = %(bank_id)s" if bank_id is not None else ""
+    params: dict = {"bank_id": bank_id} if bank_id is not None else {}
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+                COUNT(*)::bigint AS notes_tracked,
+                COALESCE(SUM(na.considered), 0)::bigint AS considered,
+                COALESCE(SUM(na.recalled), 0)::bigint AS recalled,
+                COALESCE(SUM(na.used), 0)::bigint AS used,
+                COALESCE(SUM(na.harmful), 0)::bigint AS harmful,
+                COUNT(*) FILTER (WHERE na.verification_status = 'unverified')::bigint AS status_unverified,
+                COUNT(*) FILTER (WHERE na.verification_status = 'verified')::bigint AS status_verified,
+                COUNT(*) FILTER (WHERE na.verification_status = 'harmful')::bigint AS status_harmful,
+                COUNT(*) FILTER (WHERE na.verification_status = 'superseded')::bigint AS status_superseded
+            FROM note_accounting na
+            {where}
+            """,
+            params,
+        )
+        agg = cur.fetchone()
+
+        # Evidence-gated review candidates only (no time/age predicates).
+        cand_where = (
+            "WHERE na.bank_id = %(bank_id)s AND "
+            if bank_id is not None
+            else "WHERE "
+        ) + (
+            "(na.harmful >= %(harm_min)s OR na.verification_status = 'harmful' "
+            "OR (na.recalled >= %(rec_min)s AND na.used = 0 AND na.verification_status = 'unverified'))"
+        )
+        cur.execute(
+            f"""
+            SELECT
+                na.bank_id,
+                na.document_id,
+                d.source,
+                na.considered,
+                na.recalled,
+                na.used,
+                na.harmful,
+                na.verification_status,
+                na.last_feedback_at
+            FROM note_accounting na
+            JOIN documents d ON d.id = na.document_id
+            {cand_where}
+            ORDER BY na.harmful DESC, na.recalled DESC, na.bank_id, na.document_id
+            LIMIT %(limit)s
+            """,
+            {
+                **params,
+                "harm_min": REVIEW_HARMFUL_MIN,
+                "rec_min": REVIEW_RECALLED_WITHOUT_USE_MIN,
+                "limit": int(review_limit),
+            },
+        )
+        rows = cur.fetchall()
+
+    candidates = []
+    for r in rows:
+        b_id, doc_id, source, cons, rec, used, harm, status, last_fb = r
+        reasons = review_reasons_for_note(
+            considered=int(cons),
+            recalled=int(rec),
+            used=int(used),
+            harmful=int(harm),
+            verification_status=status,
+        )
+        candidates.append(
+            {
+                "bank_id": b_id,
+                "document_id": str(doc_id),
+                "source": source,
+                "considered": int(cons),
+                "recalled": int(rec),
+                "used": int(used),
+                "harmful": int(harm),
+                "verification_status": status,
+                "last_feedback_at": last_fb.isoformat() if last_fb is not None else None,
+                "reasons": reasons,
+            }
+        )
+
+    return {
+        "notes_tracked": int(agg[0]),
+        "considered": int(agg[1]),
+        "recalled": int(agg[2]),
+        "used": int(agg[3]),
+        "harmful": int(agg[4]),
+        "by_status": {
+            "unverified": int(agg[5]),
+            "verified": int(agg[6]),
+            "harmful": int(agg[7]),
+            "superseded": int(agg[8]),
+        },
+        "review_candidates": candidates,
+    }

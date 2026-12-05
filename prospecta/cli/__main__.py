@@ -151,6 +151,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Stats for active bank only",
     )
+    st.add_argument(
+        "--accounting",
+        action="store_true",
+        help="Show recall accounting counters and evidence-gated review candidates",
+    )
 
     # ---- health ---------------------------------------------------------
     sub.add_parser("health", help="Check database + embedder; non-zero if down")
