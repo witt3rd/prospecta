@@ -78,6 +78,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help='Optional JSON object for profile_config (e.g. {"promote_to": "main"})',
     )
 
+    # ---- set-profile ----------------------------------------------------
+    sp = sub.add_parser(
+        "set-profile",
+        help="Update a bank's profile and/or profile_config",
+    )
+    sp.add_argument(
+        "--profile",
+        choices=("task_domain", "lived_experience", "staging"),
+        default=None,
+        help="New bank profile (task_domain, lived_experience, staging)",
+    )
+    sp.add_argument(
+        "--profile-config",
+        default=None,
+        help='JSON object for profile_config (e.g. {"promote_to": "main"})',
+    )
+
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(
         "migrate-bank",
@@ -258,6 +275,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "create-bank":
         from prospecta.cli.bank import run_create_bank
         return run_create_bank(args)
+    if args.command == "set-profile":
+        from prospecta.cli.bank import run_set_profile
+        return run_set_profile(args)
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)

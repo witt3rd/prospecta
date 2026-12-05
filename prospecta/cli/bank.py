@@ -9,7 +9,9 @@ from prospecta.db.queries import SELECT_BANK
 from prospecta.memory import BankConfigConflict, Memory
 
 
-def _parse_profile_config_arg(raw: str | None, *, profile: str) -> dict | None:
+def _parse_profile_config_arg(
+    raw: str | None, *, profile: str | None = None
+) -> dict | None:
     """Parse and validate `--profile-config` JSON string; returns None when omitted."""
     if raw is None:
         return None
@@ -54,6 +56,47 @@ def run_create_bank(args) -> int:
     finally:
         mem.close()
     print(f"Bank {args.id!r} ready (embedding_dim={args.embedding_dim}, profile={profile})")
+    return 0
+
+
+def run_set_profile(args) -> int:
+    """`prospecta set-profile`: update a bank's `profile` and/or `profile_config`."""
+    if not args.database_url:
+        print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
+        return 2
+    profile = getattr(args, "profile", None)
+    raw_profile_config = getattr(args, "profile_config", None)
+    if profile is None and raw_profile_config is None:
+        print("error: at least one of --profile or --profile-config is required", file=sys.stderr)
+        return 4
+    try:
+        parsed_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+
+    bank_id = args.bank or "prospecta"
+    mem = Memory(database_url=args.database_url, bank_id=bank_id)
+    try:
+        if parsed_config is None:
+            _, existing_config = _fetch_bank_profile(mem, bank_id)
+            config_to_set = existing_config
+        else:
+            config_to_set = parsed_config
+        mem.set_profile_config(config_to_set, bank_id=bank_id, profile=profile)
+        updated_profile, updated_config = _fetch_bank_profile(mem, bank_id)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+    finally:
+        mem.close()
+
+    output = {
+        "bank_id": bank_id,
+        "profile": updated_profile if updated_profile is not None else profile,
+        "profile_config": updated_config,
+    }
+    print(json.dumps(output, indent=2))
     return 0
 
 
