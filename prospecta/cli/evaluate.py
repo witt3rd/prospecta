@@ -27,6 +27,9 @@ def cmd_eval(args) -> int:
         report = evaluation.run_eval(
             memory, questions, ablate=args.ablate, synth=args.synth or args.judge,
             judge=args.judge, depth=getattr(args, "depth", None))
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
     except Exception as e:
         print(f"error: eval failed: {e}", file=sys.stderr)
         return 2

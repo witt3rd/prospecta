@@ -16,6 +16,11 @@ from prospecta.db.queries import (
 from prospecta.memory import BankConfigConflict, Memory
 
 
+def _open_memory(database_url: str, bank_id: str) -> Memory:
+    """Construct a `Memory` instance for CLI bank subcommands."""
+    return Memory(database_url=database_url, bank_id=bank_id)
+
+
 def _parse_profile_config_arg(
     raw: str | None, *, profile: str | None = None
 ) -> dict | None:
@@ -38,11 +43,12 @@ def run_create_bank(args) -> int:
     profile = getattr(args, "profile", DEFAULT_BANK_PROFILE) or DEFAULT_BANK_PROFILE
     raw_profile_config = getattr(args, "profile_config", None)
     try:
+        validate_bank_id(args.id)
         profile_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 4
-    mem = Memory(database_url=args.database_url, bank_id=args.id)
+    mem = _open_memory(database_url=args.database_url, bank_id=args.id)
     try:
         kwargs = {
             "embedding_dim": args.embedding_dim,
@@ -76,14 +82,15 @@ def run_set_profile(args) -> int:
     if profile is None and raw_profile_config is None:
         print("error: at least one of --profile or --profile-config is required", file=sys.stderr)
         return 4
+    bank_id = getattr(args, "bank", None) or "prospecta"
     try:
+        validate_bank_id(bank_id)
         parsed_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 4
 
-    bank_id = args.bank or "prospecta"
-    mem = Memory(database_url=args.database_url, bank_id=bank_id)
+    mem = _open_memory(database_url=args.database_url, bank_id=bank_id)
     try:
         if parsed_config is None:
             _, existing_config = _fetch_bank_profile(mem, bank_id)
@@ -95,6 +102,12 @@ def run_set_profile(args) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 4
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
+    except Exception as e:
+        print(f"error: set-profile failed: {e}", file=sys.stderr)
+        return 2
     finally:
         mem.close()
 
@@ -130,14 +143,22 @@ def run_stats(args) -> int:
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
-    bank_id = args.bank or "prospecta"
-    mem = Memory(database_url=args.database_url, bank_id=bank_id)
+    bank_id = getattr(args, "bank", None) or "prospecta"
+    try:
+        validate_bank_id(bank_id)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
+    mem = _open_memory(database_url=args.database_url, bank_id=bank_id)
     try:
         stats = mem.bank_stats(bank_id)
         profile, profile_config = _fetch_bank_profile(mem, bank_id)
-    except ValueError as e:
+    except (ValueError, PermissionError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
+    except Exception as e:
+        print(f"error: stats failed: {e}", file=sys.stderr)
+        return 2
     finally:
         mem.close()
     output = {
@@ -167,7 +188,7 @@ def run_migrate_bank(args) -> int:
     except ImportError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    mem = Memory(database_url=args.database_url, bank_id=args.source_bank)
+    mem = _open_memory(database_url=args.database_url, bank_id=args.source_bank)
     try:
         report = migrate_bank(
             mem, args.source_bank, target_bank=args.target_bank, embed=embed,
@@ -237,7 +258,7 @@ def run_feedback(args) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 4
 
-    mem = Memory(database_url=args.database_url, bank_id=bank_id)
+    mem = _open_memory(database_url=args.database_url, bank_id=bank_id)
     try:
         record_feedback_fn = getattr(mem, "record_feedback", None)
         if callable(record_feedback_fn):
@@ -276,6 +297,9 @@ def run_feedback(args) -> int:
             return 3
         print(f"error: {e}", file=sys.stderr)
         return 4
+    except PermissionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
     except Exception as e:
         print(f"error: feedback failed: {e}", file=sys.stderr)
         return 2
