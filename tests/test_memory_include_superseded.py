@@ -222,7 +222,10 @@ class MemoryIncludeSupersededTests(unittest.TestCase):
         }
 
         with (
-            patch("prospecta._index.read_channel_config", return_value=[]),
+            patch(
+                "prospecta._index.read_channel_config",
+                return_value=[{"name": "hybrid_chunk", "enabled": True, "weight": 1, "params": {}}],
+            ),
             patch("prospecta._index.read_recall_config", return_value={}),
             patch("prospecta._index.document_citations", side_effect=lambda conn, ids: citations),
         ):
