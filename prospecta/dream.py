@@ -15,6 +15,10 @@ Invariants:
   - Provenance is always preserved (`source_document_ids`, `sources`, origin bank/source).
   - Auto-retirement is gated by `effective_profile_config(profile, profile_config)["auto_retire"]`;
     `lived_experience` banks are NEVER auto-retired, even when `dry_run=False`.
+  - When `effective_profile_config(profile, profile_config)["window"]` is configured (a positive
+    int number of days), dreaming scopes clustering and proposals to notes dated within the
+    trailing `window` days (`0 <= (as_of - note_date).days <= window`); undated notes are
+    excluded from the windowed pass.
 """
 from __future__ import annotations
 
@@ -410,6 +414,31 @@ def _retention_age_days(note: NoteSnapshot, *, as_of: datetime.date) -> int | No
     return (as_of - d).days
 
 
+def _positive_int_policy(eff_cfg: dict[str, Any], key: str) -> int | None:
+    """Return a positive int policy value (excluding bool) from effective_profile_config, else None."""
+    val = eff_cfg.get(key)
+    if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+        return val
+    return None
+
+
+def _filter_by_window(
+    notes: Sequence[NoteSnapshot],
+    *,
+    window_days: int | None,
+    as_of: datetime.date,
+) -> list[NoteSnapshot]:
+    """When `window_days` is set, keep notes dated within [as_of - window_days, as_of]."""
+    if window_days is None:
+        return list(notes)
+    kept: list[NoteSnapshot] = []
+    for n in notes:
+        age = _retention_age_days(n, as_of=as_of)
+        if age is not None and 0 <= age <= window_days:
+            kept.append(n)
+    return kept
+
+
 def plan_dream(
     notes: Sequence[NoteSnapshot],
     *,
@@ -426,8 +455,13 @@ def plan_dream(
     as_of_date: datetime.date | None = None,
 ) -> tuple[list[DreamCluster], list[DreamProposal]]:
     """Build typed merge, retire, and promote_from_staging proposals from notes + Slice 2 accounting."""
+    eff_cfg = effective_profile_config(profile, profile_config)
+    today_date = as_of_date if as_of_date is not None else _today_in_tz()
+    window_days = _positive_int_policy(eff_cfg, "window")
+    windowed_notes = _filter_by_window(notes, window_days=window_days, as_of=today_date)
+
     clusters = cluster_near_duplicates(
-        notes,
+        windowed_notes,
         cosine_threshold=cosine_threshold,
         jaccard_threshold=jaccard_threshold,
         include_superseded=include_superseded,
@@ -479,17 +513,8 @@ def plan_dream(
             )
         )
 
-    eff_cfg = effective_profile_config(profile, profile_config)
     auto_retire = bool(eff_cfg.get("auto_retire", True))
-    retention_days_raw = eff_cfg.get("retention_days")
-    retention_days = (
-        retention_days_raw
-        if isinstance(retention_days_raw, int)
-        and not isinstance(retention_days_raw, bool)
-        and retention_days_raw > 0
-        else None
-    )
-    today_date = as_of_date if as_of_date is not None else _today_in_tz()
+    retention_days = _positive_int_policy(eff_cfg, "retention_days")
     retire_blocked_reason: str | None = None
     if not auto_retire:
         retire_blocked_reason = (
@@ -498,7 +523,7 @@ def plan_dream(
             else "auto_retire_disabled"
         )
     eligible_notes = _filter_notes(
-        notes,
+        windowed_notes,
         include_superseded=include_superseded,
         include_harmful=include_harmful,
     )
