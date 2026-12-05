@@ -1,0 +1,73 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 3 landed per-profile policy defaults and validate_profile_config/effective_profile_config in prospecta/bank_defaults.py and Memory.set_profile_config in prospecta/memory.py (1d4b73d), HTTP POST /dream include_superseded/include_harmful guardrails in prospecta/service.py (8828ed5), and CLI --profile-config / stats profile output in prospecta/cli/bank.py (b7a9965). Remaining gaps from PROSPECTA-P0: (1) RecallState (prospecta/channels/base.py) and HybridChunks.retrieve (prospecta/channels/hybrid.py) do not yet forward include_superseded to stage1_search, and Memory.recall / _index.search do not yet expose include_superseded; (2) prospecta/dream.py does not yet consult effective_profile_config(profile, profile_config)['auto_retire'] when gating auto-retirement; (3) prospecta/service.py _lung_need_banks only checks profile == 'staging' instead of effective_profile_config['recall_allowed'], and POST /lookup does not yet accept include_superseded; and (4) docs/schema.md, docs/source-contract.md, and CHANGELOG.md still stop at migration 0020 and do not document 0021_bank_profiles, 0022_recall_accounting, /lung-memory/1 accounting ops, or POST /dream.",
+    "rationale": "Factor the remaining PROSPECTA-P0 wiring, policy enforcement, and documentation work into five bite-sized (~150-line), file-disjoint, single-outcome items that workers can verify in offline sandboxes without Postgres access.",
+    "priorities": "Priority 0: wire include_superseded through RecallState/HybridChunks and Memory.recall/_index.search, and enforce effective_profile_config['auto_retire'] in prospecta/dream.py. Priority 1: enforce effective_profile_config['recall_allowed'] and expose include_superseded on POST /lookup in prospecta/service.py. Priority 2: document migrations 0021/0022, bank profiles, recall accounting ops, and POST /dream in docs/schema.md, docs/source-contract.md, and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so channel, memory, dream, and service changes must be verified with unit/mock tests under PROSPECTA_TIER1=1. Documentation updates must keep tests/test_docs_links.py and tests/test_skills.py green with zero broken anchors or references."
+  },
+  "items": [
+    {
+      "slug": "p01-w4-hybrid-include-superseded",
+      "title": "Forward include_superseded through RecallState and HybridChunks.retrieve to stage1_search",
+      "files": [
+        "prospecta/channels/base.py",
+        "prospecta/channels/hybrid.py",
+        "tests/test_hybrid_superseded_wiring.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w4-memory-recall-include-superseded",
+      "title": "Expose include_superseded on Memory.recall and _index.search and pass it into RecallState",
+      "files": [
+        "prospecta/_index.py",
+        "prospecta/memory.py",
+        "tests/test_memory_include_superseded.py"
+      ],
+      "deps": [
+        "p01-w4-hybrid-include-superseded"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w4-dream-auto-retire-policy",
+      "title": "Enforce effective_profile_config auto_retire policy in prospecta/dream.py",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream_policy.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w4-service-recall-policy-and-lookup-superseded",
+      "title": "Enforce effective_profile_config recall_allowed in /lung-memory/1 and expose include_superseded on /lookup",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_profile_policy.py"
+      ],
+      "deps": [
+        "p01-w4-memory-recall-include-superseded"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w4-docs-schema-contract",
+      "title": "Document migrations 0021/0022, bank profiles, recall accounting ops, and /dream in schema, source-contract, and CHANGELOG",
+      "files": [
+        "docs/schema.md",
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w4-hybrid-include-superseded",
+        "p01-w4-dream-auto-retire-policy",
+        "p01-w4-service-recall-policy-and-lookup-superseded"
+      ],
+      "priority": 2
+    }
+  ]
+}
