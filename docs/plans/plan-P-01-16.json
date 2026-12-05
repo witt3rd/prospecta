@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 15 landed Service.feedback and /lung-memory/1 feedback/accounting delegation to Memory helpers in prospecta/service.py (21b908d), CLI stats --accounting delegation and PermissionError handling in prospecta/cli/stats.py and prospecta/cli/search.py (49c01ac), and source-contract/CHANGELOG documentation (84956fb). Three remaining PROSPECTA-P0 policy, CLI, and documentation gaps are clear: (1) in prospecta/service.py, POST /lookup still duplicates recall_allowed checks in _enforce_lookup_recall_allowed instead of relying on Memory.recall / Memory.recall_for_task's PermissionError contract (missing a PermissionError -> ApiError(403, ...) mapping in _lookup_task / lookup), and POST /lung-memory/1 still only enforces recall_allowed on op='recall' while leaving op='search' able to query staging banks (unlike Memory.recall / prospecta search / POST /lookup); (2) in prospecta/cli/bank.py, run_create_bank, run_set_profile, run_stats, and run_feedback construct Memory(...) directly instead of using a shared CLI factory / delegating consistently, and prospecta/cli/bank.py still retains unused legacy SELECT_BANK / record_recall_feedback fallback imports and lacks PermissionError/ValueError parity checks across profile/feedback subcommands, while prospecta/cli/evaluate.py does not surface a clean exit code when Memory.recall/ask raises PermissionError on a staging/recall_allowed=false bank; (3) docs/source-contract.md and CHANGELOG.md do not yet document unified recall_allowed enforcement across /lung-memory/1 search + /lookup PermissionError mapping and CLI eval/bank policy parity.",
+    "rationale": "Factor unifying Service recall_allowed enforcement in prospecta/service.py (mapping Memory PermissionError to 403 in lookup and enforcing recall_allowed on /lung-memory/1 search as well as recall), cleaning up CLI bank/eval policy handling in prospecta/cli/bank.py and prospecta/cli/evaluate.py, and updating docs/source-contract.md and CHANGELOG.md into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/service.py, map PermissionError from Memory.recall/recall_for_task to ApiError(403, ...) in lookup/_lookup_task (while keeping _enforce_lookup_recall_allowed compatibility for minimal _FakeMemory doubles) and enforce effective_profile_config['recall_allowed'] on /lung-memory/1 op='search' in addition to op='recall' (updating any existing test expectation in test_service_profile_policy.py if needed or adding dedicated unit tests). Priority 1: in prospecta/cli/bank.py and prospecta/cli/evaluate.py, handle PermissionError cleanly (exit code 3) in prospecta eval when recall_allowed=false, and clean up prospecta/cli/bank.py profile/feedback delegation and error handling with unit tests. Priority 2: document unified recall_allowed enforcement across /lung-memory/1 search, /lookup, and prospecta eval/bank CLI in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Service and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1. Note that tests/test_service_profile_policy.py currently asserts that /lung-memory/1 op='search' does not enforce recall_allowed=False; workers either need to keep explicit scope or update that assertion if changing /lung-memory/1 search policy. To keep items file-disjoint, Priority 0 should focus on prospecta/service.py + a dedicated test file (or coordinate with test_service_profile_policy.py only if intentional), and documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w16-service-recall-allowed-parity",
+      "title": "Map Memory PermissionError to 403 in Service.lookup and unify recall_allowed check in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_recall_allowed_parity.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w16-cli-eval-and-bank-policy-parity",
+      "title": "Handle recall_allowed PermissionError in prospecta eval and tighten CLI bank delegation",
+      "files": [
+        "prospecta/cli/evaluate.py",
+        "prospecta/cli/bank.py",
+        "tests/test_cli_eval_and_bank_policy.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w16-docs-recall-allowed-parity",
+      "title": "Document Service lookup PermissionError mapping and CLI eval/bank policy parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w16-service-recall-allowed-parity",
+        "p01-w16-cli-eval-and-bank-policy-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
