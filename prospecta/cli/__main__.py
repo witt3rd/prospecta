@@ -72,6 +72,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default="task_domain",
         help="Bank profile (default: task_domain)",
     )
+    cb.add_argument(
+        "--profile-config",
+        default=None,
+        help='Optional JSON object for profile_config (e.g. {"promote_to": "main"})',
+    )
 
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(

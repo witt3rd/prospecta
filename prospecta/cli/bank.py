@@ -4,8 +4,22 @@ from __future__ import annotations
 import json
 import sys
 
-from prospecta.bank_defaults import DEFAULT_BANK_PROFILE
+from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_profile_config
+from prospecta.db.queries import SELECT_BANK
 from prospecta.memory import BankConfigConflict, Memory
+
+
+def _parse_profile_config_arg(raw: str | None, *, profile: str) -> dict | None:
+    """Parse and validate `--profile-config` JSON string; returns None when omitted."""
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"--profile-config must be valid JSON: {e}") from e
+    if not isinstance(parsed, dict):
+        raise ValueError("--profile-config must be a JSON object")
+    return validate_profile_config(parsed, profile=profile)
 
 
 def run_create_bank(args) -> int:
@@ -13,16 +27,24 @@ def run_create_bank(args) -> int:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
     profile = getattr(args, "profile", DEFAULT_BANK_PROFILE) or DEFAULT_BANK_PROFILE
+    raw_profile_config = getattr(args, "profile_config", None)
+    try:
+        profile_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
     mem = Memory(database_url=args.database_url, bank_id=args.id)
     try:
-        mem.create_bank(
-            args.id,
-            embedding_dim=args.embedding_dim,
-            embedding_model_id=args.embedding_model_id,
-            mission=args.mission,
-            retain_mission=args.retain_mission,
-            profile=profile,
-        )
+        kwargs = {
+            "embedding_dim": args.embedding_dim,
+            "embedding_model_id": args.embedding_model_id,
+            "mission": args.mission,
+            "retain_mission": args.retain_mission,
+            "profile": profile,
+        }
+        if profile_config is not None:
+            kwargs["profile_config"] = profile_config
+        mem.create_bank(args.id, **kwargs)
     except BankConfigConflict as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
@@ -35,6 +57,18 @@ def run_create_bank(args) -> int:
     return 0
 
 
+def _fetch_bank_profile(mem: Memory, bank_id: str) -> tuple[str | None, dict]:
+    """Read `(profile, profile_config)` for `bank_id` from the `banks` table."""
+    with mem._pool.cursor() as cur:  # type: ignore[attr-defined]
+        cur.execute(SELECT_BANK, {"bank_id": bank_id})
+        row = cur.fetchone()
+    if row is None:
+        return None, {}
+    profile = row[7] if len(row) > 7 else None
+    cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
+    return profile, cfg
+
+
 def run_stats(args) -> int:
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
@@ -43,6 +77,7 @@ def run_stats(args) -> int:
     mem = Memory(database_url=args.database_url, bank_id=bank_id)
     try:
         stats = mem.bank_stats(bank_id)
+        profile, profile_config = _fetch_bank_profile(mem, bank_id)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
@@ -50,6 +85,8 @@ def run_stats(args) -> int:
         mem.close()
     output = {
         "bank_id": stats.bank_id,
+        "profile": profile,
+        "profile_config": profile_config,
         "documents": stats.documents,
         "memory_items": stats.memory_items,
         "last_retain_at": stats.last_retain_at.isoformat() if stats.last_retain_at else None,
