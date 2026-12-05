@@ -198,6 +198,11 @@ class _FakeMemory:
     def default_bank_id(self) -> str:
         return self._default_bank_id
 
+    def dream(self, *args, **kwargs):
+        from prospecta.memory import Memory
+
+        return Memory.dream(self, *args, **kwargs)
+
     def retain(self, content: str, *, source: str | None = None, tags=None, metadata=None) -> str:
         new_id = f"promoted-{len(self.retained) + 1:04d}"
         self.retained.append(

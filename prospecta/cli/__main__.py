@@ -252,6 +252,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="exact_tsv Jaccard threshold for near-duplicate clustering (default: 0.85)",
     )
     dr.add_argument(
+        "--promote-used-min",
+        type=int,
+        default=1,
+        help="Minimum `used` count for promote_from_staging proposals (default: 1)",
+    )
+    dr.add_argument(
         "--limit",
         type=int,
         default=500,
@@ -267,6 +273,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Include harmful notes for retirement/clustering (default: true; use --no-include-harmful to exclude)",
+    )
+    dr.add_argument(
+        "--as-of-date",
+        default=None,
+        help="Reference date (ISO YYYY-MM-DD) for windowed/retention passes (default: today)",
     )
     dr.add_argument(
         "--json",

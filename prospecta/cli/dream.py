@@ -1,34 +1,15 @@
 """`prospecta dream` — offline dreaming / consolidation pass (dry-run by default)."""
 from __future__ import annotations
 
-import copy
 import json
 import sys
 
 from prospecta.dream import (
     DEFAULT_COSINE_THRESHOLD,
     DEFAULT_JACCARD_THRESHOLD,
+    DEFAULT_PROMOTE_USED_MIN,
     DEFAULT_SCAN_LIMIT,
-    NoteSnapshot,
-    run_dream,
 )
-
-
-def _promote_via_memory(memory, note: NoteSnapshot, target_bank: str) -> str:
-    target_mem = copy.copy(memory)
-    target_mem._default_bank_id = target_bank
-    target_mem._shadow_bank_id = None
-    target_mem._shadow_embed = None
-    meta = dict(note.metadata or {})
-    meta["promoted_from_bank"] = note.bank_id
-    meta["promoted_from_document_id"] = note.document_id
-    meta["promoted_from_source"] = note.source
-    return target_mem.retain(
-        note.content,
-        source=note.source,
-        tags=list(note.tags or []),
-        metadata=meta,
-    )
 
 
 def cmd_dream(args) -> int:
@@ -43,29 +24,27 @@ def cmd_dream(args) -> int:
     target_bank = getattr(args, "target_bank", None)
     cosine_threshold = float(getattr(args, "cosine_threshold", DEFAULT_COSINE_THRESHOLD))
     jaccard_threshold = float(getattr(args, "jaccard_threshold", DEFAULT_JACCARD_THRESHOLD))
+    promote_used_min = getattr(args, "promote_used_min", DEFAULT_PROMOTE_USED_MIN)
+    if promote_used_min is None:
+        promote_used_min = DEFAULT_PROMOTE_USED_MIN
     limit = int(getattr(args, "limit", DEFAULT_SCAN_LIMIT))
     include_superseded = bool(getattr(args, "include_superseded", False))
     include_harmful_raw = getattr(args, "include_harmful", True)
     include_harmful = True if include_harmful_raw is None else bool(include_harmful_raw)
+    as_of_date = getattr(args, "as_of_date", None)
 
     try:
-        with memory._pool.connection() as conn:  # type: ignore[attr-defined]
-            report = run_dream(
-                conn,
-                bank_id=memory.default_bank_id,
-                target_bank_id=target_bank,
-                dry_run=dry_run,
-                cosine_threshold=cosine_threshold,
-                jaccard_threshold=jaccard_threshold,
-                limit=limit,
-                include_superseded=include_superseded,
-                include_harmful=include_harmful,
-                promote_fn=lambda note, tgt: _promote_via_memory(memory, note, tgt),
-            )
-            if dry_run:
-                conn.rollback()
-            else:
-                conn.commit()
+        report = memory.dream(
+            target_bank_id=target_bank,
+            dry_run=dry_run,
+            cosine_threshold=cosine_threshold,
+            jaccard_threshold=jaccard_threshold,
+            promote_used_min=promote_used_min,
+            limit=limit,
+            include_superseded=include_superseded,
+            include_harmful=include_harmful,
+            as_of_date=as_of_date,
+        )
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
