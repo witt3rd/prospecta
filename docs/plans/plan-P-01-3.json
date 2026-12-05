@@ -1,0 +1,72 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 2 landed Stage 1 superseded filtering (b797d9d), automatic considered/recalled accounting on /lung-memory/1 (05034e8), and --include-superseded / include_harmful guardrails in prospecta/dream.py + CLI (8dbbec3). Remaining gaps from PROSPECTA-P0: (1) prospecta/bank_defaults.py and prospecta/memory.py do not yet define per-profile policy defaults or validate profile_config keys (such as promote_to, auto_retire, recall_allowed); (2) prospecta/channels/hybrid.py does not yet forward include_superseded to stage1_search (so Memory.search/recall callers cannot opt in to superseded notes, and /lookup does not yet expose include_superseded); (3) prospecta/cli/bank.py and prospecta/cli/__main__.py do not yet support --profile-config on create-bank or a profile-updating command; and (4) docs/schema.md, docs/source-contract.md, and CHANGELOG.md still stop at migration 0020 and do not document 0021_bank_profiles, 0022_recall_accounting, /lung-memory/1 accounting ops, or /dream.",
+    "rationale": "Factor the remaining PROSPECTA-P0 policy, plumbing, CLI, and documentation work into small (~150-line), file-disjoint, single-outcome items so workers can land them in parallel in offline sandboxes without Postgres access.",
+    "priorities": "Priority 0: per-profile policy defaults and profile_config validation in bank_defaults.py and memory.py; forwarding include_superseded through HybridChunks. Priority 1: HTTP POST /dream guardrails and CLI --profile-config / bank-profile wiring. Priority 2: schema.md, source-contract.md, and CHANGELOG.md documentation once code contracts settle.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so changes to memory.py, channels/hybrid.py, and service.py must be verified with unit/mock tests under PROSPECTA_TIER1=1. Documentation items must pass tests/test_docs_links.py and tests/test_skills.py with zero broken anchors or references."
+  },
+  "items": [
+    {
+      "slug": "p01-w3-profile-policy-defaults",
+      "title": "Define per-profile policy defaults and profile_config validation in bank_defaults and memory",
+      "files": [
+        "prospecta/bank_defaults.py",
+        "prospecta/memory.py",
+        "tests/test_profile_policy.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w3-hybrid-include-superseded",
+      "title": "Forward include_superseded through RecallState and HybridChunks.retrieve to stage1_search",
+      "files": [
+        "prospecta/channels/base.py",
+        "prospecta/channels/hybrid.py",
+        "tests/test_hybrid_superseded_wiring.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w3-service-dream-guardrails",
+      "title": "Expose include_superseded and include_harmful options with validation on HTTP POST /dream",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_dream_guardrails.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w3-cli-profile-config",
+      "title": "Add --profile-config JSON option to create-bank and display bank profile in stats CLI",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/bank.py",
+        "tests/test_cli_profile_config.py"
+      ],
+      "deps": [
+        "p01-w3-profile-policy-defaults"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w3-docs-schema-contract",
+      "title": "Document migrations 0021/0022, bank profiles, recall accounting ops, and /dream in schema, source-contract, and CHANGELOG",
+      "files": [
+        "docs/schema.md",
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w3-profile-policy-defaults",
+        "p01-w3-hybrid-include-superseded",
+        "p01-w3-service-dream-guardrails"
+      ],
+      "priority": 2
+    }
+  ]
+}
