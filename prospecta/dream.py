@@ -22,9 +22,11 @@ import hashlib
 import json
 import math
 import re
+import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
+from prospecta._filters import coerce_date, filter_fields, today as _today_in_tz
 from prospecta.bank_defaults import effective_profile_config
 from prospecta.db.queries import (
     REVIEW_HARMFUL_MIN,
@@ -140,6 +142,8 @@ class NoteSnapshot:
     verification_status: str = "unverified"
     metadata: dict[str, Any] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
+    created_on: datetime.date | str | None = None
+    created_at: datetime.datetime | datetime.date | str | None = None
 
     @property
     def is_superseded(self) -> bool:
@@ -386,6 +390,26 @@ def cluster_near_duplicates(
     return clusters
 
 
+def _note_date(note: NoteSnapshot) -> datetime.date | None:
+    """Resolve a note's effective date (`created_on`, metadata date, or `created_at` date)."""
+    d = coerce_date(note.created_on)
+    if d is not None:
+        return d
+    if isinstance(note.metadata, dict):
+        d = filter_fields(note.metadata).get("created_on")
+        if d is not None:
+            return d
+    return coerce_date(note.created_at)
+
+
+def _retention_age_days(note: NoteSnapshot, *, as_of: datetime.date) -> int | None:
+    """Return age in days relative to `as_of`, or None when the note has no date."""
+    d = _note_date(note)
+    if d is None:
+        return None
+    return (as_of - d).days
+
+
 def plan_dream(
     notes: Sequence[NoteSnapshot],
     *,
@@ -399,6 +423,7 @@ def plan_dream(
     promote_used_min: int = DEFAULT_PROMOTE_USED_MIN,
     include_superseded: bool = False,
     include_harmful: bool = True,
+    as_of_date: datetime.date | None = None,
 ) -> tuple[list[DreamCluster], list[DreamProposal]]:
     """Build typed merge, retire, and promote_from_staging proposals from notes + Slice 2 accounting."""
     clusters = cluster_near_duplicates(
@@ -456,6 +481,15 @@ def plan_dream(
 
     eff_cfg = effective_profile_config(profile, profile_config)
     auto_retire = bool(eff_cfg.get("auto_retire", True))
+    retention_days_raw = eff_cfg.get("retention_days")
+    retention_days = (
+        retention_days_raw
+        if isinstance(retention_days_raw, int)
+        and not isinstance(retention_days_raw, bool)
+        and retention_days_raw > 0
+        else None
+    )
+    today_date = as_of_date if as_of_date is not None else _today_in_tz()
     retire_blocked_reason: str | None = None
     if not auto_retire:
         retire_blocked_reason = (
@@ -472,8 +506,9 @@ def plan_dream(
         if n.document_id in duplicate_doc_ids:
             continue
 
-        # Evidence-gated retirements (never calendar-based)
+        # Evidence-gated retirements (and explicit retention_days policy when configured)
         retire_reason = None
+        age_days = _retention_age_days(n, as_of=today_date) if retention_days is not None else None
         if n.harmful >= REVIEW_HARMFUL_MIN or n.verification_status == "harmful":
             retire_reason = "harmful_feedback"
         elif (
@@ -482,8 +517,27 @@ def plan_dream(
             and n.verification_status == "unverified"
         ):
             retire_reason = "recalled_without_use"
+        elif (
+            retention_days is not None
+            and profile != "lived_experience"
+            and age_days is not None
+            and age_days >= retention_days
+        ):
+            retire_reason = "retention_expired"
 
         if retire_reason is not None:
+            evidence: dict[str, Any] = {
+                "considered": n.considered,
+                "recalled": n.recalled,
+                "used": n.used,
+                "harmful": n.harmful,
+                "verification_status": n.verification_status,
+            }
+            if retire_reason == "retention_expired":
+                note_day = _note_date(n)
+                evidence["retention_days"] = retention_days
+                evidence["age_days"] = age_days
+                evidence["note_date"] = note_day.isoformat() if note_day is not None else None
             proposals.append(
                 DreamProposal(
                     proposal_id=_proposal_id("retire", bank_id, [n.document_id]),
@@ -496,13 +550,7 @@ def plan_dream(
                     applied=False,
                     auto_apply_allowed=auto_retire,
                     blocked_reason=retire_blocked_reason,
-                    evidence={
-                        "considered": n.considered,
-                        "recalled": n.recalled,
-                        "used": n.used,
-                        "harmful": n.harmful,
-                        "verification_status": n.verification_status,
-                    },
+                    evidence=evidence,
                     provenance={
                         "source_document_ids": [n.document_id],
                         "sources": [n.source],
@@ -586,7 +634,9 @@ def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) ->
                 COALESCE(na.recalled, 0) AS recalled,
                 COALESCE(na.used, 0) AS used,
                 COALESCE(na.harmful, 0) AS harmful,
-                COALESCE(na.verification_status, 'unverified') AS verification_status
+                COALESCE(na.verification_status, 'unverified') AS verification_status,
+                d.created_on,
+                d.created_at
             FROM documents d
             LEFT JOIN LATERAL (
                 SELECT embedding, exact_tsv
@@ -607,7 +657,11 @@ def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) ->
 
     notes: list[NoteSnapshot] = []
     for r in rows:
-        doc_id, source, text, meta, tags, emb, tsv_text, cons, rec, used, harm, status = r
+        if len(r) >= 14:
+            doc_id, source, text, meta, tags, emb, tsv_text, cons, rec, used, harm, status, created_on, created_at = r[:14]
+        else:
+            doc_id, source, text, meta, tags, emb, tsv_text, cons, rec, used, harm, status = r
+            created_on, created_at = None, None
         text_str = text if isinstance(text, str) else str(text or "")
         notes.append(
             NoteSnapshot(
@@ -624,6 +678,8 @@ def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) ->
                 verification_status=status or "unverified",
                 metadata=dict(meta) if isinstance(meta, dict) else {},
                 tags=list(tags) if isinstance(tags, (list, tuple)) else [],
+                created_on=created_on,
+                created_at=created_at,
             )
         )
     return profile, profile_config, notes
@@ -750,6 +806,7 @@ def run_dream(
     include_superseded: bool = False,
     include_harmful: bool = True,
     promote_fn: Callable[[NoteSnapshot, str], str] | None = None,
+    as_of_date: datetime.date | None = None,
 ) -> DreamReport:
     """Run one offline dreaming pass on `bank_id` (dry-run by default)."""
     validate_bank_id(bank_id)
@@ -791,6 +848,7 @@ def run_dream(
         promote_used_min=promote_used_min,
         include_superseded=include_superseded,
         include_harmful=include_harmful,
+        as_of_date=as_of_date,
     )
 
     if not dry_run:
