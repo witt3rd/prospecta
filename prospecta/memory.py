@@ -306,7 +306,12 @@ class Memory:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE banks SET recall_config = %s::jsonb, updated_at = now() "
-                    "WHERE bank_id = %s", (_json.dumps(config), bank_id))
+                    "WHERE bank_id = %s",
+                    (_json.dumps(config), bank_id),
+                )
+                if cur.rowcount == 0:
+                    conn.rollback()
+                    raise ValueError(f"No such bank: {bank_id!r}")
             conn.commit()
 
     def set_profile_config(

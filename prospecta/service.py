@@ -289,29 +289,16 @@ class Service:
         bank_id = getattr(memory, "_default_bank_id", None) or getattr(memory, "default_bank_id", None)
         if not bank_id:
             return
-        bank_profile_fn = getattr(memory, "bank_profile", None)
-        if callable(bank_profile_fn):
-            try:
-                info = bank_profile_fn(bank_id)
-            except ValueError as e:
-                if str(e).startswith("No such bank:"):
-                    return
-                raise ApiError(400, str(e)) from None
-            profile = info.get("profile") or DEFAULT_BANK_PROFILE
-            effective = info.get("effective_profile_config")
-            if not isinstance(effective, dict):
-                cfg = info.get("profile_config") if isinstance(info.get("profile_config"), dict) else {}
-                effective = effective_profile_config(profile, cfg)
-        else:
-            with memory._pool.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(SELECT_BANK, {"bank_id": bank_id})
-                    row = cur.fetchone()
-                conn.rollback()
-            if row is None:
+        try:
+            info = self._read_bank_profile_info(bank_id, memory=memory)
+        except ApiError as e:
+            if e.status == 404:
                 return
-            profile = row[7] if len(row) > 7 and row[7] else DEFAULT_BANK_PROFILE
-            cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
+            raise
+        profile = info.get("profile") or DEFAULT_BANK_PROFILE
+        effective = info.get("effective_profile_config")
+        if not isinstance(effective, dict):
+            cfg = info.get("profile_config") if isinstance(info.get("profile_config"), dict) else {}
             effective = effective_profile_config(profile, cfg)
         reason = self._recall_allowed_error_message(bank_id, profile, effective, action="queried")
         if reason is not None:
@@ -638,9 +625,10 @@ class Service:
             raise ApiError(400, str(e)) from None
         return {"bank": self._read_bank_dict(bank_id)}
 
-    def _read_bank_profile_info(self, bank_id: str) -> dict:
+    def _read_bank_profile_info(self, bank_id: str, *, memory=None) -> dict:
         """Read a bank's profile info via `Memory.bank_profile`, or `SELECT_BANK` fallback."""
-        bank_profile_fn = getattr(self.memory, "bank_profile", None)
+        mem = self.memory if memory is None else memory
+        bank_profile_fn = getattr(mem, "bank_profile", None)
         if callable(bank_profile_fn):
             try:
                 return bank_profile_fn(bank_id)
@@ -650,7 +638,7 @@ class Service:
                     raise ApiError(404, f"no such bank: {bank_id}") from None
                 raise ApiError(400, msg) from None
 
-        with self.memory._pool.connection() as conn:
+        with mem._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(SELECT_BANK, {"bank_id": bank_id})
                 row = cur.fetchone()
