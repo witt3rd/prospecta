@@ -447,39 +447,18 @@ class Service:
             raise ApiError(400, "context must be a JSON object")
 
         mem = self._bank(body, embeds=False)
-        bank_id = mem.default_bank_id
-        record_feedback_fn = getattr(mem, "record_feedback", None)
-        if callable(record_feedback_fn):
-            try:
-                accounting = record_feedback_fn(
-                    doc_uuid,
-                    signal,
-                    bank_id=bank_id,
-                    context=context or {},
-                )
-            except ValueError as e:
-                msg = str(e)
-                if msg.startswith("No such document"):
-                    raise ApiError(404, f"no such document: {doc_uuid}") from None
-                raise ApiError(400, msg) from None
-        else:
-            with mem._pool.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
-                        (bank_id, doc_uuid),
-                    )
-                    if cur.fetchone() is None:
-                        conn.rollback()
-                        raise ApiError(404, f"no such document: {doc_uuid}")
-                accounting = record_recall_feedback(
-                    conn,
-                    bank_id=bank_id,
-                    document_id=doc_uuid,
-                    signal=signal,
-                    context=context or {},
-                )
-                conn.commit()
+        try:
+            accounting = self._record_feedback_for_bank(
+                mem,
+                bank_id=mem.default_bank_id,
+                document_id=doc_uuid,
+                signal=signal,
+                context=context or {},
+            )
+        except LookupError:
+            raise ApiError(404, f"no such document: {doc_uuid}") from None
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
         return {"status": "ok", "accounting": accounting}
 
     def accounting(self, bank: str | None = None, limit: int = 50) -> dict:
@@ -488,24 +467,14 @@ class Service:
             raise ApiError(400, "limit must be an integer 1..500")
         if bank is not None:
             mem = self._bank({"bank": bank}, embeds=False)
-            bank_id: str | None = mem.default_bank_id
-            all_banks = False
+            banks: list[str] | None = [mem.default_bank_id]
         else:
             mem = self.memory
-            bank_id = None
-            all_banks = True
-        recall_accounting_fn = getattr(mem, "recall_accounting", None)
-        if callable(recall_accounting_fn):
-            try:
-                summary = recall_accounting_fn(
-                    bank_id=bank_id, review_limit=limit, all_banks=all_banks
-                )
-            except ValueError as e:
-                raise ApiError(400, str(e)) from None
-        else:
-            with mem._pool.connection() as conn:
-                summary = recall_accounting_summary(conn, bank_id=bank_id, review_limit=limit)
-                conn.rollback()
+            banks = None
+        try:
+            summary = self._read_recall_accounting(mem, banks=banks, limit=limit)
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
         return {"status": "ok", "accounting": summary}
 
     def dream(self, body: dict) -> dict:
@@ -1157,55 +1126,50 @@ class Service:
 
 
 
-    def _lung_record_feedback(self, bank: str, document_id: str, signal: str, context: dict) -> dict:
-        try:
-            validate_bank_id(bank)
-        except ValueError:
-            raise _LungUnavailable("scope", f"unknown bank: {bank}") from None
-        try:
-            doc_uuid = str(uuid.UUID(document_id))
-        except ValueError:
-            return self.lung_unavailable("malformed", f"invalid document_id: {document_id}")
-        if signal not in RECALL_FEEDBACK_SIGNALS:
-            return self.lung_unavailable("malformed", f"invalid signal: {signal}")
-        self._lung_need_banks([bank])
-        record_feedback_fn = getattr(self.memory, "record_feedback", None)
+    @staticmethod
+    def _record_feedback_for_bank(
+        mem,
+        *,
+        bank_id: str,
+        document_id: str,
+        signal: str,
+        context: dict,
+    ) -> dict:
+        """Record one feedback event via Memory.record_feedback, or raw SQL for minimal fakes.
+
+        Raises LookupError when the target document does not exist in `bank_id`.
+        """
+        record_feedback_fn = getattr(mem, "record_feedback", None)
         if callable(record_feedback_fn):
             try:
-                accounting = record_feedback_fn(
-                    doc_uuid,
+                return record_feedback_fn(
+                    document_id,
                     signal,
-                    bank_id=bank,
+                    bank_id=bank_id,
                     context=context,
                 )
             except ValueError as e:
-                msg = str(e)
-                if msg.startswith("No such document"):
-                    return self.lung_unavailable("scope", f"unknown document: {doc_uuid}")
-                return self.lung_unavailable("malformed", msg)
-        else:
-            with self.memory._pool.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
-                        (bank, doc_uuid),
-                    )
-                    if cur.fetchone() is None:
-                        conn.rollback()
-                        return self.lung_unavailable("scope", f"unknown document: {doc_uuid}")
-                accounting = record_recall_feedback(
-                    conn,
-                    bank_id=bank,
-                    document_id=doc_uuid,
-                    signal=signal,
-                    context=context,
+                if str(e).startswith("No such document"):
+                    raise LookupError(f"no such document: {document_id}") from None
+                raise
+        with mem._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
+                    (bank_id, document_id),
                 )
-                conn.commit()
-        return {
-            "status": "ok",
-            "accounting": accounting,
-            "retention": self._lung_retention(),
-        }
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    raise LookupError(f"no such document: {document_id}")
+            accounting = record_recall_feedback(
+                conn,
+                bank_id=bank_id,
+                document_id=document_id,
+                signal=signal,
+                context=context,
+            )
+            conn.commit()
+            return accounting
 
     @staticmethod
     def _merge_lung_accounting_summaries(per_bank: list[dict], limit: int) -> dict:
@@ -1228,6 +1192,64 @@ class Service:
             "review_candidates": merged_candidates[:limit],
         }
 
+    @classmethod
+    def _read_recall_accounting(cls, mem, *, banks: list[str] | None, limit: int) -> dict:
+        """Read recall accounting via Memory.recall_accounting, or raw SQL for minimal fakes."""
+        recall_accounting_fn = getattr(mem, "recall_accounting", None)
+        if callable(recall_accounting_fn):
+            if banks is None:
+                return recall_accounting_fn(bank_id=None, review_limit=limit, all_banks=True)
+            if len(banks) == 1:
+                return recall_accounting_fn(bank_id=banks[0], review_limit=limit, all_banks=False)
+            per_bank = [
+                recall_accounting_fn(bank_id=b, review_limit=limit, all_banks=False)
+                for b in dict.fromkeys(banks)
+            ]
+            return cls._merge_lung_accounting_summaries(per_bank, limit)
+        with mem._pool.connection() as conn:
+            try:
+                if banks is None:
+                    return recall_accounting_summary(conn, bank_id=None, review_limit=limit)
+                if len(banks) == 1:
+                    return recall_accounting_summary(conn, bank_id=banks[0], review_limit=limit)
+                per_bank = [
+                    recall_accounting_summary(conn, bank_id=b, review_limit=limit)
+                    for b in dict.fromkeys(banks)
+                ]
+                return cls._merge_lung_accounting_summaries(per_bank, limit)
+            finally:
+                conn.rollback()
+
+    def _lung_record_feedback(self, bank: str, document_id: str, signal: str, context: dict) -> dict:
+        try:
+            validate_bank_id(bank)
+        except ValueError:
+            raise _LungUnavailable("scope", f"unknown bank: {bank}") from None
+        try:
+            doc_uuid = str(uuid.UUID(document_id))
+        except ValueError:
+            return self.lung_unavailable("malformed", f"invalid document_id: {document_id}")
+        if signal not in RECALL_FEEDBACK_SIGNALS:
+            return self.lung_unavailable("malformed", f"invalid signal: {signal}")
+        self._lung_need_banks([bank])
+        try:
+            accounting = self._record_feedback_for_bank(
+                self.memory,
+                bank_id=bank,
+                document_id=doc_uuid,
+                signal=signal,
+                context=context,
+            )
+        except LookupError:
+            return self.lung_unavailable("scope", f"unknown document: {doc_uuid}")
+        except ValueError as e:
+            return self.lung_unavailable("malformed", str(e))
+        return {
+            "status": "ok",
+            "accounting": accounting,
+            "retention": self._lung_retention(),
+        }
+
     def _lung_accounting(self, banks: list[str] | None, limit: int) -> dict:
         if banks is not None:
             for b in banks:
@@ -1236,34 +1258,10 @@ class Service:
                 except ValueError:
                     raise _LungUnavailable("scope", f"unknown bank: {b}") from None
             self._lung_need_banks(banks)
-        recall_accounting_fn = getattr(self.memory, "recall_accounting", None)
-        if callable(recall_accounting_fn):
-            try:
-                if banks is None:
-                    summary = recall_accounting_fn(bank_id=None, review_limit=limit, all_banks=True)
-                elif len(banks) == 1:
-                    summary = recall_accounting_fn(bank_id=banks[0], review_limit=limit, all_banks=False)
-                else:
-                    per_bank = [
-                        recall_accounting_fn(bank_id=b, review_limit=limit, all_banks=False)
-                        for b in dict.fromkeys(banks)
-                    ]
-                    summary = self._merge_lung_accounting_summaries(per_bank, limit)
-            except ValueError as e:
-                return self.lung_unavailable("malformed", str(e))
-        else:
-            with self.memory._pool.connection() as conn:
-                if banks is None:
-                    summary = recall_accounting_summary(conn, bank_id=None, review_limit=limit)
-                elif len(banks) == 1:
-                    summary = recall_accounting_summary(conn, bank_id=banks[0], review_limit=limit)
-                else:
-                    per_bank = [
-                        recall_accounting_summary(conn, bank_id=b, review_limit=limit)
-                        for b in dict.fromkeys(banks)
-                    ]
-                    summary = self._merge_lung_accounting_summaries(per_bank, limit)
-                conn.rollback()
+        try:
+            summary = self._read_recall_accounting(self.memory, banks=banks, limit=limit)
+        except ValueError as e:
+            return self.lung_unavailable("malformed", str(e))
         return {
             "status": "ok",
             "accounting": summary,
