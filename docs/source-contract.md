@@ -131,7 +131,8 @@ included (`true`) in Stage 1 for both the questions and task forms;
 `reranker_model` / `decision_model` override the stage 2 / decision model for the call.
 Both `/lookup` forms enforce the target bank's `effective_profile_config(profile, profile_config)['recall_allowed']`
 policy: when `recall_allowed` is `false` (for example, `staging` banks by default), `/lookup` returns
-`403`.
+`403` (both via pre-check using the shared `Service._recall_allowed_error_message` helper and by
+mapping `PermissionError` from `Memory.recall` or `Memory.recall_for_task` to `403`).
 
 **The questions form** runs each question through Stage 1 + Stage 2 (no Stage 0 gate) and returns the
 best hit per record.
@@ -186,11 +187,12 @@ read a bank's profile, stored `profile_config`, and `effective_profile_config` v
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
-- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']`
-- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']`
+- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs)
+- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `PermissionError`, and `2` on unexpected errors)
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
-- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
+- `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
+- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; exits `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `ValueError` or `PermissionError`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
