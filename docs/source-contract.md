@@ -110,7 +110,7 @@ All idempotent; they take the record's reference, never its text.
 | `POST /banks/profile` | `{"bank"\|"bank_id"?,"profile"?,"profile_config"?}` (at least one of `profile` or `profile_config`) | `{"bank":{...}}` |
 | `POST /feedback` | `{"document_id","signal","bank"?,"context"?:{...}}` | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"}}` |
 | `GET /accounting?bank=&limit=` | | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]}}` |
-| `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
+| `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"promote_used_min"?:1,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true,"as_of_date"?:"YYYY-MM-DD"}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
 | `POST /index` | `{"kind","record_id"}` or `{"kind","reindex":true,"concurrency"?}` | status per above |
 | `POST /remove` | `{"kind","record_id"}` | status |
 | `POST /reconcile` | `{"references":[{"kind","record_id"} or {"kind","project","title"}], "concurrency"?}` (any number, at least 1) | `{"indexed","unchanged","removed","absent","unreadable":[{"reference","error"}]}` |
@@ -318,8 +318,19 @@ for an unknown bank). Python callers have the same operations on `Memory`:
 never auto-retire. When `effective_profile_config(profile, profile_config)['window']` is set (a
 positive integer number of days), `plan_dream` / `run_dream` restrict clustering, retirement, and
 staging promotion to notes dated within `[as_of - window, as_of]` (notes without a date or outside
-the window are skipped). By default `include_superseded` is `false` and `include_harmful` is `true`;
-`limit` accepts `1..5000` (default `500`).
+the window are skipped). `as_of_date` (optional ISO `YYYY-MM-DD` string, or `datetime.date` in Python)
+pins `as_of` for deterministic windowed and `retention_days` dreaming passes (defaulting to today in
+the bank's timezone; invalid strings return `400` on `POST /dream` or `ValueError` in `Memory.dream`).
+`promote_used_min` (integer `>= 1`, default `1`) sets the minimum `used` count required to propose
+`promote_from_staging` for unverified staging notes (`400` / `ValueError` otherwise). By default
+`include_superseded` is `false` and `include_harmful` is `true`; `limit` accepts `1..5000` (default
+`500`).
+
+Python callers have the same operation on `Memory`:
+`Memory.dream(bank_id=None, *, target_bank_id=None, dry_run=True, cosine_threshold=0.90, jaccard_threshold=0.85, promote_used_min=1, limit=500, include_superseded=False, include_harmful=True, as_of_date=None)`
+returns a `DreamReport` (`dry_run=True` rolls back the transaction; `dry_run=False` commits and
+promotes qualified staging notes via `Memory.retain` using `self`'s `embed` callable, raising
+`RuntimeError` if promotion is needed without an embedder).
 
 ### Reconcile
 
