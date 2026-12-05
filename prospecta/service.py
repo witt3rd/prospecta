@@ -258,6 +258,8 @@ class Service:
             got = memory.recall_for_task(
                 title=task["title"], ask=task["ask"], done=task.get("done"),
                 project=task.get("project"), max_tokens=max_tokens, **self._recall_options(body))
+        except PermissionError as e:
+            raise ApiError(403, str(e)) from None
         except ValueError as e:
             raise ApiError(400, str(e)) from None
         return {"task": {"queries": got.queries, "context": got.block,
@@ -266,6 +268,21 @@ class Service:
                                       for s in got.searches],
                          "results": [_cited_hit(h) for h in got.items],
                          "fallbacks": got.fallbacks, "error": got.error}}
+
+    @staticmethod
+    def _recall_allowed_error_message(
+        bank_id: str,
+        profile: str,
+        effective: dict,
+        *,
+        action: str = "queried",
+    ) -> str | None:
+        """Return a refusal reason when effective_profile_config['recall_allowed'] is false, else None."""
+        if effective.get("recall_allowed", True):
+            return None
+        if profile == "staging":
+            return f"staging bank cannot be {action} for recall: {bank_id}"
+        return f"{profile} bank cannot be {action} for recall (recall_allowed=false): {bank_id}"
 
     def _enforce_lookup_recall_allowed(self, memory) -> None:
         """Refuse POST /lookup when the target bank's effective profile config sets recall_allowed=false."""
@@ -296,13 +313,9 @@ class Service:
             profile = row[7] if len(row) > 7 and row[7] else DEFAULT_BANK_PROFILE
             cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
             effective = effective_profile_config(profile, cfg)
-        if not effective.get("recall_allowed", True):
-            detail = (
-                f"staging bank cannot be queried for recall: {bank_id}"
-                if profile == "staging"
-                else f"{profile} bank cannot be queried for recall (recall_allowed=false): {bank_id}"
-            )
-            raise ApiError(403, detail)
+        reason = self._recall_allowed_error_message(bank_id, profile, effective, action="queried")
+        if reason is not None:
+            raise ApiError(403, reason)
 
     def lookup(self, body: dict) -> dict:
         memory = self._bank(body)
@@ -341,6 +354,8 @@ class Service:
             try:
                 hits = memory.recall([q], limit=limit * 3, metadata_filter=flt or None,
                                           **options, **({"_trace": traces} if explain else {}))
+            except PermissionError as e:
+                raise ApiError(403, str(e)) from None
             except ValueError as e:     # e.g. a depth that is neither standard nor deep
                 raise ApiError(400, str(e)) from None
             best: dict[tuple, dict] = {}
@@ -1095,12 +1110,9 @@ class Service:
                 raise _LungUnavailable("scope", f"unknown bank: {b}")
             if check_recall:
                 profile, cfg = found[b]
-                if not effective_profile_config(profile, cfg).get("recall_allowed", True):
-                    detail = (
-                        f"staging bank cannot be attached for recall: {b}"
-                        if profile == "staging"
-                        else f"{profile} bank cannot be attached for recall (recall_allowed=false): {b}"
-                    )
+                effective = effective_profile_config(profile, cfg)
+                detail = self._recall_allowed_error_message(b, profile, effective, action="attached")
+                if detail is not None:
                     raise _LungUnavailable("scope", detail)
 
     def _lung_delete_bank(self, bank: str) -> dict:
