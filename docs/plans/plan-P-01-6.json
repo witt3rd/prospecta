@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 5 landed effective_profile_config['auto_retire'] enforcement in prospecta/dream.py (bf923cf) and schema/source-contract/CHANGELOG documentation for migrations 0021/0022, bank profiles, recall accounting ops, and POST /dream (f4baab7). Core PROSPECTA-P0 backend behavior is in place, with three focused operator/API ergonomics gaps remaining: (1) prospecta/cli/__main__.py and prospecta/cli/bank.py do not yet expose a `set-profile` subcommand backed by Memory.set_profile_config; (2) prospecta/service.py does not yet expose an HTTP endpoint (e.g. POST /banks/profile or PATCH-style update) to update a bank's profile and profile_config via Memory.set_profile_config; and (3) prospecta/cli/__main__.py and prospecta/cli/search.py do not yet expose `--include-superseded` on `prospecta search`.",
+    "rationale": "Factor the remaining operator CLI and HTTP profile-management / superseded-search gaps into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: add `set-profile` CLI subcommand backed by Memory.set_profile_config. Priority 1: expose bank profile/profile_config update endpoint in prospecta/service.py and add `--include-superseded` to `prospecta search`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so CLI and service changes must be verified with unit/mock tests under PROSPECTA_TIER1=1. Note that `prospecta/cli/__main__.py` is shared between `set-profile` and `search --include-superseded`, so those two items are serialized with a dependency edge to prevent merge conflicts."
+  },
+  "items": [
+    {
+      "slug": "p01-w6-cli-set-profile",
+      "title": "Add set-profile CLI subcommand backed by Memory.set_profile_config",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/bank.py",
+        "tests/test_cli_set_profile.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w6-service-set-profile",
+      "title": "Expose POST /banks/profile endpoint in prospecta/service.py backed by Memory.set_profile_config",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_set_profile.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w6-cli-search-include-superseded",
+      "title": "Expose --include-superseded flag on prospecta search CLI",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/search.py",
+        "tests/test_cli_search_superseded.py"
+      ],
+      "deps": [
+        "p01-w6-cli-set-profile"
+      ],
+      "priority": 1
+    }
+  ]
+}
