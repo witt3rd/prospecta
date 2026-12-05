@@ -6,6 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+Migration `0021` (`0021_bank_profiles.sql`) adds `banks.profile` (`task_domain`, `lived_experience`, or `staging`) and `banks.profile_config` (`jsonb`, default `{}`), with per-profile policy defaults and validation in `prospecta/bank_defaults.py` (`effective_profile_config`, `Memory.set_profile_config`). `GET /banks` and `POST /banks` expose `profile` and `profile_config`, `create-bank` accepts `--profile` and `--profile-config`, and `/lung-memory/1` `recall` enforces `effective_profile_config['recall_allowed']` (refusing `staging` banks by default).
+
+Migration `0022` (`0022_recall_accounting.sql`) adds `recall_feedback` (append-only per-note signal ledger) and `note_accounting` (per-note `considered`, `recalled`, `used`, `harmful` counters and `verification_status`). `POST /lung-memory/1` gains `record_feedback` and `accounting` ops, and automatically emits best-effort `considered`/`recalled` signals on `recall` and `search`. Stage 1 excludes `superseded` notes by default unless `include_superseded=True` is passed (`Memory.recall`, `_index.search`, `POST /lookup`).
+
+Offline dreaming (`prospecta/dream.py`, `prospecta dream`, and `POST /dream`) clusters near-duplicate notes via pgvector cosine similarity and `exact_tsv` Jaccard similarity and emits `merge`, `retire`, and `promote_from_staging` proposals. `dry_run` defaults to `true`, and `retire` proposals are gated by `effective_profile_config['auto_retire']` (so `lived_experience` banks never auto-retire).
+
 `POST /lung-memory/1` gains `{"op":"delete_bank","bank"}` (only `lung-scratch-*` banks: documents, bank row and the bank's partial indexes go; any other name is `unavailable scope`), and a recall or search naming a bank that does not exist is now `{"status":"unavailable","reason":"scope","detail":"unknown bank: <name>"}` (checked for all banks before anything runs) instead of an empty result. Docs say a recall takes about 5 s; use a 30 s timeout.
 
 The default query-writer model is now `openrouter/deepseek/deepseek-v4.1-flash-1017` (was `openrouter/google/gemini-2.5-flash-lite`,

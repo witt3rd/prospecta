@@ -101,10 +101,13 @@ All idempotent; they take the record's reference, never its text.
 | call | body / query | answer |
 |---|---|---|
 | `GET /healthz` | | `{"status":"ok"}` (no auth) |
-| `POST /lookup` | `{"questions":[...], "limit":10, "kind"?, "project"?, "person"?, "audience_key"?, "allowed_audience_keys"?, "allowed_projects"?, "date_from"?, "date_to"?, "excluded_sources"?, "reranker_model"?, "decision_model"?}` | `{"results":[{"question", "results":[{"kind","record_id","revision","score","created_on","match_kind","exact_snippet","relevance_score"}]}]}` |
-| `POST /lookup` (a task brief) | `{"task":{"title","ask","done"?,"project"?}, "max_tokens"?, "date_from"?, "date_to"?, "excluded_sources"?, "reranker_model"?, "decision_model"?}` (no `limit`) | `{"task":{"queries":[...], "context":"## Recalled Project Context ...", "searches":[{"query","terms","date_from","date_to"}], "results":[{"source","created_on","kind","record_id","revision","project","match_kind","exact_snippet","relevance_score","found_by"}], "fallbacks":[...], "error":null}}` |
+| `POST /lookup` | `{"questions":[...], "limit":10, "kind"?, "project"?, "person"?, "audience_key"?, "allowed_audience_keys"?, "allowed_projects"?, "date_from"?, "date_to"?, "excluded_sources"?, "include_superseded"?:false, "reranker_model"?, "decision_model"?}` | `{"results":[{"question", "results":[{"kind","record_id","revision","score","created_on","match_kind","exact_snippet","relevance_score"}]}]}` |
+| `POST /lookup` (a task brief) | `{"task":{"title","ask","done"?,"project"?}, "max_tokens"?, "date_from"?, "date_to"?, "excluded_sources"?, "include_superseded"?:false, "reranker_model"?, "decision_model"?}` (no `limit`) | `{"task":{"queries":[...], "context":"## Recalled Project Context ...", "searches":[{"query","terms","date_from","date_to"}], "results":[{"source","created_on","kind","record_id","revision","project","match_kind","exact_snippet","relevance_score","found_by"}], "fallbacks":[...], "error":null}}` |
 | `POST /retain` | `{"content","source","bank"?,"metadata"?:{"created_on","project","person","kind"},"tags"?,"create"?}` | `{"document_id","status":"created"|"replaced"|"unchanged"}` |
-| `POST /lung-memory/1` | lung's wire: `{"op":"recall"|"search"|"retain", ...}` (see "The `lung-memory/1` adapter") | `{"status":"ok","records":[...]}`, `{"status":"retained","id"}` or `{"status":"unavailable","reason"}`, each with `"retention"` |
+| `POST /lung-memory/1` | lung's wire: `{"op":"recall"|"search"|"retain"|"delete_bank"|"record_feedback"|"accounting", ...}` (see "The `lung-memory/1` adapter") | `{"status":"ok","records":[...]}`, `{"status":"retained","id"}`, `{"status":"ok","accounting":{...}}` or `{"status":"unavailable","reason"}`, each with `"retention"` |
+| `GET /banks` | | `{"banks":[{"bank_id","embedding_dim","embedding_model_id","mission","retain_mission","profile","profile_config","created_at","updated_at"}]}` |
+| `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
+| `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
 | `POST /index` | `{"kind","record_id"}` or `{"kind","reindex":true,"concurrency"?}` | status per above |
 | `POST /remove` | `{"kind","record_id"}` | status |
 | `POST /reconcile` | `{"references":[{"kind","record_id"} or {"kind","project","title"}], "concurrency"?}` (any number, at least 1) | `{"indexed","unchanged","removed","absent","unreadable":[{"reference","error"}]}` |
@@ -187,6 +190,14 @@ on first use (a recall or search of a bank that does not exist is an error, belo
 | `{"op":"search","query":"...","banks":["b1"]}` | the questions form of `/lookup` (best chunk per note, best first, 10 per bank) over each bank | the same |
 | `{"op":"retain","bank":"b1","text":"...","source":"..."}` | `/retain` with `create`: `source` is the idempotency key (same key and text: unchanged; same key, new text: replaced) | `{"status":"retained","id":"<document id>","retention":"..."}` |
 | `{"op":"delete_bank","bank":"lung-scratch-x"}` | this service's own op (not in the Lean spec): removes a scratch bank. Only an exact name starting `lung-scratch-` is allowed. Its per-bank partial indexes (hnsw and the two lexical, per kind) are dropped, then in one transaction its documents and the bank row are deleted (the schema's `ON DELETE CASCADE` takes the items, links, entities, events and source refs) | `{"status":"deleted","bank":"...","documents":N,"retention":"..."}`, `N` counted before the delete |
+| `{"op":"record_feedback","bank":"b1","document_id":"<uuid>","signal":"used"|"harmful"|"verified"|"unverified"|"superseded"|"considered"|"recalled","context"?:{...}}` | appends a row to `recall_feedback` and updates `note_accounting` counters/status (`0022`) | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"},"retention":"..."}` |
+| `{"op":"accounting","bank"?:"b1","banks"?:["b1"],"limit"?:50}` | returns aggregate recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` (`harmful >= 1`, `verification_status = 'harmful'`, or `recalled >= 3` with `used = 0` and `unverified`). `limit` is 1..500 (default 50) | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]},"retention":"..."}` |
+
+On `recall` and `search`, `/lung-memory/1` also emits best-effort `considered` and `recalled`
+accounting signals (`source: "lung-memory/1"`) without failing the request on accounting errors.
+For `recall`, every named bank must also permit recall under
+`effective_profile_config(profile, profile_config)['recall_allowed']` (e.g. `staging` banks are
+refused with `unavailable` / `scope`).
 
 **Timing.** A `recall` takes about 5 s (the query-writer model call); a `search` has no model call and
 is faster. Callers should use a 30 s timeout.
@@ -251,6 +262,22 @@ POST /lung-memory/1  {"op":"search","query":"x","banks":["lung-class-wrk"]}     
 POST /lung-memory/1  {"op":"search","query":"x","banks":["narrow"]}          (a bank of another embedding dimension)
 -> {"status":"unavailable","reason":"provider","retention":"unattested"}
 ```
+
+### Offline dreaming (`POST /dream`)
+
+`POST /dream` runs one offline consolidation pass (`prospecta/dream.py`) over `bank` (or
+`PROSPECTA_BANK`). It clusters near-duplicate notes using stored pgvector embeddings
+(`cosine_threshold`, default `0.90`) and `exact_tsv` word sets (`jaccard_threshold`, default
+`0.85`), and emits typed proposals:
+
+- `merge`: collapse a near-duplicate cluster onto the best-accounted canonical note (preserving provenance).
+- `retire`: mark `harmful` or `recalled_without_use` notes as `superseded` (evidence-gated, never calendar-based).
+- `promote_from_staging`: promote `verified` or `used` notes from a `staging` bank into `target_bank` (or `profile_config.promote_to`).
+
+`dry_run` defaults to `true`. Even when `dry_run` is `false`, auto-retirement is gated by
+`effective_profile_config(profile, profile_config)['auto_retire']`, so `lived_experience` banks
+never auto-retire. By default `include_superseded` is `false` and `include_harmful` is `true`;
+`limit` accepts `1..5000` (default `500`).
 
 ### Reconcile
 

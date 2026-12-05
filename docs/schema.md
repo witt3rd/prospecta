@@ -1,9 +1,9 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0020` build it
+The Postgres schema as the migrations `0001` to `0022` build it
 (`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
 database; the design that uses it is `docs/postgres-hybrid.md`. Everything below was
-read from a database migrated from nothing to 0020 (pgvector 0.8.7), not from the design
+read from a database migrated from nothing to 0022 (pgvector 0.8.7), not from the design
 notes.
 
 ## Layout in one screen
@@ -62,15 +62,25 @@ config, its own indexes.
 | `channel_config` | jsonb `'[]'` (0008) | Stage 1's channel: `hybrid_chunk` and its params (`docs/recall-stages.md`). `[]` means its defaults |
 | `recall_config` | jsonb `'{}'` (0009) | rerank, expansion, gate, Stage 3, models, depth (`docs/recall-stages.md`) |
 | `link_config` | jsonb `'{}'` (0019) | **unused**: nothing reads or writes it (the linker was removed) |
+| `profile` | text `'task_domain'` (0021) | `'task_domain'` (default), `'lived_experience'`, or `'staging'` (`CHECK` constraint) |
+| `profile_config` | jsonb `'{}'` (0021) | per-profile policy overrides (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) |
 | `created_at`, `updated_at` | timestamptz | |
 
 A bank created by `Memory.create_bank` (so by `prospecta init`, `create-bank`, the service,
 `migrate-bank` and `import hindsight`) gets explicit values in the `INSERT`
 (`prospecta/bank_defaults.py`): `channel_config = [hybrid_chunk]`, `recall_config = {"rerank":
-{"enabled": true, "stage": "cross_encoder"}}`; `link_config` is left at its column default. The
+{"enabled": true, "stage": "cross_encoder"}}`, `profile = 'task_domain'` (unless specified) and
+`profile_config = {}` (validated when supplied); `link_config` is left at its column default. The
 column `DEFAULT`s stay `[]` and `{}`, and no migration writes bank config, so a bank that exists
 keeps exactly what it stored (the library never rewrites a stored config); a bank inserted by
 anything but `create_bank` runs the same `hybrid_chunk` with its defaults, with no rerank stage.
+
+**Bank profiles and `profile_config` (`prospecta/bank_defaults.py`).** `effective_profile_config(profile, profile_config)`
+merges per-profile policy defaults with the stored `profile_config` (`Memory.set_profile_config`
+validates and updates them):
+- `task_domain`: `recall_allowed = true`, `auto_retire = true`
+- `lived_experience`: `recall_allowed = true`, `auto_retire = false` (`auto_retire` can never be enabled on `lived_experience`)
+- `staging`: `recall_allowed = false`, `auto_retire = true` (staging banks are excluded from `/lung-memory/1` `recall` unless overridden, and feed `promote_from_staging` in `prospecta/dream.py`)
 
 ### documents
 
@@ -142,6 +152,25 @@ The ledger of records indexed **in place** from host-provided views
 (`docs/source-contract.md`): one row per `(bank_id, kind, record_id)` with the indexed
 `revision`, the filter columns the view supplied (`person`, `project`, `created_date`,
 `audience_key`) and the `document_id` of an empty anchor document. It holds no record text.
+
+### recall_feedback and note_accounting (0022)
+
+Evidence-gated recall accounting for documents, used by `/lung-memory/1` and offline dreaming
+(`prospecta/dream.py`):
+
+- **`recall_feedback`**: append-only ledger (`id` bigserial PK, `bank_id` → `banks` cascade,
+  `document_id` → `documents` cascade, `signal` text, `context` jsonb `'{}'`, `created_at`
+  timestamptz). Valid signals: `'considered'`, `'recalled'`, `'used'`, `'harmful'`,
+  `'verified'`, `'unverified'`, `'superseded'`. Indexes: `(bank_id, document_id, created_at DESC)`
+  and `(bank_id, created_at DESC)`.
+- **`note_accounting`**: per-note counters and status keyed by `(bank_id, document_id)` (both
+  foreign keys cascade on delete): `considered`, `recalled`, `used`, `harmful` (integer >= 0,
+  default `0`), `verification_status` (`'unverified'` default, `'verified'`, `'harmful'`, or
+  `'superseded'`), and `last_feedback_at` (timestamptz). Index:
+  `note_accounting_bank_status_idx` on `(bank_id, verification_status, harmful DESC, recalled DESC)`.
+
+Stage 1 (`_STAGE1_SQL`) excludes notes whose `note_accounting.verification_status = 'superseded'`
+by default unless `include_superseded=True` is requested.
 
 ### Event tables
 
@@ -234,3 +263,5 @@ entity and link rows (if the bank has any) and its `source_refs` row by cascade.
 | 0018 | a version marker; it once owed the keyword expression index `memory_items_keyword_gin` (post-commit). That index is no longer built, a database that has it keeps it (unused) |
 | 0019 | `banks.link_config` (unused; its SQL comment cites a page that was deleted with the code it described) |
 | 0020 | `memory_items.exact_tsv` + GIN (**rewrites `memory_items`**) |
+| 0021 | `banks.profile` (`task_domain`, `lived_experience`, `staging`) and `banks.profile_config` (additive) |
+| 0022 | `recall_feedback` and `note_accounting` tables + indexes (additive) |
