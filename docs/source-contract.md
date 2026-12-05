@@ -184,16 +184,20 @@ is omitted, `Service.set_bank_profile` preserves the bank's existing `profile_co
 read a bank's profile, stored `profile_config`, and `effective_profile_config` via
 `Memory.bank_profile(bank_id=None)` (returning `{"bank_id", "profile", "profile_config",
 "effective_profile_config"}`, or raising `ValueError` if `bank_id` is invalid or unknown).
+`Memory.set_channel_config(config, bank_id=None)` and `Memory.set_recall_config(config, bank_id=None)`
+likewise default to the instance's bank only when `bank_id is None`, validating explicit `bank_id`
+values via `validate_bank_id` (so an empty or invalid `bank_id` raises `ValueError` before any
+database call).
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
 - `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict` or `PermissionError`, and `2` on unexpected errors)
 - `prospecta --bank <bank> retain <content> [--source ...] [--path ...] [--tags ...]` (exits `4` on invalid inputs / `ValueError`, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
-- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `PermissionError`, and `2` on unexpected errors; prints JSON `{"bank_id", "profile", "profile_config", "effective_profile_config"}`)
-- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
+- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, rejecting an explicit empty `--bank ""` instead of defaulting to `prospecta`; exits `4` on invalid inputs, `3` on `PermissionError`, and `2` on unexpected errors; prints JSON `{"bank_id", "profile", "profile_config", "effective_profile_config"}`)
+- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging`, and `2` on unexpected errors)
 - `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
-- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; exits `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `ValueError` or `PermissionError` from `bank_profile`/`recall_accounting` or `prospecta.cli.bank.run_stats`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`; `prospecta.cli.bank.run_stats` likewise returns `bank_id`, `profile`, `profile_config`, and `effective_profile_config`)
+- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; rejects an explicit empty `--bank ""` instead of defaulting to `prospecta`, exiting `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, rejecting an explicit empty `--bank ""` instead of defaulting to `prospecta`; exits `4` on invalid inputs, `3` on `ValueError` or `PermissionError` from `bank_profile`/`recall_accounting` or `prospecta.cli.bank.run_stats`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`; `prospecta.cli.bank.run_stats` likewise returns `bank_id`, `profile`, `profile_config`, and `effective_profile_config`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]` (exits `4` on invalid inputs/arguments, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
@@ -315,8 +319,9 @@ appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verifie
 (`400` for an invalid UUID, unknown `signal`, or non-object `context`; `404` when the bank or
 document does not exist). `GET /accounting` returns aggregate `note_accounting` totals, `by_status`
 counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or across all banks
-when omitted, with `?limit=` in `1..500` (default `50`; `400` for an invalid bank or limit, `404`
-for an unknown bank). Python callers have the same operations on `Memory`:
+when omitted, with `?limit=` in `1..500` (default `50`; `400` for a blank or invalid `?bank=` or
+`?limit=`, `404` for an unknown bank). `GET /coverage` likewise preserves blank query values
+(`?bank=`) and returns `400` rather than falling back to defaults. Python callers have the same operations on `Memory`:
 `Memory.record_feedback(document_id, signal, *, bank_id=None, context=None)` and
 `Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)` (`POST /feedback`
 delegates to `Memory.record_feedback`, and `GET /accounting` delegates to
