@@ -187,7 +187,8 @@ read a bank's profile, stored `profile_config`, and `effective_profile_config` v
 
 **CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
 superseded controls:
-- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs)
+- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict` or `PermissionError`, and `2` on unexpected errors)
+- `prospecta --bank <bank> retain <content> [--source ...] [--path ...] [--tags ...]` (exits `4` on invalid inputs / `ValueError`, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
 - `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `PermissionError`, and `2` on unexpected errors; prints JSON `{"bank_id", "profile", "profile_config", "effective_profile_config"}`)
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
 - `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
@@ -350,7 +351,7 @@ Python callers have the same operation on `Memory`:
 returns a `DreamReport` (`dry_run=True` rolls back the transaction; `dry_run=False` commits and
 promotes qualified staging notes via `Memory.retain` using `self`'s `embed` callable, raising
 `RuntimeError` if promotion is needed without an embedder), and `POST /dream` delegates directly to
-`Memory.dream`.
+`Memory.dream` (`403` on `PermissionError`, `404` for an unknown bank, `400` on other `ValueError` inputs, and `503` on `RuntimeError`).
 
 ### Reconcile
 
