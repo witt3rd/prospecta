@@ -1,0 +1,43 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 7 landed include_superseded forwarding in Memory.expand_and_recall / _expand_run.py (6e61eae), retention_days policy enforcement in prospecta/dream.py (40785d9), and source-contract / operating skill docs for POST /banks/profile, CLI flags, and migrations 0021/0022 (74f3970). Three small, concrete PROSPECTA-P0 reliability and operator-ergonomics gaps remain: (1) Memory.ask in prospecta/memory.py does not yet accept or forward `include_superseded` (unlike Memory.recall, Memory.search, and Memory.expand_and_recall), so Mode 2B interactive RAG callers cannot opt in to superseded notes; (2) prospecta/service.py exposes `record_feedback` and `accounting` only on `/lung-memory/1` and does not yet expose standard HTTP `POST /feedback` and `GET /accounting` endpoints for non-lung operators and dashboards; (3) `prospecta stats` in prospecta/cli/__main__.py and prospecta/cli/stats.py does not yet support `--json` (unlike `prospecta search --json` and `prospecta dream --json`) for machine-readable substrate and `--accounting` / `review_candidates` output.",
+    "rationale": "Factor the remaining Mode 2B `include_superseded` forwarding, `prospecta stats --json` machine-readable accounting output, and standard HTTP `POST /feedback` + `GET /accounting` endpoints into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: forward `include_superseded` through `Memory.ask` in `prospecta/memory.py`. Priority 1: expose `POST /feedback` and `GET /accounting` in `prospecta/service.py` backed by `record_recall_feedback` and `recall_accounting_summary`. Priority 2: add `--json` output to `prospecta stats` (including `--accounting` totals and `review_candidates`) in `prospecta/cli/__main__.py` and `prospecta/cli/stats.py`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so `Memory.ask`, HTTP `/feedback` + `/accounting`, and CLI `stats --json` must be verified with unit/mock tests under `PROSPECTA_TIER1=1`. Each item touches disjoint source and test files so all three can run in parallel without merge conflicts."
+  },
+  "items": [
+    {
+      "slug": "p01-w8-memory-ask-include-superseded",
+      "title": "Forward include_superseded through Memory.ask in prospecta/memory.py",
+      "files": [
+        "prospecta/memory.py",
+        "tests/test_memory_ask_superseded.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w8-service-feedback-accounting",
+      "title": "Expose POST /feedback and GET /accounting endpoints in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_accounting_endpoints.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w8-cli-stats-json",
+      "title": "Add --json output flag to prospecta stats (including --accounting) CLI",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/stats.py",
+        "tests/test_cli_stats_json.py"
+      ],
+      "deps": [],
+      "priority": 2
+    }
+  ]
+}
