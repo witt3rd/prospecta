@@ -192,7 +192,7 @@ superseded controls:
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
 - `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting with code `3` on `PermissionError` for disallowed banks such as `staging`)
 - `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; exits `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `ValueError` or `PermissionError`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`)
+- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, exiting `4` on invalid inputs, `3` on `ValueError` or `PermissionError` from `bank_profile`/`recall_accounting` or `prospecta.cli.bank.run_stats`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`; `prospecta.cli.bank.run_stats` likewise returns `bank_id`, `profile`, `profile_config`, and `effective_profile_config`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]`
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
@@ -240,7 +240,8 @@ request on accounting errors. Likewise, `/lung-memory/1` `record_feedback` deleg
 (merging per-bank summaries when multiple `banks` are requested).
 For `recall`, every named bank must also permit recall under
 `effective_profile_config(profile, profile_config)['recall_allowed']` (e.g. `staging` banks are
-refused with `unavailable` / `scope`).
+refused with `unavailable` / `scope`), and any `PermissionError` raised by `Memory` during
+`recall` or `search` is likewise mapped to `{"status":"unavailable","reason":"scope","detail":...}`.
 
 **Timing.** A `recall` takes about 5 s (the query-writer model call); a `search` has no model call and
 is faster. Callers should use a 30 s timeout.
@@ -273,7 +274,7 @@ reasons this service gives: `provider` (a bank of another embedding dimension, t
 stored under another source, no embedder, a recall that failed or any unexpected error), `timeout`
 (the database pool timed out, or the recall deadline was hit: a partial recall is never returned),
 `malformed` (a retain with a bank name that is not valid, or with blank text), `scope` (an unknown bank,
-or a `delete_bank` of a non-scratch name). `transport`, `cost` and `retention` are the caller's to say;
+a `PermissionError` from `Memory` such as `recall_allowed: false`, or a `delete_bank` of a non-scratch name). `transport`, `cost` and `retention` are the caller's to say;
 the service never gives them. If one of several banks
 cannot be read, the whole reply is `unavailable`: lung would otherwise believe it consulted them all.
 **400** is only for a body that parses as none of the three ops (not JSON, not an object, an unknown
