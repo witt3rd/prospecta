@@ -91,7 +91,8 @@ from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_
                                   lexical_kind_index_name, recall_accounting_summary,
                                   record_recall_feedback, validate_bank_id)
 from prospecta.dream import (DEFAULT_COSINE_THRESHOLD, DEFAULT_JACCARD_THRESHOLD,
-                             DEFAULT_SCAN_LIMIT, NoteSnapshot, run_dream)
+                             DEFAULT_PROMOTE_USED_MIN, DEFAULT_SCAN_LIMIT,
+                             NoteSnapshot, run_dream)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
 
 logger = logging.getLogger("prospecta.service")
@@ -453,8 +454,9 @@ class Service:
         """Offline dreaming/consolidation pass (dry-run by default).
 
         Body: {"bank"?, "target_bank"?, "dry_run"?: true, "cosine_threshold"?,
-               "jaccard_threshold"?, "limit"?, "include_superseded"?: false,
-               "include_harmful"?: true}
+               "jaccard_threshold"?, "promote_used_min"?: 1, "limit"?,
+               "include_superseded"?: false, "include_harmful"?: true,
+               "as_of_date"?: "YYYY-MM-DD"}
         """
         mem = self._bank(body, embeds=False)
         dry_run = body.get("dry_run", True)
@@ -488,9 +490,25 @@ class Service:
             or not (0.0 < float(jaccard_threshold) <= 1.0)
         ):
             raise ApiError(400, "jaccard_threshold must be a number in (0, 1]")
+        promote_used_min = body.get("promote_used_min", DEFAULT_PROMOTE_USED_MIN)
+        if (
+            isinstance(promote_used_min, bool)
+            or not isinstance(promote_used_min, int)
+            or promote_used_min < 1
+        ):
+            raise ApiError(400, "promote_used_min must be an integer >= 1")
         limit = body.get("limit", DEFAULT_SCAN_LIMIT)
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 5000:
             raise ApiError(400, "limit must be an integer 1..5000")
+        as_of_date_raw = body.get("as_of_date")
+        as_of_date: datetime.date | None = None
+        if as_of_date_raw is not None:
+            if not isinstance(as_of_date_raw, str):
+                raise ApiError(400, "as_of_date must be a YYYY-MM-DD date")
+            try:
+                as_of_date = datetime.date.fromisoformat(as_of_date_raw)
+            except ValueError:
+                raise ApiError(400, "as_of_date must be a YYYY-MM-DD date") from None
 
         def _promote(note: NoteSnapshot, tgt: str) -> str:
             target_mem = self._bank({"bank": tgt}, embeds=True)
@@ -516,10 +534,12 @@ class Service:
                     dry_run=dry_run,
                     cosine_threshold=float(cosine_threshold),
                     jaccard_threshold=float(jaccard_threshold),
+                    promote_used_min=promote_used_min,
                     limit=limit,
                     include_superseded=include_superseded,
                     include_harmful=include_harmful,
                     promote_fn=_promote,
+                    as_of_date=as_of_date,
                 )
             except ValueError as e:
                 conn.rollback()
