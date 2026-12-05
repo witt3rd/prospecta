@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 16 landed PermissionError -> 403 mapping in Service.lookup and shared _recall_allowed_error_message in prospecta/service.py (8963c9f), PermissionError exit-3 handling in prospecta/cli/evaluate.py and CLI bank parity in prospecta/cli/bank.py (fb02194), and source-contract/CHANGELOG documentation (931a156). Three small PROSPECTA-P0 gaps remain: (1) in prospecta/service.py, Service.create_bank and Service.set_bank_profile still issue direct SELECT_BANK queries to serialize the updated bank instead of delegating to a shared bank read/dict helper or Memory.bank_profile, and Service.lung_memory op='search' does not map Memory.recall PermissionError -> _LungUnavailable('scope', ...) when a fake/real Memory raises PermissionError; (2) in prospecta/cli/bank.py and prospecta/cli/stats.py, run_stats still uses legacy _fetch_bank_profile without returning effective_profile_config (unlike prospecta stats --bank-only and GET /banks/profile), and cmd_stats in prospecta/cli/stats.py does not map ValueError/PermissionError from bank_profile/recall_accounting to exit code 3 (returning 2 instead, inconsistent with run_stats/run_set_profile/cmd_eval); (3) docs/source-contract.md and CHANGELOG.md do not yet document the Service /lung-memory/1 search PermissionError -> scope mapping and CLI stats/bank-stats profile parity.",
+    "rationale": "Factor Service /lung-memory/1 search PermissionError -> scope mapping and create_bank/set_bank_profile bank serialization cleanup in prospecta/service.py, CLI stats/bank-stats effective_profile_config and exit-code parity in prospecta/cli/bank.py and prospecta/cli/stats.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: in prospecta/service.py, map PermissionError raised inside _lung_records (e.g. from Memory.recall during op='search' or expand_and_recall during op='recall') to _LungUnavailable('scope', str(e)), and clean up Service.create_bank / Service.set_bank_profile bank serialization without breaking existing _FakeMemory test doubles. Priority 1: in prospecta/cli/bank.py (run_stats) include effective_profile_config from Memory.bank_profile (with effective_profile_config() fallback) and in prospecta/cli/stats.py (cmd_stats) map ValueError/PermissionError to exit code 3 (consistent with run_stats/run_set_profile/cmd_eval/cmd_search) with unit tests. Priority 2: document /lung-memory/1 PermissionError -> scope mapping and CLI stats/bank-stats effective_profile_config & exit-code parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Service and CLI changes must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while preserving backward compatibility with existing _FakeMemory test doubles in test_service_profile_policy.py, test_cli_stats_json.py, and test_cli_bank_profile_delegation.py (in particular, test_service_profile_policy.py tests a fake Memory.recall that does not raise PermissionError on op='search', so Priority 0 must only map PermissionError when Memory raises it rather than breaking that fake). Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w17-service-lung-permission-and-bank-parity",
+      "title": "Map Memory PermissionError to lung scope and tighten bank serialization in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_lung_permission_parity.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w17-cli-stats-profile-and-exit-parity",
+      "title": "Add effective_profile_config to CLI bank stats and unify ValueError/PermissionError exit 3 in stats CLI",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/stats.py",
+        "tests/test_cli_stats_profile_parity.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w17-docs-lung-and-cli-stats-parity",
+      "title": "Document lung-memory/1 PermissionError scope mapping and CLI stats parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w17-service-lung-permission-and-bank-parity",
+        "p01-w17-cli-stats-profile-and-exit-parity"
+      ],
+      "priority": 2
+    }
+  ]
+}
