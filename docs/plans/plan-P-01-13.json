@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 12 landed `--as-of-date` and `--promote-used-min` on `prospecta dream` CLI with `Memory.dream` delegation (126a405), `Memory.bank_profile(bank_id=None)` in `prospecta/memory.py` (501b302), and source-contract/CHANGELOG documentation (647ef3d). Three small PROSPECTA-P0 HTTP/CLI/Python-API gaps remain: (1) `GET /banks/<bank_id>/profile` (or `GET /banks/profile?bank=...`) does not exist in `prospecta/service.py`, so HTTP callers cannot read a bank's `profile`, stored `profile_config`, and `effective_profile_config` via `Memory.bank_profile(...)` without listing all banks and merging defaults client-side, and `Service._enforce_lookup_recall_allowed` still queries `SELECT_BANK` directly on `memory._pool` instead of calling `memory.bank_profile(...)`; (2) `prospecta/cli/bank.py` (`run_set_profile`, `run_stats`, `run_feedback`) still duplicates raw `SELECT_BANK` row-offset unpacking in `_fetch_bank_profile` and raw `record_recall_feedback` SQL/commit boilerplate instead of delegating to `Memory.bank_profile` and `Memory.record_feedback` (and `prospecta stats` in `prospecta/cli/stats.py` does not include the bank's `profile`/`effective_profile_config` when `--bank-only` is passed); (3) `docs/source-contract.md` and `CHANGELOG.md` do not yet document `GET /banks/profile` or `prospecta stats --bank-only` profile output.",
+    "rationale": "Factor the `GET /banks/profile` HTTP endpoint + `Service._enforce_lookup_recall_allowed` `Memory.bank_profile` delegation, `prospecta/cli/bank.py` + `prospecta/cli/stats.py` `Memory.bank_profile`/`Memory.record_feedback` delegation, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under `PROSPECTA_TIER1=1` without Postgres access.",
+    "priorities": "Priority 0: expose `GET /banks/profile?bank=...` in `prospecta/service.py` backed by `Memory.bank_profile(...)` and simplify `_enforce_lookup_recall_allowed` to use `bank_profile`. Priority 1: delegate `prospecta/cli/bank.py` (`run_set_profile`, `run_stats`, `run_feedback`) and `prospecta/cli/stats.py` (`--bank-only` profile/effective_profile_config) to `Memory.bank_profile` and `Memory.record_feedback` with unit tests. Priority 2: document `GET /banks/profile` and `prospecta stats --bank-only` profile output in `docs/source-contract.md` and `CHANGELOG.md`.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so `GET /banks/profile`, `_enforce_lookup_recall_allowed`, and CLI delegation must be verified with unit/fake-pool tests under `PROSPECTA_TIER1=1` (preserving compatibility with existing `_FakeMemory` test doubles in `test_service_profile_policy.py` and `test_cli_set_profile.py`). Documentation updates must pass `tests/test_docs_links.py` and `tests/test_skills.py` with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w13-service-get-bank-profile",
+      "title": "Expose GET /banks/profile endpoint in prospecta/service.py backed by Memory.bank_profile",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_bank_profile.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w13-cli-bank-profile-and-feedback-delegation",
+      "title": "Delegate CLI bank profile/feedback and stats --bank-only profile to Memory helpers",
+      "files": [
+        "prospecta/cli/bank.py",
+        "prospecta/cli/stats.py",
+        "tests/test_cli_bank_profile_delegation.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w13-docs-get-bank-profile",
+      "title": "Document GET /banks/profile and stats --bank-only profile output in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w13-service-get-bank-profile",
+        "p01-w13-cli-bank-profile-and-feedback-delegation"
+      ],
+      "priority": 2
+    }
+  ]
+}
