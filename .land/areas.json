@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "areas": [
+    {
+      "name": "docs",
+      "paths": ["docs/*", "README.md", "AGENTS.md", "PRINCIPLES.md", "CHANGELOG.md", "LICENSE", "skills/*"],
+      "exclude": ["docs/plans/*"],
+      "steps": [
+        { "run": "PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider tests/test_docs_links.py tests/test_skills.py" }
+      ]
+    },
+    {
+      "name": "plans",
+      "paths": ["docs/plans/*"],
+      "steps": []
+    },
+    {
+      "name": "python",
+      "paths": ["prospecta/*", "tests/*", "scripts/*", "pyproject.toml", "uv.lock"],
+      "steps": [
+        { "run": "bash scripts/tier1.sh" }
+      ]
+    },
+    {
+      "name": "tui",
+      "paths": ["tui/*"],
+      "steps": [
+        { "run": "cargo test --manifest-path tui/Cargo.toml" }
+      ]
+    }
+  ]
+}

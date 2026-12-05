@@ -34,4 +34,6 @@ and `python -m pytest tests/test_docs_links.py tests/test_skills.py`.
 Spire and rung-memory-prospecta adopt or adapt these skills; lessons found elsewhere come back as PRs to
 these skills; every recall PR states the skill it follows or changes.
 
-Land with `scripts/land-direct`, never open a PR.
+## Landing (`vbm-land`)
+
+Land directly to `main` with `.land/land-direct` (never open a PR, never push `main` by hand). `.land/` is protected (`LAND_PROTECTED=.land/* scripts/tier1.sh`). Area-scoped Tier 1 rules live in `.land/areas.json` (`docs/plans/*` is inert for steward planning waves).
