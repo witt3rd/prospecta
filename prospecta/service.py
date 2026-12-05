@@ -94,8 +94,7 @@ from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_
                                   lexical_kind_index_name, recall_accounting_summary,
                                   record_recall_feedback, validate_bank_id)
 from prospecta.dream import (DEFAULT_COSINE_THRESHOLD, DEFAULT_JACCARD_THRESHOLD,
-                             DEFAULT_PROMOTE_USED_MIN, DEFAULT_SCAN_LIMIT,
-                             NoteSnapshot, run_dream)
+                             DEFAULT_PROMOTE_USED_MIN, DEFAULT_SCAN_LIMIT)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
 
 logger = logging.getLogger("prospecta.service")
@@ -460,12 +459,23 @@ class Service:
         if bank is not None:
             mem = self._bank({"bank": bank}, embeds=False)
             bank_id: str | None = mem.default_bank_id
+            all_banks = False
         else:
             mem = self.memory
             bank_id = None
-        with mem._pool.connection() as conn:
-            summary = recall_accounting_summary(conn, bank_id=bank_id, review_limit=limit)
-            conn.rollback()
+            all_banks = True
+        recall_accounting_fn = getattr(mem, "recall_accounting", None)
+        if callable(recall_accounting_fn):
+            try:
+                summary = recall_accounting_fn(
+                    bank_id=bank_id, review_limit=limit, all_banks=all_banks
+                )
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+        else:
+            with mem._pool.connection() as conn:
+                summary = recall_accounting_summary(conn, bank_id=bank_id, review_limit=limit)
+                conn.rollback()
         return {"status": "ok", "accounting": summary}
 
     def dream(self, body: dict) -> dict:
@@ -528,44 +538,23 @@ class Service:
             except ValueError:
                 raise ApiError(400, "as_of_date must be a YYYY-MM-DD date") from None
 
-        def _promote(note: NoteSnapshot, tgt: str) -> str:
-            target_mem = self._bank({"bank": tgt}, embeds=True)
-            if target_mem._embed is None:
-                raise ApiError(503, "no embedder available to promote note")
-            meta = dict(note.metadata or {})
-            meta["promoted_from_bank"] = note.bank_id
-            meta["promoted_from_document_id"] = note.document_id
-            meta["promoted_from_source"] = note.source
-            return target_mem.retain(
-                note.content,
-                source=note.source,
-                tags=list(note.tags or []),
-                metadata=meta,
+        try:
+            report = mem.dream(
+                bank_id=mem.default_bank_id,
+                target_bank_id=target_bank,
+                dry_run=dry_run,
+                cosine_threshold=float(cosine_threshold),
+                jaccard_threshold=float(jaccard_threshold),
+                promote_used_min=promote_used_min,
+                limit=limit,
+                include_superseded=include_superseded,
+                include_harmful=include_harmful,
+                as_of_date=as_of_date,
             )
-
-        with mem._pool.connection() as conn:
-            try:
-                report = run_dream(
-                    conn,
-                    bank_id=mem.default_bank_id,
-                    target_bank_id=target_bank,
-                    dry_run=dry_run,
-                    cosine_threshold=float(cosine_threshold),
-                    jaccard_threshold=float(jaccard_threshold),
-                    promote_used_min=promote_used_min,
-                    limit=limit,
-                    include_superseded=include_superseded,
-                    include_harmful=include_harmful,
-                    promote_fn=_promote,
-                    as_of_date=as_of_date,
-                )
-            except ValueError as e:
-                conn.rollback()
-                raise ApiError(400, str(e)) from None
-            if dry_run:
-                conn.rollback()
-            else:
-                conn.commit()
+        except ValueError as e:
+            raise ApiError(400, str(e)) from None
+        except RuntimeError as e:
+            raise ApiError(503, str(e)) from None
         return report.to_dict()
 
     @staticmethod
@@ -726,19 +715,29 @@ class Service:
         else:
             profile_config = None
 
-        with self.memory._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(SELECT_BANK, {"bank_id": bank_id})
-                existing = cur.fetchone()
-            conn.rollback()
-        if existing is None:
-            raise ApiError(404, f"no such bank: {bank_id}")
-
-        effective_cfg = (
-            profile_config
-            if has_config
-            else (existing[8] if isinstance(existing[8], dict) else {})
-        )
+        if has_config:
+            effective_cfg = profile_config
+        else:
+            bank_profile_fn = getattr(self.memory, "bank_profile", None)
+            if callable(bank_profile_fn):
+                try:
+                    info = bank_profile_fn(bank_id)
+                except ValueError as e:
+                    msg = str(e)
+                    if msg.startswith("No such bank:"):
+                        raise ApiError(404, f"no such bank: {bank_id}") from None
+                    raise ApiError(400, msg) from None
+                stored = info.get("profile_config")
+                effective_cfg = dict(stored) if isinstance(stored, dict) else {}
+            else:
+                with self.memory._pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                        existing = cur.fetchone()
+                    conn.rollback()
+                if existing is None:
+                    raise ApiError(404, f"no such bank: {bank_id}")
+                effective_cfg = existing[8] if isinstance(existing[8], dict) else {}
         try:
             self.memory.set_profile_config(effective_cfg, bank_id=bank_id, profile=profile)
         except ValueError as e:
