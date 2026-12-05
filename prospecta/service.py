@@ -519,6 +519,77 @@ class Service:
             conn.rollback()
         return {"bank": self._bank_dict(row)}
 
+    def set_bank_profile(self, body: dict) -> dict:
+        """Update a bank's `profile` and/or `profile_config` via `Memory.set_profile_config`.
+
+        Body: {"bank" | "bank_id"?, "profile"?, "profile_config"?}
+        At least one of `profile` or `profile_config` must be provided. If neither `bank` nor
+        `bank_id` is given, defaults to `self.memory.default_bank_id`.
+        """
+        if "bank_id" in body and "bank" in body and body["bank_id"] != body["bank"]:
+            raise ApiError(400, "bank and bank_id cannot differ")
+        raw_bank = body.get("bank_id") if "bank_id" in body else body.get("bank")
+        if raw_bank is None:
+            bank_id = self.memory.default_bank_id
+        else:
+            if not isinstance(raw_bank, str) or not raw_bank:
+                raise ApiError(400, "bank must be a non-empty string")
+            try:
+                validate_bank_id(raw_bank)
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+            bank_id = raw_bank
+
+        has_profile = "profile" in body and body["profile"] is not None
+        has_config = "profile_config" in body and body["profile_config"] is not None
+        if not has_profile and not has_config:
+            raise ApiError(400, "profile or profile_config is required")
+
+        profile: str | None = None
+        if has_profile:
+            profile = body["profile"]
+            if not isinstance(profile, str):
+                raise ApiError(400, "profile must be a string")
+            try:
+                validate_bank_profile(profile)
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+
+        if has_config:
+            profile_config = body["profile_config"]
+            if not isinstance(profile_config, dict):
+                raise ApiError(400, "profile_config must be a JSON object")
+        else:
+            profile_config = None
+
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                existing = cur.fetchone()
+            conn.rollback()
+        if existing is None:
+            raise ApiError(404, f"no such bank: {bank_id}")
+
+        effective_cfg = (
+            profile_config
+            if has_config
+            else (existing[8] if isinstance(existing[8], dict) else {})
+        )
+        try:
+            self.memory.set_profile_config(effective_cfg, bank_id=bank_id, profile=profile)
+        except ValueError as e:
+            msg = str(e)
+            if msg.startswith("No such bank:"):
+                raise ApiError(404, f"no such bank: {bank_id}") from None
+            raise ApiError(400, msg) from None
+
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                row = cur.fetchone()
+            conn.rollback()
+        return {"bank": self._bank_dict(row)}
+
     def retain(self, body: dict) -> dict:
         """Save a standalone note, keyed by `source` (see the module docstring)."""
         content, source = body.get("content"), body.get("source")
@@ -1035,6 +1106,8 @@ def make_handler(service: Service, token: str | None):
                     return self._send(200, service.list_banks())
                 if route == ("POST", "/banks"):
                     return self._send(200, service.create_bank(body))
+                if route == ("POST", "/banks/profile"):
+                    return self._send(200, service.set_bank_profile(body))
                 if route == ("POST", "/dream"):
                     return self._send(200, service.dream(body))
                 if route == ("GET", "/coverage"):
