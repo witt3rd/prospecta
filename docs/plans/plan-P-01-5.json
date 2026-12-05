@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 4 landed include_superseded forwarding through RecallState/HybridChunks (2a7ed9e), Memory.recall/_index.search (ef49c96), and effective_profile_config['recall_allowed'] + POST /lookup include_superseded in prospecta/service.py (0811e53). Three targeted PROSPECTA-P0 gaps remain on main: (1) prospecta/dream.py still checks `profile == 'lived_experience'` directly instead of consulting `effective_profile_config(profile, profile_config)['auto_retire']` when gating retire proposals (so task_domain/staging banks with `auto_retire=false` in profile_config are not respected); (2) prospecta/cli/__main__.py and prospecta/cli/bank.py do not yet expose a `set-profile` (or profile-config update) CLI subcommand backed by `Memory.set_profile_config`, and `prospecta search` does not yet expose `--include-superseded`; (3) docs/schema.md, docs/source-contract.md, and CHANGELOG.md still stop at migration 0020 and do not document migrations 0021/0022, bank profiles (`task_domain`, `lived_experience`, `staging`), `profile_config` policy keys, `/lung-memory/1` accounting ops, or `POST /dream`.",
+    "rationale": "Factor the remaining PROSPECTA-P0 policy enforcement, CLI profile management, and documentation into three small (~150-line), file-disjoint, single-outcome items so workers can land them in parallel in offline sandboxes without Postgres access.",
+    "priorities": "Priority 0: enforce effective_profile_config['auto_retire'] in prospecta/dream.py. Priority 1: add `set-profile` CLI subcommand backed by Memory.set_profile_config. Priority 2: document migrations 0021/0022, bank profiles, recall accounting ops, and POST /dream in docs/schema.md, docs/source-contract.md, and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so dream and CLI changes must be verified with unit/mock tests under PROSPECTA_TIER1=1. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken anchors or references."
+  },
+  "items": [
+    {
+      "slug": "p01-w5-dream-auto-retire-policy",
+      "title": "Enforce effective_profile_config auto_retire policy in prospecta/dream.py",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream_policy.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w5-cli-set-profile",
+      "title": "Add set-profile CLI subcommand backed by Memory.set_profile_config",
+      "files": [
+        "prospecta/cli/__main__.py",
+        "prospecta/cli/bank.py",
+        "tests/test_cli_set_profile.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w5-docs-schema-contract",
+      "title": "Document migrations 0021/0022, bank profiles, recall accounting ops, and /dream in schema, source-contract, and CHANGELOG",
+      "files": [
+        "docs/schema.md",
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w5-dream-auto-retire-policy"
+      ],
+      "priority": 2
+    }
+  ]
+}
