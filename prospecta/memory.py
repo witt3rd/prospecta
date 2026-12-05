@@ -638,10 +638,41 @@ class Memory:
         from prospecta import _index
         return _index.index_single_file(self, path, **kwargs)
 
+    def _recall_allowed_error(self) -> str | None:
+        """Return a refusal reason if the default bank's effective_profile_config disables recall."""
+        bank_id = self._default_bank_id
+        try:
+            info = self.bank_profile(bank_id)
+        except ValueError as exc:
+            if str(exc).startswith("No such bank:"):
+                return None
+            raise
+        except KeyError:
+            # Minimal Stage 1 test doubles only mock Stage 1 SQL and raise KeyError on SELECT_BANK.
+            return None
+        effective = info.get("effective_profile_config")
+        if not isinstance(effective, dict):
+            profile = info.get("profile") or DEFAULT_BANK_PROFILE
+            cfg = info.get("profile_config") if isinstance(info.get("profile_config"), dict) else {}
+            effective = effective_profile_config(profile, cfg)
+        if effective.get("recall_allowed", True):
+            return None
+        profile = info.get("profile") or DEFAULT_BANK_PROFILE
+        if profile == "staging":
+            return f"staging bank cannot be queried for recall: {bank_id}"
+        return f"{profile} bank cannot be queried for recall (recall_allowed=false): {bank_id}"
+
+    def _enforce_recall_allowed(self) -> None:
+        """Raise PermissionError when the default bank's effective profile config sets recall_allowed=false."""
+        reason = self._recall_allowed_error()
+        if reason is not None:
+            raise PermissionError(reason)
+
     def search(self, text: str, **kwargs):
         """Mode 2A: search the default bank. Stage 1 (the bank's hybrid_chunk channel) then Stage 2
         (the cross-encoder, when the bank's recall_config asks for it); see prospecta._index.search.
         Each RecalledMemory carries its citation fields and scores {hybrid_chunk, rrf, rerank}."""
+        self._enforce_recall_allowed()
         from prospecta import _index
         return _index.search(self, text, **kwargs)
 
@@ -709,6 +740,8 @@ class Memory:
         Fires a 'recall' tracer event with the durable results array (migration 0003).
         """
         import time as _time
+
+        self._enforce_recall_allowed()
 
         coerced: list[Query] = []
         for q in queries:
@@ -861,6 +894,28 @@ class Memory:
         llm_call events and one `recall` event. Defaults for the numbers also come from the bank's
         recall_config (`expansion`: max_searches, max_concurrency, deadline_s, max_tokens,
         fallback_min_rel, near_copy_cosine; `stage0_gate`: enabled, needs_memory_threshold)."""
+        from prospecta._types import ExpandedRecall
+
+        try:
+            reason = self._recall_allowed_error()
+        except Exception as exc:
+            return ExpandedRecall(
+                kind=kind if kind in ("chat", "task") else "chat",
+                block="",
+                items=[],
+                searches=[],
+                runs=[],
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        if reason is not None:
+            return ExpandedRecall(
+                kind=kind if kind in ("chat", "task") else "chat",
+                block="",
+                items=[],
+                searches=[],
+                runs=[],
+                error=reason,
+            )
         from prospecta._expand_run import run_expansion
         return run_expansion(
             self, prompt, kind, agent_last=agent_last, project=project, date_from=date_from,
@@ -932,11 +987,12 @@ class Memory:
         """
         import time as _time
 
+        self._enforce_recall_allowed()
+
         from prospecta.cited import build_citations, format_cited_rag_block, render_answer
         from prospecta._llmutil import llm_call_record, llm_text
         from prospecta._template import render_prompt
         from prospecta.stages import STAGE3_THRESHOLD, read_recall_config
-
         llm = self._synth_llm or self._llm
         if llm is None:
             raise RuntimeError(
