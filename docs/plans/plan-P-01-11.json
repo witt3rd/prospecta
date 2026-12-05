@@ -1,0 +1,45 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 10 landed effective_profile_config['window'] enforcement in prospecta/dream.py (d690fd4), Memory.record_feedback and Memory.recall_accounting in prospecta/memory.py (28ce885), and skill/contract documentation in skills/recall/SKILL.md, skills/search-and-ask/SKILL.md, docs/source-contract.md, and CHANGELOG.md (8e4d176). Three small PROSPECTA-P0 API-completeness gaps remain: (1) Memory in prospecta/memory.py (the sole public export in prospecta/__init__.py) does not yet expose a dream(...) method, forcing Python library callers to import prospecta.dream.run_dream directly, duplicate promote_fn wiring, and manage transaction commit/rollback themselves; (2) POST /dream in prospecta/service.py does not yet accept as_of_date (ISO YYYY-MM-DD) or promote_used_min (int >= 1), preventing HTTP callers from running deterministic windowed/retention dreaming passes or tuning promotion thresholds; and (3) docs/source-contract.md and CHANGELOG.md do not yet document Memory.dream(...) or POST /dream's as_of_date and promote_used_min parameters.",
+    "rationale": "Factor the Memory.dream Python-API wrapper, POST /dream as_of_date/promote_used_min parameter support, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: expose Memory.dream(...) in prospecta/memory.py backed by run_dream. Priority 1: accept and validate as_of_date and promote_used_min in POST /dream in prospecta/service.py. Priority 2: document Memory.dream(...) and POST /dream as_of_date/promote_used_min in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Memory.dream(...) and POST /dream parameter handling must be verified with unit/mock tests under PROSPECTA_TIER1=1. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w11-memory-dream",
+      "title": "Expose dream method on Memory in prospecta/memory.py",
+      "files": [
+        "prospecta/memory.py",
+        "tests/test_memory_dream.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w11-service-dream-params",
+      "title": "Accept as_of_date and promote_used_min on POST /dream in prospecta/service.py",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_dream_params.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w11-docs-memory-dream-and-service-params",
+      "title": "Document Memory.dream and POST /dream as_of_date/promote_used_min in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w11-memory-dream",
+        "p01-w11-service-dream-params"
+      ],
+      "priority": 2
+    }
+  ]
+}
