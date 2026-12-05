@@ -1,8 +1,11 @@
 """prospecta.Memory — the public API: write (retain, index_directory), read (search, recall, ask,
 expand_and_recall, recall_for_task), banks (create_bank, set_channel_config, set_recall_config,
-bank_stats) and the sweeper. docs/postgres-hybrid.md is the design."""
+set_profile_config, bank_stats, record_feedback, recall_accounting, dream) and the sweeper.
+docs/postgres-hybrid.md is the design."""
 from __future__ import annotations
 
+import copy
+import datetime as _dt
 import json
 import logging
 import uuid
@@ -459,6 +462,129 @@ class Memory:
             )
             conn.rollback()
         return summary
+
+    def dream(
+        self,
+        bank_id: str | None = None,
+        *,
+        target_bank_id: str | None = None,
+        dry_run: bool = True,
+        cosine_threshold: float = 0.90,
+        jaccard_threshold: float = 0.85,
+        promote_used_min: int = 1,
+        limit: int = 500,
+        include_superseded: bool = False,
+        include_harmful: bool = True,
+        as_of_date: "date | str | None" = None,
+    ):
+        """Run one offline dreaming/consolidation pass on a bank (dry-run by default).
+
+        Wraps `prospecta.dream.run_dream` with parameter validation, transaction
+        commit/rollback, and `promote_fn` wiring (promoting qualified staging notes
+        into `target_bank_id` via `Memory.retain` without requiring callers to
+        import `prospecta.dream`).
+
+        `bank_id` defaults to `default_bank_id`. When `dry_run=True` (default),
+        the database transaction is always rolled back and no notes are mutated.
+        When `dry_run=False`, proposals are applied and committed (with errors
+        rolling back cleanly).
+        """
+        from prospecta.dream import NoteSnapshot, run_dream
+
+        source_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(source_bank_id)
+
+        if target_bank_id is not None:
+            if not isinstance(target_bank_id, str) or not target_bank_id:
+                raise ValueError("target_bank_id must be a non-empty string")
+            validate_bank_id(target_bank_id)
+            if target_bank_id == source_bank_id:
+                raise ValueError("target_bank_id must differ from bank_id")
+
+        if not isinstance(dry_run, bool):
+            raise ValueError("dry_run must be a bool")
+        if not isinstance(include_superseded, bool):
+            raise ValueError("include_superseded must be a bool")
+        if not isinstance(include_harmful, bool):
+            raise ValueError("include_harmful must be a bool")
+
+        if (
+            isinstance(cosine_threshold, bool)
+            or not isinstance(cosine_threshold, (int, float))
+            or not (0.0 < float(cosine_threshold) <= 1.0)
+        ):
+            raise ValueError("cosine_threshold must be a number in (0, 1]")
+        if (
+            isinstance(jaccard_threshold, bool)
+            or not isinstance(jaccard_threshold, (int, float))
+            or not (0.0 < float(jaccard_threshold) <= 1.0)
+        ):
+            raise ValueError("jaccard_threshold must be a number in (0, 1]")
+        if isinstance(promote_used_min, bool) or not isinstance(promote_used_min, int) or promote_used_min < 1:
+            raise ValueError("promote_used_min must be an integer >= 1")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 5000:
+            raise ValueError("limit must be an integer 1..5000")
+
+        parsed_as_of: date | None
+        if as_of_date is None:
+            parsed_as_of = None
+        elif isinstance(as_of_date, _dt.datetime):
+            parsed_as_of = as_of_date.date()
+        elif isinstance(as_of_date, date):
+            parsed_as_of = as_of_date
+        elif isinstance(as_of_date, str):
+            s = as_of_date.strip()
+            try:
+                parsed_as_of = date.fromisoformat(s)
+            except ValueError:
+                raise ValueError(f"as_of_date must be an ISO YYYY-MM-DD date, got {as_of_date!r}") from None
+        else:
+            raise ValueError(f"as_of_date must be a date or ISO YYYY-MM-DD string, got {as_of_date!r}")
+
+        def _promote(note: NoteSnapshot, tgt: str) -> str:
+            if self._embed is None:
+                raise RuntimeError(
+                    "Memory.dream promotion requires an `embed` callable; construct Memory(embed=...)"
+                )
+            target_mem = copy.copy(self)
+            target_mem._default_bank_id = tgt
+            target_mem._shadow_bank_id = None
+            target_mem._shadow_embed = None
+            meta = dict(note.metadata or {})
+            meta["promoted_from_bank"] = note.bank_id
+            meta["promoted_from_document_id"] = note.document_id
+            meta["promoted_from_source"] = note.source
+            return target_mem.retain(
+                note.content,
+                source=note.source,
+                tags=list(note.tags or []),
+                metadata=meta,
+            )
+
+        with self._pool.connection() as conn:
+            try:
+                report = run_dream(
+                    conn,
+                    bank_id=source_bank_id,
+                    target_bank_id=target_bank_id,
+                    dry_run=dry_run,
+                    cosine_threshold=float(cosine_threshold),
+                    jaccard_threshold=float(jaccard_threshold),
+                    promote_used_min=promote_used_min,
+                    limit=limit,
+                    include_superseded=include_superseded,
+                    include_harmful=include_harmful,
+                    promote_fn=_promote,
+                    as_of_date=parsed_as_of,
+                )
+            except Exception:
+                conn.rollback()
+                raise
+            if dry_run:
+                conn.rollback()
+            else:
+                conn.commit()
+        return report
 
     def close(self) -> None:
         """Close the connection pool."""
