@@ -20,8 +20,8 @@ Endpoints (JSON):
     POST /lookup    {"questions": [...], "limit": 10, "bank"?, "kind"?, "project"?, "person"?,
                      "audience_key"?,
                      "allowed_audience_keys"?, "allowed_projects"?, "explain"?: true,
-                     "date_from"?, "date_to"?, "excluded_sources"?, "reranker_model"?,
-                     "decision_model"?}
+                     "date_from"?, "date_to"?, "excluded_sources"?, "include_superseded"?: false,
+                     "reranker_model"?, "decision_model"?}
                                           -> ranked results per question, each with its citation
                                              fields (created_on, match_kind, exact_snippet,
                                              relevance_score); a standalone note (from /retain)
@@ -78,7 +78,7 @@ import psycopg
 
 from prospecta._index import _delete_prior_docs_at_source_diff_hash
 from prospecta._types import DocumentSourceConflictError
-from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_bank_profile
+from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, effective_profile_config, validate_bank_profile
 from prospecta.memory import BankConfigConflict
 from prospecta.db.pool import PoolTimeout
 import uuid
@@ -221,6 +221,11 @@ class Service:
             if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
                 raise ApiError(400, "excluded_sources must be a list of strings")
             opts["excluded_sources"] = ex
+        if "include_superseded" in body:
+            inc = body["include_superseded"]
+            if not isinstance(inc, bool):
+                raise ApiError(400, "include_superseded must be true or false")
+            opts["include_superseded"] = inc
         for key in ("reranker_model", "decision_model"):
             v = body.get(key)
             if v is not None:
@@ -641,8 +646,8 @@ class Service:
                 return self._lung_record_feedback(*req[1:])
             if req[0] == "accounting":
                 return self._lung_accounting(*req[1:])
-            # one unknown bank (or a staging bank on recall) fails the request, before anything runs
-            self._lung_need_banks(req[2], allow_staging=(req[0] != "recall"))
+            # one unknown bank (or a bank whose profile policy forbids recall) fails the request, before anything runs
+            self._lung_need_banks(req[2], require_recall_allowed=(req[0] == "recall"))
             considered: list[tuple[str, str]] = []
             if req[0] == "recall":
                 records = self._lung_records(
@@ -797,25 +802,43 @@ class Service:
         return {"status": "retained", "id": out["document_id"], "retention": self._lung_retention()}
 
 
-    def _lung_existing_banks(self, names: list[str]) -> dict[str, str]:
+    def _lung_existing_banks(self, names: list[str]) -> dict[str, tuple[str, dict]]:
         with self.memory._pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT bank_id, profile FROM banks WHERE bank_id = ANY(%s)", (list(names),))
-                found = {r[0]: r[1] for r in cur.fetchall()}
+                cur.execute(
+                    "SELECT bank_id, profile, profile_config FROM banks WHERE bank_id = ANY(%s)",
+                    (list(names),),
+                )
+                found = {r[0]: (r[1], r[2] if isinstance(r[2], dict) else {}) for r in cur.fetchall()}
             conn.rollback()
         return found
 
-    def _lung_need_banks(self, banks: list[str], *, allow_staging: bool = True) -> None:
-        """Every named bank must exist (and when `allow_staging=False`, none may have profile
-        `staging`), else the whole request is `unavailable scope` naming the first offender
+    def _lung_need_banks(
+        self,
+        banks: list[str],
+        *,
+        allow_staging: bool = True,
+        require_recall_allowed: bool | None = None,
+    ) -> None:
+        """Every named bank must exist (and when recall policy is checked, its
+        `effective_profile_config(profile, profile_config)['recall_allowed']` must be True),
+        else the whole request is `unavailable scope` naming the first offender
         (in request order). A name that is no valid bank id cannot exist."""
+        check_recall = (not allow_staging) if require_recall_allowed is None else bool(require_recall_allowed)
         names = [b for b in dict.fromkeys(banks)]
         found = self._lung_existing_banks(names) if names else {}
         for b in names:
             if b not in found:
                 raise _LungUnavailable("scope", f"unknown bank: {b}")
-            if not allow_staging and found[b] == "staging":
-                raise _LungUnavailable("scope", f"staging bank cannot be attached for recall: {b}")
+            if check_recall:
+                profile, cfg = found[b]
+                if not effective_profile_config(profile, cfg).get("recall_allowed", True):
+                    detail = (
+                        f"staging bank cannot be attached for recall: {b}"
+                        if profile == "staging"
+                        else f"{profile} bank cannot be attached for recall (recall_allowed=false): {b}"
+                    )
+                    raise _LungUnavailable("scope", detail)
 
     def _lung_delete_bank(self, bank: str) -> dict:
         """Remove a scratch bank: its per-bank partial indexes, then in ONE transaction its documents
