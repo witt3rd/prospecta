@@ -6,7 +6,11 @@ import sys
 
 import uuid
 
-from prospecta.bank_defaults import DEFAULT_BANK_PROFILE, validate_profile_config
+from prospecta.bank_defaults import (
+    DEFAULT_BANK_PROFILE,
+    effective_profile_config,
+    validate_profile_config,
+)
 from prospecta.db.queries import (
     RECALL_FEEDBACK_SIGNALS,
     SELECT_BANK,
@@ -120,22 +124,41 @@ def run_set_profile(args) -> int:
     return 0
 
 
-def _fetch_bank_profile(mem: Memory, bank_id: str) -> tuple[str | None, dict]:
-    """Read `(profile, profile_config)` via `Memory.bank_profile` (with `_pool` fallback for legacy test doubles)."""
+def _effective_cfg_for_profile(profile: str | None, cfg: dict) -> dict:
+    if not isinstance(profile, str):
+        return {}
+    try:
+        return effective_profile_config(profile, cfg)
+    except ValueError:
+        return {}
+
+
+def _fetch_bank_profile_info(mem: Memory, bank_id: str) -> tuple[str | None, dict, dict]:
+    """Read `(profile, profile_config, effective_profile_config)` via `Memory.bank_profile`
+    (with `_pool` fallback for legacy test doubles).
+    """
     bank_profile_fn = getattr(mem, "bank_profile", None)
     if callable(bank_profile_fn):
         info = bank_profile_fn(bank_id)
         profile = info.get("profile") if isinstance(info, dict) else None
         raw_cfg = info.get("profile_config") if isinstance(info, dict) else None
         cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
-        return profile, cfg
+        raw_eff = info.get("effective_profile_config") if isinstance(info, dict) else None
+        eff_cfg = dict(raw_eff) if isinstance(raw_eff, dict) else _effective_cfg_for_profile(profile, cfg)
+        return profile, cfg, eff_cfg
     with mem._pool.cursor() as cur:  # type: ignore[attr-defined]
         cur.execute(SELECT_BANK, {"bank_id": bank_id})
         row = cur.fetchone()
     if row is None:
-        return None, {}
+        return None, {}, {}
     profile = row[7] if len(row) > 7 else None
     cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
+    return profile, cfg, _effective_cfg_for_profile(profile, cfg)
+
+
+def _fetch_bank_profile(mem: Memory, bank_id: str) -> tuple[str | None, dict]:
+    """Read `(profile, profile_config)` via `Memory.bank_profile` (with `_pool` fallback for legacy test doubles)."""
+    profile, cfg, _ = _fetch_bank_profile_info(mem, bank_id)
     return profile, cfg
 
 
@@ -152,7 +175,7 @@ def run_stats(args) -> int:
     mem = _open_memory(database_url=args.database_url, bank_id=bank_id)
     try:
         stats = mem.bank_stats(bank_id)
-        profile, profile_config = _fetch_bank_profile(mem, bank_id)
+        profile, profile_config, eff_cfg = _fetch_bank_profile_info(mem, bank_id)
     except (ValueError, PermissionError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
@@ -165,6 +188,7 @@ def run_stats(args) -> int:
         "bank_id": stats.bank_id,
         "profile": profile,
         "profile_config": profile_config,
+        "effective_profile_config": eff_cfg,
         "documents": stats.documents,
         "memory_items": stats.memory_items,
         "last_retain_at": stats.last_retain_at.isoformat() if stats.last_retain_at else None,

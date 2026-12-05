@@ -34,6 +34,9 @@ def cmd_stats(args) -> int:
             bank_profile_fn = getattr(memory, "bank_profile", None)
             if callable(bank_profile_fn):
                 profile_info = bank_profile_fn(bank_id)
+    except (ValueError, PermissionError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 3
     except Exception as e:
         print(f"error: stats failed: {e}", file=sys.stderr)
         return 2
