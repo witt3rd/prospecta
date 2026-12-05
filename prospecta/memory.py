@@ -435,6 +435,7 @@ class Memory:
         date_from: "date | str | None" = None,
         date_to: "date | str | None" = None,
         excluded_sources: "list[str] | None" = None,
+        include_superseded: bool = False,
         reranker_model: str | None = None,
         decision_model: str | None = None,
         parallel: bool = False,
@@ -446,8 +447,9 @@ class Memory:
         `_trace`, when given, receives the per-query channel traces, so a caller can explain the
         hits. `_by_query` receives each query's own results, in query order.
 
-        `date_from` / `date_to` (the note's date, inclusive) and `excluded_sources`
-        (the anti-echo list of documents.source values) are pushed into Stage 1;
+        `date_from` / `date_to` (the note's date, inclusive), `excluded_sources`
+        (the anti-echo list of documents.source values), and `include_superseded`
+        (bool, default False: exclude superseded notes unless opted in) are pushed into Stage 1;
         `reranker_model` / `decision_model` override the Stage 2 / Jev model for this call
         (see docs/recall-stages.md). `parallel=True` runs the queries concurrently, each on its
         own connection.
@@ -487,6 +489,7 @@ class Memory:
                 date_from=date_from,
                 date_to=date_to,
                 excluded_sources=excluded_sources,
+                include_superseded=include_superseded,
                 reranker_model=reranker_model,
                 decision_model=decision_model,
             ), own_trace

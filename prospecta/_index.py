@@ -481,14 +481,16 @@ def _search(
     date_from=None,
     date_to=None,
     excluded_sources: list[str] | None = None,
+    include_superseded: bool = False,
     reranker_model: str | None = None,
     decision_model: str | None = None,
 ) -> list[RecalledMemory]:
     """Stage 1 (the bank's hybrid_chunk channel: an unset or empty channel_config is its defaults)
-    then Stage 2. `date_from` / `date_to` (the note's date, inclusive) and `excluded_sources` (the
-    anti-echo list of documents.source values) are Stage 1 filters. `reranker_model` /
-    `decision_model` override, for this call, the Memory's, the bank's recall_config and the
-    environment's choice of the stage 2 / Jev model."""
+    then Stage 2. `date_from` / `date_to` (the note's date, inclusive), `excluded_sources` (the
+    anti-echo list of documents.source values), and `include_superseded` (bool, default False:
+    exclude notes superseded by another note unless opted in) are Stage 1 filters.
+    `reranker_model` / `decision_model` override, for this call, the Memory's, the bank's
+    recall_config and the environment's choice of the stage 2 / Jev model."""
     check_depth(depth)
     if memory._embed is None:
         raise RuntimeError(
@@ -503,7 +505,8 @@ def _search(
         metadata_filter=metadata_filter, rrf_k=rrf_k, trace=_trace,
         depth=depth,
         stage1_filters={"date_from": date_from, "date_to": date_to,
-                        "excluded_sources": excluded_sources},
+                        "excluded_sources": excluded_sources,
+                        "include_superseded": bool(include_superseded)},
         reranker_model=reranker_model, decision_model=decision_model,
     )
 
