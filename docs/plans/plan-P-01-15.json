@@ -1,0 +1,46 @@
+{
+  "initiative_id": "00000000-0000-7000-8005-100000000001",
+  "initiative_slug": "P-01",
+  "assessment": {
+    "current_state": "Wave 14 landed Memory-level effective_profile_config['recall_allowed'] enforcement on Memory.search/recall/expand_and_recall/ask in prospecta/memory.py (233eb8e), Service.dream/Service.accounting/Service.set_bank_profile delegation to Memory helpers in prospecta/service.py (f6572c9), and source-contract/CHANGELOG documentation (222d0ad). Three remaining PROSPECTA-P0 service/CLI/documentation parity gaps are clear: (1) prospecta/service.py's Service.feedback and Service._lung_record_feedback still execute raw documents SELECT + record_recall_feedback + commit instead of delegating to Memory.record_feedback(...), and Service._lung_accounting still runs raw recall_accounting_summary SQL instead of delegating to Memory.recall_accounting(...); (2) prospecta/cli/stats.py's cmd_stats still calls recall_accounting_summary(conn, ...) directly on memory._pool instead of delegating to Memory.recall_accounting(...) (and prospecta/cli/search.py lacks a friendly PermissionError message / dedicated exit handling when Memory.search refuses a recall_allowed=False or staging bank); (3) docs/source-contract.md and CHANGELOG.md do not yet document Service.feedback / /lung-memory/1 record_feedback & accounting delegation to Memory or prospecta stats --accounting / prospecta search recall_allowed CLI behavior.",
+    "rationale": "Factor Service.feedback / /lung-memory/1 record_feedback & accounting delegation to Memory.record_feedback and Memory.recall_accounting in prospecta/service.py, CLI Memory.recall_accounting delegation + search PermissionError handling in prospecta/cli/stats.py and prospecta/cli/search.py, and source-contract/changelog documentation into three small (~150-line), file-disjoint, single-outcome items that workers can implement and verify in offline sandboxes under PROSPECTA_TIER1=1 without Postgres access.",
+    "priorities": "Priority 0: delegate Service.feedback, Service._lung_record_feedback, and Service._lung_accounting in prospecta/service.py to Memory.record_feedback and Memory.recall_accounting (preserving minimal _FakeMemory pool fallbacks and existing HTTP/lung-memory/1 status codes). Priority 1: delegate prospecta/cli/stats.py --accounting to Memory.recall_accounting (with pool fallback for minimal fakes) and handle PermissionError cleanly in prospecta/cli/search.py when recall_allowed=False. Priority 2: document Service feedback/accounting delegation and CLI stats/search parity in docs/source-contract.md and CHANGELOG.md.",
+    "risks": "Worker sandboxes are offline with no Postgres connection, so Service and CLI delegation must be verified with unit/fake-pool tests under PROSPECTA_TIER1=1 while keeping backward compatibility with minimal _FakeMemory test doubles in test_service_accounting_endpoints.py, test_cli_stats_json.py, and test_cli_search_superseded.py. Documentation updates must pass tests/test_docs_links.py and tests/test_skills.py with zero broken links, anchors, or front-matter errors."
+  },
+  "items": [
+    {
+      "slug": "p01-w15-service-feedback-accounting-delegation",
+      "title": "Delegate Service.feedback and /lung-memory/1 feedback/accounting to Memory helpers",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_feedback_delegation.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p01-w15-cli-accounting-and-search-policy",
+      "title": "Delegate stats --accounting to Memory.recall_accounting and handle recall_allowed refusal in search CLI",
+      "files": [
+        "prospecta/cli/stats.py",
+        "prospecta/cli/search.py",
+        "tests/test_cli_accounting_and_search_policy.py"
+      ],
+      "deps": [],
+      "priority": 1
+    },
+    {
+      "slug": "p01-w15-docs-feedback-and-cli-parity",
+      "title": "Document Service feedback/accounting delegation and CLI stats/search policy parity in source-contract and CHANGELOG",
+      "files": [
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p01-w15-service-feedback-accounting-delegation",
+        "p01-w15-cli-accounting-and-search-policy"
+      ],
+      "priority": 2
+    }
+  ]
+}
