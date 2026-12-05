@@ -22,6 +22,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
+from prospecta._types import RecalledMemory
 from prospecta.channels.base import RecallState
 from prospecta.memory import Memory
 from prospecta.stages import JevScore
@@ -153,25 +154,18 @@ class MemoryAskSupersededTests(unittest.TestCase):
         self.assertEqual(param.kind, inspect.Parameter.KEYWORD_ONLY)
 
     def test_memory_ask_forwards_include_superseded_into_recall_state_and_retry(self):
-        class _DummyHit:
-            def __init__(self, document_id: str, source: str, content: str):
-                self.document_id = document_id
-                self.source = source
-                self.content = content
-                self.original_chunk = content
-                self.created_on = datetime.date(2024, 3, 5)
-                self.kind = "note"
-                self.match_kind = "hybrid"
-                self.exact_snippet = None
-                self.scores = {"hybrid_chunk": 1.0, "rrf": 1.0}
-
         # 1) Verify RecallState receives include_superseded=False and True through Memory.ask -> recall
         mem = _make_stub_memory()
         captured_states: list[RecallState] = []
 
         def fake_run_channels(state, plan, config, k=60):
             captured_states.append(state)
-            return [], {"channels": [{"name": "hybrid_chunk"}], "candidates": []}
+            return [], {
+                "plan": plan,
+                "channels": [{"name": "hybrid_chunk"}],
+                "fusion": {},
+                "candidates": [],
+            }
 
         with (
             patch("prospecta.stages.read_recall_config", return_value={}),
@@ -193,15 +187,28 @@ class MemoryAskSupersededTests(unittest.TestCase):
 
         def fake_recall(queries, **kwargs):
             recall_kwargs.append(kwargs)
-            return [_DummyHit("doc-1", "active.md", "The harbour lamps stay lit.")]
+            return [
+                RecalledMemory(
+                    content="The harbour lamps stay lit.",
+                    original_chunk="The harbour lamps stay lit.",
+                    source="active.md",
+                    score=1.0,
+                    scores={"hybrid_chunk": 1.0, "rrf": 1.0},
+                    metadata={},
+                    bank_id="harbour-notes",
+                    document_id="doc-1",
+                    created_on="2024-03-05",
+                    kind="note",
+                    match_kind="hybrid",
+                )
+            ]
 
-        def fake_jev_transport(payload):
+        def fake_jev_transport(req, timeout):
             # First call returns low score (0.0 -> insufficient -> triggers retry);
             # second call returns high score (3.0 -> sufficient).
-            idx = len(recall_kwargs)
-            score = 0.0 if idx == 1 else 3.0
-            qid = next(iter(payload["questions"]))
-            return {"results": {qid: {"score": score}}}
+            score = 0.0 if len(recall_kwargs) == 1 else 3.0
+            answers = {qid: {"score": score} for qid in req["questions"]}
+            return {"answers": answers}
 
         mem_stage3 = _make_stub_memory(jev=JevScore(transport=fake_jev_transport, model="test/jev"))
         with (
@@ -211,6 +218,7 @@ class MemoryAskSupersededTests(unittest.TestCase):
             res_retry = mem_stage3.ask("harbour lamps", sufficiency=True, include_superseded=True)
 
         self.assertTrue(res_retry.retried)
+        self.assertIs(res_retry.sufficient, True)
         self.assertEqual(len(recall_kwargs), 2)
         self.assertIs(recall_kwargs[0]["include_superseded"], True)
         self.assertIs(recall_kwargs[1]["include_superseded"], True)
