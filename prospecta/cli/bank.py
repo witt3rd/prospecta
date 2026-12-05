@@ -25,6 +25,12 @@ def _open_memory(database_url: str, bank_id: str) -> Memory:
     return Memory(database_url=database_url, bank_id=bank_id)
 
 
+def _resolve_bank_id(args) -> str:
+    """Return `--bank` when provided (including `""` so validation rejects it), else `'prospecta'`."""
+    bank = getattr(args, "bank", None)
+    return "prospecta" if bank is None else bank
+
+
 def _parse_profile_config_arg(
     raw: str | None, *, profile: str | None = None
 ) -> dict | None:
@@ -92,7 +98,7 @@ def run_set_profile(args) -> int:
     if profile is None and raw_profile_config is None:
         print("error: at least one of --profile or --profile-config is required", file=sys.stderr)
         return 4
-    bank_id = getattr(args, "bank", None) or "prospecta"
+    bank_id = _resolve_bank_id(args)
     try:
         validate_bank_id(bank_id)
         parsed_config = _parse_profile_config_arg(raw_profile_config, profile=profile)
@@ -177,7 +183,7 @@ def run_stats(args) -> int:
     if not args.database_url:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
-    bank_id = getattr(args, "bank", None) or "prospecta"
+    bank_id = _resolve_bank_id(args)
     try:
         validate_bank_id(bank_id)
     except ValueError as e:
@@ -262,7 +268,7 @@ def run_feedback(args) -> int:
         print("error: --database-url or DATABASE_URL env var required", file=sys.stderr)
         return 2
 
-    bank_id = getattr(args, "bank", None) or "prospecta"
+    bank_id = _resolve_bank_id(args)
     try:
         validate_bank_id(bank_id)
     except ValueError as e:

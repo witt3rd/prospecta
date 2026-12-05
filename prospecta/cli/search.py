@@ -23,6 +23,9 @@ def cmd_search(args) -> int:
     except PermissionError as e:
         print(f"error: {e}", file=sys.stderr)
         return 3
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 4
     except Exception as e:
         print(f"error: search failed: {e}", file=sys.stderr)
         return 2
