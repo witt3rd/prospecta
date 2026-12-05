@@ -36,6 +36,9 @@ Endpoints (JSON):
     POST /remove    {"kind", "record_id"}
     POST /reconcile {"references": [{"kind","record_id"} | {"kind","project","title"}], "concurrency"?}
     GET  /coverage?kind=&project=&bank=
+    GET  /banks/profile?bank=             -> {"bank_id", "profile", "profile_config",
+                                             "effective_profile_config"}
+    POST /banks/profile {"bank" | "bank_id"?, "profile"?, "profile_config"?}
     POST /feedback  {"document_id", "signal", "bank"?, "context"?}
                                           -> {"status": "ok", "accounting": {...}}
     GET  /accounting?bank=&limit=         -> {"status": "ok", "accounting": {...}}
@@ -270,16 +273,31 @@ class Service:
         bank_id = getattr(memory, "_default_bank_id", None) or getattr(memory, "default_bank_id", None)
         if not bank_id:
             return
-        with memory._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(SELECT_BANK, {"bank_id": bank_id})
-                row = cur.fetchone()
-            conn.rollback()
-        if row is None:
-            return
-        profile = row[7] if len(row) > 7 and row[7] else DEFAULT_BANK_PROFILE
-        cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
-        if not effective_profile_config(profile, cfg).get("recall_allowed", True):
+        bank_profile_fn = getattr(memory, "bank_profile", None)
+        if callable(bank_profile_fn):
+            try:
+                info = bank_profile_fn(bank_id)
+            except ValueError as e:
+                if str(e).startswith("No such bank:"):
+                    return
+                raise ApiError(400, str(e)) from None
+            profile = info.get("profile") or DEFAULT_BANK_PROFILE
+            effective = info.get("effective_profile_config")
+            if not isinstance(effective, dict):
+                cfg = info.get("profile_config") if isinstance(info.get("profile_config"), dict) else {}
+                effective = effective_profile_config(profile, cfg)
+        else:
+            with memory._pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(SELECT_BANK, {"bank_id": bank_id})
+                    row = cur.fetchone()
+                conn.rollback()
+            if row is None:
+                return
+            profile = row[7] if len(row) > 7 and row[7] else DEFAULT_BANK_PROFILE
+            cfg = row[8] if len(row) > 8 and isinstance(row[8], dict) else {}
+            effective = effective_profile_config(profile, cfg)
+        if not effective.get("recall_allowed", True):
             detail = (
                 f"staging bank cannot be queried for recall: {bank_id}"
                 if profile == "staging"
@@ -620,6 +638,50 @@ class Service:
                 row = cur.fetchone()
             conn.rollback()
         return {"bank": self._bank_dict(row)}
+
+    def get_bank_profile(self, bank: str | None = None) -> dict:
+        """Return a bank's `profile`, stored `profile_config`, and `effective_profile_config`.
+
+        When `bank` is omitted (`None`), defaults to `self.memory.default_bank_id`.
+        Delegates to `Memory.bank_profile(...)` (with a `SELECT_BANK` fallback if a
+        minimal test double lacks `bank_profile`).
+        """
+        if bank is None:
+            target = self.memory.default_bank_id
+        else:
+            if not isinstance(bank, str) or not bank:
+                raise ApiError(400, "bank must be a non-empty string")
+            try:
+                validate_bank_id(bank)
+            except ValueError as e:
+                raise ApiError(400, str(e)) from None
+            target = bank
+
+        bank_profile_fn = getattr(self.memory, "bank_profile", None)
+        if callable(bank_profile_fn):
+            try:
+                return bank_profile_fn(target)
+            except ValueError as e:
+                msg = str(e)
+                if msg.startswith("No such bank:"):
+                    raise ApiError(404, f"no such bank: {target}") from None
+                raise ApiError(400, msg) from None
+
+        with self.memory._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(SELECT_BANK, {"bank_id": target})
+                row = cur.fetchone()
+            conn.rollback()
+        if row is None:
+            raise ApiError(404, f"no such bank: {target}")
+        profile = row[7] if len(row) > 7 and row[7] is not None else DEFAULT_BANK_PROFILE
+        stored_config = dict(row[8]) if len(row) > 8 and isinstance(row[8], dict) else {}
+        return {
+            "bank_id": row[0],
+            "profile": profile,
+            "profile_config": stored_config,
+            "effective_profile_config": effective_profile_config(profile, stored_config),
+        }
 
     def set_bank_profile(self, body: dict) -> dict:
         """Update a bank's `profile` and/or `profile_config` via `Memory.set_profile_config`.
@@ -1208,6 +1270,10 @@ def make_handler(service: Service, token: str | None):
                     return self._send(200, service.list_banks())
                 if route == ("POST", "/banks"):
                     return self._send(200, service.create_bank(body))
+                if route == ("GET", "/banks/profile"):
+                    q = parse_qs(parts.query, keep_blank_values=True)
+                    raw_bank = q.get("bank", [None])[0]
+                    return self._send(200, service.get_bank_profile(raw_bank))
                 if route == ("POST", "/banks/profile"):
                     return self._send(200, service.set_bank_profile(body))
                 if route == ("POST", "/dream"):
