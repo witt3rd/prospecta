@@ -1,0 +1,76 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "Main has the Python + Postgres/pgvector implementation of PROSPECTA-P0 (bank_defaults.py, _scorecut.py, dream.py, docs_store.py, service.py) and Lean 4.35.0 + lake installed on the host, but no Lean 4 specification package (spec/), no ProspectaSpec modules, no vendored vbm-memory/vbm-json/vbm-decision pins, and no prospecta-check differential conformance gate.",
+    "rationale": "Decompose Phase 1 Verified-Core-First formalization of Prospecta's core pure-logic invariants and differential gate into a 5-item parallelizable vertical-slice DAG: (1) Lean 4.35.0 Lake scaffold and core module-system types (spec/lean-toolchain, lakefile.toml, ProspectaSpec/Basic.lean); (2) parallel Types/Proofs formalizations of bank profile policy (bank_defaults.py), score-based candidate pool & non-truncation (_scorecut.py), and offline dreaming auto-retire/windowing policy (dream.py); and (3) the prospecta-check Lean executable + Python differential conformance test suite verifying live Python against the compiled Lean 4.35 spec.",
+    "priorities": "Priority 0: land the Lean 4.35.0 Lake scaffold (line-1 module system, @[expose] public section, #min_imports, core Lean 4 + Lean.Data.Json, zero sorry/admit/axiom/unsafe/implemented_by/csimp), then swarm ProfilePolicy and Scorecut Types/Proofs splits (~150-250 LOC each, exact Nat/Int/Rat math, non-vacuity witnesses beside every conditional theorem) in parallel. Priority 1: formalize Dream policy & windowing invariants depending on ProfilePolicy. Priority 2: wire the prospecta-check executable and tests/test_prospecta_spec_differential.py differential gate.",
+    "risks": "Worker sandboxes run offline without network access and without pre-vendored vbm-memory/vbm-json/vbm-decision packages in vendor/ or .land/pins.lock, so Phase 1 uses core Lean 4.35.0 (including Lean.Data.Json) with zero external network dependencies so `lake build` succeeds offline. The differential test must discover `lake` cleanly (including mise's Lean 4.35.0 bin path if not on default PATH) and keep runtime well within Tier 1's <60s budget."
+  },
+  "items": [
+    {
+      "slug": "p03-w0-spec-scaffold-and-types",
+      "title": "Scaffold Lean 4.35 ProspectaSpec package and core module-system types",
+      "files": [
+        "spec/lean-toolchain",
+        "spec/lakefile.toml",
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/Basic.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w0-profile-policy-spec",
+      "title": "Formalize bank profile policy validation and lived_experience auto_retire=false proofs",
+      "files": [
+        "spec/ProspectaSpec/ProfilePolicy/Types.lean",
+        "spec/ProspectaSpec/ProfilePolicy/Proofs.lean"
+      ],
+      "deps": [
+        "p03-w0-spec-scaffold-and-types"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w0-scorecut-spec",
+      "title": "Formalize exact-Rat/Nat relative score cut (rel_cut) and non-truncation batching proofs",
+      "files": [
+        "spec/ProspectaSpec/Scorecut/Types.lean",
+        "spec/ProspectaSpec/Scorecut/Proofs.lean"
+      ],
+      "deps": [
+        "p03-w0-spec-scaffold-and-types"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w0-dream-policy-spec",
+      "title": "Formalize offline dreaming auto_retire gating, dry_run safety, and trailing window proofs",
+      "files": [
+        "spec/ProspectaSpec/Dream/Types.lean",
+        "spec/ProspectaSpec/Dream/Proofs.lean"
+      ],
+      "deps": [
+        "p03-w0-profile-policy-spec"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p03-w0-differential-gate",
+      "title": "Add prospecta-check Lean 4.35 CLI executable and Python differential conformance gate",
+      "files": [
+        "spec/ProspectaSpec/CheckMain.lean",
+        "spec/ProspectaSpec.lean",
+        "spec/lakefile.toml",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p03-w0-profile-policy-spec",
+        "p03-w0-scorecut-spec",
+        "p03-w0-dream-policy-spec"
+      ],
+      "priority": 2
+    }
+  ]
+}
