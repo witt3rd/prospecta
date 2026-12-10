@@ -19,3 +19,5 @@ public import ProspectaSpec.Eval.Types
 public import ProspectaSpec.Eval.Proofs
 public import ProspectaSpec.Stages.Types
 public import ProspectaSpec.Stages.Proofs
+public import ProspectaSpec.Expand.Types
+public import ProspectaSpec.Expand.Proofs
