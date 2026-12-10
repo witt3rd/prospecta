@@ -2944,14 +2944,26 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         self.assertEqual(ff_resp["person"], py_ff["person"])
         self.assertEqual(ff_resp["source_kind"], py_ff["source_kind"])
 
+        def _to_c23_filter_val(v: Any) -> Any:
+            if isinstance(v, datetime.datetime):
+                d = v.date()
+                return {"__date__": {"year": d.year, "month": d.month, "day": d.day}}
+            if isinstance(v, datetime.date):
+                return {"__date__": {"year": v.year, "month": v.month, "day": v.day}}
+            if isinstance(v, dict):
+                return {k: _to_c23_filter_val(val) for k, val in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [_to_c23_filter_val(x) for x in v]
+            return v
+
         dm_content = "---\nperson: FM\ncreated_on: 2026-04-01\n---\n\nBody text"
         dm_fm = parse_frontmatter(dm_content).frontmatter or {}
         dm_resp = _call_c23_json(
             self.lib,
             self.lib.prospecta_doc_metadata,
             {
-                "metadata": TestFiltersIgnoreDifferential._to_lean_source({"person": "Caller"}),
-                "frontmatter": TestFiltersIgnoreDifferential._to_lean_source(dm_fm),
+                "metadata": _to_c23_filter_val({"person": "Caller"}),
+                "frontmatter": _to_c23_filter_val(dm_fm),
             },
         )
         self.assertEqual(dm_resp["metadata"], _retain._doc_metadata({"person": "Caller"}, dm_content))
