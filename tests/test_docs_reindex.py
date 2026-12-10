@@ -352,8 +352,19 @@ class DocsReindexTests(unittest.TestCase):
             self.assertEqual(resolve_reindex_mode(None), "async")
             self.assertEqual(resolve_reindex_mode("none"), "none")
 
+            self.assertEqual(resolve_reindex_mode("   "), "sync")
+
+            os.environ["PROSPECTA_DOCS_REINDEX_MODE"] = "   "
+            self.assertEqual(resolve_reindex_mode(None), "sync")
+
+            os.environ["PROSPECTA_DOCS_REINDEX_MODE"] = "bogus"
+            with self.assertRaises(ValueError):
+                resolve_reindex_mode(None)
+
             with self.assertRaises(ValueError):
                 resolve_reindex_mode("invalid")
+            with self.assertRaises(ValueError):
+                resolve_reindex_mode(123)  # type: ignore[arg-type]
         finally:
             if old is None:
                 os.environ.pop("PROSPECTA_DOCS_REINDEX_MODE", None)

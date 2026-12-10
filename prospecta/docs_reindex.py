@@ -11,6 +11,8 @@ Reuses the chunking + embedding pipeline (`chunk_paragraphs`, `_body_and_offset`
 """
 from __future__ import annotations
 
+import ctypes
+import json
 import logging
 import os
 import threading
@@ -19,6 +21,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from prospecta._chunker import chunk_paragraphs
+from prospecta._core_ffi import load_core_library
 from prospecta._retain import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS, _body_and_offset
 from prospecta._types import EmbedCallable
 from prospecta.db.queries import delete_memory_items_for_document, upsert_memory_items
@@ -33,26 +36,81 @@ VALID_REINDEX_MODES: tuple[ReindexMode, ...] = ("sync", "async", "none")
 DEFAULT_REINDEX_MODE: ReindexMode = "sync"
 ENV_REINDEX_MODE = "PROSPECTA_DOCS_REINDEX_MODE"
 
+_INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+
+
+def _filters_ignore_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore(1)
+        if not res:
+            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore returned NULL")
+        tag = ctypes.c_uint8.from_address(res + 7).value
+        lib.lean_dec_ref_cold(res)
+        if tag != 0:
+            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore failed (tag={tag})")
+
+        lib.prospecta_lean_resolve_reindex_mode.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_resolve_reindex_mode.restype = ctypes.c_void_p
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return ptr
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
+    if not obj:
+        raise RuntimeError("Lean FiltersIgnore FFI returned NULL string object")
+    try:
+        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
+        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
+        return raw.decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj)
+
 
 def resolve_reindex_mode(mode: str | None = None) -> ReindexMode:
     """Resolve and validate a docs re-index mode (`sync` | `async` | `none`).
 
     When `mode` is `None`, reads `PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`).
     Raises `ValueError` for unknown modes.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.FiltersIgnore.leanResolveReindexMode`)
+    and invoked via `libprospecta_core` FFI.
     """
-    raw = os.environ.get(ENV_REINDEX_MODE) if mode is None else mode
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return DEFAULT_REINDEX_MODE
-    if not isinstance(raw, str):
-        raise ValueError(
-            f"Invalid reindex mode {raw!r}; expected one of {VALID_REINDEX_MODES}"
-        )
-    normalized = raw.strip().lower()
-    if normalized not in VALID_REINDEX_MODES:
+    if mode is not None and not isinstance(mode, str):
         raise ValueError(
             f"Invalid reindex mode {mode!r}; expected one of {VALID_REINDEX_MODES}"
         )
-    return normalized  # type: ignore[return-value]
+    env_mode = os.environ.get(ENV_REINDEX_MODE) if mode is None else None
+    lib = _filters_ignore_lib()
+    payload = json.dumps({"mode": mode, "env_mode": env_mode})
+    out_obj = lib.prospecta_lean_resolve_reindex_mode(_mk_lean_str(lib, payload))
+    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    if not resp.get("ok"):
+        raise ValueError(
+            resp.get("error") or f"Invalid reindex mode {mode!r}; expected one of {VALID_REINDEX_MODES}"
+        )
+    return resp["mode"]  # type: ignore[return-value]
 
 
 @dataclass(frozen=True)
