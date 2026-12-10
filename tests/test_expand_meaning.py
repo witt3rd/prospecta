@@ -153,8 +153,8 @@ def test_the_loader_is_not_asked_for_fewer_than_two_records():
 
 
 def test_a_numpy_free_environment_gives_the_same_answer(monkeypatch):
-    import prospecta.stages as stages
-    monkeypatch.setattr(stages, "_numpy", lambda: None)
+    import sys
+    monkeypatch.setitem(sys.modules, "numpy", None)
     per, _ = five()
     assert [m.document_id for m in merge_records(per, vectors=SAME, near_copy_cosine=0.9)] == ["d1"]
 
