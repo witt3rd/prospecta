@@ -1,0 +1,144 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "Phase 2 (P-04) is complete on main: Lean 4.35 -> C23 libprospecta_core (native/prospecta_core.h, native/prospecta_core_shim.c, 12 ProspectaSpec.FFI.* modules) is built by scripts/build_core.sh and verified. However, the runtime shell is still Python: prospecta/service.py (1711 lines), prospecta/db/pool.py (261 lines), prospecta/db/migrate.py, prospecta/embed/openai_compatible.py, and prospecta/cli/__main__.py, packaged in a python:3.12-slim Dockerfile. System C23 toolchain (clang/gcc, libpq, libcurl, openssl) and Lean 4.35 are available on the host.",
+    "rationale": "Decompose Phase 3 bare-metal cutover into a 10-item, depth<=2 parallel DAG with strictly disjoint files across 3 deliverables: (1) zero-Python C23 substrates (JSON parser/builder, bounded libpq pool, libcurl OpenAI-compat embedder, HTTP/1.1 server, migration runner); (2) end-to-end C23 endpoint slices (/banks, /retain, /lookup, /lung-memory/1, /dream, /feedback, /accounting) calling libprospecta_core directly; and (3) prospecta-cli and prospecta-serve binaries plus a zero-Python deploy/Dockerfile.bare.",
+    "priorities": "Land the 5 independent C23 substrate modules in parallel first (depth 0), then fan out across the 3 endpoint slices and prospecta-cli (depth 1), and finish by linking prospecta-serve and packaging deploy/Dockerfile.bare (depth 2).",
+    "risks": "C23 memory management and JSON escaping bugs on untrusted request bodies; libpq parameter binding / search_path scoping parity with prospecta/db/schema.py; linking libleanshared cleanly for a minimal container image. Each slice includes a standalone C23 compile+test harness in tests/test_native_*.py runnable in Tier 1 without a live Postgres instance."
+  },
+  "items": [
+    {
+      "slug": "p05-c23-json-helpers",
+      "title": "C23 minimal JSON parser, escaped serializer, and string-builder utilities for native HTTP/FFI",
+      "files": [
+        "native/json_min.h",
+        "native/json_min.c",
+        "tests/test_native_json_min.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-pg-pool",
+      "title": "C23 bounded thread-safe libpq connection pool with idle eviction, search_path scoping, and timeout",
+      "files": [
+        "native/pg_pool.h",
+        "native/pg_pool.c",
+        "tests/test_native_pg_pool.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-embed-client",
+      "title": "C23 libcurl OpenAI-compatible POST /v1/embeddings client with batching and timeout handling",
+      "files": [
+        "native/embed_client.h",
+        "native/embed_client.c",
+        "tests/test_native_embed_client.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-http-server",
+      "title": "C23 pthread-pool HTTP/1.1 server with Bearer auth, loopback guard, /healthz, and route dispatch",
+      "files": [
+        "native/http_server.h",
+        "native/http_server.c",
+        "tests/test_native_http_server.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-migrations",
+      "title": "C23 Postgres migration runner (0001..0023, advisory lock 0x70726F73706563, EXACT_TSV_EXPRESSION)",
+      "files": [
+        "native/pg_migrate.h",
+        "native/pg_migrate.c",
+        "tests/test_native_migrations.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-endpoint-retain-banks",
+      "title": "C23 handlers for /banks, /banks/profile, and /retain (chunking via libprospecta_core + libpq + embed)",
+      "files": [
+        "native/ep_retain_banks.h",
+        "native/ep_retain_banks.c",
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [
+        "p05-c23-pg-pool",
+        "p05-c23-embed-client",
+        "p05-c23-json-helpers"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-c23-endpoint-lookup-lung",
+      "title": "C23 handlers for /lookup (hybrid SQL + RRF fusion + scorecut + citations) and /lung-memory/1",
+      "files": [
+        "native/ep_lookup_lung.h",
+        "native/ep_lookup_lung.c",
+        "tests/test_native_ep_lookup_lung.py"
+      ],
+      "deps": [
+        "p05-c23-pg-pool",
+        "p05-c23-embed-client",
+        "p05-c23-json-helpers"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-c23-endpoint-dream-feedback",
+      "title": "C23 handlers for /feedback, /accounting, and /dream (routing policy/clustering to libprospecta_core)",
+      "files": [
+        "native/ep_dream_feedback.h",
+        "native/ep_dream_feedback.c",
+        "tests/test_native_ep_dream_feedback.py"
+      ],
+      "deps": [
+        "p05-c23-pg-pool",
+        "p05-c23-json-helpers"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-c23-cli",
+      "title": "Bare-metal prospecta-cli binary (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c",
+        "scripts/build_cli.sh",
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-c23-pg-pool",
+        "p05-c23-migrations",
+        "p05-c23-json-helpers"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-serve-binary-and-container",
+      "title": "Link prospecta-serve binary, verify zero-Python ldd/size, and add bare-metal deploy/Dockerfile.bare",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "deploy/Dockerfile.bare",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-c23-http-server",
+        "p05-c23-migrations",
+        "p05-c23-endpoint-retain-banks",
+        "p05-c23-endpoint-lookup-lung",
+        "p05-c23-endpoint-dream-feedback"
+      ],
+      "priority": 2
+    }
+  ]
+}
