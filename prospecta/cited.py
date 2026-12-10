@@ -218,6 +218,10 @@ def supporting_snippet(chunk: str, claim: str) -> str:
     return resp["snippet"]
 
 
+def _opt_str(value) -> str | None:
+    return None if value is None else str(value)
+
+
 def build_citations(answer: str, items: "list[RecalledMemory]") -> list[dict]:
     """The [n] markers of `answer` in order of first citation, each tied to its item
     (`known` False when n names no item) with the verbatim sentence of the cited chunk
@@ -227,10 +231,10 @@ def build_citations(answer: str, items: "list[RecalledMemory]") -> list[dict]:
         "answer": answer,
         "items": [
             {
-                "source": it.source,
-                "created_on": it.created_on,
+                "source": str(it.source),
+                "created_on": _opt_str(it.created_on),
                 "original_chunk": it.original_chunk,
-                "exact_snippet": it.exact_snippet,
+                "exact_snippet": _opt_str(it.exact_snippet),
             }
             for it in items
         ],
@@ -239,15 +243,30 @@ def build_citations(answer: str, items: "list[RecalledMemory]") -> list[dict]:
     resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or "cited build_citations FFI error")
-    return resp["citations"]
+    cits = resp["citations"]
+    for c in cits:
+        if c.get("known") and 1 <= c["n"] <= len(items):
+            c["created_on"] = items[c["n"] - 1].created_on
+    return cits
 
 
 def render_answer(answer: str, citations: list[dict]) -> str:
     """The answer followed by its sources: `[n] [source | date] "verbatim snippet"`."""
     lib = _cited_lib()
+    ser_cits = [
+        {
+            **c,
+            **({"source": _opt_str(c["source"])} if "source" in c else {}),
+            **({"created_on": _opt_str(c["created_on"])} if "created_on" in c else {}),
+            **({"snippet": _opt_str(c["snippet"])} if "snippet" in c else {}),
+            **({"exact_snippet": _opt_str(c["exact_snippet"])} if "exact_snippet" in c else {}),
+        }
+        if isinstance(c, dict) else c
+        for c in citations
+    ]
     payload = {
         "answer": answer,
-        "citations": citations,
+        "citations": ser_cits,
     }
     out_obj = lib.prospecta_lean_cited_render_answer(_mk_lean_str(lib, json.dumps(payload)))
     resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
