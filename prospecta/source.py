@@ -30,6 +30,8 @@ MAX_INDEX_CONCURRENCY = 32
 DEFAULT_INDEX_CONCURRENCY = 8
 
 _INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
 
 
 def _source_contract_lib() -> ctypes.CDLL:
@@ -59,6 +61,21 @@ def _source_contract_lib() -> ctypes.CDLL:
         lib.prospecta_lean_source_is_valid_ident.argtypes = [ctypes.c_void_p]
         lib.prospecta_lean_source_is_valid_ident.restype = ctypes.c_uint8
 
+        lib.prospecta_lean_source_validate_config.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_validate_config.restype = ctypes.c_void_p
+
+        lib.prospecta_lean_source_config_from_env.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_config_from_env.restype = ctypes.c_void_p
+
+        lib.prospecta_lean_source_document_record_id.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.prospecta_lean_source_document_record_id.restype = ctypes.c_void_p
+
+        lib.prospecta_lean_source_ref_metadata.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_ref_metadata.restype = ctypes.c_void_p
+
+        lib.prospecta_lean_source_tally_coverage.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_tally_coverage.restype = ctypes.c_void_p
+
         _INITIALIZED_LIBS.add(key)
     return lib
 
@@ -69,6 +86,17 @@ def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
     if not ptr:
         raise RuntimeError("lean_mk_string_from_bytes returned NULL")
     return ptr
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
+    if not obj:
+        raise RuntimeError("Lean SourceContract FFI returned NULL string object")
+    try:
+        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
+        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
+        return raw.decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj)
 
 
 def _clamp_concurrency(n: int) -> int:
@@ -112,19 +140,29 @@ class SourceConfig:
     views: tuple[str, ...] = DEFAULT_VIEWS
 
     def __post_init__(self):
-        _ident(self.schema, "source schema")
-        for v in self.views:
-            _ident(v, "source view")
+        lib = _source_contract_lib()
+        payload = json.dumps({"schema": self.schema or "", "views": list(self.views)})
+        resp = json.loads(_read_and_dec_lean_str(
+            lib, lib.prospecta_lean_source_validate_config(_mk_lean_str(lib, payload))))
+        if not resp.get("ok"):
+            raise SourceContractError(resp.get("error") or f"invalid source config {self.schema!r}")
 
     @classmethod
     def from_env(cls) -> "SourceConfig | None":
         """PROSPECTA_SOURCE_SCHEMA (+ PROSPECTA_SOURCE_VIEWS, comma list)."""
-        schema = (os.environ.get("PROSPECTA_SOURCE_SCHEMA") or "").strip()
-        if not schema:
+        lib = _source_contract_lib()
+        schema_raw = os.environ.get("PROSPECTA_SOURCE_SCHEMA")
+        views_raw = os.environ.get("PROSPECTA_SOURCE_VIEWS")
+        views_list = views_raw.split(",") if views_raw is not None else []
+        payload = json.dumps({"schema": schema_raw, "views": views_list})
+        resp = json.loads(_read_and_dec_lean_str(
+            lib, lib.prospecta_lean_source_config_from_env(_mk_lean_str(lib, payload))))
+        if not resp.get("ok"):
+            raise SourceContractError(resp.get("error") or "invalid source config")
+        cfg = resp.get("config")
+        if cfg is None:
             return None
-        views = tuple(v.strip() for v in
-                      (os.environ.get("PROSPECTA_SOURCE_VIEWS") or "").split(",") if v.strip())
-        return cls(schema, views or DEFAULT_VIEWS)
+        return cls(cfg["schema"], tuple(cfg["views"]))
 
     def union_sql(self, where: str = "") -> str:
         cols = ("kind::text AS kind, record_id::text AS record_id, revision::text AS revision, "
@@ -467,56 +505,117 @@ class SourceIndexer:
                 + " AND ".join(rw), rp).fetchall()
             conn.rollback()
         derived = {(k, rid): (rev, p) for k, p, rid, rev in refs}
-        out: dict[tuple, Coverage] = {}
+        buckets: dict[tuple[str, str | None], dict] = {}
 
-        def cov(k: str, p: str | None) -> Coverage:
-            return out.setdefault((k, p), Coverage(k, p))
+        def bucket(k: str, p: str | None) -> dict:
+            return buckets.setdefault((k, p), {
+                "host_entries": [],
+                "unmatched_derived": [],
+                "host_rev": {},
+                "have_rev": {},
+                "doc_rev": {},
+            })
+
         host_keys = set()
         for k, p, rid, rev, deleted in sorted(host, key=lambda r: (r[0], r[1] or "", r[2])):
             host_keys.add((k, rid))
-            c = cov(k, p)
+            b = bucket(k, p)
             have = derived.get((k, rid))
-            if deleted is not None:
-                if have is not None:
-                    c.orphaned.append({"record_id": rid, "indexed_revision": have[0]})
-                continue
-            c.live += 1
-            if have is None:
-                c.missing.append({"record_id": rid, "revision": rev})
-            elif have[0] != rev:
-                c.stale.append({"record_id": rid, "revision": rev, "indexed_revision": have[0]})
-            else:
-                c.indexed += 1
+            have_rev = have[0] if have is not None else None
+            b["host_entries"].append({
+                "kind": k,
+                "project": p,
+                "record_id": rid,
+                "revision": rev,
+                "deleted": deleted is not None,
+                "have_rev": have_rev,
+            })
+            b["host_rev"][rid] = rev
+            if have_rev is not None:
+                b["have_rev"][rid] = have_rev
         for (k, rid), (have, p) in sorted(derived.items()):
             if (k, rid) in host_keys:
                 continue
             doc = self._document_state(k, rid)
-            if doc is None:
-                cov(k, p).orphaned.append({"record_id": rid, "indexed_revision": have})
-                continue
-            c = cov(k, p)
-            c.live += 1
-            if doc["revision"] == have:
-                c.indexed += 1
-            else:
-                c.stale.append({"record_id": rid, "revision": doc["revision"],
-                                "indexed_revision": have})
-        if kind and not any(k == kind for k, _ in out):
-            cov(kind, project)
-        return [out[key] for key in sorted(out, key=lambda x: (x[0], x[1] or ""))]
+            doc_rev = doc["revision"] if doc is not None else None
+            b = bucket(k, p)
+            b["unmatched_derived"].append({
+                "record_id": rid,
+                "have_rev": have,
+                "doc_rev": doc_rev,
+            })
+            b["have_rev"][rid] = have
+            if doc_rev is not None:
+                b["doc_rev"][rid] = doc_rev
+        if kind and not any(k == kind for k, _ in buckets):
+            bucket(kind, project)
+
+        lib = _source_contract_lib()
+        out: list[Coverage] = []
+        for (k, p), b in sorted(buckets.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+            payload = json.dumps({
+                "kind": k,
+                "project": p,
+                "host_entries": b["host_entries"],
+                "unmatched_derived": b["unmatched_derived"],
+            })
+            resp = json.loads(_read_and_dec_lean_str(
+                lib, lib.prospecta_lean_source_tally_coverage(_mk_lean_str(lib, payload))))
+            if not resp.get("ok"):
+                raise RuntimeError(resp.get("error") or "tally_coverage failed")
+            cov_data = resp["coverage"]
+            missing = [{"record_id": rid, "revision": b["host_rev"][rid]}
+                       for rid in cov_data["missing"]]
+            stale = [{
+                "record_id": rid,
+                "revision": b["doc_rev"][rid] if rid in b["doc_rev"] else b["host_rev"][rid],
+                "indexed_revision": b["have_rev"][rid],
+            } for rid in cov_data["stale"]]
+            orphaned = [{"record_id": rid, "indexed_revision": b["have_rev"][rid]}
+                        for rid in cov_data["orphaned"]]
+            out.append(Coverage(
+                kind=cov_data["kind"],
+                project=cov_data["project"],
+                live=cov_data["live"],
+                indexed=cov_data["indexed"],
+                missing=missing,
+                stale=stale,
+                orphaned=orphaned,
+            ))
+        return out
 
 
 def document_record_id(project: str, title: str) -> str:
     """The record id under which a (project, title) document is kept."""
-    return "doc:" + json.dumps([project, title], ensure_ascii=False)
+    lib = _source_contract_lib()
+    resp = json.loads(_read_and_dec_lean_str(
+        lib,
+        lib.prospecta_lean_source_document_record_id(
+            _mk_lean_str(lib, project),
+            _mk_lean_str(lib, title),
+        ),
+    ))
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "document_record_id failed")
+    return resp["record_id"]
 
 
 def ref_metadata(rec: dict) -> dict:
     """Metadata stamped on every derived item (and used for lookup filters)."""
-    meta = {"kind": rec["kind"], "record_id": rec["record_id"], "revision": rec["revision"]}
-    for k in ("person", "project", "audience_key"):
-        if rec.get(k):
-            meta[k] = rec[k]
-    if rec.get("created_date"):
-        meta["created_date"] = rec["created_date"].isoformat()
-    return meta
+    lib = _source_contract_lib()
+    created = rec.get("created_date")
+    created_str = created.isoformat() if hasattr(created, "isoformat") else (created or None)
+    payload = json.dumps({
+        "kind": rec["kind"],
+        "record_id": rec["record_id"],
+        "revision": rec["revision"],
+        "person": rec.get("person"),
+        "project": rec.get("project"),
+        "audience_key": rec.get("audience_key"),
+        "created_date": created_str,
+    })
+    resp = json.loads(_read_and_dec_lean_str(
+        lib, lib.prospecta_lean_source_ref_metadata(_mk_lean_str(lib, payload))))
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "ref_metadata failed")
+    return resp["metadata"]
