@@ -10,16 +10,17 @@ All operations are idempotent and keyed by (kind, record_id, revision).
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import logging
 import os
 import queue
-import re
 import threading
 from dataclasses import dataclass, field
 
 from prospecta._chunker import chunk_paragraphs
+from prospecta._core_ffi import load_core_library
 from prospecta._retain import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS
 from prospecta.db.queries import _vec_literal, delete_memory_items_for_document
 
@@ -27,6 +28,52 @@ logger = logging.getLogger(__name__)
 
 MAX_INDEX_CONCURRENCY = 32
 DEFAULT_INDEX_CONCURRENCY = 8
+
+_INITIALIZED_LIBS: set[int] = set()
+
+
+def _source_contract_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract(1)
+        if not res:
+            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract returned NULL")
+        tag = ctypes.c_uint8.from_address(res + 7).value
+        lib.lean_dec_ref_cold(res)
+        if tag != 0:
+            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract failed (tag={tag})")
+
+        lib.prospecta_lean_source_clamp_concurrency.argtypes = [ctypes.c_int64]
+        lib.prospecta_lean_source_clamp_concurrency.restype = ctypes.c_uint32
+
+        lib.prospecta_lean_source_is_valid_ident.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_is_valid_ident.restype = ctypes.c_uint8
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return ptr
+
+
+def _clamp_concurrency(n: int) -> int:
+    lib = _source_contract_lib()
+    return int(lib.prospecta_lean_source_clamp_concurrency(int(n)))
 
 
 def default_concurrency() -> int:
@@ -36,7 +83,7 @@ def default_concurrency() -> int:
         n = int(raw) if raw else DEFAULT_INDEX_CONCURRENCY
     except ValueError:
         n = DEFAULT_INDEX_CONCURRENCY
-    return max(1, min(MAX_INDEX_CONCURRENCY, n))
+    return _clamp_concurrency(n)
 
 
 # The fixed columns every source view must provide, with the Postgres type
@@ -45,7 +92,6 @@ SOURCE_COLUMNS = (
     "kind", "record_id", "revision", "title", "text",
     "person", "project", "created_date", "audience_key", "deleted_at",
 )
-_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 DEFAULT_VIEWS = ("records",)
 
 
@@ -54,7 +100,8 @@ class SourceContractError(RuntimeError):
 
 
 def _ident(name: str, what: str) -> str:
-    if not _IDENT.match(name or ""):
+    lib = _source_contract_lib()
+    if not lib.prospecta_lean_source_is_valid_ident(_mk_lean_str(lib, name or "")):
         raise SourceContractError(f"invalid {what} {name!r}")
     return name
 
@@ -129,7 +176,7 @@ class SourceIndexer:
 
     def _workers(self, concurrency: int | None) -> int:
         n = self.concurrency if concurrency is None else concurrency
-        return max(1, min(MAX_INDEX_CONCURRENCY, int(n)))
+        return _clamp_concurrency(int(n))
 
     def _map(self, fn, items: list, concurrency: int | None) -> list:
         """fn(item) for every item, in order, on up to `concurrency` worker

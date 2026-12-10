@@ -2012,7 +2012,11 @@ class TestSourceContractDifferential(unittest.TestCase):
             "a" * 64,
         ]
         for cand in id_cases:
-            py_ident = bool(source._IDENT.match(cand))
+            py_ident = True
+            try:
+                source._ident(cand, "identifier")
+            except source.SourceContractError:
+                py_ident = False
             py_bank = True
             try:
                 validate_bank_id(cand)
