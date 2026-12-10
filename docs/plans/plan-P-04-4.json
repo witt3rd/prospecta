@@ -1,0 +1,101 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "Wave 3 landed all five remaining Python cutovers (docs_reindex.py, source.py, stages.py, _expand.py, evaluation.py), registered all 12 ProspectaSpec.FFI modules in native/prospecta_core.h and native/prospecta_core_shim.c, and added shared Lean string/JSON FFI helpers (init_lean_module, mk_lean_string, read_lean_string, call_lean_str, call_lean_json) to prospecta/_core_ffi.py. However: (1) 12 Python modules (_scorecut.py, bank_defaults.py, channels/fusion.py, _chunker.py, channels/registry.py, docs_store.py, cited.py, _filters.py, _ignore.py, docs_reindex.py, dream.py, source.py) still duplicate local _LEAN_STR_* / _mk_lean_str / _read_and_dec_lean_str ctypes boilerplate instead of using prospecta._core_ffi; (2) several landed Lean FFI symbols remain unused in Python: prospecta_lean_stages_deduplicate_by_meaning / prospecta_lean_expand_deduplicate_by_meaning (stages.py still runs pure-Python/numpy deduplicate_by_meaning), prospecta_lean_doc_metadata and prospecta_lean_body_and_offset (_retain.py still runs pure-Python), prospecta_lean_source_is_valid_bank_id (db/queries.py still uses regex), and prospecta_lean_retire_block_code (memory.py / bank_defaults.py); and (3) tests/test_prospecta_spec_differential.py has not yet been extended to verify the unified C23 ABI wrapper symbols in libprospecta_core.so.",
+    "rationale": "Decompose Phase 2 Wave 4 into a 9-item, depth<=1 parallelizable DAG across three disjoint-file deliverables: (1) Cut over remaining pure-Python logic to already-exported Lean FFI symbols (stages.deduplicate_by_meaning, _retain._doc_metadata/_body_and_offset, db/queries.validate_bank_id); (2) Eliminate duplicated ctypes pointer/offset boilerplate across Python FFI callers by migrating them to prospecta._core_ffi shared helpers (grouped into disjoint file slices: Wave 0/1 core modules, filters/ignore/reindex, dream/cited, expand/eval/stages/source); and (3) Add C23 ABI wrapper verification tests for all 12 modules in tests/test_prospecta_spec_differential.py.",
+    "priorities": "Priority 0: land the 3 remaining pure-Python->Lean FFI cutovers (stages.deduplicate_by_meaning, _retain.py metadata/body-offset, db/queries.validate_bank_id) and the first 3 disjoint ctypes-boilerplate cleanups (_filters/_ignore/docs_reindex, dream/cited, _scorecut/bank_defaults/channels/docs_store/_chunker) in parallel. Priority 1: clean up ctypes boilerplate in source.py/_expand.py/evaluation.py (after stages.py cutover if needed, or disjointly) and add C23 ABI symbol verification in tests/test_prospecta_spec_differential.py.",
+    "risks": "Worker sandboxes run offline without Postgres or pre-vendored vendor/ pins, so all Wave 4 slices must compile cleanly against Lean 4.35.0 and pass Tier 1 (PROSPECTA_TIER1=1). Standalone module imports (when prospecta package is not on sys.path) must keep _load_core_ffi() fallback loading _core_ffi.py by path so shared helpers work in standalone mode; stages.deduplicate_by_meaning must preserve exact floating-point/quantized parity with numpy and pure-Python edge cases (None, mismatched dims, zero norms)."
+  },
+  "items": [
+    {
+      "slug": "p04-w4-cutover-stages-meaning-dedup",
+      "title": "Delete duplicate Python/numpy deduplicate_by_meaning in stages.py via FFI/Expand.lean",
+      "files": [
+        "prospecta/stages.py",
+        "tests/test_stages.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-cutover-retain-metadata-offset",
+      "title": "Delete duplicate Python _doc_metadata and _body_and_offset in _retain.py via FFI/FiltersIgnore.lean",
+      "files": [
+        "prospecta/_retain.py",
+        "tests/test_retain_roundtrip.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-cutover-queries-bank-id",
+      "title": "Delete duplicate Python regex validate_bank_id in db/queries.py via FFI/SourceContract.lean",
+      "files": [
+        "prospecta/db/queries.py",
+        "tests/test_bank_lifecycle.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-dedup-ffi-glue-core-channels",
+      "title": "Replace duplicate ctypes Lean string boilerplate in _scorecut, bank_defaults, _chunker, docs_store, channels/* with _core_ffi helpers",
+      "files": [
+        "prospecta/_scorecut.py",
+        "prospecta/bank_defaults.py",
+        "prospecta/_chunker.py",
+        "prospecta/docs_store.py",
+        "prospecta/channels/fusion.py",
+        "prospecta/channels/registry.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-dedup-ffi-glue-filters-reindex",
+      "title": "Replace duplicate ctypes Lean string boilerplate in _filters.py, _ignore.py, docs_reindex.py with _core_ffi helpers",
+      "files": [
+        "prospecta/_filters.py",
+        "prospecta/_ignore.py",
+        "prospecta/docs_reindex.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-dedup-ffi-glue-dream-cited",
+      "title": "Replace duplicate ctypes Lean string boilerplate in dream.py and cited.py with _core_ffi helpers",
+      "files": [
+        "prospecta/dream.py",
+        "prospecta/cited.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-dedup-ffi-glue-expand-eval-source",
+      "title": "Replace duplicate ctypes Lean string boilerplate in _expand.py, evaluation.py, source.py with _core_ffi helpers",
+      "files": [
+        "prospecta/_expand.py",
+        "prospecta/evaluation.py",
+        "prospecta/source.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w4-c23-abi-wrapper-verification",
+      "title": "Verify all 12-module C23 ABI wrapper symbols in native/prospecta_core.h via differential tests",
+      "files": [
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p04-w4-cutover-stages-meaning-dedup",
+        "p04-w4-cutover-retain-metadata-offset",
+        "p04-w4-cutover-queries-bank-id"
+      ],
+      "priority": 1
+    }
+  ]
+}
