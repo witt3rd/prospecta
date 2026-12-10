@@ -21,8 +21,14 @@ if TYPE_CHECKING:
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta._core_ffi import (
+            call_lean_json,
+            call_lean_str,
+            init_lean_module,
+            load_core_library,
+            read_lean_string,
+        )
+        return load_core_library, init_lean_module, read_lean_string, call_lean_str, call_lean_json
     except ModuleNotFoundError:
         import importlib.util
         from pathlib import Path
@@ -32,37 +38,31 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return (
+            mod.load_core_library,
+            mod.init_lean_module,
+            mod.read_lean_string,
+            mod.call_lean_str,
+            mod.call_lean_json,
+        )
 
 
-load_core_library = _load_core_ffi()
+(
+    load_core_library,
+    _init_lean_module,
+    _read_lean_string,
+    _call_lean_str,
+    _call_lean_json,
+) = _load_core_ffi()
 
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_BOUND_MATCH_KIND_LIBS: set[int] = set()
 
 
 def _cited_lib() -> ctypes.CDLL:
     lib = load_core_library(auto_build=True, verify_abi=True)
+    _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Cited")
     key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Cited.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Cited.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Cited(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Cited returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Cited failed (tag={tag})")
-
+    if key not in _BOUND_MATCH_KIND_LIBS:
         lib.prospecta_lean_cited_match_kind.argtypes = [
             ctypes.c_uint8,
             ctypes.c_uint8,
@@ -70,36 +70,8 @@ def _cited_lib() -> ctypes.CDLL:
             ctypes.c_uint8,
         ]
         lib.prospecta_lean_cited_match_kind.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_cited_supporting_snippet.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        lib.prospecta_lean_cited_supporting_snippet.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_cited_build_citations.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_cited_build_citations.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_cited_render_answer.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_cited_render_answer.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+        _BOUND_MATCH_KIND_LIBS.add(key)
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> int:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return int(ptr)
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj_ptr: int) -> str:
-    if not obj_ptr:
-        raise RuntimeError("Lean cited FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj_ptr + _LEAN_STR_SIZE_OFFSET).value
-        return ctypes.string_at(obj_ptr + _LEAN_STR_DATA_OFFSET, size - 1).decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj_ptr)
 
 
 HEADING = ("Background from memory, gathered for this turn (quoted material with "
@@ -120,7 +92,7 @@ def match_kind(*, exact: bool, lexical: bool, semantic: bool, date: bool = False
         int(bool(semantic)),
         int(bool(date)),
     )
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = json.loads(_read_lean_string(lib, out_obj, context="prospecta_lean_cited_match_kind"))
     return resp["match_kind"]
 
 
@@ -210,11 +182,7 @@ def supporting_snippet(chunk: str, claim: str) -> str:
     """The sentence of `chunk`, verbatim, that shares the most words with `claim`
     (the first one on a tie or no overlap)."""
     lib = _cited_lib()
-    out_obj = lib.prospecta_lean_cited_supporting_snippet(
-        _mk_lean_str(lib, chunk),
-        _mk_lean_str(lib, claim),
-    )
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = json.loads(_call_lean_str(lib, "prospecta_lean_cited_supporting_snippet", chunk, claim))
     return resp["snippet"]
 
 
@@ -239,8 +207,7 @@ def build_citations(answer: str, items: "list[RecalledMemory]") -> list[dict]:
             for it in items
         ],
     }
-    out_obj = lib.prospecta_lean_cited_build_citations(_mk_lean_str(lib, json.dumps(payload)))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = _call_lean_json(lib, "prospecta_lean_cited_build_citations", payload)
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or "cited build_citations FFI error")
     cits = resp["citations"]
@@ -268,8 +235,7 @@ def render_answer(answer: str, citations: list[dict]) -> str:
         "answer": answer,
         "citations": ser_cits,
     }
-    out_obj = lib.prospecta_lean_cited_render_answer(_mk_lean_str(lib, json.dumps(payload)))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = _call_lean_json(lib, "prospecta_lean_cited_render_answer", payload)
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or "cited render_answer FFI error")
     return resp["rendered"]

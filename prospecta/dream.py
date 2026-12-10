@@ -26,10 +26,8 @@ Invariants:
 """
 from __future__ import annotations
 
-import ctypes
 import datetime
 import hashlib
-import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -59,8 +57,8 @@ _FALLBACK_WORD_RE = re.compile(r"[a-z0-9_./-]+")
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta._core_ffi import call_lean_json, init_lean_module, load_core_library
+        return load_core_library, init_lean_module, call_lean_json
     except ModuleNotFoundError:
         import importlib.util
 
@@ -69,74 +67,16 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod.load_core_library, mod.init_lean_module, mod.call_lean_json
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
-
-
-def _dream_lib() -> ctypes.CDLL:
-    lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Dream.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Dream.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Dream(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Dream returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Dream failed (tag={tag})")
-
-        for sym in (
-            "prospecta_lean_dream_plan_note_proposals_json",
-            "prospecta_lean_dream_apply_proposals_json",
-            "prospecta_lean_dream_cluster_near_duplicates_json",
-        ):
-            fn = getattr(lib, sym)
-            fn.argtypes = [ctypes.c_void_p]
-            fn.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
-    return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean Dream FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
-        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
+load_core_library, _init_lean_module, _call_lean_json = _load_core_ffi()
 
 
 def _call_dream_json(sym_name: str, payload: dict[str, Any]) -> dict[str, Any]:
-    lib = _dream_lib()
-    fn = getattr(lib, sym_name)
-    out_obj = fn(_mk_lean_str(lib, json.dumps(payload)))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Dream")
+    resp = _call_lean_json(lib, sym_name, payload)
     if resp.get("status") != "ok":
         raise ValueError(resp.get("error") or f"{sym_name} FFI error")
     return resp
