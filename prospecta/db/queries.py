@@ -4,7 +4,9 @@ All SQL lives here; psycopg-3 parameterized form.
 """
 from __future__ import annotations
 
+import ctypes
 import re as _re
+from pathlib import Path
 from prospecta._filters import filter_fields
 from prospecta.db.exact_tsv import COLUMN as EXACT_TSV_COLUMN
 
@@ -48,15 +50,49 @@ SELECT_BANK_STATS = """
     WHERE b.bank_id = %(bank_id)s
 """
 
+def _load_core_ffi():
+    try:
+        from prospecta._core_ffi import init_lean_module, load_core_library, mk_lean_string
+        return load_core_library, init_lean_module, mk_lean_string
+    except ModuleNotFoundError:
+        import importlib.util
+
+        mod_path = Path(__file__).resolve().parent.parent / "_core_ffi.py"
+        spec = importlib.util.spec_from_file_location("_prospecta_core_ffi_standalone", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.load_core_library, mod.init_lean_module, mod.mk_lean_string
+
+
+_load_core_library, _init_lean_module, _mk_lean_string = _load_core_ffi()
+_BOUND_BANK_ID_LIBS: set[int] = set()
+
+
+def _source_contract_bank_id_lib() -> ctypes.CDLL:
+    lib = _load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _BOUND_BANK_ID_LIBS:
+        _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract")
+        lib.prospecta_lean_source_is_valid_bank_id.argtypes = [ctypes.c_void_p]
+        lib.prospecta_lean_source_is_valid_bank_id.restype = ctypes.c_uint8
+        _BOUND_BANK_ID_LIBS.add(key)
+    return lib
+
+
 # Validate bank_id is safe for use in identifier position.
 # Allowed: ASCII letters, digits, underscores, hyphens. Length 1-63.
-_BANK_ID_PATTERN = _re.compile(r"^[a-zA-Z0-9_-]{1,63}$")
-
-
+# Specification and implementation live in ProspectaSpec.FFI.SourceContract.
 def validate_bank_id(bank_id: str) -> None:
-    if not isinstance(bank_id, str) or not _BANK_ID_PATTERN.match(bank_id):
+    if not isinstance(bank_id, str):
         raise ValueError(
-            f"Invalid bank_id {bank_id!r}: must match {_BANK_ID_PATTERN.pattern}"
+            f"Invalid bank_id {bank_id!r}: must be 1-63 ASCII letters, digits, '_', or '-'"
+        )
+    lib = _source_contract_bank_id_lib()
+    lean_str = _mk_lean_string(lib, bank_id)
+    if not lib.prospecta_lean_source_is_valid_bank_id(lean_str):
+        raise ValueError(
+            f"Invalid bank_id {bank_id!r}: must be 1-63 ASCII letters, digits, '_', or '-'"
         )
 
 
