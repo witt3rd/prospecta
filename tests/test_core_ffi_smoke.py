@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
+import json
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
-
-import importlib.util
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -78,6 +79,76 @@ class TestCoreFFIScaffold(unittest.TestCase):
             if not (_REPO_ROOT / "native" / "build" / "libprospecta_core.so").is_file():
                 with self.assertRaises(_core_ffi.CoreFFIError):
                     _core_ffi.find_core_library(auto_build=False)
+
+    def test_lean_string_and_json_helpers_error_handling(self) -> None:
+        fake_lib = mock.MagicMock()
+        with self.assertRaises(TypeError):
+            _core_ffi.mk_lean_string(fake_lib, 123)  # type: ignore[arg-type]
+
+        with self.assertRaises(_core_ffi.CoreFFIError):
+            _core_ffi.read_lean_string(fake_lib, None, context="test")
+
+        with self.assertRaises(_core_ffi.CoreFFIError):
+            _core_ffi.read_lean_string(fake_lib, ctypes.c_void_p(0), context="test")
+
+        class _MissingSymbolLib:
+            lean_mk_string_from_bytes = mock.MagicMock()
+            lean_dec_ref_cold = mock.MagicMock()
+
+        with self.assertRaises(_core_ffi.CoreFFIError):
+            _core_ffi.init_lean_module(
+                _MissingSymbolLib(),  # type: ignore[arg-type]
+                "initialize_Missing",
+            )
+
+        with self.assertRaises(_core_ffi.CoreFFIError):
+            _core_ffi.call_lean_str(
+                _MissingSymbolLib(),  # type: ignore[arg-type]
+                "missing_symbol",
+                "arg",
+            )
+
+    @unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+    def test_lean_string_and_json_helpers_roundtrip(self) -> None:
+        # Run in a fresh subprocess so `initialize_ProspectaSpec_ProspectaSpec_FFI_*`
+        # executes cleanly even if earlier tests in the same process already called
+        # `prospecta_core_init()` (which seals Lean initialization).
+        script = (
+            "import importlib.util, json, sys\n"
+            "spec = importlib.util.spec_from_file_location('prospecta_core_ffi', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "lib = mod.load_core_library(auto_build=True, verify_abi=True)\n"
+            "mod.init_lean_module(lib, 'initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker')\n"
+            "mod.init_lean_module(lib, 'initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker')\n"
+            "ptr = mod.mk_lean_string(lib, 'hello\\x00world — αβγ')\n"
+            "decoded = mod.read_lean_string(lib, ptr, context='roundtrip')\n"
+            "delta_raw = mod.call_lean_str(\n"
+            "    lib, 'prospecta_lean_doc_compute_reverse_delta', 'line1\\nline2', 'line1\\nold2'\n"
+            ")\n"
+            "applied = json.loads(mod.call_lean_str(\n"
+            "    lib, 'prospecta_lean_doc_apply_reverse_delta', 'line1\\nline2', delta_raw\n"
+            "))\n"
+            "mod.init_lean_module(lib, 'initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore')\n"
+            "date_resp = mod.call_lean_json(\n"
+            "    lib, 'prospecta_lean_coerce_date', {'value': '2026-03-14'}\n"
+            ")\n"
+            "print(json.dumps({'decoded': decoded, 'applied': applied, 'date_resp': date_resp}))\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script, str(_REPO_ROOT / "prospecta" / "_core_ffi.py")],
+            cwd=str(_REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["decoded"], "hello\x00world — αβγ")
+        self.assertTrue(out["applied"]["ok"])
+        self.assertEqual(out["applied"]["text"], "line1\nold2")
+        self.assertTrue(out["date_resp"]["ok"])
+        self.assertEqual(out["date_resp"]["date"], "2026-03-14")
 
     @unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
     def test_build_script_zero_warnings(self) -> None:
