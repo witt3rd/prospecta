@@ -1,0 +1,111 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "All 14 Phase 1 ProspectaSpec modules (Basic, Scorecut, ProfilePolicy, Dream, DreamCluster, DocsStore, Fusion, Cited, Eval, Stages, Expand, ChunkerRegistry, FiltersIgnore, SourceContract) and CheckMain.lean are landed and verified on main with Lean 4.35.0 + Clang 23.1.0 (leanc) available on the host. However, there is no Lean->C23 shared-library build (libprospecta_core), no @[export] FFI layer, no ctypes loader in prospecta/, no vendor/ pins yet, and all pure-Python modules (_scorecut.py, bank_defaults.py, channels/fusion.py, docs_store.py, _chunker.py, dream.py) still run duplicate pure-Python policy/scoring/delta/chunking/dreaming logic.",
+    "rationale": "Decompose Phase 2 Wave 0 into an 8-item, depth<=2 parallelizable DAG across three disjoint-file deliverables: (1) Lean 4.35->C23 libprospecta_core FFI scaffold, shared-library build script, and ctypes loader; (2) four parallel @[export] C-ABI slices (Scorecut, ProfilePolicy, Fusion, DocsStore+ChunkerRegistry) followed by two parallel Python cutover slices deleting duplicate logic in _scorecut.py, bank_defaults.py, and channels/fusion.py; and (3) Decision 0062 incubating: candidate vbm-* docstring tagging (vbm-rank, vbm-docstore/vbm-memory, vbm-chunk) and extraction boundary documentation.",
+    "priorities": "Priority 0: land the C23 FFI scaffold (native/prospecta_core.h, prospecta_core_shim.c, FFI/Runtime.lean, scripts/build_core.sh, prospecta/_core_ffi.py) and Decision 0062 incubating vbm-* tags in parallel, then swarm the 4 Lean @[export] C-ABI modules (Scorecut, ProfilePolicy, Fusion, DocsStore+ChunkerRegistry). Priority 1: delete duplicate pure-Python logic in _scorecut.py, bank_defaults.py, and channels/fusion.py by routing directly through libprospecta_core.",
+    "risks": "Worker sandboxes run offline without network access and without pre-vendored vbm-memory/vbm-json/vbm-simd/vbm-decision in vendor/, so Wave 0 compiles libprospecta_core directly from spec/ using Lean 4.35.0 + leanc (Clang 23.1.0) with zero network dependencies and documents the vbm-* family extraction/pinning plan. Python cutovers must preserve exact exception types/messages and dataclass shapes so Tier 1 (PROSPECTA_TIER1=1) stays green."
+  },
+  "items": [
+    {
+      "slug": "p04-w0-c23-ffi-scaffold",
+      "title": "Build Lean 4.35->C23 libprospecta_core FFI scaffold, shared-lib builder, and ctypes loader",
+      "files": [
+        "native/prospecta_core.h",
+        "native/prospecta_core_shim.c",
+        "spec/ProspectaSpec/FFI/Runtime.lean",
+        "scripts/build_core.sh",
+        "prospecta/_core_ffi.py",
+        "tests/test_core_ffi_smoke.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w0-incubating-vbm-tags",
+      "title": "Tag general-purpose theories with incubating: candidate vbm-* docstrings per Decision 0062",
+      "files": [
+        "spec/ProspectaSpec/Fusion/Types.lean",
+        "spec/ProspectaSpec/Scorecut/Types.lean",
+        "spec/ProspectaSpec/DocsStore/Types.lean",
+        "spec/ProspectaSpec/ChunkerRegistry/Types.lean",
+        "docs/vbm-family-extractions.md"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w0-ffi-scorecut-export",
+      "title": "Export Scorecut C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Scorecut.lean",
+        "tests/test_ffi_scorecut.py"
+      ],
+      "deps": [
+        "p04-w0-c23-ffi-scaffold"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w0-ffi-profile-policy-export",
+      "title": "Export ProfilePolicy C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/ProfilePolicy.lean",
+        "tests/test_ffi_profile_policy.py"
+      ],
+      "deps": [
+        "p04-w0-c23-ffi-scaffold"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w0-ffi-fusion-export",
+      "title": "Export Fusion RRF C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Fusion.lean",
+        "tests/test_ffi_fusion.py"
+      ],
+      "deps": [
+        "p04-w0-c23-ffi-scaffold"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w0-ffi-docsstore-chunker-export",
+      "title": "Export DocsStore reverse-delta and ChunkerRegistry C23 ABI symbols from Lean",
+      "files": [
+        "spec/ProspectaSpec/FFI/DocsChunker.lean",
+        "tests/test_ffi_docs_chunker.py"
+      ],
+      "deps": [
+        "p04-w0-c23-ffi-scaffold"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p04-w0-cutover-scorecut-and-policy",
+      "title": "Delete duplicate Python scoring and profile policy in _scorecut.py and bank_defaults.py via FFI",
+      "files": [
+        "prospecta/_scorecut.py",
+        "prospecta/bank_defaults.py"
+      ],
+      "deps": [
+        "p04-w0-ffi-scorecut-export",
+        "p04-w0-ffi-profile-policy-export"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p04-w0-cutover-fusion",
+      "title": "Delete duplicate Python RRF fusion logic in channels/fusion.py via libprospecta_core FFI",
+      "files": [
+        "prospecta/channels/fusion.py"
+      ],
+      "deps": [
+        "p04-w0-ffi-fusion-export"
+      ],
+      "priority": 1
+    }
+  ]
+}
