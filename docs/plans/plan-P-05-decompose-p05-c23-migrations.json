@@ -1,0 +1,43 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "Item 'p05-c23-migrations-retry' (block_kind=runFailed, files=[native/pg_migrate.h, native/pg_migrate.c, tests/test_native_migrations.py], deps=[]) was cancelled after retry (triggering 0042 dep pruning). Meanwhile sibling P-05 C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*) are already landed on main, and prospecta/db/migrations/ holds 0001..0023 SQL files alongside prospecta/db/migrate.py and prospecta/db/exact_tsv.py (advisory lock 0x70726F73706563, {{EXACT_TSV_EXPRESSION}} placeholder substitution, post-commit finish_0004/finish_0005, ensure_exact_tsv_index, ensure_bank_lexical_indexes).",
+    "rationale": "Decompose the oversized 3-file migration runner item 'p05-c23-migrations-retry' into three single-file items with explicit sequential dependencies so each step compiles, links, or tests a single bounded surface: (1) native/pg_migrate.h public ABI, status codes, migration entry structs, and constants (0x70726F73706563, EXACT_TSV_EXPRESSION); (2) native/pg_migrate.c libpq migration runner implementing 0001..0023 discovery/sorting, advisory-lock transaction, {{EXACT_TSV_EXPRESSION}} rendering, version tracking, and post-commit index/backfill helpers; and (3) tests/test_native_migrations.py standalone C23 compile+ctypes harness verifying header/implementation parity, placeholder rendering, advisory lock SQL, and schema version queries in Tier 1 without a live Postgres instance.",
+    "priorities": "Execute sequentially along the single-file chain: part-1 (native/pg_migrate.h) -> part-2 (native/pg_migrate.c) -> part-3 (tests/test_native_migrations.py) so downstream P-05 items (p05-c23-cli and p05-serve-binary-and-container) can link native/pg_migrate.h/.c cleanly.",
+    "risks": "Keep native/pg_migrate.h and native/pg_migrate.c strictly aligned on struct layout, status enums, and memory ownership so tests/test_native_migrations.py compiles with C23 (-std=c23) and passes Tier 1 without a live Postgres database; ensure EXACT_TSV_EXPRESSION matches prospecta/db/exact_tsv.py:column_expression() byte-for-byte."
+  },
+  "items": [
+    {
+      "slug": "p05-c23-migrations-retry-part-1",
+      "title": "C23 Postgres migration runner header: ABI, status codes, advisory lock 0x70726F73706563, and EXACT_TSV_EXPRESSION",
+      "files": [
+        "native/pg_migrate.h"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-c23-migrations-retry-part-2",
+      "title": "C23 Postgres migration runner implementation: 0001..0023 SQL discovery, advisory lock, placeholder rendering, and post-commit hooks",
+      "files": [
+        "native/pg_migrate.c"
+      ],
+      "deps": [
+        "p05-c23-migrations-retry-part-1"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-c23-migrations-retry-part-3",
+      "title": "C23 Postgres migration runner standalone compile+ctypes Tier 1 test suite",
+      "files": [
+        "tests/test_native_migrations.py"
+      ],
+      "deps": [
+        "p05-c23-migrations-retry-part-2"
+      ],
+      "priority": 2
+    }
+  ]
+}
