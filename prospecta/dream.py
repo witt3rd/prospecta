@@ -26,6 +26,7 @@ Invariants:
 """
 from __future__ import annotations
 
+import ctypes
 import datetime
 import hashlib
 import json
@@ -45,16 +46,6 @@ from prospecta.db.queries import (
     validate_bank_id,
 )
 
-PROPOSAL_TYPES: tuple[str, ...] = ("merge", "retire", "promote_from_staging")
-
-DEFAULT_COSINE_THRESHOLD: float = 0.90
-DEFAULT_JACCARD_THRESHOLD: float = 0.85
-DEFAULT_PROMOTE_USED_MIN: int = 1
-DEFAULT_SCAN_LIMIT: int = 500
-
-_TSV_TOKEN_RE = re.compile(r"'((?:[^']|'')*)'(?::[0-9A-Za-z,]+)?")
-_FALLBACK_WORD_RE = re.compile(r"[a-z0-9_./-]+")
-
 
 def _load_core_ffi():
     try:
@@ -72,6 +63,25 @@ def _load_core_ffi():
 
 
 load_core_library, _init_lean_module, _call_lean_json = _load_core_ffi()
+
+
+def _load_default_promote_used_min() -> int:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    fn = lib.prospecta_dream_default_promote_used_min
+    fn.argtypes = []
+    fn.restype = ctypes.c_uint32
+    return int(fn())
+
+
+PROPOSAL_TYPES: tuple[str, ...] = ("merge", "retire", "promote_from_staging")
+
+DEFAULT_COSINE_THRESHOLD: float = 0.90
+DEFAULT_JACCARD_THRESHOLD: float = 0.85
+DEFAULT_PROMOTE_USED_MIN: int = _load_default_promote_used_min()
+DEFAULT_SCAN_LIMIT: int = 500
+
+_TSV_TOKEN_RE = re.compile(r"'((?:[^']|'')*)'(?::[0-9A-Za-z,]+)?")
+_FALLBACK_WORD_RE = re.compile(r"[a-z0-9_./-]+")
 
 
 def _call_dream_json(sym_name: str, payload: dict[str, Any]) -> dict[str, Any]:

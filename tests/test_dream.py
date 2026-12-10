@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 from prospecta.cli.__main__ import _build_parser, main as cli_main
 from prospecta.dream import (
+    DEFAULT_PROMOTE_USED_MIN,
     NoteSnapshot,
     cluster_near_duplicates,
     parse_exact_tsv,
@@ -329,6 +330,14 @@ def _sample_state() -> dict:
 
 
 class TestDreamEngine(unittest.TestCase):
+    def test_default_promote_used_min_loaded_from_libprospecta_core(self):
+        from prospecta._core_ffi import load_core_library
+
+        lib = load_core_library(auto_build=False, verify_abi=True)
+        ffi_val = int(lib.prospecta_dream_default_promote_used_min())
+        self.assertIsInstance(DEFAULT_PROMOTE_USED_MIN, int)
+        self.assertEqual(DEFAULT_PROMOTE_USED_MIN, ffi_val)
+
     def test_parse_exact_tsv_and_hybrid_clustering(self):
         toks = parse_exact_tsv("'cabinet':1 '7':2 'r-180':4 'it''s':5")
         self.assertEqual(toks, frozenset({"cabinet", "7", "r-180", "it's"}))
