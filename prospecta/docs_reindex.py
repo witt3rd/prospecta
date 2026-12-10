@@ -181,6 +181,7 @@ class DocsReindexer:
         self._executor: ThreadPoolExecutor | None = None
         self._pending: set[Future[ReindexResult]] = set()
         self._latest_rev: dict[tuple[str, str], int] = {}
+        self._doc_locks: dict[tuple[str, str], threading.Lock] = {}
         self._closed = False
         self._stats: dict[str, int] = {
             "submitted": 0,
@@ -257,53 +258,56 @@ class DocsReindexer:
     ) -> ReindexResult:
         key = (bank_id, source)
         with self._lock:
-            latest = self._latest_rev.get(key, rev)
-            if rev < latest:
-                self._stats["skipped"] += 1
+            doc_lock = self._doc_locks.setdefault(key, threading.Lock())
+        with doc_lock:
+            with self._lock:
+                latest = self._latest_rev.get(key, rev)
+                if rev < latest:
+                    self._stats["skipped"] += 1
+                    return ReindexResult(
+                        bank_id=bank_id,
+                        source=source,
+                        document_id=document_id,
+                        rev=rev,
+                        status="skipped",
+                    )
+            try:
+                count = reindex_document_chunks(
+                    self._memory,
+                    bank_id=bank_id,
+                    document_id=document_id,
+                    content=content,
+                    tags=tags,
+                    metadata=metadata,
+                    update_mode=update_mode,
+                )
+                with self._lock:
+                    self._stats["completed"] += 1
                 return ReindexResult(
                     bank_id=bank_id,
                     source=source,
                     document_id=document_id,
                     rev=rev,
-                    status="skipped",
+                    status="indexed",
+                    items_count=count,
                 )
-        try:
-            count = reindex_document_chunks(
-                self._memory,
-                bank_id=bank_id,
-                document_id=document_id,
-                content=content,
-                tags=tags,
-                metadata=metadata,
-                update_mode=update_mode,
-            )
-            with self._lock:
-                self._stats["completed"] += 1
-            return ReindexResult(
-                bank_id=bank_id,
-                source=source,
-                document_id=document_id,
-                rev=rev,
-                status="indexed",
-                items_count=count,
-            )
-        except Exception as exc:
-            logger.exception(
-                "async docs reindex failed for bank_id=%r source=%r rev=%s",
-                bank_id,
-                source,
-                rev,
-            )
-            with self._lock:
-                self._stats["failed"] += 1
-            return ReindexResult(
-                bank_id=bank_id,
-                source=source,
-                document_id=document_id,
-                rev=rev,
-                status="failed",
-                error=f"{type(exc).__name__}: {exc}",
-            )
+            except Exception as exc:
+                logger.exception(
+                    "async docs reindex failed for bank_id=%r source=%r rev=%s",
+                    bank_id,
+                    source,
+                    rev,
+                )
+                with self._lock:
+                    self._stats["failed"] += 1
+                return ReindexResult(
+                    bank_id=bank_id,
+                    source=source,
+                    document_id=document_id,
+                    rev=rev,
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
 
     def flush(self, *, timeout: float | None = None) -> list[ReindexResult]:
         """Wait for currently pending re-index futures and return their results."""
