@@ -1,0 +1,43 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "Item 'p05-rewire4-cli-binary-retry' (block_kind=runFailed, files=[native/prospecta_cli_main.c, scripts/build_cli.sh, tests/test_native_cli.py], deps=[]) was cancelled after retry (triggering 0042 dep pruning). Meanwhile the P-05 C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/pg_migrate.h/.c, native/pg_migrate_post.c, native/prospecta_core.h, native/ep_retain_banks.h, native/ep_lookup_lung.h, native/ep_dream_feedback.h) and scripts/build_serve.sh are already landed on main.",
+    "rationale": "Decompose the oversized 3-file CLI binary item 'p05-rewire4-cli-binary-retry' into three single-file items with explicit sequential dependencies so each step compiles, links, or tests a single bounded surface: (1) native/prospecta_cli_main.c implementing the bare-metal C23 CLI entrypoint (health, migrate, create-bank, set-profile, retain, search, dream, stats) against libprospecta_core, pg_pool, pg_migrate, embed_client, and json_min; (2) scripts/build_cli.sh building native/build/prospecta-cli with -std=c23 -Wall -Wextra -Werror -Wpedantic and linking libprospecta_core.so, libpq, libcurl, pthread, and math (mirroring scripts/build_serve.sh); and (3) tests/test_native_cli.py standalone C23 compile+CLI Tier 1 test suite verifying argument parsing, --help/exit codes, and build/binary smoke checks without requiring a live Postgres instance.",
+    "priorities": "Execute sequentially along the single-file chain: part-1 (native/prospecta_cli_main.c) -> part-2 (scripts/build_cli.sh) -> part-3 (tests/test_native_cli.py).",
+    "risks": "Keep native/prospecta_cli_main.c compiling cleanly under -std=c23 -Wall -Wextra -Werror -Wpedantic against the landed C23 headers; ensure scripts/build_cli.sh resolves Lean 4.35 rpath and libprospecta_core.so consistently with scripts/build_serve.sh; keep tests/test_native_cli.py passable under PROSPECTA_TIER1=1 without a live Postgres database."
+  },
+  "items": [
+    {
+      "slug": "p05-rewire4-cli-binary-retry-part-1",
+      "title": "Bare-metal prospecta-cli C23 entrypoint (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire4-cli-binary-retry-part-2",
+      "title": "Build script for bare-metal prospecta-cli binary (scripts/build_cli.sh)",
+      "files": [
+        "scripts/build_cli.sh"
+      ],
+      "deps": [
+        "p05-rewire4-cli-binary-retry-part-1"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire4-cli-binary-retry-part-3",
+      "title": "Standalone C23 compile+CLI Tier 1 test suite for prospecta-cli (tests/test_native_cli.py)",
+      "files": [
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-rewire4-cli-binary-retry-part-2"
+      ],
+      "priority": 2
+    }
+  ]
+}
