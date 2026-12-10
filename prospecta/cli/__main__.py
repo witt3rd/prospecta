@@ -119,6 +119,28 @@ def _build_parser() -> argparse.ArgumentParser:
     ix.add_argument("--rebuild", action="store_true")
     ix.add_argument("--source-prefix", default=None)
 
+    # ---- sync-docs (versioned docs_store) -------------------------------
+    sd = sub.add_parser(
+        "sync-docs",
+        help="One-way sync of local docs into versioned docs_store",
+    )
+    sd.add_argument("path", type=Path, help="File or directory of docs to sync")
+    sd.add_argument("--source-prefix", default=None, help="Optional source prefix")
+    sd.add_argument(
+        "--ext",
+        default=None,
+        help="Comma-separated extensions (default: .md,.markdown,.txt,.rst; '*' for all UTF-8)",
+    )
+    sd.add_argument("--tags", default=None, help="Comma-separated tags")
+    sd.add_argument("--author", default=None, help="Revision author")
+    sd.add_argument("--message", default=None, help="Revision message")
+    sd.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes without writing to docs_store",
+    )
+    sd.add_argument("--json", action="store_true", help="Emit JSON report")
+
     # ---- search (T15) ---------------------------------------------------
     sr = sub.add_parser("search", help="Search: Stage 1 (hybrid_chunk) + Stage 2")
     sr.add_argument("query")
@@ -334,6 +356,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "index":
         from prospecta.cli.index import cmd_index
         return cmd_index(args)
+    if args.command == "sync-docs":
+        from prospecta.cli.sync_docs import cmd_sync_docs
+        return cmd_sync_docs(args)
     if args.command == "search":
         from prospecta.cli.search import cmd_search
         return cmd_search(args)
