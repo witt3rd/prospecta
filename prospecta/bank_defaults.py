@@ -73,6 +73,9 @@ def _profile_lib() -> ctypes.CDLL:
     if key not in _BOUND_LIBS:
         lib.prospecta_lean_validate_bank_profile.argtypes = [ctypes.c_void_p]
         lib.prospecta_lean_validate_bank_profile.restype = ctypes.c_uint32
+
+        lib.prospecta_lean_retire_block_code.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.prospecta_lean_retire_block_code.restype = ctypes.c_uint32
         _BOUND_LIBS.add(key)
     return lib
 
@@ -155,6 +158,28 @@ def effective_profile_config(profile: str, stored: dict | None = None) -> dict:
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or f"invalid profile_config for {profile!r}")
     return dict(resp["effective"])
+
+
+def retire_block_code(profile: str, stored: dict | None = None) -> int:
+    """Return the Lean retire-block status code for `(profile, stored)`:
+
+      - `0`: auto-retire allowed
+      - `1`: `lived_experience_protected`
+      - `2`: `auto_retire_disabled`
+      - `255`: invalid profile or stored config JSON
+    """
+    if not isinstance(profile, str):
+        return 255
+    if stored is not None and not isinstance(stored, dict):
+        return 255
+    lib = _profile_lib()
+    try:
+        stored_payload = json.dumps(stored) if isinstance(stored, dict) else "null"
+    except TypeError:
+        return 255
+    p = _core_ffi.mk_lean_string(lib, profile)
+    s = _core_ffi.mk_lean_string(lib, stored_payload)
+    return int(lib.prospecta_lean_retire_block_code(p, s))
 
 
 def new_bank_configs() -> dict:
