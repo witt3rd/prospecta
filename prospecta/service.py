@@ -859,21 +859,26 @@ class Service:
                 elif bank is None or (isinstance(bank, str) and bank):
                     return op, ([bank] if bank is not None else None), limit
         elif op == "doc_get":
-            bank, source = body.get("bank"), body.get("source")
-            rev = body.get("rev")
+            bank = body.get("bank")
+            lung_wire = "path" in body and "source" not in body
+            source = body.get("source") if "source" in body else body.get("path")
+            rev = body.get("rev") if "rev" in body else body.get("version")
             if (
                 isinstance(bank, str) and bank
                 and isinstance(source, str) and source
                 and (rev is None or (is_int(rev) and rev >= 1))
             ):
-                return op, bank, source, rev
+                return op, bank, source, rev, lung_wire
         elif op == "doc_put":
-            bank, source, content = body.get("bank"), body.get("source"), body.get("content")
-            expected_rev = body.get("expected_rev")
+            bank = body.get("bank")
+            lung_wire = "path" in body and "source" not in body
+            source = body.get("source") if "source" in body else body.get("path")
+            content = body.get("content") if "content" in body else body.get("text")
+            expected_rev = body.get("expected_rev") if "expected_rev" in body else body.get("expected_version")
             metadata = body.get("metadata")
             tags = body.get("tags")
             author = body.get("author")
-            message = body.get("message")
+            message = body.get("message") if "message" in body else body.get("reason")
             if (
                 isinstance(bank, str) and bank
                 and isinstance(source, str) and source
@@ -884,7 +889,7 @@ class Service:
                 and (author is None or isinstance(author, str))
                 and (message is None or isinstance(message, str))
             ):
-                return op, bank, source, content, expected_rev, metadata, tags, author, message
+                return op, bank, source, content, expected_rev, metadata, tags, author, message, lung_wire
         elif op == "doc_list":
             bank = body.get("bank")
             prefix = body.get("prefix")
@@ -898,7 +903,9 @@ class Service:
             ):
                 return op, bank, prefix, limit, offset
         elif op == "doc_history":
-            bank, source = body.get("bank"), body.get("source")
+            bank = body.get("bank")
+            lung_wire = "path" in body and "source" not in body
+            source = body.get("source") if "source" in body else body.get("path")
             limit = body.get("limit", 50)
             offset = body.get("offset", 0)
             if (
@@ -907,7 +914,7 @@ class Service:
                 and is_int(limit) and 1 <= limit <= 500
                 and is_int(offset) and offset >= 0
             ):
-                return op, bank, source, limit, offset
+                return op, bank, source, limit, offset, lung_wire
         raise ApiError(400, "not a lung-memory/1 request")
 
     def lung_memory(self, body: dict) -> dict:
@@ -1326,7 +1333,7 @@ class Service:
             raise _LungUnavailable("scope", f"unknown bank: {bank}") from None
         self._lung_need_banks([bank])
 
-    def _lung_doc_get(self, bank: str, source: str, rev: int | None) -> dict:
+    def _lung_doc_get(self, bank: str, source: str, rev: int | None, lung_wire: bool = False) -> dict:
         self._lung_validate_bank(bank)
         if not source.strip():
             return self.lung_unavailable("malformed", "source must be a non-empty string")
@@ -1341,6 +1348,8 @@ class Service:
                     finally:
                         conn.rollback()
         except DocumentNotFoundError as e:
+            if lung_wire:
+                return {"status": "not_found", "retention": self._lung_retention()}
             return self.lung_unavailable("scope", str(e))
         except RevisionIntegrityError as e:
             return self.lung_unavailable("provider", str(e))
@@ -1350,9 +1359,12 @@ class Service:
             "status": "ok",
             "doc": {
                 "bank_id": rec.bank_id,
+                "bank": rec.bank_id,
                 "source": rec.source,
+                "path": rec.source,
                 "document_id": rec.document_id,
                 "rev": rec.rev,
+                "version": rec.rev,
                 "head_rev": rec.head_rev,
                 "content": rec.content,
                 "content_hash": rec.content_hash,
@@ -1360,7 +1372,7 @@ class Service:
                 "metadata": rec.metadata,
                 "tags": rec.tags,
                 "created_at": rec.created_at,
-                "updated_at": rec.updated_at,
+                "updated_at": rec.updated_at or rec.created_at,
                 "versioned": rec.versioned,
             },
             "retention": self._lung_retention(),
@@ -1376,6 +1388,7 @@ class Service:
         tags: list[str] | None,
         author: str | None,
         message: str | None,
+        lung_wire: bool = False,
     ) -> dict:
         self._lung_validate_bank(bank)
         if not source.strip():
@@ -1412,6 +1425,19 @@ class Service:
                         conn.rollback()
                         raise
         except RevisionConflictError as e:
+            if lung_wire:
+                return {
+                    "status": "unavailable",
+                    "reason": "conflict",
+                    "detail": str(e),
+                    "bank_id": e.bank_id,
+                    "bank": e.bank_id,
+                    "source": e.source,
+                    "path": e.source,
+                    "expected_rev": e.expected_rev,
+                    "actual_rev": e.actual_rev,
+                    "retention": self._lung_retention(),
+                }
             return {
                 "status": "conflict",
                 "bank_id": e.bank_id,
@@ -1423,8 +1449,17 @@ class Service:
             }
         except (ValueError, TypeError) as e:
             return self.lung_unavailable("malformed", str(e))
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
         return {
             "status": "ok",
+            "doc": {
+                "bank": res.bank_id,
+                "path": res.source,
+                "version": res.rev,
+                "updated_at": now_iso,
+                **({"author": author} if author else {}),
+            },
             "result": {
                 "bank_id": res.bank_id,
                 "source": res.source,
@@ -1465,9 +1500,12 @@ class Service:
             "docs": [
                 {
                     "bank_id": h.bank_id,
+                    "bank": h.bank_id,
                     "source": h.source,
+                    "path": h.source,
                     "document_id": h.document_id,
                     "head_rev": h.head_rev,
+                    "version": h.head_rev,
                     "content_hash": h.content_hash,
                     "size_bytes": h.size_bytes,
                     "metadata": h.metadata,
@@ -1486,6 +1524,7 @@ class Service:
         source: str,
         limit: int,
         offset: int,
+        lung_wire: bool = False,
     ) -> dict:
         self._lung_validate_bank(bank)
         if not source.strip():
@@ -1506,8 +1545,18 @@ class Service:
             return self.lung_unavailable("scope", str(e))
         except ValueError as e:
             return self.lung_unavailable("malformed", str(e))
+        _ = lung_wire
         return {
             "status": "ok",
+            "versions": [
+                {
+                    "version": e.rev,
+                    "updated_at": e.created_at,
+                    **({"author": e.author} if e.author else {}),
+                    **({"reason": e.message} if e.message else {}),
+                }
+                for e in entries
+            ],
             "history": [
                 {
                     "bank_id": e.bank_id,
