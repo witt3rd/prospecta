@@ -9,6 +9,8 @@ and compares Lean specification outputs against the Python reference implementat
   5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
+  8. `prospecta.evaluation` (`Eval`): `score_ranking`, `abstention_counts`, `verdict`
+  9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -57,14 +59,20 @@ def _ensure_dream_importable() -> None:
         yaml_stub = types.ModuleType("yaml")
         yaml_stub.safe_load = lambda s: {}
         sys.modules["yaml"] = yaml_stub
+    if "jinja2" not in sys.modules:
+        jinja2_stub = types.ModuleType("jinja2")
+        jinja2_stub.Environment = lambda *a, **kw: None
+        jinja2_stub.FileSystemLoader = lambda *a, **kw: None
+        jinja2_stub.StrictUndefined = object
+        sys.modules["jinja2"] = jinja2_stub
 
 
 _ensure_dream_importable()
 
-from prospecta import _scorecut, bank_defaults, cited  # noqa: E402
+from prospecta import _scorecut, bank_defaults, cited, evaluation, stages  # noqa: E402
 from prospecta._types import RecalledMemory  # noqa: E402
 from prospecta.channels.base import Candidate  # noqa: E402
-from prospecta.channels.fusion import fuse  # noqa: E402
+from prospecta.channels.fusion import FusedDoc, fuse  # noqa: E402
 from prospecta.docs_store import (  # noqa: E402
     DocumentNotFoundError,
     RevisionConflictError,
@@ -1161,6 +1169,360 @@ class TestCitedDifferential(unittest.TestCase):
             )
             self.assertEqual(lean_render_resp["rendered"], py_rendered, f"render mismatch for {answer!r}")
 
+
+
+class TestEvalDifferential(unittest.TestCase):
+    def test_score_ranking_conformance(self) -> None:
+        cases: list[tuple[list[str], list[str]]] = [
+            ([], ["a.md"]),
+            (["a.md"], ["a.md"]),
+            (["x.md", "Notes/B.md", "a.md"], ["a", "b.md", "zzz.md"]),
+            (["notes\\Alpha.MD", "alpha", "beta.md", "gamma.md"], ["ALPHA.md", "gamma"]),
+            (
+                [f"n{i}.md" for i in range(1, 13)],
+                ["n11.md", "n12"],
+            ),
+            (
+                ["d1.md", "d1.md", "d2.md", "d3.md"],
+                ["d2.md", "d3.md"],
+            ),
+        ]
+        for ranked, gold in cases:
+            py_sc = evaluation.score_ranking(ranked, gold)
+            lean_resp = _run_lean(
+                {
+                    "op": "eval_score_ranking",
+                    "ranked": ranked,
+                    "gold": gold,
+                }
+            )
+            self.assertEqual(lean_resp["first_rank"], py_sc["first_rank"], f"first_rank mismatch for {ranked}, {gold}")
+            for m in ("hit1", "hit10", "mrr", "cover10"):
+                r = lean_resp[m]
+                self.assertAlmostEqual(r["num"] / r["den"], py_sc[m], places=12, msg=f"{m} mismatch for {ranked}, {gold}")
+
+    def test_abstention_counts_conformance(self) -> None:
+        scenarios: list[list[dict[str, Any]]] = [
+            [],
+            [{"abstained": True, "has_gold": None}, {"abstained": False, "has_gold": None}],
+            [
+                {"abstained": True, "has_gold": True},
+                {"abstained": True, "has_gold": False},
+                {"abstained": False, "has_gold": True},
+                {"abstained": True, "has_gold": None},
+            ],
+            [
+                {"abstained": False, "has_gold": True},
+                {"abstained": False, "has_gold": False},
+            ],
+        ]
+        for rows in scenarios:
+            py_c = evaluation.abstention_counts(rows)
+            lean_resp = _run_lean({"op": "eval_abstention_counts", "rows": rows})
+            self.assertEqual(lean_resp["abstained"], py_c["abstained"])
+            self.assertEqual(lean_resp["false_abstain"], py_c["false_abstain"])
+            self.assertEqual(lean_resp["ground_truth"], py_c["ground_truth"])
+
+    def test_ablation_verdict_conformance(self) -> None:
+        def mk_summary(
+            g_hit1: tuple[int, int],
+            g_hit10: tuple[int, int],
+            g_mrr: tuple[int, int],
+            g_cov: tuple[int, int],
+            g_n: int,
+            *,
+            g2: tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int], int] | None = None,
+            multi: tuple[int, int] | None = None,
+        ) -> tuple[dict[str, Any], dict[str, Any]]:
+            py_s: dict[str, Any] = {
+                "gold": {
+                    "hit1": g_hit1[0] / g_hit1[1],
+                    "hit10": g_hit10[0] / g_hit10[1],
+                    "mrr": g_mrr[0] / g_mrr[1],
+                    "cover10": g_cov[0] / g_cov[1],
+                    "n": g_n,
+                },
+                "gold2": {
+                    "hit1": g2[0][0] / g2[0][1] if g2 else 0.0,
+                    "hit10": g2[1][0] / g2[1][1] if g2 else 0.0,
+                    "mrr": g2[2][0] / g2[2][1] if g2 else 0.0,
+                    "cover10": g2[3][0] / g2[3][1] if g2 else 0.0,
+                    "n": g2[4] if g2 else 0,
+                },
+                "multinote_cover10": (multi[0] / multi[1]) if multi is not None else None,
+            }
+            lean_s: dict[str, Any] = {
+                "gold": {
+                    "hit1": _rat(*g_hit1),
+                    "hit10": _rat(*g_hit10),
+                    "mrr": _rat(*g_mrr),
+                    "cover10": _rat(*g_cov),
+                    "n": g_n,
+                },
+                "gold2": {
+                    "hit1": _rat(*g2[0]) if g2 else _rat(0, 1),
+                    "hit10": _rat(*g2[1]) if g2 else _rat(0, 1),
+                    "mrr": _rat(*g2[2]) if g2 else _rat(0, 1),
+                    "cover10": _rat(*g2[3]) if g2 else _rat(0, 1),
+                    "n": g2[4] if g2 else 0,
+                },
+                "multinote_cover10": _rat(*multi) if multi is not None else None,
+            }
+            return py_s, lean_s
+
+        full_py, full_lean = mk_summary(
+            (8, 10), (9, 10), (85, 100), (9, 10), 10,
+            g2=((7, 10), (8, 10), (75, 100), (8, 10), 10),
+            multi=(6, 10),
+        )
+        # Drop in gold.hit1 >= 0.03 -> earns
+        var1_py, var1_lean = mk_summary(
+            (7, 10), (9, 10), (85, 100), (9, 10), 10,
+            g2=((7, 10), (8, 10), (75, 100), (8, 10), 10),
+            multi=(6, 10),
+        )
+        # Drop only in gold.cover10 and gold2.cover10 -> ignored, does not earn
+        var2_py, var2_lean = mk_summary(
+            (8, 10), (9, 10), (85, 100), (7, 10), 10,
+            g2=((7, 10), (8, 10), (75, 100), (5, 10), 10),
+            multi=(6, 10),
+        )
+        # Drop in multinote.cover10 >= 0.03 and gold2.mrr >= 0.03 -> earns
+        var3_py, var3_lean = mk_summary(
+            (8, 10), (9, 10), (85, 100), (9, 10), 10,
+            g2=((7, 10), (8, 10), (70, 100), (8, 10), 10),
+            multi=(55, 100),
+        )
+        # Identical summary -> does not earn
+        for var_py, var_lean in [
+            (var1_py, var1_lean),
+            (var2_py, var2_lean),
+            (var3_py, var3_lean),
+            (full_py, full_lean),
+        ]:
+            py_v = evaluation.verdict(full_py, var_py)
+            lean_v = _run_lean(
+                {
+                    "op": "eval_verdict",
+                    "full": full_lean,
+                    "variant": var_lean,
+                }
+            )
+            self.assertEqual(lean_v["earns"], py_v["earns"])
+            self.assertEqual(lean_v["because"], py_v["because"])
+            self.assertEqual(set(lean_v["deltas"].keys()), set(py_v["deltas"].keys()))
+            for k, r in lean_v["deltas"].items():
+                self.assertAlmostEqual(r["num"] / r["den"], py_v["deltas"][k], places=12)
+
+
+class TestStagesDifferential(unittest.TestCase):
+    def test_validate_recall_config_conformance(self) -> None:
+        cases: list[Any] = [
+            {},
+            {"depth": "standard"},
+            {"depth": "deep", "rerank": {"enabled": True, "stage": "cross_encoder", "top_n": 10, "min_score": 0.15}},
+            {
+                "models": {"decision_model": "typesafe/jev-1.14", "query_writer_model": "openai/gpt-4o-mini"},
+                "stage3_sufficiency": {"enabled": True, "threshold": 0.7},
+                "stage0_gate": {"enabled": True, "needs_memory_threshold": 0.5},
+                "expansion": {
+                    "max_searches": 5,
+                    "max_concurrency": 3,
+                    "deadline_s": 2.5,
+                    "max_tokens": 1000,
+                    "fallback_min_rel": 0.1,
+                    "near_copy_cosine": 0.9,
+                },
+                "rerank": {
+                    "enabled": True,
+                    "stage": "cross_encoder",
+                    "model": "qwen/qwen3-reranker-8b",
+                    "top_n": 10,
+                    "timeout_s": 4.0,
+                    "retries": 1,
+                    "deduplicate_near_copies": False,
+                    "min_score": 0.15,
+                    "min_rel_score": 0.05,
+                },
+            },
+            "not-a-dict",
+            {"unknown_key": 1},
+            {"depth": "shallow"},
+            {"models": {"bad_key": "x"}},
+            {"models": {"decision_model": ""}},
+            {"stage3_sufficiency": {"enabled": "yes"}},
+            {"stage3_sufficiency": {"threshold": 1.2}},
+            {"stage0_gate": {"needs_memory_threshold": -0.1}},
+            {"expansion": {"max_searches": 0}},
+            {"expansion": {"max_tokens": -1}},
+            {"expansion": {"deadline_s": 0}},
+            {"expansion": {"near_copy_cosine": 0}},
+            {"expansion": {"near_copy_cosine": 1.0}},
+            {"rerank": {"enabled": True}},
+            {"rerank": {"enabled": True, "stage": "sonnet"}},
+            {"rerank": {"top_n": 0}},
+            {"rerank": {"retries": -1}},
+            {"rerank": {"min_score": 1.5}},
+            {"rerank": {"min_rel_score": -0.01}},
+        ]
+        for cfg in cases:
+            py_ok = True
+            try:
+                stages.validate_recall_config(cfg)
+            except ValueError:
+                py_ok = False
+            lean_resp = _run_lean({"op": "stages_validate_recall_config", "config": cfg})
+            self.assertEqual(lean_resp["valid"], py_ok, f"validity mismatch for cfg={cfg!r}")
+
+    def test_deduplicate_near_copies_conformance(self) -> None:
+        cases: list[tuple[list[str], list[int], float]] = [
+            (["alpha beta gamma", "alpha beta gamma"], [0, 1], 0.88),
+            (["...", "---", "alpha beta"], [0, 1, 2], 0.88),
+            (
+                [
+                    "The quick brown fox jumps over the lazy dog near the river",
+                    "The quick brown fox jumps over the lazy dog near the creek",
+                    "Completely unrelated note about harbour lanterns and tides",
+                    "The quick brown fox jumps over the lazy dog near the river",
+                ],
+                [3, 1, 2, 0],
+                0.80,
+            ),
+        ]
+        for texts, order, threshold in cases:
+            py_surv, py_coll = stages.deduplicate_near_copies(texts, order, threshold=threshold)
+            lean_resp = _run_lean(
+                {
+                    "op": "stages_deduplicate_near_copies",
+                    "texts": texts,
+                    "order": order,
+                    "threshold": threshold,
+                }
+            )
+            self.assertEqual(lean_resp["survivors"], py_surv)
+            self.assertEqual({int(k): v for k, v in lean_resp["collapsed"].items()}, py_coll)
+
+    def test_rerank_cut_conformance(self) -> None:
+        items_text = [
+            ("d0", "cat sat on the warm mat"),
+            ("d1", "cat sat on the warm mat"),
+            ("d2", "dog barked at the bright moon"),
+            ("d3", "bird sang in the tall pine"),
+        ]
+        scores = [(0, (8, 10)), (1, (9, 10)), (2, (1, 10)), (3, (5, 10))]
+        lean_items = [{"document_id": doc_id, "evidence": ev} for doc_id, ev in items_text]
+        lean_scores = [{"idx": idx, "score": _rat(*sc)} for idx, sc in scores]
+
+        for dedup, top_n in [(True, 2), (False, 2), (True, 1)]:
+            py_scores = {idx: num / den for idx, (num, den) in scores}
+            ranked = sorted(py_scores, key=lambda i: (-py_scores[i], i))
+            kept = [i for i in ranked if py_scores[i] >= 0.15]
+            n_below = len(ranked) - len(kept)
+            py_coll: dict[int, int] = {}
+            if dedup:
+                kept, py_coll = stages.deduplicate_near_copies([ev for _, ev in items_text], kept)
+            py_order = kept[:top_n]
+            py_over = len(kept) - len(py_order)
+
+            lean_resp = _run_lean(
+                {
+                    "op": "stages_rerank_cut",
+                    "items": lean_items,
+                    "scores": lean_scores,
+                    "min_score": _rat(15, 100),
+                    "top_n": top_n,
+                    "deduplicate": dedup,
+                }
+            )
+            self.assertEqual(lean_resp["order"], py_order)
+            self.assertEqual(lean_resp["n_below_min_score"], n_below)
+            self.assertEqual({int(k): v for k, v in lean_resp["collapsed"].items()}, py_coll)
+            self.assertEqual(lean_resp["n_over_top_n"], py_over)
+
+    def test_is_date_only_and_run_reranker_conformance(self) -> None:
+        def mk_item(doc_id: str, *, exact: bool = False, lexical: bool = False, semantic: bool = False, date: bool = False):
+            detail = {
+                "exact_rank": 1 if exact else None,
+                "stem_rank": 1 if lexical else None,
+                "sem_rank": 1 if semantic else None,
+                "date_rank": 1 if date else None,
+            }
+            cand = Candidate(
+                document_id=doc_id,
+                item_id=None,
+                source=f"{doc_id}.md",
+                channel="hybrid",
+                rank=1,
+                score=1.0,
+                evidence=f"evidence {doc_id}",
+                detail=detail,
+            )
+            fdoc = FusedDoc(document_id=doc_id, source=f"{doc_id}.md", score=1.0, best=cand)
+            py_it = stages.Item(doc=fdoc, header=doc_id, evidence=f"evidence {doc_id}")
+            lean_it = {
+                "document_id": doc_id,
+                "header": doc_id,
+                "evidence": f"evidence {doc_id}",
+                "flags": {"exact": exact, "lexical": lexical, "semantic": semantic, "date": date},
+            }
+            return py_it, lean_it
+
+        class _OkReranker:
+            name = "cross_encoder"
+            model = "qwen/qwen3-reranker-8b"
+
+            def rerank(self, query, items, calls):
+                order = list(reversed(range(len(items))))
+                return stages.Outcome(order=order, grades={})
+
+        class _FailReranker:
+            name = "cross_encoder"
+            model = "qwen/qwen3-reranker-8b"
+
+            def rerank(self, query, items, calls):
+                raise RuntimeError("timed out")
+
+        date_items = [mk_item("d1", date=True), mk_item("d2", date=True)]
+        mixed_items = [mk_item("d1", date=True), mk_item("d2", lexical=True)]
+        empty_items: list[tuple[stages.Item, dict[str, Any]]] = []
+
+        for pair_list in [empty_items, date_items, mixed_items]:
+            py_its = [p for p, _ in pair_list]
+            lean_its = [l for _, l in pair_list]
+            self.assertEqual(
+                _run_lean({"op": "stages_is_date_only", "items": lean_its})["is_date_only"],
+                stages.is_date_only(py_its),
+            )
+
+        for pair_list in [date_items, mixed_items]:
+            py_its = [p for p, _ in pair_list]
+            lean_its = [l for _, l in pair_list]
+
+            # Ok case
+            py_ord, _, py_rec = stages.run_reranker(_OkReranker(), "q", py_its, [])
+            lean_ok = _run_lean(
+                {
+                    "op": "stages_run_reranker",
+                    "items": lean_its,
+                    "call_result": {"kind": "ok", "order": list(reversed(range(len(lean_its))))},
+                }
+            )
+            self.assertEqual(lean_ok["ordered_ids"], [it.doc.document_id for it in py_ord])
+            self.assertEqual(lean_ok["skipped"], bool(py_rec.get("skipped", False)))
+            self.assertEqual(lean_ok["fallback_reason"], py_rec.get("fallback_reason"))
+
+            # Failed case
+            py_ord_f, _, py_rec_f = stages.run_reranker(_FailReranker(), "q", py_its, [])
+            lean_fail = _run_lean(
+                {
+                    "op": "stages_run_reranker",
+                    "items": lean_its,
+                    "call_result": {"kind": "failed", "error": "RuntimeError: timed out"},
+                }
+            )
+            self.assertEqual(lean_fail["ordered_ids"], [it.doc.document_id for it in py_ord_f])
+            self.assertEqual(lean_fail["skipped"], bool(py_rec_f.get("skipped", False)))
+            self.assertEqual(lean_fail["fallback_reason"], py_rec_f.get("fallback_reason"))
 
 if __name__ == "__main__":
     unittest.main()

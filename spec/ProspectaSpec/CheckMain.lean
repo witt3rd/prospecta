@@ -12,6 +12,8 @@ open ProspectaSpec.DreamCluster
 open ProspectaSpec.DocsStore
 open ProspectaSpec.Fusion
 open ProspectaSpec.Cited
+open ProspectaSpec.Eval
+open ProspectaSpec.Stages
 
 namespace ProspectaSpec.CheckMain
 
@@ -350,6 +352,301 @@ private def decodeCitation (j : Json) : Except String ProspectaSpec.Cited.Citati
     snippet := snippet?
     exactSnippet := exactSnippet?
   }
+
+
+private def decodeAbstentionRow (j : Json) : Except String ProspectaSpec.Eval.AbstentionRow := do
+  let abstained ← (← getRequiredField j "abstained").getBool?
+  let hasGold? ← decodeOptBool j "has_gold"
+  .ok { abstained := abstained, hasGold := hasGold? }
+
+private def decodeMetricSummary (j : Json) : Except String ProspectaSpec.Eval.MetricSummary := do
+  let hit1 ← decodeExactRat (← getRequiredField j "hit1")
+  let hit10 ← decodeExactRat (← getRequiredField j "hit10")
+  let mrr ← decodeExactRat (← getRequiredField j "mrr")
+  let cover10 ← decodeExactRat (← getRequiredField j "cover10")
+  let n ← (← getRequiredField j "n").getNat?
+  .ok { hit1 := hit1, hit10 := hit10, mrr := mrr, cover10 := cover10, n := n }
+
+private def decodeEvalSummary (j : Json) : Except String ProspectaSpec.Eval.EvalSummary := do
+  let gold ← decodeMetricSummary (← getRequiredField j "gold")
+  let gold2 ← match getOptField? j "gold2" with
+    | none => .ok MetricSummary.empty
+    | some g2 => decodeMetricSummary g2
+  let multi? ← decodeOptExactRat j "multinote_cover10"
+  .ok { gold := gold, gold2 := gold2, multinoteCover10 := multi? }
+
+private def decodeExactRatOrJsonNum (j : Json) : Except String ExactRat :=
+  match j with
+  | .obj _ => decodeExactRat j
+  | .num n =>
+    if n.exponent == 0 then
+      .ok (ExactRat.ofInt n.mantissa)
+    else
+      .ok {
+        num := n.mantissa
+        den := 10 ^ n.exponent
+        den_pos := Nat.pow_pos (by decide)
+      }
+  | _ => .error "expected ExactRat object or JSON number"
+
+private def decodeOptExactRatOrNum (j : Json) (k : String) : Except String (Option ExactRat) :=
+  match getOptField? j k with
+  | none => .ok none
+  | some v => (decodeExactRatOrJsonNum v).map some
+
+private def decodeRankFlags (j : Json) : Except String ProspectaSpec.Stages.RankFlags := do
+  let exact := (← decodeOptBool j "exact").getD false
+  let lexical := (← decodeOptBool j "lexical").getD false
+  let semantic := (← decodeOptBool j "semantic").getD false
+  let date := (← decodeOptBool j "date").getD false
+  .ok { exact := exact, lexical := lexical, semantic := semantic, date := date }
+
+private def decodeStageItem (j : Json) : Except String ProspectaSpec.Stages.StageItem := do
+  let documentId ← (← getRequiredField j "document_id").getStr?
+  let header := (← decodeOptStr j "header").getD ""
+  let evidence := (← decodeOptStr j "evidence").getD ""
+  let flags ← match getOptField? j "flags" with
+    | none => .ok ({} : ProspectaSpec.Stages.RankFlags)
+    | some fj => decodeRankFlags fj
+  .ok { documentId := documentId, header := header, evidence := evidence, flags := flags }
+
+private def decodeNatPairList (j : Json) : Except String (List (Nat × ExactRat)) := do
+  let arr ← j.getArr?
+  let mut out : List (Nat × ExactRat) := []
+  for elem in arr do
+    let idx ← (← getRequiredField elem "idx").getNat?
+    let score ← decodeExactRatOrJsonNum (← getRequiredField elem "score")
+    out := out ++ [(idx, score)]
+  .ok out
+
+private def decodeNatList (j : Json) : Except String (List Nat) := do
+  let arr ← j.getArr?
+  let mut out : List Nat := []
+  for v in arr do
+    out := out ++ [← v.getNat?]
+  .ok out
+
+private def decodeRerankCallResult (j : Json) : Except String ProspectaSpec.Stages.RerankCallResult := do
+  let kind ← (← getRequiredField j "kind").getStr?
+  match kind with
+  | "ok" =>
+    let order ← decodeNatList (← getRequiredField j "order")
+    .ok (.ok order)
+  | "failed" =>
+    let err ← (← getRequiredField j "error").getStr?
+    .ok (.failed err)
+  | other => .error s!"invalid RerankCallResult kind: {other}"
+
+private def checkAllowedKeys (sectionName : String) (allowed : List String) (obj : List (String × Json)) :
+    Except RecallConfigError Unit := do
+  for (k, _) in obj do
+    if !allowed.contains k then
+      if sectionName == "" then
+        throw (.unknownKey k)
+      else
+        throw (.invalidSection sectionName)
+
+private def jsonToOptBool (field : String) (j : Json) : Except RecallConfigError (Option Bool) :=
+  match j with
+  | .null => .ok none
+  | .bool b => .ok (some b)
+  | _ => .error (.invalidBool field)
+
+private def jsonToBoolWithDefault (field : String) (defaultVal : Bool) (j : Json) : Except RecallConfigError Bool :=
+  match j with
+  | .null => .ok defaultVal
+  | .bool b => .ok b
+  | _ => .error (.invalidBool field)
+
+private def jsonToOptInt (field : String) (floor : Int) (j : Json) : Except RecallConfigError (Option Int) :=
+  match j with
+  | .null => .ok none
+  | .num n =>
+    if n.exponent == 0 then .ok (some n.mantissa)
+    else .error (.invalidIntFloor field floor)
+  | _ => .error (.invalidIntFloor field floor)
+
+private def jsonToOptRat (err : RecallConfigError) (j : Json) : Except RecallConfigError (Option ExactRat) :=
+  match j with
+  | .null => .ok none
+  | .num n =>
+    if n.exponent == 0 then .ok (some (ExactRat.ofInt n.mantissa))
+    else .ok (some { num := n.mantissa, den := 10 ^ n.exponent, den_pos := Nat.pow_pos (by decide) })
+  | .obj _ =>
+    match decodeExactRat j with
+    | .ok r => .ok (some r)
+    | .error _ => .error err
+  | _ => .error err
+
+private def jsonToOptStr (field : String) (j : Json) : Except RecallConfigError (Option String) :=
+  match j with
+  | .null => .ok none
+  | .str s => .ok (some s)
+  | _ => .error (.emptyModelString field)
+
+private def parseModelsSection (j : Json) : Except RecallConfigError ModelsConfig := do
+  match j with
+  | .null => .ok {}
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "models" ["decision_model", "query_writer_model"] entries
+    let dm ← match entries.find? (·.1 == "decision_model") with
+      | none => .ok none
+      | some (_, v) => jsonToOptStr "decision_model" v
+    let qwm ← match entries.find? (·.1 == "query_writer_model") with
+      | none => .ok none
+      | some (_, v) => jsonToOptStr "query_writer_model" v
+    .ok { decisionModel := dm, queryWriterModel := qwm }
+  | _ => .error (.invalidSection "models")
+
+private def parseStage3Section (j : Json) : Except RecallConfigError Stage3Config := do
+  match j with
+  | .null => .ok {}
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "stage3_sufficiency" ["enabled", "threshold"] entries
+    let en ← match entries.find? (·.1 == "enabled") with
+      | none => .ok false
+      | some (_, v) => jsonToBoolWithDefault "stage3_sufficiency.enabled" false v
+    let thr ← match entries.find? (·.1 == "threshold") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidUnitInterval "stage3_sufficiency.threshold") v
+    .ok { enabled := en, threshold := thr }
+  | _ => .error (.invalidSection "stage3_sufficiency")
+
+private def parseStage0Section (j : Json) : Except RecallConfigError Stage0Config := do
+  match j with
+  | .null => .ok {}
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "stage0_gate" ["enabled", "needs_memory_threshold"] entries
+    let en ← match entries.find? (·.1 == "enabled") with
+      | none => .ok true
+      | some (_, v) => jsonToBoolWithDefault "stage0_gate.enabled" true v
+    let thr ← match entries.find? (·.1 == "needs_memory_threshold") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidUnitInterval "stage0_gate.needs_memory_threshold") v
+    .ok { enabled := en, needsMemoryThreshold := thr }
+  | _ => .error (.invalidSection "stage0_gate")
+
+private def parseExpansionSection (j : Json) : Except RecallConfigError ExpansionConfig := do
+  match j with
+  | .null => .ok {}
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "expansion"
+      ["max_searches", "max_concurrency", "deadline_s", "max_tokens", "fallback_min_rel", "near_copy_cosine"]
+      entries
+    let ms ← match entries.find? (·.1 == "max_searches") with
+      | none => .ok none
+      | some (_, v) => jsonToOptInt "expansion.max_searches" 1 v
+    let mc ← match entries.find? (·.1 == "max_concurrency") with
+      | none => .ok none
+      | some (_, v) => jsonToOptInt "expansion.max_concurrency" 1 v
+    let dl ← match entries.find? (·.1 == "deadline_s") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidPositiveNum "expansion.deadline_s") v
+    let mt ← match entries.find? (·.1 == "max_tokens") with
+      | none => .ok none
+      | some (_, v) => jsonToOptInt "expansion.max_tokens" 0 v
+    let fmr ← match entries.find? (·.1 == "fallback_min_rel") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidUnitInterval "expansion.fallback_min_rel") v
+    let ncc ← match entries.find? (·.1 == "near_copy_cosine") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidHalfOpenUnitInterval "expansion.near_copy_cosine") v
+    .ok {
+      maxSearches := ms
+      maxConcurrency := mc
+      deadlineS := dl
+      maxTokens := mt
+      fallbackMinRel := fmr
+      nearCopyCosine := ncc
+    }
+  | _ => .error (.invalidSection "expansion")
+
+private def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig := do
+  match j with
+  | .null => .ok {}
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "rerank" rerankKeys entries
+    let en ← match entries.find? (·.1 == "enabled") with
+      | none => .ok false
+      | some (_, v) => jsonToBoolWithDefault "rerank.enabled" false v
+    let st ← match entries.find? (·.1 == "stage") with
+      | none => .ok none
+      | some (_, .null) => .ok none
+      | some (_, .str s) => .ok (some s)
+      | some (_, _) => .error (.invalidStage "<non-string>")
+    let mdl ← match entries.find? (·.1 == "model") with
+      | none => .ok none
+      | some (_, v) => jsonToOptStr "model" v
+    let topN ← match entries.find? (·.1 == "top_n") with
+      | none => .ok none
+      | some (_, v) => jsonToOptInt "rerank.top_n" 1 v
+    let timeoutS ← match entries.find? (·.1 == "timeout_s") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidPositiveNum "rerank.timeout_s") v
+    let retries ← match entries.find? (·.1 == "retries") with
+      | none => .ok none
+      | some (_, v) => jsonToOptInt "rerank.retries" 0 v
+    let dedup ← match entries.find? (·.1 == "deduplicate_near_copies") with
+      | none => .ok true
+      | some (_, v) => jsonToBoolWithDefault "rerank.deduplicate_near_copies" true v
+    let minScore ← match entries.find? (·.1 == "min_score") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidUnitInterval "min_score") v
+    let minRelScore ← match entries.find? (·.1 == "min_rel_score") with
+      | none => .ok none
+      | some (_, v) => jsonToOptRat (.invalidUnitInterval "min_rel_score") v
+    .ok {
+      enabled := en
+      stage := st
+      model := mdl
+      topN := topN
+      timeoutS := timeoutS
+      retries := retries
+      deduplicateNearCopies := dedup
+      minScore := minScore
+      minRelScore := minRelScore
+    }
+  | _ => .error (.invalidSection "rerank")
+
+private def parseRawRecallConfig (j : Json) : Except RecallConfigError RecallConfig := do
+  match j with
+  | .obj m =>
+    let entries := m.toList
+    checkAllowedKeys "" recallConfigKeys entries
+    let depth ← match entries.find? (·.1 == "depth") with
+      | none => .ok none
+      | some (_, .null) => .ok none
+      | some (_, .str d) => .ok (some d)
+      | some (_, _) => .error (.invalidDepth "<non-string>")
+    let models ← match entries.find? (·.1 == "models") with
+      | none => .ok {}
+      | some (_, v) => parseModelsSection v
+    let s3 ← match entries.find? (·.1 == "stage3_sufficiency") with
+      | none => .ok {}
+      | some (_, v) => parseStage3Section v
+    let g0 ← match entries.find? (·.1 == "stage0_gate") with
+      | none => .ok {}
+      | some (_, v) => parseStage0Section v
+    let exp ← match entries.find? (·.1 == "expansion") with
+      | none => .ok {}
+      | some (_, v) => parseExpansionSection v
+    let rr ← match entries.find? (·.1 == "rerank") with
+      | none => .ok {}
+      | some (_, v) => parseRerankSection v
+    validateRecallConfig {
+      depth := depth
+      models := models
+      stage3Sufficiency := s3
+      stage0Gate := g0
+      expansion := exp
+      rerank := rr
+    }
+  | _ => .error .notAnObject
 
 /-! ## JSON encoding helpers -/
 
@@ -783,6 +1080,123 @@ private def runCitedRenderAnswer (req : Json) : Except String Json := do
     ("rendered", Json.str (renderAnswer answer citations))
   ])
 
+
+private def runEvalScoreRanking (req : Json) : Except String Json := do
+  let ranked ← decodeStrList (← getRequiredField req "ranked")
+  let gold ← decodeStrList (← getRequiredField req "gold")
+  let sc := scoreRanking ranked gold
+  let firstJson := match sc.firstRank with
+    | none => Json.null
+    | some r => Json.num ⟨Int.ofNat r, 0⟩
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("hit1", exactRatJson sc.hit1),
+    ("hit10", exactRatJson sc.hit10),
+    ("mrr", exactRatJson sc.mrr),
+    ("cover10", exactRatJson sc.cover10),
+    ("first_rank", firstJson)
+  ])
+
+private def runEvalAbstentionCounts (req : Json) : Except String Json := do
+  let rowsArr ← (← getRequiredField req "rows").getArr?
+  let mut rows : List AbstentionRow := []
+  for rj in rowsArr do
+    rows := rows ++ [← decodeAbstentionRow rj]
+  let c := abstentionCounts rows
+  let faJson := match c.falseAbstain with
+    | none => Json.null
+    | some fa => Json.num ⟨Int.ofNat fa, 0⟩
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("abstained", Json.num ⟨Int.ofNat c.abstained, 0⟩),
+    ("false_abstain", faJson),
+    ("ground_truth", Json.num ⟨Int.ofNat c.groundTruth, 0⟩)
+  ])
+
+private def runEvalVerdict (req : Json) : Except String Json := do
+  let margin := (← decodeOptExactRatOrNum req "margin").getD ablationMargin
+  let full ← decodeEvalSummary (← getRequiredField req "full")
+  let variant ← decodeEvalSummary (← getRequiredField req "variant")
+  let v := ablationVerdict margin full variant
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("deltas", Json.mkObj (v.deltas.map fun (k, d) => (k, exactRatJson d))),
+    ("earns", Json.bool v.earns),
+    ("because", Json.arr (v.because.map Json.str).toArray)
+  ])
+
+private def runStagesValidateRecallConfig (req : Json) : Except String Json := do
+  let rawConfig ← getRequiredField req "config"
+  match parseRawRecallConfig rawConfig with
+  | .ok _ =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("valid", Json.bool true)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("valid", Json.bool false),
+      ("error", Json.str err.toString)
+    ])
+
+private def runStagesDeduplicateNearCopies (req : Json) : Except String Json := do
+  let texts ← decodeStrList (← getRequiredField req "texts")
+  let order ← decodeNatList (← getRequiredField req "order")
+  let threshold := (← decodeOptExactRatOrNum req "threshold").getD defaultNearCopyJaccard
+  let (survivors, collapsed) := deduplicateNearCopies texts order threshold
+  let collapsedJson := Json.mkObj (collapsed.map fun (k, v) => (ToString.toString k, Json.num ⟨Int.ofNat v, 0⟩))
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("survivors", Json.arr (survivors.map fun n => Json.num ⟨Int.ofNat n, 0⟩).toArray),
+    ("collapsed", collapsedJson)
+  ])
+
+private def runStagesRerankCut (req : Json) : Except String Json := do
+  let itemsArr ← (← getRequiredField req "items").getArr?
+  let mut items : List StageItem := []
+  for itJ in itemsArr do
+    items := items ++ [← decodeStageItem itJ]
+  let scores ← decodeNatPairList (← getRequiredField req "scores")
+  let minScore := (← decodeOptExactRatOrNum req "min_score").getD defaultRerankMinScore
+  let topN := (← decodeOptNat req "top_n").getD defaultRerankTopN
+  let deduplicate := (← decodeOptBool req "deduplicate").getD true
+  let threshold := (← decodeOptExactRatOrNum req "jaccard_threshold").getD defaultNearCopyJaccard
+  let out := rerankCut items scores minScore topN deduplicate threshold
+  let collapsedJson := Json.mkObj (out.collapsed.map fun (k, v) => (ToString.toString k, Json.num ⟨Int.ofNat v, 0⟩))
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("order", Json.arr (out.order.map fun n => Json.num ⟨Int.ofNat n, 0⟩).toArray),
+    ("n_below_min_score", Json.num ⟨Int.ofNat out.nBelowMinScore, 0⟩),
+    ("collapsed", collapsedJson),
+    ("n_over_top_n", Json.num ⟨Int.ofNat out.nOverTopN, 0⟩)
+  ])
+
+private def runStagesIsDateOnly (req : Json) : Except String Json := do
+  let itemsArr ← (← getRequiredField req "items").getArr?
+  let mut items : List StageItem := []
+  for itJ in itemsArr do
+    items := items ++ [← decodeStageItem itJ]
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("is_date_only", Json.bool (isDateOnly items))
+  ])
+
+private def runStagesRunReranker (req : Json) : Except String Json := do
+  let itemsArr ← (← getRequiredField req "items").getArr?
+  let mut items : List StageItem := []
+  for itJ in itemsArr do
+    items := items ++ [← decodeStageItem itJ]
+  let callResult ← decodeRerankCallResult (← getRequiredField req "call_result")
+  let res := runReranker items callResult
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("ordered_ids", Json.arr (res.ordered.map (fun it => Json.str it.documentId)).toArray),
+    ("applied", Json.bool res.applied),
+    ("skipped", Json.bool res.skipped),
+    ("fallback_reason", optStrJson res.fallbackReason)
+  ])
+
 private def dispatch (req : Json) : Except String Json := do
   let op ← (← getRequiredField req "op").getStr?
   match op with
@@ -803,6 +1217,14 @@ private def dispatch (req : Json) : Except String Json := do
   | "cited_supporting_snippet" => runCitedSupportingSnippet req
   | "cited_build_citations" => runCitedBuildCitations req
   | "cited_render_answer" => runCitedRenderAnswer req
+  | "eval_score_ranking" => runEvalScoreRanking req
+  | "eval_abstention_counts" => runEvalAbstentionCounts req
+  | "eval_verdict" => runEvalVerdict req
+  | "stages_validate_recall_config" => runStagesValidateRecallConfig req
+  | "stages_deduplicate_near_copies" => runStagesDeduplicateNearCopies req
+  | "stages_rerank_cut" => runStagesRerankCut req
+  | "stages_is_date_only" => runStagesIsDateOnly req
+  | "stages_run_reranker" => runStagesRunReranker req
   | other => .error s!"unknown op: {other}"
 
 end ProspectaSpec.CheckMain
