@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1
+# Bare-metal Prospecta HTTP service: C23 + Lean 4.35 core only, zero Python runtime.
+#
+# Build:
+#   docker build -f deploy/Dockerfile.bare -t prospecta-serve:bare .
+# Run:
+#   docker run -p 8080:8080 -e DATABASE_URL=... -e PROSPECTA_SERVICE_TOKEN=... prospecta-serve:bare
+
+FROM debian:bookworm-slim AS builder
+
+ARG LEAN_VERSION=v4.35.0
+ARG TARGETARCH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    clang \
+    curl \
+    libcurl4-openssl-dev \
+    libpq-dev \
+    tar \
+    xz-utils \
+    zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Lean 4.35.0 release toolchain (used only at build time to compile ProspectaSpec C IR)
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) LEAN_ARCH="linux" ;; \
+      arm64) LEAN_ARCH="linux_aarch64" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://releases.lean-lang.org/lean4/${LEAN_VERSION}/lean-${LEAN_VERSION#v}-${LEAN_ARCH}.tar.zst" -o /tmp/lean.tar.zst; \
+    mkdir -p /opt/lean; \
+    tar --zstd -xf /tmp/lean.tar.zst -C /opt/lean --strip-components=1; \
+    rm -f /tmp/lean.tar.zst
+
+ENV PATH="/opt/lean/bin:${PATH}"
+
+WORKDIR /src
+COPY spec ./spec
+COPY native ./native
+COPY scripts ./scripts
+
+RUN mkdir -p /out/lib \
+    && PROSPECTA_CORE_SO=/out/libprospecta_core.so bash scripts/build_core.sh /out/libprospecta_core.so \
+    && PROSPECTA_CORE_SO=/out/libprospecta_core.so bash scripts/build_serve.sh /out/prospecta-serve \
+    && cp -L /opt/lean/lib/lean/libleanshared.so /out/lib/libleanshared.so \
+    && cp -L /opt/lean/lib/lean/libInit_shared.so /out/lib/libInit_shared.so \
+    && chmod 0755 /out/prospecta-serve /out/libprospecta_core.so /out/lib/*.so
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    libcurl4 \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 prospecta
+
+COPY --from=builder /out/prospecta-serve /usr/local/bin/prospecta-serve
+COPY --from=builder /out/libprospecta_core.so /usr/local/lib/prospecta/libprospecta_core.so
+COPY --from=builder /out/lib/libleanshared.so /usr/local/lib/prospecta/libleanshared.so
+COPY --from=builder /out/lib/libInit_shared.so /usr/local/lib/prospecta/libInit_shared.so
+
+RUN printf '%s\n' '/usr/local/lib/prospecta' > /etc/ld.so.conf.d/prospecta.conf && ldconfig
+
+USER prospecta
+
+ENV PROSPECTA_SERVICE_HOST=0.0.0.0 \
+    PROSPECTA_SERVICE_PORT=8080
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["/bin/sh", "-c", "exec 3<>/dev/tcp/127.0.0.1/${PROSPECTA_SERVICE_PORT:-8080} && printf 'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+
+ENTRYPOINT ["/usr/local/bin/prospecta-serve"]
