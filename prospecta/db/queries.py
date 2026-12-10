@@ -1042,11 +1042,23 @@ RECALL_FEEDBACK_SIGNALS = (
 
 VERIFICATION_STATUSES = ("unverified", "verified", "harmful", "superseded")
 
-# Evidence-gated thresholds (never calendar-based):
-# - any harmful feedback flags for review (harmful >= 1)
-# - recalled >= 3 times with 0 used and status still unverified -> stale/unused candidate
-REVIEW_HARMFUL_MIN = 1
-REVIEW_RECALLED_WITHOUT_USE_MIN = 3
+def _load_dream_review_thresholds() -> tuple[int, int]:
+    """Load evidence-gated review thresholds from `libprospecta_core` (`ProspectaSpec.FFI.Dream`)."""
+    lib = _load_core_library(auto_build=True, verify_abi=True)
+    lib.prospecta_dream_review_harmful_min.argtypes = []
+    lib.prospecta_dream_review_harmful_min.restype = ctypes.c_uint32
+    lib.prospecta_dream_review_recalled_without_use_min.argtypes = []
+    lib.prospecta_dream_review_recalled_without_use_min.restype = ctypes.c_uint32
+    return (
+        int(lib.prospecta_dream_review_harmful_min()),
+        int(lib.prospecta_dream_review_recalled_without_use_min()),
+    )
+
+
+# Evidence-gated thresholds (never calendar-based), sourced from `ProspectaSpec.FFI.Dream`:
+# - any harmful feedback flags for review (harmful >= REVIEW_HARMFUL_MIN)
+# - recalled >= REVIEW_RECALLED_WITHOUT_USE_MIN times with 0 used and status still unverified
+REVIEW_HARMFUL_MIN, REVIEW_RECALLED_WITHOUT_USE_MIN = _load_dream_review_thresholds()
 
 INSERT_RECALL_FEEDBACK = """
     INSERT INTO recall_feedback (bank_id, document_id, signal, context)

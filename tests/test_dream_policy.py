@@ -434,6 +434,21 @@ class TestDreamAutoRetirePolicy(unittest.TestCase):
         self.assertEqual(forged.blocked_reason, "auto_retire_disabled")
         self.assertEqual(state["feedback"], [])
 
+    def test_review_thresholds_match_libprospecta_core(self):
+        from prospecta._core_ffi import load_core_library
+        from prospecta.db.queries import REVIEW_HARMFUL_MIN, REVIEW_RECALLED_WITHOUT_USE_MIN
+
+        lib = load_core_library(auto_build=True, verify_abi=True)
+        self.assertIsInstance(REVIEW_HARMFUL_MIN, int)
+        self.assertIsInstance(REVIEW_RECALLED_WITHOUT_USE_MIN, int)
+        self.assertEqual(REVIEW_HARMFUL_MIN, int(lib.prospecta_dream_review_harmful_min()))
+        self.assertEqual(
+            REVIEW_RECALLED_WITHOUT_USE_MIN,
+            int(lib.prospecta_dream_review_recalled_without_use_min()),
+        )
+        self.assertGreater(REVIEW_HARMFUL_MIN, 0)
+        self.assertGreater(REVIEW_RECALLED_WITHOUT_USE_MIN, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
