@@ -1,0 +1,58 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "ProspectaSpec and prospecta-check (tests/test_prospecta_spec_differential.py) formalize and differentially verify Scorecut, ProfilePolicy, Dream, DreamCluster, DocsStore, Fusion, Cited, Eval, and Stages; Expand and ChunkerRegistry Types/Proofs landed in commits f4b9535 and 315d1bd, but their wiring into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py is still unshipped. Meanwhile, two remaining pure-logic modules in the write/ingest and source-contract paths are unformalized: (1) Frontmatter, Filter Fields, Ignore & Reindex Mode (prospecta/_filters.py: coerce_date, filter_fields; prospecta/_retain.py: _doc_metadata, _body_and_offset; prospecta/_ignore.py: should_ignore; prospecta/docs_reindex.py: resolve_reindex_mode) and (2) Source Contract, Coverage & Embed-Migration Plan (prospecta/source.py: SourceConfig/_ident, document_record_id, ref_metadata, Coverage classification; prospecta/_embed_migrate.py: default_target_bank, retrying_embed backoff schedule, resumable migrated_from_document_id skip/batch plan).",
+    "rationale": "Complete the unshipped Expand + ChunkerRegistry differential gate extension immediately (Priority 0) while swarming two disjoint formalization modules in parallel: (1) FiltersIgnore: pure metadata precedence (filter_fields first-source-wins, _doc_metadata caller-wins), frontmatter/body offset preservation (_body_and_offset), ignore-pattern precedence (DEFAULT_IGNORE_DIRS + negation rules), and reindex mode validation (sync/async/none); and (2) SourceContract: identifier validation, document_record_id/ref_metadata invariants, Coverage partition (live = indexed + missing + stale, deleted/absent = orphaned), and embed-migration batching/backoff invariants. A final Priority 1 item wires FiltersIgnore and SourceContract into ProspectaSpec.lean, CheckMain.lean, and tests/test_prospecta_spec_differential.py.",
+    "priorities": "Priority 0: (a) wire the already-landed Expand and ChunkerRegistry modules into ProspectaSpec.lean, CheckMain.lean, and tests/test_prospecta_spec_differential.py, and (b) swarm FiltersIgnore (spec/ProspectaSpec/FiltersIgnore/Types.lean & Proofs.lean) and SourceContract (spec/ProspectaSpec/SourceContract/Types.lean & Proofs.lean) in parallel using Lean 4.35.0 line-1 module system (@[expose] public section, #min_imports, core Lean 4 + Lean.Data.Json, exact Nat/Int/Rat math, zero sorry/admit/axiom/unsafe/implemented_by/csimp, non-vacuity witnesses beside every conditional theorem). Priority 1: extend ProspectaSpec.lean, CheckMain.lean, and tests/test_prospecta_spec_differential.py for FiltersIgnore and SourceContract.",
+    "risks": "p03-w5-expand-chunker-gate and p03-w5-differential-gate-ext both touch spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py, so p03-w5-differential-gate-ext must depend on p03-w5-expand-chunker-gate (in addition to FiltersIgnore and SourceContract) to avoid merge conflicts. Keep `lake build prospecta-check` plus differential tests well within Tier 1's <60s budget."
+  },
+  "items": [
+    {
+      "slug": "p03-w5-expand-chunker-gate",
+      "title": "Wire landed Expand and ChunkerRegistry specs into prospecta-check and differential gate",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w5-filters-ignore-spec",
+      "title": "Formalize filter_fields precedence, _doc_metadata, should_ignore, and resolve_reindex_mode proofs",
+      "files": [
+        "spec/ProspectaSpec/FiltersIgnore/Types.lean",
+        "spec/ProspectaSpec/FiltersIgnore/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w5-source-contract-spec",
+      "title": "Formalize SourceConfig identifier rules, Coverage partition, and embed-migration batch/backoff proofs",
+      "files": [
+        "spec/ProspectaSpec/SourceContract/Types.lean",
+        "spec/ProspectaSpec/SourceContract/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w5-differential-gate-ext",
+      "title": "Extend prospecta-check and differential conformance gate for FiltersIgnore and SourceContract",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p03-w5-expand-chunker-gate",
+        "p03-w5-filters-ignore-spec",
+        "p03-w5-source-contract-spec"
+      ],
+      "priority": 1
+    }
+  ]
+}
