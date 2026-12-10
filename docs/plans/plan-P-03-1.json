@@ -1,0 +1,46 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "Phase 1 ProspectaSpec (Scorecut, ProfilePolicy, Dream auto_retire/windowing) and the prospecta-check differential gate (tests/test_prospecta_spec_differential.py, 7/7 tests passing in ~8.4s) are landed on main. Remaining unformalized core pure-logic invariants in Prospecta include: (a) Dream clustering & canonical selection (prospecta/dream.py: _canonical_rank_key, _filter_notes, exact-Rat cosine/Jaccard similarity, connected-component clustering), (b) DocsStore versioned CAS & reverse-delta roundtrip semantics (prospecta/docs_store.py: expected_rev CAS, apply_reverse_delta, head/historical rev invariants), (c) Weighted RRF fusion (prospecta/channels/fusion.py: fuse), and (d) Cited-evidence match_kind/build_citations (prospecta/cited.py).",
+    "rationale": "Select the single highest-impact unshipped end-to-end deliverable advancing PROSPECTA-P0: extending ProspectaSpec + prospecta-check to formalize and differentially verify (1) Dream clustering & canonical selection (DreamCluster: exact-Int/Rat cosine/Jaccard threshold predicates, _filter_notes superseded/harmful guardrails, deterministic _canonical_rank_key ordering, and cluster non-singleton/provenance invariants), and (2) DocsStore versioned CAS & reverse-delta semantics (DocsStore: expected_rev CAS transitions, monotonic rev progression, and line-level reverse-delta roundtrip lossless reconstruction), wired into prospecta-check and tests/test_prospecta_spec_differential.py. Both modules are ~150-250 LOC Types/Proofs splits with disjoint files so workers can swarm them in parallel before wiring the differential gate.",
+    "priorities": "Priority 0: swarm DreamCluster (spec/ProspectaSpec/DreamCluster/Types.lean & Proofs.lean) and DocsStore (spec/ProspectaSpec/DocsStore/Types.lean & Proofs.lean) in parallel using Lean 4.35.0 line-1 module system (@[expose] public section, #min_imports, core Lean 4 + Lean.Data.Json, exact Nat/Int/Rat math, zero sorry/admit/axiom/unsafe/implemented_by/csimp, non-vacuity witnesses beside every conditional theorem). Priority 1: wire both into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py.",
+    "risks": "Keep DreamCluster similarity in exact Int/Rat arithmetic (dot product squared vs threshold^2 * normA * normB) to avoid float/sqrt drift in Lean while matching Python's float cosine_similarity on rational test vectors. Keep DocsStore reverse-delta ops aligned with prospecta/docs_store.py's JSON opcodes (eq/rep/ins/noop) and run `lake build prospecta-check` cleanly offline within Tier 1's <60s budget."
+  },
+  "items": [
+    {
+      "slug": "p03-w1-dream-cluster-spec",
+      "title": "Formalize Dream clustering, _filter_notes guardrails, and canonical rank selection proofs",
+      "files": [
+        "spec/ProspectaSpec/DreamCluster/Types.lean",
+        "spec/ProspectaSpec/DreamCluster/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w1-docs-store-spec",
+      "title": "Formalize DocsStore expected_rev CAS state machine and reverse-delta roundtrip proofs",
+      "files": [
+        "spec/ProspectaSpec/DocsStore/Types.lean",
+        "spec/ProspectaSpec/DocsStore/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w1-differential-gate-ext",
+      "title": "Extend prospecta-check and differential conformance gate for DreamCluster and DocsStore",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p03-w1-dream-cluster-spec",
+        "p03-w1-docs-store-spec"
+      ],
+      "priority": 1
+    }
+  ]
+}
