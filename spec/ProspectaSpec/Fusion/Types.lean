@@ -52,7 +52,9 @@ end ExactRatOps
 /-- Default RRF constant `k = 60` (`prospecta/channels/fusion.py:fuse`). -/
 def defaultRrfK : Nat := 60
 
-/-- A per-channel candidate item (`prospecta/channels/base.py:Candidate`). -/
+/-- A per-channel candidate item (`prospecta/channels/base.py:Candidate`).
+
+    incubating: candidate vbm-rank -/
 structure Candidate where
   documentId : String
   itemId : Option String := none
@@ -99,7 +101,9 @@ structure DocAcc where
   bestKey? : Option BestKey
   deriving Repr, DecidableEq, BEq, Inhabited
 
-/-- Fused document output (`prospecta/channels/fusion.py:FusedDoc`). -/
+/-- Fused document output (`prospecta/channels/fusion.py:FusedDoc`).
+
+    incubating: candidate vbm-rank -/
 structure FusedDoc where
   documentId : String
   source : String
@@ -130,7 +134,9 @@ def assocSet {α : Type} (k : String) (v : α) : List (String × α) → List (S
 
 /-! ## Deterministic Sorting Helpers -/
 
-/-- Simple insertion sort by a Boolean strict-less comparator `lt` (stable). -/
+/-- Simple insertion sort by a Boolean strict-less comparator `lt` (stable).
+
+    incubating: candidate vbm-rank -/
 def sortBy {α : Type} (lt : α → α → Bool) : List α → List α
   | [] => []
   | x :: xs => insertSorted lt x (sortBy lt xs)
@@ -245,7 +251,9 @@ def DocAcc.toFusedDoc (d : DocAcc) : FusedDoc :=
     3. Sums `w_c / (k + rank_c(d))` across channels.
     4. Filters to `score > 0` (excluding zero-weight-only documents).
     5. Sorts by `(-score, source, documentId)`.
-    6. Truncates to `pool` if `pool = some p`. -/
+    6. Truncates to `pool` if `pool = some p`.
+
+    incubating: candidate vbm-rank -/
 def fuse (lists : List (String × List Candidate)) (weights : List (String × ExactRat))
     (k : Nat := defaultRrfK) (pool : Option Nat := none) : List FusedDoc :=
   let positive := (accumulate lists weights k).filter (fun d => ExactRat.isPos d.score)

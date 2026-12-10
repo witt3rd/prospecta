@@ -58,7 +58,9 @@ def poolMinRel (depth : Option RecallDepth) (cfgExplicit : Option ExactRat)
 def maxRat (a b : ExactRat) : ExactRat :=
   if ExactRat.le a b then b else a
 
-/-- Best score in a list of items, or `none` if the list is empty. -/
+/-- Best score in a list of items, or `none` if the list is empty.
+
+    incubating: candidate vbm-rank -/
 def bestScore? {α : Type} (score : α → ExactRat) : List α → Option ExactRat
   | [] => none
   | x :: xs => some (xs.foldl (fun acc y => maxRat acc (score y)) (score x))
@@ -66,7 +68,9 @@ def bestScore? {α : Type} (score : α → ExactRat) : List α → Option ExactR
 /-- Exact relative score cut (`prospecta/_scorecut.py:rel_cut`).
     Keeps items in input order whose score is at least `rel * best`.
     If `items` is empty, returns `[]`.
-    If `best ≤ 0` or `rel ≤ 0`, there is no basis for a cut and all items are kept. -/
+    If `best ≤ 0` or `rel ≤ 0`, there is no basis for a cut and all items are kept.
+
+    incubating: candidate vbm-rank -/
 def relCut {α : Type} (score : α → ExactRat) (rel : ExactRat) (items : List α) : List α :=
   match bestScore? score items with
   | none => []
@@ -104,7 +108,9 @@ def splitBatchesAux {α : Type} (tokensOf : α → Nat) (budget : Nat)
 
 /-- Split `items` into consecutive batches each fitting `budget` tokens; a lone item
     exceeding `budget` gets a batch of its own and is never cut or dropped
-    (`prospecta/_scorecut.py:split_batches`). -/
+    (`prospecta/_scorecut.py:split_batches`).
+
+    incubating: candidate vbm-rank -/
 def splitBatches {α : Type} (tokensOf : α → Nat) (budget : Nat) (items : List α) : List (List α) :=
   splitBatchesAux tokensOf budget [] 0 [] items
 

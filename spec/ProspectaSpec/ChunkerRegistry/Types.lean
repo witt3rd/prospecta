@@ -16,7 +16,9 @@ def defaultMaxChars : Nat := 1000
 /-- Default overlap in characters (`prospecta/source.py:CHUNK_OVERLAP_CHARS`). -/
 def defaultOverlap : Nat := 100
 
-/-- A child chunk: `content == original_text[char_start:char_end]`. -/
+/-- A child chunk: `content == original_text[char_start:char_end]`.
+
+    incubating: candidate vbm-chunk -/
 structure ParagraphChunk where
   ordinal : Nat
   charStart : Nat
@@ -123,7 +125,9 @@ def paragraphSpansAux (chars : Array Char) (pos i : Nat) (acc : List (Nat × Nat
     acc'.reverse
 termination_by chars.size - i
 
-/-- Stripped `(start, end)` spans of the paragraphs of `text` (`_paragraph_spans`). -/
+/-- Stripped `(start, end)` spans of the paragraphs of `text` (`_paragraph_spans`).
+
+    incubating: candidate vbm-chunk -/
 def paragraphSpans (text : String) : List (Nat × Nat) :=
   paragraphSpansAux text.toList.toArray 0 0 []
 
@@ -181,7 +185,9 @@ def splitLongAux (chars : Array Char) (endIdx maxChars overlap s : Nat)
     acc.reverse
 termination_by endIdx - s
 
-/-- Split one over-long paragraph `[start, endIdx)` at whitespace into `≤ maxChars` pieces. -/
+/-- Split one over-long paragraph `[start, endIdx)` at whitespace into `≤ maxChars` pieces.
+
+    incubating: candidate vbm-chunk -/
 def splitLong (chars : Array Char) (start endIdx maxChars overlap : Nat)
     (hmax : 0 < maxChars) : List (Nat × Nat) :=
   splitLongAux chars endIdx maxChars overlap start hmax []
@@ -246,7 +252,9 @@ def clampOverlap (maxChars : Nat) (overlap : Int) : Nat :=
   else min overlap.toNat (maxChars / 2)
 
 /-- Pure specification of `prospecta/_chunker.py:chunk_paragraphs`.
-    Returns `.error .nonPositiveMaxChars` if `maxChars = 0`. -/
+    Returns `.error .nonPositiveMaxChars` if `maxChars = 0`.
+
+    incubating: candidate vbm-chunk -/
 def chunkParagraphs (text : String) (maxChars : Nat := defaultMaxChars)
     (overlap : Int := Int.ofNat defaultOverlap) : Except ChunkerError (List ParagraphChunk) :=
   if hmax : maxChars = 0 then

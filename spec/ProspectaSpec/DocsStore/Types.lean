@@ -50,14 +50,18 @@ structure RevRecord (Delta : Type) where
 /-- Line-level reverse-delta opcode matching `prospecta/docs_store.py`:
     * `eq i1 i2` — copy slice `cur_lines[i1:i2]` from current (newer) text's lines
     * `rep lines` — emit replacement lines from `old_lines`
-    * `ins lines` — emit inserted lines from `old_lines` -/
+    * `ins lines` — emit inserted lines from `old_lines`
+
+    incubating: candidate vbm-docstore -/
 inductive DeltaOp where
   | eq (i1 i2 : Nat)
   | rep (lines : List String)
   | ins (lines : List String)
   deriving Repr, DecidableEq, BEq, Inhabited
 
-/-- Reverse-delta payload matching `{"v": 1, "noop"?: true, "ops": [...]}` in `prospecta/docs_store.py`. -/
+/-- Reverse-delta payload matching `{"v": 1, "noop"?: true, "ops": [...]}` in `prospecta/docs_store.py`.
+
+    incubating: candidate vbm-docstore -/
 structure ReverseDelta where
   noop : Bool := false
   ops : List DeltaOp := []
@@ -66,7 +70,9 @@ structure ReverseDelta where
 /-- Pure state of a single versioned document `(bank_id, source)`.
     * `headRev = 0`: document does not exist yet (`head? = none`, `revisions = []`).
     * `headRev ≥ 1`: document exists at `headRev`, `head? = some (headText, headPayload)`,
-      and `revisions` stores revisions `[1 .. headRev]` in ascending `rev` order. -/
+      and `revisions` stores revisions `[1 .. headRev]` in ascending `rev` order.
+
+    incubating: candidate vbm-docstore, vbm-memory -/
 structure DocState where
   headRev : Nat := 0
   headText? : Option String := none
@@ -165,7 +171,9 @@ def applyDeltaOp (curLines : List String) : DeltaOp → List String
   | .rep lines => lines
   | .ins lines => lines
 
-/-- Apply a `ReverseDelta` to `currentText`, matching `prospecta/docs_store.py:apply_reverse_delta`. -/
+/-- Apply a `ReverseDelta` to `currentText`, matching `prospecta/docs_store.py:apply_reverse_delta`.
+
+    incubating: candidate vbm-docstore -/
 def applyReverseDelta (currentText : String) (delta : ReverseDelta) : String :=
   if delta.noop then
     currentText
@@ -193,7 +201,9 @@ def checkCas (expectedRev? : Option Nat) (actualRev : Nat) : Except DocError Uni
       - CAS requires `expectedRev?` to be `none` or `some state.headRev`.
       - If `headPayload == newPayload`, returns `status = .unchanged` with `state` unmodified.
       - Otherwise bumps `newRev = state.headRev + 1`, attaches `computeReverseDelta content prevText`
-        to the previous HEAD revision record, appends new HEAD revision record with `reverseDelta = none`. -/
+        to the previous HEAD revision record, appends new HEAD revision record with `reverseDelta = none`.
+
+    incubating: candidate vbm-docstore, vbm-memory -/
 def docPut
     (state : DocState)
     (content : String)
@@ -256,7 +266,9 @@ def walkReverseDeltas (headText : String) (targetRev headRev : Nat)
         | none => txt
         | some delta => applyReverseDelta txt delta) headText)
 
-/-- Pure `doc_get` read (`prospecta/docs_store.py:doc_get`). -/
+/-- Pure `doc_get` read (`prospecta/docs_store.py:doc_get`).
+
+    incubating: candidate vbm-docstore, vbm-memory -/
 def docGet (state : DocState) (rev? : Option Nat := none) : Except DocError (Nat × String) :=
   if state.headRev == 0 then
     .error (.documentNotFound rev?)
