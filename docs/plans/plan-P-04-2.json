@@ -1,0 +1,97 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "Wave 1 landed all remaining Wave 0 Python cutovers (channels/fusion.py, _chunker.py, channels/registry.py, docs_store.py), the Cited Python cutover (cited.py), and three new Lean 4.35 @[export] FFI modules (FFI/Dream.lean, FFI/Cited.lean, FFI/FiltersIgnore.lean). However: (1) prospecta/_filters.py, prospecta/_ignore.py, prospecta/dream.py, and prospecta/docs_reindex.py still execute duplicate pure-Python logic even though FFI/FiltersIgnore.lean and FFI/Dream.lean already export those symbols; (2) Stages, Expand, Eval, and SourceContract still lack Lean @[export] FFI modules and Python cutovers; and (3) native/prospecta_core.h and native/prospecta_core_shim.c only expose Runtime + Scorecut symbols, leaving the other FFI modules loaded via raw lean_* runtime calls.",
+    "rationale": "Decompose Phase 2 Wave 2 into a 9-item, depth<=1 parallelizable DAG across three disjoint-file deliverables: (1) Cut over the remaining Wave 1 Python modules (_filters.py, _ignore.py, docs_reindex.py, and dream.py) directly to the already-landed FFI/FiltersIgnore.lean and FFI/Dream.lean exports; (2) Export the final four Lean @[export] C-ABI modules in parallel (FFI/Stages.lean, FFI/Expand.lean, FFI/Eval.lean, FFI/SourceContract.lean) with ctypes parity tests; and (3) Cut over prospecta/source.py to FFI/SourceContract.lean once its export lands.",
+    "priorities": "Priority 0: land the 4 Python cutovers using existing Lean FFI exports (_filters.py, _ignore.py, docs_reindex.py, dream.py) and the 4 new Lean @[export] FFI modules (FFI/Stages.lean, FFI/Expand.lean, FFI/Eval.lean, FFI/SourceContract.lean) in parallel\u20148 independent root slices. Priority 1: delete duplicate pure-Python validation and concurrency-clamping logic in prospecta/source.py once FFI/SourceContract.lean lands.",
+    "risks": "Worker sandboxes run offline without Postgres or pre-vendored vendor/ pins, so all Wave 2 slices must compile cleanly against Lean 4.35.0 and pass Tier 1 (PROSPECTA_TIER1=1). All 8 root slices touch strictly disjoint Lean, Python, and test files without modifying shared native/prospecta_core_shim.c; Python cutovers must preserve exact exception types, messages, and dataclass shapes (including ExactRat/float conversions in dream.py)."
+  },
+  "items": [
+    {
+      "slug": "p04-w2-cutover-filters-ignore",
+      "title": "Delete duplicate Python filter_fields and should_ignore logic in _filters.py and _ignore.py via FFI/FiltersIgnore.lean",
+      "files": [
+        "prospecta/_filters.py",
+        "prospecta/_ignore.py",
+        "tests/test_filters.py",
+        "tests/test_ignore.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-cutover-docs-reindex-mode",
+      "title": "Delete duplicate Python reindex mode resolution in docs_reindex.py via FFI/FiltersIgnore.lean",
+      "files": [
+        "prospecta/docs_reindex.py",
+        "tests/test_docs_reindex.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-cutover-dream",
+      "title": "Delete duplicate Python dream clustering and proposal planning/application in dream.py via FFI/Dream.lean",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream.py",
+        "tests/test_dream_policy.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-ffi-stages-export",
+      "title": "Export Stages recall_config validation and near-copy dedup C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Stages.lean",
+        "tests/test_ffi_stages.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-ffi-expand-export",
+      "title": "Export Expand query-expansion/window/merge C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Expand.lean",
+        "tests/test_ffi_expand.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-ffi-eval-export",
+      "title": "Export Eval metrics, question-parser, and ablation C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Eval.lean",
+        "tests/test_ffi_eval.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-ffi-source-contract-export",
+      "title": "Export SourceContract validation and concurrency-clamp C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/SourceContract.lean",
+        "tests/test_ffi_source_contract.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w2-cutover-source-contract",
+      "title": "Delete duplicate Python identifier validation and concurrency clamping in source.py via FFI/SourceContract.lean",
+      "files": [
+        "prospecta/source.py",
+        "tests/test_source_contract.py"
+      ],
+      "deps": [
+        "p04-w2-ffi-source-contract-export"
+      ],
+      "priority": 1
+    }
+  ]
+}
