@@ -49,6 +49,35 @@ void prospecta_core_free(void *ptr);
  */
 int32_t prospecta_core_ping(void);
 
+/**
+ * Scorecut: conservative token estimate from character length (`char_len / 4 + 1`).
+ */
+uint64_t prospecta_scorecut_estimate_tokens_len(uint64_t char_len);
+
+/**
+ * Scorecut: resolve recall depth (`-1` = none, `0` = standard, `1` = deep).
+ * Returns `0` (standard), `1` (deep), or `-1` on invalid depth code or init failure.
+ */
+int32_t prospecta_scorecut_resolve_depth(int32_t depth, int32_t cfg_depth);
+
+/**
+ * Scorecut: JSON-in/JSON-out `pool_min_rel`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_scorecut_pool_min_rel_json(const char *req_json);
+
+/**
+ * Scorecut: JSON-in/JSON-out `rel_cut`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_scorecut_rel_cut_json(const char *req_json);
+
+/**
+ * Scorecut: JSON-in/JSON-out `split_batches`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_scorecut_split_batches_json(const char *req_json);
+
 #ifdef __cplusplus
 }
 #endif
