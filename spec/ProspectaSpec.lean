@@ -11,3 +11,7 @@ public import ProspectaSpec.DreamCluster.Types
 public import ProspectaSpec.DreamCluster.Proofs
 public import ProspectaSpec.DocsStore.Types
 public import ProspectaSpec.DocsStore.Proofs
+public import ProspectaSpec.Fusion.Types
+public import ProspectaSpec.Fusion.Proofs
+public import ProspectaSpec.Cited.Types
+public import ProspectaSpec.Cited.Proofs

@@ -7,6 +7,8 @@ and compares Lean specification outputs against the Python reference implementat
   3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `_apply_proposals`
   4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
   5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
+  6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
+  7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -59,7 +61,10 @@ def _ensure_dream_importable() -> None:
 
 _ensure_dream_importable()
 
-from prospecta import _scorecut, bank_defaults  # noqa: E402
+from prospecta import _scorecut, bank_defaults, cited  # noqa: E402
+from prospecta._types import RecalledMemory  # noqa: E402
+from prospecta.channels.base import Candidate  # noqa: E402
+from prospecta.channels.fusion import fuse  # noqa: E402
 from prospecta.docs_store import (  # noqa: E402
     DocumentNotFoundError,
     RevisionConflictError,
@@ -927,6 +932,234 @@ class TestDocsStoreDifferential(unittest.TestCase):
         step_get(1)
         step_get(0)
         step_get(4)
+
+
+class TestFusionDifferential(unittest.TestCase):
+    def test_fuse_weighted_rrf_conformance(self) -> None:
+        def mk_cand(
+            doc_id: str,
+            source: str,
+            channel: str,
+            rank: int,
+            *,
+            item_id: str | None = None,
+            score_pair: tuple[int, int] = (0, 1),
+            evidence: str | None = None,
+        ) -> tuple[Candidate, dict[str, Any]]:
+            py_c = Candidate(
+                document_id=doc_id,
+                item_id=item_id,
+                source=source,
+                channel=channel,
+                rank=rank,
+                score=score_pair[0] / score_pair[1],
+                evidence=evidence,
+            )
+            lean_c = {
+                "document_id": doc_id,
+                "item_id": item_id,
+                "source": source,
+                "channel": channel,
+                "rank": rank,
+                "score": _rat(*score_pair),
+                "evidence": evidence,
+            }
+            return py_c, lean_c
+
+        # Scenario 1: Multi-channel weighted RRF, duplicate within one channel (best rank wins),
+        # heaviest-channel evidence selection, and zero/absent-weight exclusion.
+        c_d1_a = mk_cand("d1", "s1.md", "alpha", 1, item_id="i1", score_pair=(9, 10), evidence="alpha-1")
+        c_d2_a = mk_cand("d2", "s2.md", "alpha", 2, item_id="i2a", score_pair=(8, 10), evidence="alpha-2")
+        c_d2_b = mk_cand("d2", "s2.md", "beta", 1, item_id="i2b", score_pair=(7, 10), evidence="beta-1")
+        c_d3_a_worse = mk_cand("d3", "s3.md", "alpha", 4, item_id="i3w", score_pair=(4, 10), evidence="alpha-4")
+        c_d3_a_best = mk_cand("d3", "s3.md", "alpha", 3, item_id="i3b", score_pair=(5, 10), evidence="alpha-3")
+        c_d3_a_later_worse = mk_cand("d3", "s3.md", "alpha", 5, item_id="i3l", score_pair=(3, 10), evidence="alpha-5")
+        c_dark = mk_cand("d-dark", "z-dark.md", "dark", 1, item_id="idark", score_pair=(1, 1), evidence="dark-1")
+        c_absent = mk_cand("d-abs", "z-abs.md", "absent", 1, item_id="iabs", score_pair=(1, 1), evidence="abs-1")
+
+        # Scenario 2: Exact score tie broken by (source, document_id) independent of channel order.
+        c_tie_z = mk_cand("dz", "zeta.md", "alpha", 1, item_id="iz", score_pair=(1, 2), evidence="z")
+        c_tie_a = mk_cand("da", "alpha.md", "beta", 1, item_id="ia", score_pair=(1, 2), evidence="a")
+        c_tie_same_src_2 = mk_cand("doc-2", "same.md", "alpha", 2, item_id="is2", score_pair=(1, 4))
+        c_tie_same_src_1 = mk_cand("doc-1", "same.md", "beta", 2, item_id="is1", score_pair=(1, 4))
+
+        scenarios: list[tuple[dict[str, list[tuple[Candidate, dict[str, Any]]]], dict[str, tuple[int, int]], int, int | None]] = [
+            ({}, {"alpha": (1, 1)}, 60, None),
+            (
+                {
+                    "beta": [c_d2_b],
+                    "alpha": [c_d1_a, c_d2_a, c_d3_a_worse, c_d3_a_best, c_d3_a_later_worse],
+                    "dark": [c_dark],
+                    "absent": [c_absent],
+                },
+                {"alpha": (4, 1), "beta": (1, 1), "dark": (0, 1)},
+                60,
+                None,
+            ),
+            (
+                {
+                    "beta": [c_d2_b],
+                    "alpha": [c_d1_a, c_d2_a, c_d3_a_best],
+                },
+                {"alpha": (4, 1), "beta": (1, 1)},
+                60,
+                2,
+            ),
+            (
+                {
+                    "alpha": [c_tie_z, c_tie_same_src_2],
+                    "beta": [c_tie_a, c_tie_same_src_1],
+                },
+                {"alpha": (1, 1), "beta": (1, 1)},
+                60,
+                None,
+            ),
+            (
+                {
+                    "beta": [c_tie_a, c_tie_same_src_1],
+                    "alpha": [c_tie_z, c_tie_same_src_2],
+                },
+                {"alpha": (1, 1), "beta": (1, 1)},
+                60,
+                None,
+            ),
+            (
+                {"dark": [c_dark], "absent": [c_absent]},
+                {"dark": (0, 1)},
+                60,
+                None,
+            ),
+        ]
+
+        for raw_lists, raw_weights, k, pool in scenarios:
+            py_lists = {ch: [p for p, _ in cands] for ch, cands in raw_lists.items()}
+            py_weights = {ch: num / den for ch, (num, den) in raw_weights.items()}
+            py_fused = fuse(py_lists, py_weights, k=k, pool=pool)
+
+            lean_resp = _run_lean(
+                {
+                    "op": "fuse",
+                    "lists": {ch: [lc for _, lc in cands] for ch, cands in raw_lists.items()},
+                    "weights": {ch: _rat(*w) for ch, w in raw_weights.items()},
+                    "k": k,
+                    "pool": pool,
+                }
+            )
+            lean_fused = lean_resp["fused"]
+            self.assertEqual(len(lean_fused), len(py_fused))
+            for lf, pf in zip(lean_fused, py_fused):
+                self.assertEqual(lf["document_id"], pf.document_id)
+                self.assertEqual(lf["source"], pf.source)
+                self.assertAlmostEqual(lf["score"]["num"] / lf["score"]["den"], pf.score, places=12)
+                self.assertEqual(lf["best"]["document_id"], pf.best.document_id)
+                self.assertEqual(lf["best"]["item_id"], pf.best.item_id)
+                self.assertEqual(lf["best"]["channel"], pf.best.channel)
+                self.assertEqual(lf["best"]["rank"], pf.best.rank)
+                self.assertEqual(lf["ranks"], pf.ranks)
+                lean_scores = {ch: r["num"] / r["den"] for ch, r in lf["scores"].items()}
+                self.assertEqual(set(lean_scores.keys()), set(pf.scores.keys()))
+                for ch, sc in lean_scores.items():
+                    self.assertAlmostEqual(sc, pf.scores[ch], places=12)
+
+
+class TestCitedDifferential(unittest.TestCase):
+    def test_match_kind_conformance(self) -> None:
+        for exact in (False, True):
+            for lexical in (False, True):
+                for semantic in (False, True):
+                    for date in (False, True):
+                        py_mk = cited.match_kind(
+                            exact=exact, lexical=lexical, semantic=semantic, date=date
+                        )
+                        lean_resp = _run_lean(
+                            {
+                                "op": "cited_match_kind",
+                                "exact": exact,
+                                "lexical": lexical,
+                                "semantic": semantic,
+                                "date": date,
+                            }
+                        )
+                        self.assertEqual(lean_resp["match_kind"], py_mk)
+
+    def test_supporting_snippet_conformance(self) -> None:
+        cases: list[tuple[str, str]] = [
+            ("Alpha opened the gate. Beta watched the harbour lights! Gamma slept.", "who watched the harbour"),
+            ("Alpha opened the gate. Beta watched the harbour lights! Gamma slept.", "nothing in common"),
+            ("First sentence here? Second sentence also matches harbour! Third.", "harbour"),
+            ("   no punctuation at all   ", "anything"),
+            ("   \n\n  ", "claim"),
+            ("Short. Another line\nThird line about anchor_token_123.", "anchor_token_123"),
+        ]
+        for chunk, claim in cases:
+            py_snip = cited.supporting_snippet(chunk, claim)
+            lean_resp = _run_lean(
+                {
+                    "op": "cited_supporting_snippet",
+                    "chunk": chunk,
+                    "claim": claim,
+                }
+            )
+            self.assertEqual(lean_resp["snippet"], py_snip, f"mismatch for chunk={chunk!r}, claim={claim!r}")
+
+    def test_build_citations_and_render_answer_conformance(self) -> None:
+        items_data = [
+            {
+                "source": "harbour.md",
+                "created_on": "2026-01-10",
+                "original_chunk": "Alpha opened the gate. Beta watched the harbour lights! Gamma slept.",
+                "exact_snippet": "<<harbour>> lights",
+            },
+            {
+                "source": "notes.md",
+                "created_on": None,
+                "original_chunk": "Delta repaired the lantern.\nEpsilon logged the tide.",
+                "exact_snippet": None,
+            },
+        ]
+        py_items = [
+            RecalledMemory(
+                content=d["original_chunk"],
+                original_chunk=d["original_chunk"],
+                source=d["source"],
+                score=1.0,
+                scores={"hybrid_chunk": 1.0, "rrf": 1.0},
+                metadata={},
+                bank_id="bank-cited",
+                document_id=f"doc-{idx}",
+                created_on=d["created_on"],
+                exact_snippet=d["exact_snippet"],
+            )
+            for idx, d in enumerate(items_data, start=1)
+        ]
+
+        answers = [
+            "No markers at all.",
+            "Beta watched the harbour [1].",
+            "Beta watched the lights [1][2]. Again [1, 2]. Out of bounds [0] and [3].\nNew claim about tide [2].",
+            "Only unknown [9] and [0].",
+            "Malformed [abc] and [1,] then valid [ 2 ].",
+        ]
+        for answer in answers:
+            py_cits = cited.build_citations(answer, py_items)
+            lean_cits_resp = _run_lean(
+                {
+                    "op": "cited_build_citations",
+                    "answer": answer,
+                    "items": items_data,
+                }
+            )
+            self.assertEqual(lean_cits_resp["citations"], py_cits, f"citations mismatch for {answer!r}")
+
+            py_rendered = cited.render_answer(answer, py_cits)
+            lean_render_resp = _run_lean(
+                {
+                    "op": "cited_render_answer",
+                    "answer": answer,
+                    "citations": py_cits,
+                }
+            )
+            self.assertEqual(lean_render_resp["rendered"], py_rendered, f"render mismatch for {answer!r}")
 
 
 if __name__ == "__main__":

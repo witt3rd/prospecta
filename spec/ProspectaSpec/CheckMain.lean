@@ -10,6 +10,8 @@ open ProspectaSpec.ProfilePolicy
 open ProspectaSpec.Dream
 open ProspectaSpec.DreamCluster
 open ProspectaSpec.DocsStore
+open ProspectaSpec.Fusion
+open ProspectaSpec.Cited
 
 namespace ProspectaSpec.CheckMain
 
@@ -285,6 +287,70 @@ private def decodeDocState (j : Json) : Except String DocState := do
     revisions := revisions
   }
 
+private def decodeCandidate (j : Json) : Except String ProspectaSpec.Fusion.Candidate := do
+  let documentId ← (← getRequiredField j "document_id").getStr?
+  let itemId? ← decodeOptStr j "item_id"
+  let source ← (← getRequiredField j "source").getStr?
+  let channel ← (← getRequiredField j "channel").getStr?
+  let rank ← (← getRequiredField j "rank").getNat?
+  let score := (← decodeOptExactRat j "score").getD ExactRat.zero
+  let evidence? ← decodeOptStr j "evidence"
+  .ok {
+    documentId := documentId
+    itemId := itemId?
+    source := source
+    channel := channel
+    rank := rank
+    score := score
+    evidence := evidence?
+  }
+
+private def decodeChannelLists (j : Json) : Except String (List (String × List ProspectaSpec.Fusion.Candidate)) := do
+  let obj ← j.getObj?
+  let mut out : List (String × List ProspectaSpec.Fusion.Candidate) := []
+  for (channel, arrJ) in obj.toList do
+    let arr ← arrJ.getArr?
+    let mut cands : List ProspectaSpec.Fusion.Candidate := []
+    for cj in arr do
+      cands := cands ++ [← decodeCandidate cj]
+    out := out ++ [(channel, cands)]
+  .ok out
+
+private def decodeWeights (j : Json) : Except String (List (String × ExactRat)) := do
+  let obj ← j.getObj?
+  let mut out : List (String × ExactRat) := []
+  for (channel, wJ) in obj.toList do
+    out := out ++ [(channel, ← decodeExactRat wJ)]
+  .ok out
+
+private def decodeRecalledItem (j : Json) : Except String ProspectaSpec.Cited.RecalledItem := do
+  let source ← (← getRequiredField j "source").getStr?
+  let createdOn? ← decodeOptStr j "created_on"
+  let originalChunk ← (← getRequiredField j "original_chunk").getStr?
+  let exactSnippet? ← decodeOptStr j "exact_snippet"
+  .ok {
+    source := source
+    createdOn := createdOn?
+    originalChunk := originalChunk
+    exactSnippet := exactSnippet?
+  }
+
+private def decodeCitation (j : Json) : Except String ProspectaSpec.Cited.Citation := do
+  let n ← (← getRequiredField j "n").getNat?
+  let known ← (← getRequiredField j "known").getBool?
+  let source? ← decodeOptStr j "source"
+  let createdOn? ← decodeOptStr j "created_on"
+  let snippet? ← decodeOptStr j "snippet"
+  let exactSnippet? ← decodeOptStr j "exact_snippet"
+  .ok {
+    n := n
+    known := known
+    source := source?
+    createdOn := createdOn?
+    snippet := snippet?
+    exactSnippet := exactSnippet?
+  }
+
 /-! ## JSON encoding helpers -/
 
 private def optStrJson : Option String → Json
@@ -425,6 +491,43 @@ private def docErrorJson : DocError → Json
     Json.mkObj [
       ("kind", Json.str "integrity_mismatch"),
       ("rev", Json.num ⟨Int.ofNat rev, 0⟩)
+    ]
+
+private def candidateJson (c : ProspectaSpec.Fusion.Candidate) : Json :=
+  Json.mkObj [
+    ("document_id", Json.str c.documentId),
+    ("item_id", optStrJson c.itemId),
+    ("source", Json.str c.source),
+    ("channel", Json.str c.channel),
+    ("rank", Json.num ⟨Int.ofNat c.rank, 0⟩),
+    ("score", exactRatJson c.score),
+    ("evidence", optStrJson c.evidence)
+  ]
+
+private def fusedDocJson (f : ProspectaSpec.Fusion.FusedDoc) : Json :=
+  Json.mkObj [
+    ("document_id", Json.str f.documentId),
+    ("source", Json.str f.source),
+    ("score", exactRatJson f.score),
+    ("best", candidateJson f.best),
+    ("ranks", Json.mkObj (f.ranks.map fun (ch, r) => (ch, Json.num ⟨Int.ofNat r, 0⟩))),
+    ("scores", Json.mkObj (f.scores.map fun (ch, s) => (ch, exactRatJson s)))
+  ]
+
+private def citationJson (c : ProspectaSpec.Cited.Citation) : Json :=
+  if c.known then
+    Json.mkObj [
+      ("n", Json.num ⟨Int.ofNat c.n, 0⟩),
+      ("known", Json.bool true),
+      ("source", optStrJson c.source),
+      ("created_on", optStrJson c.createdOn),
+      ("snippet", optStrJson c.snippet),
+      ("exact_snippet", optStrJson c.exactSnippet)
+    ]
+  else
+    Json.mkObj [
+      ("n", Json.num ⟨Int.ofNat c.n, 0⟩),
+      ("known", Json.bool false)
     ]
 
 /-! ## Command dispatch -/
@@ -627,6 +730,59 @@ private def runDocGet (req : Json) : Except String Json := do
       ("error", docErrorJson err)
     ])
 
+private def runFuse (req : Json) : Except String Json := do
+  let lists ← decodeChannelLists (← getRequiredField req "lists")
+  let weights ← decodeWeights (← getRequiredField req "weights")
+  let k := (← decodeOptNat req "k").getD defaultRrfK
+  let pool? ← decodeOptNat req "pool"
+  let fused := fuse lists weights k pool?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("fused", Json.arr (fused.map fusedDocJson).toArray)
+  ])
+
+private def runCitedMatchKind (req : Json) : Except String Json := do
+  let exact ← (← getRequiredField req "exact").getBool?
+  let lexical ← (← getRequiredField req "lexical").getBool?
+  let semantic ← (← getRequiredField req "semantic").getBool?
+  let date := (← decodeOptBool req "date").getD false
+  let mk := matchKind exact lexical semantic date
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("match_kind", optStrJson (mk.map MatchKind.toString))
+  ])
+
+private def runCitedSupportingSnippet (req : Json) : Except String Json := do
+  let chunk ← (← getRequiredField req "chunk").getStr?
+  let claim ← (← getRequiredField req "claim").getStr?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("snippet", Json.str (supportingSnippet chunk claim))
+  ])
+
+private def runCitedBuildCitations (req : Json) : Except String Json := do
+  let answer ← (← getRequiredField req "answer").getStr?
+  let itemsArr ← (← getRequiredField req "items").getArr?
+  let mut items : List RecalledItem := []
+  for itJ in itemsArr do
+    items := items ++ [← decodeRecalledItem itJ]
+  let citations := buildCitations answer items
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("citations", Json.arr (citations.map citationJson).toArray)
+  ])
+
+private def runCitedRenderAnswer (req : Json) : Except String Json := do
+  let answer ← (← getRequiredField req "answer").getStr?
+  let citesArr ← (← getRequiredField req "citations").getArr?
+  let mut citations : List Citation := []
+  for cj in citesArr do
+    citations := citations ++ [← decodeCitation cj]
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("rendered", Json.str (renderAnswer answer citations))
+  ])
+
 private def dispatch (req : Json) : Except String Json := do
   let op ← (← getRequiredField req "op").getStr?
   match op with
@@ -642,6 +798,11 @@ private def dispatch (req : Json) : Except String Json := do
   | "doc_apply_reverse_delta" => runDocApplyReverseDelta req
   | "doc_put" => runDocPut req
   | "doc_get" => runDocGet req
+  | "fuse" => runFuse req
+  | "cited_match_kind" => runCitedMatchKind req
+  | "cited_supporting_snippet" => runCitedSupportingSnippet req
+  | "cited_build_citations" => runCitedBuildCitations req
+  | "cited_render_answer" => runCitedRenderAnswer req
   | other => .error s!"unknown op: {other}"
 
 end ProspectaSpec.CheckMain
