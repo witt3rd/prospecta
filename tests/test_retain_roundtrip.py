@@ -182,3 +182,44 @@ def test_retain_writes_path_when_supplied(memory_with_bank_and_mock_llm, tmp_pat
     )
     assert target.exists()
     assert target.read_text() == "file content from retain()"
+
+
+# ---------------------------------------------------------------------------
+# 10. Lean FFI _doc_metadata and _body_and_offset (Tier 1, no Postgres)
+# ---------------------------------------------------------------------------
+
+def test_doc_metadata_derives_fields_and_caller_wins():
+    from prospecta._retain import _doc_metadata
+
+    note = "---\ncreated: 2026-03-10\nperson: Alice\n---\n\nBody text"
+    assert _doc_metadata({}, note) == {
+        "created": "2026-03-10",
+        "created_on": "2026-03-10",
+        "person": "Alice",
+    }
+    assert _doc_metadata({"created": "custom-date", "extra": "val"}, note) == {
+        "created": "custom-date",
+        "created_on": "2026-03-10",
+        "person": "Alice",
+        "extra": "val",
+    }
+    assert _doc_metadata({"person": "Caller"}, "---\ncreated_on: 2026-04-01\n---\nBody") == {
+        "created": "2026-04-01",
+        "created_on": "2026-04-01",
+        "person": "Caller",
+    }
+
+
+def test_body_and_offset_strips_frontmatter_and_preserves_offset():
+    from prospecta._retain import _body_and_offset
+
+    note = "---\ncreated: 2026-03-10\n---\n\nHello body"
+    body, off = _body_and_offset(note)
+    assert body == "Hello body"
+    assert note[off : off + len(body)] == body
+
+    blank_note = "---\ntitle: Empty\n---\n   \n  "
+    assert _body_and_offset(blank_note) == (blank_note, 0)
+
+    plain = "Plain note without frontmatter."
+    assert _body_and_offset(plain) == (plain, 0)

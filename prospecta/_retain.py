@@ -21,8 +21,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import json
+
 from prospecta._chunker import chunk_paragraphs
-from prospecta._filters import filter_fields, today
+from prospecta._core_ffi import call_lean_json, call_lean_str, init_lean_module, load_core_library
+from prospecta._filters import _encode_json_value, filter_fields, today
 from prospecta._types import DocumentSourceConflictError
 from prospecta.db.queries import (
     delete_memory_items_for_document,
@@ -200,6 +203,12 @@ def retain(
 # helpers (kept local to retain to avoid mutating _index.py — T9 frozen)
 # ---------------------------------------------------------------------------
 
+def _filters_ignore_lib():
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore")
+    return lib
+
+
 def _frontmatter(text: str) -> dict:
     from prospecta._parser import parse_frontmatter
     return parse_frontmatter(text).frontmatter or {}
@@ -208,25 +217,42 @@ def _frontmatter(text: str) -> dict:
 def _doc_metadata(metadata: dict, original_text: str) -> dict:
     """document_metadata: the caller's metadata over the frontmatter-derived
     filter fields (created, created_on, person), so temporal links and
-    headers follow the note's own date. Caller keys always win."""
-    fields = filter_fields(metadata, _frontmatter(original_text))
-    derived: dict = {}
-    if fields["created_on"] is not None:
-        derived["created"] = fields["created_on"].isoformat()
-        derived["created_on"] = fields["created_on"].isoformat()
-    if fields["person"] is not None:
-        derived["person"] = fields["person"]
-    return {**derived, **(metadata or {})}
+    headers follow the note's own date. Caller keys always win.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.FiltersIgnore.leanDocMetadata`)
+    and invoked via `libprospecta_core` FFI.
+    """
+    lib = _filters_ignore_lib()
+    fm = _frontmatter(original_text)
+    resp = call_lean_json(
+        lib,
+        "prospecta_lean_doc_metadata",
+        {
+            "metadata": _encode_json_value(metadata) if metadata else None,
+            "frontmatter": _encode_json_value(fm) if fm else None,
+        },
+    )
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "prospecta_lean_doc_metadata failed")
+    return resp["metadata"]
 
 
 def _body_and_offset(content: str) -> tuple[str, int]:
-    """The note without its YAML frontmatter, and the body's offset in content."""
+    """The note without its YAML frontmatter, and the body's offset in content.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.FiltersIgnore.leanBodyAndOffset`)
+    and invoked via `libprospecta_core` FFI.
+    """
     from prospecta._parser import parse_frontmatter
-    body = parse_frontmatter(content).body
-    if not body.strip():
-        return content, 0
-    off = content.find(body)
-    return body, max(off, 0)
+
+    parsed_body = parse_frontmatter(content).body
+    lib = _filters_ignore_lib()
+    resp = json.loads(
+        call_lean_str(lib, "prospecta_lean_body_and_offset", content, parsed_body)
+    )
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "prospecta_lean_body_and_offset failed")
+    return resp["body"], int(resp["offset"])
 
 
 def _insert_document(
