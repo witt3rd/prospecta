@@ -137,6 +137,7 @@ class Memory:
         reranker_model: str | None = None,
         decision_model: str | None = None,
         schema: str | None = None,
+        docs_reindex_mode: "Literal['sync', 'async', 'none'] | None" = None,
     ) -> None:
         if not database_url:
             raise ValueError("database_url is required")
@@ -182,6 +183,9 @@ class Memory:
         # T14: sweeper thread state (lazy; created in start_sweeper).
         self._sweeper_thread = None  # type: ignore[assignment]
         self._sweeper_config = None  # type: ignore[assignment]
+        from prospecta.docs_reindex import resolve_reindex_mode
+        self._docs_reindex_mode = resolve_reindex_mode(docs_reindex_mode)
+        self._docs_reindexer = None  # type: ignore[assignment]
 
     @property
     def schema(self) -> str | None:
@@ -621,7 +625,11 @@ class Memory:
         return report
 
     def close(self) -> None:
-        """Close the connection pool."""
+        """Shut down background docs re-indexer (if any) and close the connection pool."""
+        reindexer = getattr(self, "_docs_reindexer", None)
+        if reindexer is not None:
+            reindexer.shutdown(wait=True)
+            self._docs_reindexer = None
         self._pool.close()
 
     # ------------------------------------------------------------------
@@ -700,6 +708,164 @@ class Memory:
         """
         from prospecta import _retain
         return _retain.retain(self, content, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Versioned context documents (Migration 0023 + configurable re-indexing)
+    # ------------------------------------------------------------------
+
+    def _get_docs_reindexer(self):
+        reindexer = getattr(self, "_docs_reindexer", None)
+        if reindexer is None:
+            from prospecta.docs_reindex import DocsReindexer
+            reindexer = DocsReindexer(self)
+            self._docs_reindexer = reindexer
+        return reindexer
+
+    def flush_docs_reindex(self, *, timeout: float | None = None):
+        """Wait for any pending async doc re-index tasks and return their results."""
+        reindexer = getattr(self, "_docs_reindexer", None)
+        if reindexer is None:
+            return []
+        return reindexer.flush(timeout=timeout)
+
+    def doc_put(
+        self,
+        source: str,
+        content: str,
+        *,
+        bank_id: str | None = None,
+        expected_rev: int | None = None,
+        metadata: "dict[str, Any] | None" = None,
+        tags: "list[str] | None" = None,
+        author: str | None = None,
+        message: str | None = None,
+        reindex: "Literal['sync', 'async', 'none'] | None" = None,
+    ):
+        """Create or update a versioned context document and optionally re-index its chunks.
+
+        `reindex` overrides the instance/env default (`sync` | `async` | `none`).
+        When `status` is `"created"` or `"updated"`:
+          - `"sync"`: re-indexes `memory_items` inline in the same transaction.
+          - `"async"`: commits the document revision, then schedules background re-indexing.
+          - `"none"`: skips `memory_items` re-indexing.
+        """
+        from prospecta.docs_reindex import reindex_document_chunks_on_conn, resolve_reindex_mode
+        from prospecta.docs_store import doc_put as _doc_put
+
+        target_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(target_bank_id)
+        effective_mode = resolve_reindex_mode(
+            reindex if reindex is not None else getattr(self, "_docs_reindex_mode", None)
+        )
+        if effective_mode in ("sync", "async") and getattr(self, "_embed", None) is None:
+            raise RuntimeError(
+                f"Memory.doc_put with reindex={effective_mode!r} requires an `embed` callable; "
+                "construct Memory(embed=...)"
+            )
+
+        with self._pool.connection() as conn:
+            try:
+                result = _doc_put(
+                    conn,
+                    bank_id=target_bank_id,
+                    source=source,
+                    content=content,
+                    expected_rev=expected_rev,
+                    metadata=metadata,
+                    tags=tags,
+                    author=author,
+                    message=message,
+                )
+                if result.status in ("created", "updated") and effective_mode == "sync":
+                    reindex_document_chunks_on_conn(
+                        conn,
+                        embed=self._embed,
+                        bank_id=target_bank_id,
+                        document_id=result.document_id,
+                        content=content,
+                        tags=tags,
+                        metadata=metadata,
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+        if result.status in ("created", "updated") and effective_mode == "async":
+            self._get_docs_reindexer().submit(
+                bank_id=target_bank_id,
+                source=source,
+                document_id=result.document_id,
+                rev=result.rev,
+                content=content,
+                tags=tags,
+                metadata=metadata,
+            )
+
+        return result
+
+    def doc_get(
+        self,
+        source: str,
+        *,
+        rev: int | None = None,
+        bank_id: str | None = None,
+    ):
+        """Read a versioned context document (HEAD when `rev is None`, else reverse-delta)."""
+        from prospecta.docs_store import doc_get as _doc_get
+
+        target_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(target_bank_id)
+        with self._pool.connection() as conn:
+            try:
+                record = _doc_get(conn, bank_id=target_bank_id, source=source, rev=rev)
+            finally:
+                conn.rollback()
+        return record
+
+    def doc_list(
+        self,
+        *,
+        bank_id: str | None = None,
+        prefix: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ):
+        """List versioned context document heads in `bank_id`."""
+        from prospecta.docs_store import doc_list as _doc_list
+
+        target_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(target_bank_id)
+        with self._pool.connection() as conn:
+            try:
+                heads = _doc_list(
+                    conn, bank_id=target_bank_id, prefix=prefix, limit=limit, offset=offset
+                )
+            finally:
+                conn.rollback()
+        return heads
+
+    def doc_history(
+        self,
+        source: str,
+        *,
+        bank_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        """Return revision history entries for `(bank_id, source)` ordered newest-first."""
+        from prospecta.docs_store import doc_history as _doc_history
+
+        target_bank_id = self._default_bank_id if bank_id is None else bank_id
+        validate_bank_id(target_bank_id)
+        with self._pool.connection() as conn:
+            try:
+                entries = _doc_history(
+                    conn, bank_id=target_bank_id, source=source, limit=limit, offset=offset
+                )
+            finally:
+                conn.rollback()
+        return entries
 
     # ------------------------------------------------------------------
     # Read: recall (many queries), expand_and_recall (Mode 1), ask (Mode 2B)
