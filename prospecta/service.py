@@ -93,6 +93,15 @@ from prospecta.db.queries import (KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, LIST_
                                   RECALL_FEEDBACK_SIGNALS, SELECT_BANK, hnsw_kind_index_name,
                                   lexical_kind_index_name, recall_accounting_summary,
                                   record_recall_feedback, validate_bank_id)
+from prospecta.docs_store import (
+    DocumentNotFoundError,
+    RevisionConflictError,
+    RevisionIntegrityError,
+    doc_get as store_doc_get,
+    doc_history as store_doc_history,
+    doc_list as store_doc_list,
+    doc_put as store_doc_put,
+)
 from prospecta.dream import (DEFAULT_COSINE_THRESHOLD, DEFAULT_JACCARD_THRESHOLD,
                              DEFAULT_PROMOTE_USED_MIN, DEFAULT_SCAN_LIMIT)
 from prospecta.source import MAX_INDEX_CONCURRENCY, SourceConfig, SourceContractError, SourceIndexer
@@ -809,11 +818,15 @@ class Service:
     @staticmethod
     def lung_parse(body: dict) -> tuple:
         """The request as the Lean `Request.ofJson` reads it, or ApiError(400): an op of recall
-        (task, banks), search (query, banks) or retain (bank, text, source; bank and source non-empty),
-        delete_bank (bank, non-empty), record_feedback (bank, document_id, signal, context?), or
-        accounting (banks? / bank?). Other fields are ignored."""
+        (task, banks), search (query, banks), retain (bank, text, source; bank and source non-empty),
+        delete_bank (bank, non-empty), record_feedback (bank, document_id, signal, context?),
+        accounting (banks? / bank?), doc_get (bank, source, rev?), doc_put (bank, source, content,
+        expected_rev?, metadata?, tags?, author?, message?), doc_list (bank, prefix?, limit?, offset?),
+        or doc_history (bank, source, limit?, offset?). Other fields are ignored."""
         def strs(v):
             return isinstance(v, list) and all(isinstance(x, str) for x in v)
+        def is_int(v):
+            return isinstance(v, int) and not isinstance(v, bool)
         op = body.get("op")
         if op in ("recall", "search"):
             key = "task" if op == "recall" else "query"
@@ -838,13 +851,63 @@ class Service:
             bank = body.get("bank")
             banks = body.get("banks")
             limit = body.get("limit", 50)
-            valid_limit = isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 500
+            valid_limit = is_int(limit) and 1 <= limit <= 500
             if valid_limit:
                 if banks is not None:
                     if strs(banks):
                         return op, banks, limit
                 elif bank is None or (isinstance(bank, str) and bank):
                     return op, ([bank] if bank is not None else None), limit
+        elif op == "doc_get":
+            bank, source = body.get("bank"), body.get("source")
+            rev = body.get("rev")
+            if (
+                isinstance(bank, str) and bank
+                and isinstance(source, str) and source
+                and (rev is None or (is_int(rev) and rev >= 1))
+            ):
+                return op, bank, source, rev
+        elif op == "doc_put":
+            bank, source, content = body.get("bank"), body.get("source"), body.get("content")
+            expected_rev = body.get("expected_rev")
+            metadata = body.get("metadata")
+            tags = body.get("tags")
+            author = body.get("author")
+            message = body.get("message")
+            if (
+                isinstance(bank, str) and bank
+                and isinstance(source, str) and source
+                and isinstance(content, str)
+                and (expected_rev is None or (is_int(expected_rev) and expected_rev >= 0))
+                and (metadata is None or isinstance(metadata, dict))
+                and (tags is None or strs(tags))
+                and (author is None or isinstance(author, str))
+                and (message is None or isinstance(message, str))
+            ):
+                return op, bank, source, content, expected_rev, metadata, tags, author, message
+        elif op == "doc_list":
+            bank = body.get("bank")
+            prefix = body.get("prefix")
+            limit = body.get("limit", 100)
+            offset = body.get("offset", 0)
+            if (
+                isinstance(bank, str) and bank
+                and (prefix is None or isinstance(prefix, str))
+                and is_int(limit) and 1 <= limit <= 500
+                and is_int(offset) and offset >= 0
+            ):
+                return op, bank, prefix, limit, offset
+        elif op == "doc_history":
+            bank, source = body.get("bank"), body.get("source")
+            limit = body.get("limit", 50)
+            offset = body.get("offset", 0)
+            if (
+                isinstance(bank, str) and bank
+                and isinstance(source, str) and source
+                and is_int(limit) and 1 <= limit <= 500
+                and is_int(offset) and offset >= 0
+            ):
+                return op, bank, source, limit, offset
         raise ApiError(400, "not a lung-memory/1 request")
 
     def lung_memory(self, body: dict) -> dict:
@@ -860,6 +923,14 @@ class Service:
                 return self._lung_record_feedback(*req[1:])
             if req[0] == "accounting":
                 return self._lung_accounting(*req[1:])
+            if req[0] == "doc_get":
+                return self._lung_doc_get(*req[1:])
+            if req[0] == "doc_put":
+                return self._lung_doc_put(*req[1:])
+            if req[0] == "doc_list":
+                return self._lung_doc_list(*req[1:])
+            if req[0] == "doc_history":
+                return self._lung_doc_history(*req[1:])
             # one unknown bank (or a bank whose profile policy forbids recall) fails the request, before anything runs
             self._lung_need_banks(req[2], require_recall_allowed=(req[0] == "recall"))
             considered: list[tuple[str, str]] = []
@@ -1245,6 +1316,213 @@ class Service:
         return {
             "status": "ok",
             "accounting": summary,
+            "retention": self._lung_retention(),
+        }
+
+    def _lung_validate_bank(self, bank: str) -> None:
+        try:
+            validate_bank_id(bank)
+        except ValueError:
+            raise _LungUnavailable("scope", f"unknown bank: {bank}") from None
+        self._lung_need_banks([bank])
+
+    def _lung_doc_get(self, bank: str, source: str, rev: int | None) -> dict:
+        self._lung_validate_bank(bank)
+        if not source.strip():
+            return self.lung_unavailable("malformed", "source must be a non-empty string")
+        doc_get_fn = getattr(self.memory, "doc_get", None)
+        try:
+            if callable(doc_get_fn):
+                rec = doc_get_fn(source=source, rev=rev, bank_id=bank)
+            else:
+                with self.memory._pool.connection() as conn:
+                    try:
+                        rec = store_doc_get(conn, bank_id=bank, source=source, rev=rev)
+                    finally:
+                        conn.rollback()
+        except DocumentNotFoundError as e:
+            return self.lung_unavailable("scope", str(e))
+        except RevisionIntegrityError as e:
+            return self.lung_unavailable("provider", str(e))
+        except ValueError as e:
+            return self.lung_unavailable("malformed", str(e))
+        return {
+            "status": "ok",
+            "doc": {
+                "bank_id": rec.bank_id,
+                "source": rec.source,
+                "document_id": rec.document_id,
+                "rev": rec.rev,
+                "head_rev": rec.head_rev,
+                "content": rec.content,
+                "content_hash": rec.content_hash,
+                "size_bytes": rec.size_bytes,
+                "metadata": rec.metadata,
+                "tags": rec.tags,
+                "created_at": rec.created_at,
+                "updated_at": rec.updated_at,
+                "versioned": rec.versioned,
+            },
+            "retention": self._lung_retention(),
+        }
+
+    def _lung_doc_put(
+        self,
+        bank: str,
+        source: str,
+        content: str,
+        expected_rev: int | None,
+        metadata: dict | None,
+        tags: list[str] | None,
+        author: str | None,
+        message: str | None,
+    ) -> dict:
+        self._lung_validate_bank(bank)
+        if not source.strip():
+            return self.lung_unavailable("malformed", "source must be a non-empty string")
+        doc_put_fn = getattr(self.memory, "doc_put", None)
+        try:
+            if callable(doc_put_fn):
+                res = doc_put_fn(
+                    source=source,
+                    content=content,
+                    expected_rev=expected_rev,
+                    metadata=metadata,
+                    tags=tags,
+                    author=author,
+                    message=message,
+                    bank_id=bank,
+                )
+            else:
+                with self.memory._pool.connection() as conn:
+                    try:
+                        res = store_doc_put(
+                            conn,
+                            bank_id=bank,
+                            source=source,
+                            content=content,
+                            expected_rev=expected_rev,
+                            metadata=metadata,
+                            tags=tags,
+                            author=author,
+                            message=message,
+                        )
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+        except RevisionConflictError as e:
+            return {
+                "status": "conflict",
+                "bank_id": e.bank_id,
+                "source": e.source,
+                "expected_rev": e.expected_rev,
+                "actual_rev": e.actual_rev,
+                "detail": str(e),
+                "retention": self._lung_retention(),
+            }
+        except (ValueError, TypeError) as e:
+            return self.lung_unavailable("malformed", str(e))
+        return {
+            "status": "ok",
+            "result": {
+                "bank_id": res.bank_id,
+                "source": res.source,
+                "document_id": res.document_id,
+                "rev": res.rev,
+                "content_hash": res.content_hash,
+                "size_bytes": res.size_bytes,
+                "status": res.status,
+                "versioned": res.versioned,
+            },
+            "retention": self._lung_retention(),
+        }
+
+    def _lung_doc_list(
+        self,
+        bank: str,
+        prefix: str | None,
+        limit: int,
+        offset: int,
+    ) -> dict:
+        self._lung_validate_bank(bank)
+        doc_list_fn = getattr(self.memory, "doc_list", None)
+        try:
+            if callable(doc_list_fn):
+                heads = doc_list_fn(prefix=prefix, limit=limit, offset=offset, bank_id=bank)
+            else:
+                with self.memory._pool.connection() as conn:
+                    try:
+                        heads = store_doc_list(
+                            conn, bank_id=bank, prefix=prefix, limit=limit, offset=offset
+                        )
+                    finally:
+                        conn.rollback()
+        except ValueError as e:
+            return self.lung_unavailable("malformed", str(e))
+        return {
+            "status": "ok",
+            "docs": [
+                {
+                    "bank_id": h.bank_id,
+                    "source": h.source,
+                    "document_id": h.document_id,
+                    "head_rev": h.head_rev,
+                    "content_hash": h.content_hash,
+                    "size_bytes": h.size_bytes,
+                    "metadata": h.metadata,
+                    "tags": h.tags,
+                    "created_at": h.created_at,
+                    "updated_at": h.updated_at,
+                }
+                for h in heads
+            ],
+            "retention": self._lung_retention(),
+        }
+
+    def _lung_doc_history(
+        self,
+        bank: str,
+        source: str,
+        limit: int,
+        offset: int,
+    ) -> dict:
+        self._lung_validate_bank(bank)
+        if not source.strip():
+            return self.lung_unavailable("malformed", "source must be a non-empty string")
+        doc_history_fn = getattr(self.memory, "doc_history", None)
+        try:
+            if callable(doc_history_fn):
+                entries = doc_history_fn(source=source, limit=limit, offset=offset, bank_id=bank)
+            else:
+                with self.memory._pool.connection() as conn:
+                    try:
+                        entries = store_doc_history(
+                            conn, bank_id=bank, source=source, limit=limit, offset=offset
+                        )
+                    finally:
+                        conn.rollback()
+        except DocumentNotFoundError as e:
+            return self.lung_unavailable("scope", str(e))
+        except ValueError as e:
+            return self.lung_unavailable("malformed", str(e))
+        return {
+            "status": "ok",
+            "history": [
+                {
+                    "bank_id": e.bank_id,
+                    "source": e.source,
+                    "rev": e.rev,
+                    "document_id": e.document_id,
+                    "content_sha256": e.content_sha256,
+                    "size_bytes": e.size_bytes,
+                    "author": e.author,
+                    "message": e.message,
+                    "metadata": e.metadata,
+                    "created_at": e.created_at,
+                }
+                for e in entries
+            ],
             "retention": self._lung_retention(),
         }
 
