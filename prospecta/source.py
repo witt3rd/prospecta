@@ -20,7 +20,13 @@ import threading
 from dataclasses import dataclass, field
 
 from prospecta._chunker import chunk_paragraphs
-from prospecta._core_ffi import load_core_library
+from prospecta._core_ffi import (
+    call_lean_json,
+    call_lean_str,
+    init_lean_module,
+    load_core_library,
+    mk_lean_string,
+)
 from prospecta._retain import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS
 from prospecta.db.queries import _vec_literal, delete_memory_items_for_document
 
@@ -29,74 +35,24 @@ logger = logging.getLogger(__name__)
 MAX_INDEX_CONCURRENCY = 32
 DEFAULT_INDEX_CONCURRENCY = 8
 
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_BOUND_SCALAR_LIBS: set[int] = set()
+_SCALAR_LOCK = threading.Lock()
 
 
 def _source_contract_lib() -> ctypes.CDLL:
     lib = load_core_library(auto_build=True, verify_abi=True)
+    init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract")
     key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+    with _SCALAR_LOCK:
+        if key not in _BOUND_SCALAR_LIBS:
+            lib.prospecta_lean_source_clamp_concurrency.argtypes = [ctypes.c_int64]
+            lib.prospecta_lean_source_clamp_concurrency.restype = ctypes.c_uint32
 
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
+            lib.prospecta_lean_source_is_valid_ident.argtypes = [ctypes.c_void_p]
+            lib.prospecta_lean_source_is_valid_ident.restype = ctypes.c_uint8
 
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract failed (tag={tag})")
-
-        lib.prospecta_lean_source_clamp_concurrency.argtypes = [ctypes.c_int64]
-        lib.prospecta_lean_source_clamp_concurrency.restype = ctypes.c_uint32
-
-        lib.prospecta_lean_source_is_valid_ident.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_source_is_valid_ident.restype = ctypes.c_uint8
-
-        lib.prospecta_lean_source_validate_config.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_source_validate_config.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_source_config_from_env.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_source_config_from_env.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_source_document_record_id.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        lib.prospecta_lean_source_document_record_id.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_source_ref_metadata.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_source_ref_metadata.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_source_tally_coverage.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_source_tally_coverage.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+            _BOUND_SCALAR_LIBS.add(key)
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean SourceContract FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
-        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 def _clamp_concurrency(n: int) -> int:
@@ -129,7 +85,7 @@ class SourceContractError(RuntimeError):
 
 def _ident(name: str, what: str) -> str:
     lib = _source_contract_lib()
-    if not lib.prospecta_lean_source_is_valid_ident(_mk_lean_str(lib, name or "")):
+    if not lib.prospecta_lean_source_is_valid_ident(mk_lean_string(lib, name or "")):
         raise SourceContractError(f"invalid {what} {name!r}")
     return name
 
@@ -141,9 +97,11 @@ class SourceConfig:
 
     def __post_init__(self):
         lib = _source_contract_lib()
-        payload = json.dumps({"schema": self.schema or "", "views": list(self.views)})
-        resp = json.loads(_read_and_dec_lean_str(
-            lib, lib.prospecta_lean_source_validate_config(_mk_lean_str(lib, payload))))
+        resp = call_lean_json(
+            lib,
+            "prospecta_lean_source_validate_config",
+            {"schema": self.schema or "", "views": list(self.views)},
+        )
         if not resp.get("ok"):
             raise SourceContractError(resp.get("error") or f"invalid source config {self.schema!r}")
 
@@ -154,9 +112,11 @@ class SourceConfig:
         schema_raw = os.environ.get("PROSPECTA_SOURCE_SCHEMA")
         views_raw = os.environ.get("PROSPECTA_SOURCE_VIEWS")
         views_list = views_raw.split(",") if views_raw is not None else []
-        payload = json.dumps({"schema": schema_raw, "views": views_list})
-        resp = json.loads(_read_and_dec_lean_str(
-            lib, lib.prospecta_lean_source_config_from_env(_mk_lean_str(lib, payload))))
+        resp = call_lean_json(
+            lib,
+            "prospecta_lean_source_config_from_env",
+            {"schema": schema_raw, "views": views_list},
+        )
         if not resp.get("ok"):
             raise SourceContractError(resp.get("error") or "invalid source config")
         cfg = resp.get("config")
@@ -553,14 +513,16 @@ class SourceIndexer:
         lib = _source_contract_lib()
         out: list[Coverage] = []
         for (k, p), b in sorted(buckets.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-            payload = json.dumps({
-                "kind": k,
-                "project": p,
-                "host_entries": b["host_entries"],
-                "unmatched_derived": b["unmatched_derived"],
-            })
-            resp = json.loads(_read_and_dec_lean_str(
-                lib, lib.prospecta_lean_source_tally_coverage(_mk_lean_str(lib, payload))))
+            resp = call_lean_json(
+                lib,
+                "prospecta_lean_source_tally_coverage",
+                {
+                    "kind": k,
+                    "project": p,
+                    "host_entries": b["host_entries"],
+                    "unmatched_derived": b["unmatched_derived"],
+                },
+            )
             if not resp.get("ok"):
                 raise RuntimeError(resp.get("error") or "tally_coverage failed")
             cov_data = resp["coverage"]
@@ -588,13 +550,7 @@ class SourceIndexer:
 def document_record_id(project: str, title: str) -> str:
     """The record id under which a (project, title) document is kept."""
     lib = _source_contract_lib()
-    resp = json.loads(_read_and_dec_lean_str(
-        lib,
-        lib.prospecta_lean_source_document_record_id(
-            _mk_lean_str(lib, project),
-            _mk_lean_str(lib, title),
-        ),
-    ))
+    resp = json.loads(call_lean_str(lib, "prospecta_lean_source_document_record_id", project, title))
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or "document_record_id failed")
     return resp["record_id"]
@@ -605,17 +561,19 @@ def ref_metadata(rec: dict) -> dict:
     lib = _source_contract_lib()
     created = rec.get("created_date")
     created_str = created.isoformat() if hasattr(created, "isoformat") else (created or None)
-    payload = json.dumps({
-        "kind": rec["kind"],
-        "record_id": rec["record_id"],
-        "revision": rec["revision"],
-        "person": rec.get("person"),
-        "project": rec.get("project"),
-        "audience_key": rec.get("audience_key"),
-        "created_date": created_str,
-    })
-    resp = json.loads(_read_and_dec_lean_str(
-        lib, lib.prospecta_lean_source_ref_metadata(_mk_lean_str(lib, payload))))
+    resp = call_lean_json(
+        lib,
+        "prospecta_lean_source_ref_metadata",
+        {
+            "kind": rec["kind"],
+            "record_id": rec["record_id"],
+            "revision": rec["revision"],
+            "person": rec.get("person"),
+            "project": rec.get("project"),
+            "audience_key": rec.get("audience_key"),
+            "created_date": created_str,
+        },
+    )
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or "ref_metadata failed")
     return resp["metadata"]

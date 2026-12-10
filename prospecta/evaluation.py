@@ -26,7 +26,6 @@ either gold, or cover@10 0.03 or more on questions with two or more gold notes.
 from __future__ import annotations
 
 import copy
-import ctypes
 import json
 import sys
 import time
@@ -45,8 +44,13 @@ METRICS = ("hit1", "hit10", "mrr", "cover10")
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta._core_ffi import (
+            call_lean_json,
+            call_lean_str,
+            init_lean_module,
+            load_core_library,
+        )
+        return load_core_library, init_lean_module, call_lean_str, call_lean_json
     except ModuleNotFoundError:
         import importlib.util
 
@@ -55,80 +59,31 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return (
+            mod.load_core_library,
+            mod.init_lean_module,
+            mod.call_lean_str,
+            mod.call_lean_json,
+        )
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+load_core_library, _init_lean_module, _call_lean_str, _call_lean_json = _load_core_ffi()
 
 
-def _eval_lib() -> ctypes.CDLL:
+def _eval_lib():
     lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Eval returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Eval failed (tag={tag})")
-
-        for sym in (
-            "prospecta_lean_eval_norm_note_name",
-            "prospecta_lean_eval_score_ranking",
-            "prospecta_lean_eval_abstention_counts",
-            "prospecta_lean_eval_summarize",
-            "prospecta_lean_eval_parse_questions",
-            "prospecta_lean_eval_ablation_verdict",
-        ):
-            fn = getattr(lib, sym)
-            fn.argtypes = [ctypes.c_void_p]
-            fn.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+    _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Eval")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> int:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return int(ptr)
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj_ptr: int) -> str:
-    if not obj_ptr:
-        raise RuntimeError("Lean Eval FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj_ptr + _LEAN_STR_SIZE_OFFSET).value
-        return ctypes.string_at(obj_ptr + _LEAN_STR_DATA_OFFSET, size - 1).decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj_ptr)
 
 
 def _call_eval_str(sym: str, arg: str) -> dict[str, Any]:
     lib = _eval_lib()
-    fn = getattr(lib, sym)
-    out_obj = fn(_mk_lean_str(lib, arg))
-    return json.loads(_read_and_dec_lean_str(lib, out_obj))
+    return json.loads(_call_lean_str(lib, sym, arg))
 
 
 def _call_eval_json(sym: str, payload: dict[str, Any]) -> dict[str, Any]:
-    resp = _call_eval_str(sym, json.dumps(payload))
+    lib = _eval_lib()
+    resp = _call_lean_json(lib, sym, payload)
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or f"{sym} failed")
     return resp

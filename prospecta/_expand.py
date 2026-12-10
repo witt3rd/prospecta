@@ -11,7 +11,6 @@ callable, the exact retriever's query, the merge of the searches' records (near-
 wording and by meaning) and the settings' resolution."""
 from __future__ import annotations
 
-import ctypes
 import dataclasses
 import json
 import logging
@@ -46,8 +45,13 @@ _SPACES = re.compile(r"\s+")
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta._core_ffi import (
+            call_lean_json,
+            call_lean_str,
+            init_lean_module,
+            load_core_library,
+        )
+        return load_core_library, init_lean_module, call_lean_str, call_lean_json
     except ModuleNotFoundError:
         import importlib.util
         from pathlib import Path
@@ -57,76 +61,26 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return (
+            mod.load_core_library,
+            mod.init_lean_module,
+            mod.call_lean_str,
+            mod.call_lean_json,
+        )
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+load_core_library, _init_lean_module, _call_lean_str, _call_lean_json = _load_core_ffi()
 
 
-def _expand_lib() -> ctypes.CDLL:
+def _expand_lib():
     lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Expand returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Expand failed (tag={tag})")
-
-        for sym in (
-            "prospecta_lean_expand_clean_window",
-            "prospecta_lean_expand_norm_term",
-            "prospecta_lean_expand_guard_terms",
-            "prospecta_lean_expand_normalize_decision",
-            "prospecta_lean_expand_merge_records",
-        ):
-            fn = getattr(lib, sym)
-            fn.argtypes = [ctypes.c_void_p]
-            fn.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+    _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Expand")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean Expand FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
-        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 def _call_expand_json(fn_name: str, payload: dict[str, Any]) -> dict[str, Any]:
     lib = _expand_lib()
-    fn = getattr(lib, fn_name)
-    out_obj = fn(_mk_lean_str(lib, json.dumps(payload)))
-    return json.loads(_read_and_dec_lean_str(lib, out_obj))
+    return _call_lean_json(lib, fn_name, payload)
 
 
 def _to_exact_rat(value: float | int) -> dict[str, int]:
@@ -531,8 +485,7 @@ def keep_term(term: str, prompt: "str | TermContext") -> bool:
 def _norm(term: str) -> str:
     """Normalize a verbatim term for comparison (`ProspectaSpec.FFI.Expand.leanExpandNormTerm`)."""
     lib = _expand_lib()
-    out_obj = lib.prospecta_lean_expand_norm_term(_mk_lean_str(lib, term))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = json.loads(_call_lean_str(lib, "prospecta_lean_expand_norm_term", term))
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or "prospecta_lean_expand_norm_term failed")
     return resp["norm"]
