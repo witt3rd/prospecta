@@ -14,8 +14,12 @@ extern "C" {
  */
 #define PROSPECTA_CORE_ABI_VERSION 1u
 
+/* =========================================================================
+ * Runtime (ProspectaSpec.FFI.Runtime)
+ * ========================================================================= */
+
 /**
- * Initialize the Lean 4.35 runtime and ProspectaSpec FFI modules.
+ * Initialize the Lean 4.35 runtime and all 12 ProspectaSpec.FFI.* modules.
  * Idempotent and thread-safe; safe to call multiple times.
  * Returns 0 on success, non-zero on initialization failure.
  */
@@ -49,6 +53,10 @@ void prospecta_core_free(void *ptr);
  */
 int32_t prospecta_core_ping(void);
 
+/* =========================================================================
+ * Scorecut (ProspectaSpec.FFI.Scorecut)
+ * ========================================================================= */
+
 /**
  * Scorecut: conservative token estimate from character length (`char_len / 4 + 1`).
  */
@@ -77,6 +85,356 @@ char *prospecta_scorecut_rel_cut_json(const char *req_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_scorecut_split_batches_json(const char *req_json);
+
+/* =========================================================================
+ * Cited (ProspectaSpec.FFI.Cited)
+ * ========================================================================= */
+
+/**
+ * Cited: classify match kind over booleans (`exact`, `lexical`, `semantic`, `date`).
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_cited_match_kind(uint8_t exact, uint8_t lexical, uint8_t semantic, uint8_t date);
+
+/**
+ * Cited: extract supporting snippet from `(chunk, claim)`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_cited_supporting_snippet(const char *chunk, const char *claim);
+
+/**
+ * Cited: JSON-in/JSON-out `buildCitations`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_cited_build_citations(const char *req_json);
+
+/**
+ * Cited: JSON-in/JSON-out `renderAnswer`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_cited_render_answer(const char *req_json);
+
+/* =========================================================================
+ * DocsChunker (ProspectaSpec.FFI.DocsChunker)
+ * ========================================================================= */
+
+/**
+ * DocsStore: compute lossless JSON reverse delta transforming `new_text` -> `old_text`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_compute_reverse_delta(const char *new_text, const char *old_text);
+
+/**
+ * DocsStore: apply a JSON reverse delta to `current_text`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *delta_json);
+
+/**
+ * DocsStore: JSON-in/JSON-out `docPut` CAS transition.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_put(const char *req_json);
+
+/**
+ * DocsStore: JSON-in/JSON-out `docGet` read.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_get(const char *req_json);
+
+/**
+ * ChunkerRegistry: chunk `text` into paragraphs of at most `max_chars` with `overlap`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_chunk_paragraphs(const char *text, uint32_t max_chars, int32_t overlap);
+
+/**
+ * ChunkerRegistry: validate a `channel_config` JSON array.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_validate_channel_config(const char *config_json);
+
+/**
+ * ChunkerRegistry: compute effective/ignored/built channels from stored `channel_config` JSON.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_effective_channel_config(const char *stored_json);
+
+/* =========================================================================
+ * Dream (ProspectaSpec.FFI.Dream)
+ * ========================================================================= */
+
+/**
+ * Dream: JSON-in/JSON-out `planNoteProposals`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_dream_plan_note_proposals_json(const char *req_json);
+
+/**
+ * Dream: JSON-in/JSON-out `applyProposals`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_dream_apply_proposals_json(const char *req_json);
+
+/**
+ * Dream: JSON-in/JSON-out `clusterNearDuplicates`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_dream_cluster_near_duplicates_json(const char *req_json);
+
+/**
+ * Dream: return `reviewHarmfulMin` constant (0 on init failure).
+ */
+uint32_t prospecta_dream_review_harmful_min(void);
+
+/**
+ * Dream: return `reviewRecalledWithoutUseMin` constant (0 on init failure).
+ */
+uint32_t prospecta_dream_review_recalled_without_use_min(void);
+
+/**
+ * Dream: return `defaultPromoteUsedMin` constant (0 on init failure).
+ */
+uint32_t prospecta_dream_default_promote_used_min(void);
+
+/* =========================================================================
+ * Eval (ProspectaSpec.FFI.Eval)
+ * ========================================================================= */
+
+/**
+ * Eval: normalize a note name.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_norm_note_name(const char *name);
+
+/**
+ * Eval: JSON-in/JSON-out `scoreRanking`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_score_ranking(const char *req_json);
+
+/**
+ * Eval: JSON-in/JSON-out `abstentionCounts`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_abstention_counts(const char *req_json);
+
+/**
+ * Eval: JSON-in/JSON-out `summarize`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_summarize(const char *req_json);
+
+/**
+ * Eval: parse evaluation questions from markdown text.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_parse_questions(const char *text);
+
+/**
+ * Eval: JSON-in/JSON-out `ablationVerdict`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_eval_ablation_verdict(const char *req_json);
+
+/* =========================================================================
+ * Expand (ProspectaSpec.FFI.Expand)
+ * ========================================================================= */
+
+/**
+ * Expand: JSON-in/JSON-out `cleanWindow`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_clean_window(const char *req_json);
+
+/**
+ * Expand: normalize a verbatim search term.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_norm_term(const char *term);
+
+/**
+ * Expand: JSON-in/JSON-out `guardTerms`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_guard_terms(const char *req_json);
+
+/**
+ * Expand: JSON-in/JSON-out `normalizeDecision`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_normalize_decision(const char *req_json);
+
+/**
+ * Expand: JSON-in/JSON-out `deduplicateByMeaning`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_deduplicate_by_meaning(const char *req_json);
+
+/**
+ * Expand: JSON-in/JSON-out `mergeRecords`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_expand_merge_records(const char *req_json);
+
+/* =========================================================================
+ * FiltersIgnore (ProspectaSpec.FFI.FiltersIgnore)
+ * ========================================================================= */
+
+/**
+ * FiltersIgnore: JSON-in/JSON-out `coerceDate`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_coerce_date(const char *req_json);
+
+/**
+ * FiltersIgnore: JSON-in/JSON-out `filterFields`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_filter_fields(const char *req_json);
+
+/**
+ * FiltersIgnore: JSON-in/JSON-out `docMetadata`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_metadata(const char *req_json);
+
+/**
+ * FiltersIgnore: compute `(body, offset)` from `content` and `parsed_body`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_body_and_offset(const char *content, const char *parsed_body);
+
+/**
+ * FiltersIgnore: parse `.memoryignore` content into patterns.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_parse_ignore_patterns(const char *content);
+
+/**
+ * FiltersIgnore: JSON-in/JSON-out `shouldIgnore`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_should_ignore(const char *req_json);
+
+/**
+ * FiltersIgnore: JSON-in/JSON-out `resolveReindexMode`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_resolve_reindex_mode(const char *req_json);
+
+/* =========================================================================
+ * Fusion (ProspectaSpec.FFI.Fusion)
+ * ========================================================================= */
+
+/**
+ * Fusion: JSON-in/JSON-out RRF `fuse`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_fusion_fuse_json(const char *req_json);
+
+/**
+ * Fusion: return `defaultRrfK` constant (0 on init failure).
+ */
+uint32_t prospecta_fusion_default_rrf_k(void);
+
+/* =========================================================================
+ * ProfilePolicy (ProspectaSpec.FFI.ProfilePolicy)
+ * ========================================================================= */
+
+/**
+ * ProfilePolicy: validate a `BankProfile` string (`1` = valid, `0` = invalid).
+ */
+int32_t prospecta_validate_bank_profile(const char *profile_str);
+
+/**
+ * ProfilePolicy: return canonical default `EffectiveProfileConfig` JSON for `profile_str`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_default_profile_config(const char *profile_str);
+
+/**
+ * ProfilePolicy: validate JSON-encoded `profile_config` against optional JSON/string profile.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_validate_profile_config(const char *config_json, const char *profile_json);
+
+/**
+ * ProfilePolicy: merge `defaultProfileConfig` with `stored_json`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_effective_profile_config(const char *profile_str, const char *stored_json);
+
+/**
+ * ProfilePolicy: return `retireBlockReason` status code:
+ * `0` = allowed, `1` = `lived_experience_protected`, `2` = `auto_retire_disabled`, `255` = invalid.
+ */
+uint32_t prospecta_retire_block_code(const char *profile_str, const char *stored_json);
+
+/* =========================================================================
+ * SourceContract (ProspectaSpec.FFI.SourceContract)
+ * ========================================================================= */
+
+/**
+ * SourceContract: clamp requested indexing concurrency to `[1, 32]` (0 on init failure).
+ */
+uint32_t prospecta_source_clamp_concurrency(int64_t n);
+
+/**
+ * SourceContract: validate a SQL identifier (`1` = valid, `0` = invalid).
+ */
+int32_t prospecta_source_is_valid_ident(const char *s);
+
+/**
+ * SourceContract: validate a bank identifier (`1` = valid, `0` = invalid).
+ */
+int32_t prospecta_source_is_valid_bank_id(const char *s);
+
+/**
+ * SourceContract: JSON-in/JSON-out `validateSourceConfig`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_source_validate_config(const char *req_json);
+
+/**
+ * SourceContract: JSON-in/JSON-out `sourceConfigFromEnv`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_source_config_from_env(const char *req_json);
+
+/**
+ * SourceContract: compute `documentRecordId` for `(project, title)`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_source_document_record_id(const char *project, const char *title);
+
+/**
+ * SourceContract: JSON-in/JSON-out `refMetadata`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_source_ref_metadata(const char *req_json);
+
+/**
+ * SourceContract: JSON-in/JSON-out `tallyCoverage`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_source_tally_coverage(const char *req_json);
+
+/* =========================================================================
+ * Stages (ProspectaSpec.FFI.Stages)
+ * ========================================================================= */
+
+/**
+ * Stages: JSON-in/JSON-out `validateRecallConfig`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_stages_validate_recall_config(const char *req_json);
+
+/**
+ * Stages: JSON-in/JSON-out `deduplicateNearCopies`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_stages_deduplicate_near_copies(const char *req_json);
 
 #ifdef __cplusplus
 }
