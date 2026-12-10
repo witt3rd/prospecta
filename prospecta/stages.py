@@ -10,6 +10,7 @@ keys below and refuses the rest."""
 from __future__ import annotations
 
 import copy
+import ctypes
 import dataclasses
 import logging
 import json
@@ -20,10 +21,12 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from fractions import Fraction
+from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence
 
 from prospecta._filters import coerce_date
-from prospecta._scorecut import check_depth, estimate_tokens, pool_min_rel, rel_cut, split_batches
+from prospecta._scorecut import estimate_tokens, pool_min_rel, rel_cut, split_batches
 from prospecta.channels.base import RecallState
 from prospecta.channels.fusion import FusedDoc
 
@@ -69,6 +72,94 @@ def resolve_reranker_model(call: str | None = None, bank: str | None = None) -> 
 
 # --------------------------------------------------------------------- config
 
+def _load_core_ffi():
+    try:
+        from prospecta._core_ffi import load_core_library
+        return load_core_library
+    except ModuleNotFoundError:
+        import importlib.util
+
+        mod_path = Path(__file__).resolve().with_name("_core_ffi.py")
+        spec = importlib.util.spec_from_file_location("_prospecta_core_ffi_standalone", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.load_core_library
+
+
+load_core_library = _load_core_ffi()
+
+_INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+
+
+def _stages_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages(1)
+        if not res:
+            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Stages returned NULL")
+        tag = ctypes.c_uint8.from_address(res + 7).value
+        lib.lean_dec_ref_cold(res)
+        if tag != 0:
+            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Stages failed (tag={tag})")
+
+        for sym in (
+            "prospecta_lean_stages_validate_recall_config",
+            "prospecta_lean_stages_deduplicate_near_copies",
+        ):
+            fn = getattr(lib, sym)
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = ctypes.c_void_p
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> int:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return int(ptr)
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj_ptr: int) -> str:
+    if not obj_ptr:
+        raise RuntimeError("Lean Stages FFI returned NULL string object")
+    try:
+        size = ctypes.c_size_t.from_address(obj_ptr + _LEAN_STR_SIZE_OFFSET).value
+        return ctypes.string_at(obj_ptr + _LEAN_STR_DATA_OFFSET, size - 1).decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj_ptr)
+
+
+def _call_stages_lean(sym: str, payload: dict[str, Any]) -> dict[str, Any]:
+    lib = _stages_lib()
+    req_json = json.dumps(payload, allow_nan=False)
+    out_ptr = getattr(lib, sym)(_mk_lean_str(lib, req_json))
+    resp = json.loads(_read_and_dec_lean_str(lib, out_ptr))
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error") or f"{sym} failed")
+    return resp
+
+
+def _to_exact_rat(value: float | int) -> dict[str, int]:
+    f = Fraction(value).limit_denominator(10_000_000)
+    return {"num": int(f.numerator), "den": int(f.denominator)}
+
+
 RECALL_CONFIG_KEYS = ("rerank", "depth", "models", "stage3_sufficiency", "stage0_gate", "expansion")
 RERANK_KEYS = ("enabled", "stage", "model", "top_n", "timeout_s", "retries", "deduplicate_near_copies",
                "min_score", "min_rel_score")
@@ -78,77 +169,12 @@ def validate_recall_config(cfg: dict) -> None:
     """For a NEW config (set_recall_config): only the keys the stages read (RECALL_CONFIG_KEYS,
     and under `rerank` RERANK_KEYS). A STORED config is not validated: recall reads the keys it
     needs and ignores the rest."""
-    if not isinstance(cfg, dict):
-        raise ValueError("recall_config must be an object")
-    for key in cfg:
-        if key not in RECALL_CONFIG_KEYS:
-            raise ValueError(f"unknown recall_config key {key!r}; known: {list(RECALL_CONFIG_KEYS)}")
-    check_depth(cfg.get("depth"))
-    models = cfg.get("models", {})
-    if not isinstance(models, dict) or set(models) - {"decision_model", "query_writer_model"}:
-        raise ValueError("models must be an object of decision_model/query_writer_model")
-    s3 = cfg.get("stage3_sufficiency", {})
-    if not isinstance(s3, dict) or set(s3) - {"enabled", "threshold"}:
-        raise ValueError("stage3_sufficiency must be an object of enabled/threshold")
-    if not isinstance(s3.get("enabled", False), bool):
-        raise ValueError("stage3_sufficiency.enabled must be true or false")
-    v = s3.get("threshold")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1):
-        raise ValueError("stage3_sufficiency.threshold must be a number in [0, 1]")
-    g0 = cfg.get("stage0_gate", {})
-    if not isinstance(g0, dict) or set(g0) - {"enabled", "needs_memory_threshold"}:
-        raise ValueError("stage0_gate must be an object of enabled/needs_memory_threshold")
-    if not isinstance(g0.get("enabled", True), bool):
-        raise ValueError("stage0_gate.enabled must be true or false")
-    v = g0.get("needs_memory_threshold")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1):
-        raise ValueError("stage0_gate.needs_memory_threshold must be a number in [0, 1]")
-    ex = cfg.get("expansion", {})
-    if not isinstance(ex, dict) or set(ex) - {"max_searches", "max_concurrency", "deadline_s",
-                                              "max_tokens", "fallback_min_rel", "near_copy_cosine"}:
-        raise ValueError("expansion must be an object of max_searches/max_concurrency/"
-                         "deadline_s/max_tokens/fallback_min_rel/near_copy_cosine")
-    for name, floor in (("max_searches", 1), ("max_concurrency", 1), ("max_tokens", 0)):
-        v = ex.get(name)
-        if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < floor):
-            raise ValueError(f"expansion.{name} must be an integer >= {floor}")
-    v = ex.get("deadline_s")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0):
-        raise ValueError("expansion.deadline_s must be a number > 0")
-    v = ex.get("fallback_min_rel")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1):
-        raise ValueError("expansion.fallback_min_rel must be a number in [0, 1]")
-    v = ex.get("near_copy_cosine")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 1):
-        raise ValueError("expansion.near_copy_cosine must be a number in (0, 1]")
-    rr = cfg.get("rerank") or {}
-    if not isinstance(rr, dict) or set(rr) - set(RERANK_KEYS):
-        raise ValueError(f"rerank must be an object of {'/'.join(RERANK_KEYS)}")
-    for section, name in ((models, "decision_model"), (models, "query_writer_model"), (rr, "model")):
-        v = section.get(name)
-        if v is not None and (not isinstance(v, str) or not v):
-            raise ValueError(f"{name} must be a non-empty string")
-    v = rr.get("top_n")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
-        raise ValueError("rerank.top_n must be an integer >= 1")
-    v = rr.get("timeout_s")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0):
-        raise ValueError("rerank.timeout_s must be a number > 0")
-    v = rr.get("retries")
-    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
-        raise ValueError("rerank.retries must be an integer >= 0")
-    if not isinstance(rr.get("deduplicate_near_copies", True), bool):
-        raise ValueError("rerank.deduplicate_near_copies must be true or false")
-    stage = rr.get("stage")
-    if stage is not None and stage not in STAGES:
-        raise ValueError(f"rerank.stage must be one of {STAGES}")
-    if rr.get("enabled") and stage is None:
-        raise ValueError(f"rerank.stage is required when rerank is enabled: one of {STAGES}")
-    for name in ("min_rel_score", "min_score"):
-        v = rr.get(name)
-        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
-                              or not 0 <= v <= 1):
-            raise ValueError(f"{name} must be a number in [0, 1]")
+    try:
+        resp = _call_stages_lean("prospecta_lean_stages_validate_recall_config", {"config": cfg})
+    except (TypeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    if not resp.get("valid"):
+        raise ValueError(resp.get("error") or "invalid recall_config")
 
 
 def read_recall_config(conn, bank_id: str) -> dict:
@@ -337,34 +363,18 @@ def deduplicate_near_copies(texts: Sequence[str], order: Sequence[int],
     kept text and collapses into it (the best-scored copy survives). Returns (the surviving
     indexes, in `order`; {collapsed index: the surviving index it collapsed into}).
 
-    Exactly the greedy comparison of every text with every survivor, without making it: a pair
-    over the threshold must share a token among the rarest `n - ceil(threshold * n) + 1` tokens
-    of each (prefix filtering over the tokens' document frequency), so only texts that share
-    such a token are compared. A merge of hundreds of records (20 searches) stays cheap."""
-    sets = {i: _words(texts[i]) for i in order}
-    freq: dict[str, int] = {}
-    for toks in sets.values():
-        for t in toks:
-            freq[t] = freq.get(t, 0) + 1
-    index: dict[str, list[int]] = {}     # token -> positions (in `survivors`) whose prefix holds it
-    survivors: list[int] = []
-    collapsed: dict[int, int] = {}
-    for i in order:
-        toks = sets[i]
-        if not toks:                      # no words: nothing to be a copy of
-            survivors.append(i)
-            continue
-        ranked = sorted(toks, key=lambda t: (freq[t], t))
-        prefix = ranked[:max(1, len(ranked) - math.ceil(threshold * len(ranked) - 1e-9) + 1)]
-        candidates = sorted({pos for t in prefix for pos in index.get(t, ())})
-        twin = next((survivors[pos] for pos in candidates
-                     if _jaccard(toks, sets[survivors[pos]]) > threshold), None)
-        if twin is not None:
-            collapsed[i] = twin
-            continue
-        survivors.append(i)
-        for t in prefix:
-            index.setdefault(t, []).append(len(survivors) - 1)
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Stages.leanStagesDeduplicateNearCopies`)
+    and invoked via `libprospecta_core` FFI."""
+    resp = _call_stages_lean(
+        "prospecta_lean_stages_deduplicate_near_copies",
+        {
+            "texts": list(texts),
+            "order": [int(i) for i in order],
+            "threshold": _to_exact_rat(threshold),
+        },
+    )
+    survivors = [int(i) for i in resp["survivors"]]
+    collapsed = {int(k): int(v) for k, v in resp["collapsed"].items()}
     return survivors, collapsed
 
 

@@ -128,3 +128,19 @@ def test_run_stages_misconfiguration_falls_back_to_fused_order():
     assert out == fused
     assert trace["fallback_reason"]
     assert trace["n_llm_calls"] == 0
+
+
+def test_deduplicate_near_copies_via_lean_ffi():
+    from prospecta.stages import deduplicate_near_copies
+
+    texts = [
+        "The quick brown fox jumps over the lazy dog near the river",
+        "The quick brown fox jumps over the lazy dog near the creek",
+        "Completely unrelated note about harbour lanterns and tides",
+        "The quick brown fox jumps over the lazy dog near the river",
+    ]
+    survivors, collapsed = deduplicate_near_copies(texts, [3, 1, 2, 0], threshold=0.80)
+    assert survivors == [3, 1, 2]
+    assert collapsed == {0: 3}
+
+    assert deduplicate_near_copies([], []) == ([], {})
