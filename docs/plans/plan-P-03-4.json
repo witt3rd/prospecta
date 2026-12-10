@@ -1,0 +1,46 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "ProspectaSpec and prospecta-check (tests/test_prospecta_spec_differential.py, 21/21 tests passing in ~7.8s) formalize and differentially verify Scorecut, ProfilePolicy, Dream, DreamCluster, DocsStore, Fusion, Cited, Eval, and Stages. Two core pure-logic modules in the Mode 1 recall/write pipeline remain unformalized: (1) Query Expansion & Merge (prospecta/_expand.py: suggest_searches, clean_window, exact_query, apply_maximum, guard_terms, merge_records, normalize_decision, resolve_near_copy_cosine) and (2) Paragraph Chunker & Channel Registry (prospecta/_chunker.py: chunk_paragraphs, _paragraph_spans, _split_long; prospecta/channels/registry.py: validate_channel_config, effective_channel_config, ignored_channels).",
+    "rationale": "Decompose the next end-to-end vertical slice of ProspectaSpec + prospecta-check into a 3-item parallelizable DAG: (1) Formalize Query Expansion & Merge (Expand: clean_window date bounds MIN_DATE..today+366 and lo <= hi, apply_maximum hard cap, exact_query OR-ed websearch syntax, guard_terms verbatim term preservation, normalize_decision 0..1 bounds, and merge_records best-score/exact-snippet tie-break + found_by union + collapsed_ids provenance), (2) Formalize Paragraph Chunker & Channel Registry (ChunkerRegistry: chunk_paragraphs exact offset/content invariant original_text[char_start:char_end] and <= max_chars bound + strict forward progress, alongside validate_channel_config / effective_channel_config default hybrid_chunk fallback and ignored_channels), and (3) Wire both modules into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py. Both Lean modules use disjoint Types/Proofs files (~150-250 LOC each) so workers can swarm them in parallel.",
+    "priorities": "Priority 0: swarm Expand (spec/ProspectaSpec/Expand/Types.lean & Proofs.lean) and ChunkerRegistry (spec/ProspectaSpec/ChunkerRegistry/Types.lean & Proofs.lean) in parallel using Lean 4.35.0 line-1 module system (@[expose] public section, #min_imports, core Lean 4 + Lean.Data.Json, exact Nat/Int/Rat math, zero sorry/admit/axiom/unsafe/implemented_by/csimp, non-vacuity witnesses beside every conditional theorem). Priority 1: wire both into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py.",
+    "risks": "Keep Expand's merge_records scoring/cosine thresholds and normalize_decision bounds in exact ExactRat/Nat arithmetic so Lean matches Python without float rounding drift. Keep ChunkerRegistry's paragraph/whitespace splitting aligned with prospecta/_chunker.py's exact slice semantics on ASCII/UTF-8 inputs and keep `lake build prospecta-check` plus differential tests well within Tier 1's <60s budget."
+  },
+  "items": [
+    {
+      "slug": "p03-w4-expand-spec",
+      "title": "Formalize query expansion clean_window, verbatim guard_terms, normalize_decision, and merge_records proofs",
+      "files": [
+        "spec/ProspectaSpec/Expand/Types.lean",
+        "spec/ProspectaSpec/Expand/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w4-chunker-registry-spec",
+      "title": "Formalize chunk_paragraphs offset/bound/progress invariants and channel registry effective_channel_config proofs",
+      "files": [
+        "spec/ProspectaSpec/ChunkerRegistry/Types.lean",
+        "spec/ProspectaSpec/ChunkerRegistry/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w4-differential-gate-ext",
+      "title": "Extend prospecta-check and differential conformance gate for Expand and ChunkerRegistry",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p03-w4-expand-spec",
+        "p03-w4-chunker-registry-spec"
+      ],
+      "priority": 1
+    }
+  ]
+}
