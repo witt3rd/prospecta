@@ -1,0 +1,23 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "Commits cf8cf93 and 94bcfd4 landed FiltersIgnore (spec/ProspectaSpec/FiltersIgnore/Types.lean & Proofs.lean) and SourceContract (spec/ProspectaSpec/SourceContract/Types.lean & Proofs.lean), and commit 58712cf already landed p03-w4-differential-gate-ext wiring Expand and ChunkerRegistry into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py. In lung.item_deps, p03-w5-differential-gate-ext was deadlocked waiting on a duplicate/obsolete dep p03-w5-expand-chunker-gate (which is already superseded by commit 58712cf), while FiltersIgnore and SourceContract are landed in spec/ but not yet wired into ProspectaSpec.lean, CheckMain.lean, or tests/test_prospecta_spec_differential.py.",
+    "rationale": "Unblock the P-03 dependency deadlock by replacing the deadlocked p03-w5-expand-chunker-gate -> p03-w5-differential-gate-ext chain with a single zero-dependency remediation item (p03-w5-rewire-filters-source-gate) that wires the already-landed FiltersIgnore and SourceContract modules into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py. No duplicate Expand/ChunkerRegistry wiring is needed because 58712cf already shipped it.",
+    "priorities": "Priority 0: wire FiltersIgnore and SourceContract into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py with zero upstream dependencies so the differential conformance gate covers all landed Phase 1 ProspectaSpec modules.",
+    "risks": "Ensure CheckMain.lean JSON codecs for FiltersIgnore (filter_fields, _doc_metadata, should_ignore, resolve_reindex_mode) and SourceContract (isValidIdent, isValidBankId, clampConcurrency, document_record_id, Coverage partition, embed-migration batch/backoff) match Python live behavior without adding new sorry/admit/axioms, and keep Tier 1 fast gate under 60s."
+  },
+  "items": [
+    {
+      "slug": "p03-w5-rewire-filters-source-gate",
+      "title": "Wire landed FiltersIgnore and SourceContract specs into prospecta-check and differential gate",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [],
+      "priority": 0
+    }
+  ]
+}
