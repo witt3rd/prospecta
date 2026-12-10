@@ -114,16 +114,34 @@ if [ "${#C_FILES[@]}" -eq 0 ]; then
 fi
 
 mkdir -p "${OUT_DIR}"
-OBJ_DIR="$(mktemp -d)"
-trap 'rm -rf "${OBJ_DIR}"' EXIT
+OBJ_DIR="${OUT_DIR}/.obj"
+mkdir -p "${OBJ_DIR}"
+
+JOBS="$(nproc 2>/dev/null || echo 4)"
+if [ "${JOBS}" -gt 4 ]; then
+  JOBS=4
+fi
 
 OBJS=()
-idx=0
+PIDS=()
 for c_file in "${C_FILES[@]}"; do
-  obj="${OBJ_DIR}/lean_${idx}.o"
-  "${CC_BIN}" -c -fPIC -O2 "${EXTRA_C_FLAGS[@]}" -isystem "${LEAN_INC}" -o "${obj}" "${c_file}"
+  rel_c="${c_file#${SPEC_DIR}/.lake/build/ir/}"
+  obj_name="${rel_c//\//__}"
+  obj="${OBJ_DIR}/${obj_name%.c}.o"
   OBJS+=("${obj}")
-  idx=$((idx + 1))
+  if [ ! -f "${obj}" ] || [ "${c_file}" -nt "${obj}" ] || [ "${0}" -nt "${obj}" ]; then
+    "${CC_BIN}" -c -fPIC -O2 "${EXTRA_C_FLAGS[@]}" -isystem "${LEAN_INC}" -o "${obj}" "${c_file}" &
+    PIDS+=("$!")
+    if [ "${#PIDS[@]}" -ge "${JOBS}" ]; then
+      for pid in "${PIDS[@]}"; do
+        wait "${pid}"
+      done
+      PIDS=()
+    fi
+  fi
+done
+for pid in "${PIDS[@]}"; do
+  wait "${pid}"
 done
 
 # Compile C23 native shim with strict warning flags

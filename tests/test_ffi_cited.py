@@ -225,10 +225,7 @@ class TestFFICitedParity(unittest.TestCase):
         ):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanCitedABI(lib)
-        else:
-            cls.abi = _SubprocessCitedABI(lib_path)
+        cls.abi = _LeanCitedABI(lib)
 
     def test_match_kind_exhaustive_16_combinations_parity(self) -> None:
         for exact in (False, True):

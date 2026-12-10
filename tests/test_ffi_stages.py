@@ -242,10 +242,7 @@ class TestFFIStagesParity(unittest.TestCase):
         ):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanStagesABI(lib)
-        else:
-            cls.abi = _SubprocessStagesABI(lib_path)
+        cls.abi = _LeanStagesABI(lib)
 
     def test_validate_recall_config_parity(self) -> None:
         cases: list[Any] = [

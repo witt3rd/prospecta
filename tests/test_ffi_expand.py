@@ -350,10 +350,7 @@ class TestFFIExpandParity(unittest.TestCase):
         ):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanExpandABI(lib)
-        else:
-            cls.abi = _SubprocessExpandABI(lib_path)
+        cls.abi = _LeanExpandABI(lib)
 
     def test_clean_window_parity(self) -> None:
         today = dt.date(2026, 4, 15)

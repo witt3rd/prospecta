@@ -301,10 +301,7 @@ class TestFFIFiltersIgnoreParity(unittest.TestCase):
         lib_path = _core_ffi.find_core_library(auto_build=False)
         lib = ctypes.CDLL(str(lib_path))
         _core_ffi._bind_base_signatures(lib)
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanFiltersIgnoreABI(lib)
-        else:
-            cls.abi = _SubprocessFiltersIgnoreABI(lib_path)
+        cls.abi = _LeanFiltersIgnoreABI(lib)
 
     def test_coerce_date_parity(self) -> None:
         cases: list[Any] = [

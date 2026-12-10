@@ -269,10 +269,7 @@ class TestFFIEvalParity(unittest.TestCase):
         ):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanEvalABI(lib)
-        else:
-            cls.abi = _SubprocessEvalABI(lib_path)
+        cls.abi = _LeanEvalABI(lib)
 
     def test_norm_note_name_parity(self) -> None:
         cases = [

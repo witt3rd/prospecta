@@ -389,10 +389,7 @@ class TestFFISourceContractParity(unittest.TestCase):
         ):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
-        if not lib.prospecta_core_is_initialized():
-            cls.abi = _LeanSourceContractABI(lib)
-        else:
-            cls.abi = _SubprocessSourceContractABI(lib_path)
+        cls.abi = _LeanSourceContractABI(lib)
 
     def test_clamp_concurrency_parity(self) -> None:
         for n in (-100, -1, 0, 1, 2, 8, 31, 32, 33, 64, 1000):
