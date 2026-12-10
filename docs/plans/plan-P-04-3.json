@@ -1,0 +1,94 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "Wave 2 landed all four remaining Lean 4.35 @[export] FFI modules (FFI/Stages.lean, FFI/Expand.lean, FFI/Eval.lean, FFI/SourceContract.lean) and the Python cutovers for _filters.py, _ignore.py, and dream.py. However: (1) five Python modules still run duplicate pure-Python logic even though their Lean FFI exports are already landed: prospecta/docs_reindex.py (resolve_reindex_mode), prospecta/source.py (concurrency clamp, ident/bank validation, config/coverage), prospecta/stages.py (validate_recall_config, deduplicate_near_copies, deduplicate_by_meaning), prospecta/_expand.py (clean_window, _norm, guard_terms, normalize_decision, merge_records), and prospecta/evaluation.py (_norm, score_ranking, abstention_counts, summarize, parse_questions, verdict); (2) native/prospecta_core.h and native/prospecta_core_shim.c only expose Runtime + Scorecut symbols, leaving the other 10 FFI modules without typed C23 header declarations or unified init registration; and (3) prospecta/_core_ffi.py lacks shared Lean string/JSON call helpers, forcing each cutover module to duplicate ctypes pointer/offset boilerplate.",
+    "rationale": "Decompose Phase 2 Wave 3 into an 8-item, depth<=1 parallelizable DAG across three disjoint-file deliverables: (1) Delete duplicate pure-Python logic across all five remaining modules with landed Lean FFI exports in parallel (docs_reindex.py, source.py, stages.py, _expand.py, evaluation.py); (2) Expand native/prospecta_core.h + native/prospecta_core_shim.c to initialize all 12 ProspectaSpec.FFI.* modules and expose typed C23 ABI wrappers; and (3) Add shared Lean string/JSON FFI marshaling helpers to prospecta/_core_ffi.py (followed by a differential parity test suite verifying C23 header symbols end-to-end).",
+    "priorities": "Priority 0: land the 5 independent Python cutovers (docs_reindex.py, source.py, stages.py, _expand.py, evaluation.py) and the unified C23 header/shim expansion (native/prospecta_core.h, native/prospecta_core_shim.c) + _core_ffi.py helper additions in parallel\u20147 strictly file-disjoint root slices. Priority 1: add end-to-end C23 ABI symbol & parity verification in tests/test_prospecta_spec_differential.py once the C23 shim and _core_ffi.py helpers land.",
+    "risks": "Worker sandboxes run offline without Postgres or pre-vendored vendor/ pins, so all Wave 3 slices must compile cleanly against Lean 4.35.0 and pass Tier 1 (PROSPECTA_TIER1=1). The 5 Python cutovers must use self-contained local FFI bindings (matching the pattern in _filters.py and _chunker.py) so they stay strictly file-disjoint from prospecta/_core_ffi.py and native/prospecta_core_shim.c, and must preserve exact exception types, error messages, and dataclass/float shapes."
+  },
+  "items": [
+    {
+      "slug": "p04-w3-cutover-docs-reindex-mode",
+      "title": "Delete duplicate Python reindex mode resolution in docs_reindex.py via FFI/FiltersIgnore.lean",
+      "files": [
+        "prospecta/docs_reindex.py",
+        "tests/test_docs_reindex.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-cutover-source-contract",
+      "title": "Delete duplicate Python validation, concurrency clamp, and coverage logic in source.py via FFI/SourceContract.lean",
+      "files": [
+        "prospecta/source.py",
+        "tests/test_source_contract.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-cutover-stages",
+      "title": "Delete duplicate Python recall_config validation and near-copy dedup in stages.py via FFI/Stages.lean",
+      "files": [
+        "prospecta/stages.py",
+        "tests/test_stages.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-cutover-expand",
+      "title": "Delete duplicate Python window, term guard, gate decision, and merge logic in _expand.py via FFI/Expand.lean",
+      "files": [
+        "prospecta/_expand.py",
+        "tests/test_expand.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-cutover-evaluation",
+      "title": "Delete duplicate Python eval metrics, question parser, and ablation verdict in evaluation.py via FFI/Eval.lean",
+      "files": [
+        "prospecta/evaluation.py",
+        "tests/test_eval.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-c23-shim-all-modules",
+      "title": "Register all 12 ProspectaSpec.FFI modules in native/prospecta_core.h and native/prospecta_core_shim.c",
+      "files": [
+        "native/prospecta_core.h",
+        "native/prospecta_core_shim.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-core-ffi-helpers",
+      "title": "Add shared Lean string/JSON call helpers to prospecta/_core_ffi.py and update smoke tests",
+      "files": [
+        "prospecta/_core_ffi.py",
+        "tests/test_core_ffi_smoke.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w3-c23-abi-parity-suite",
+      "title": "Verify unified C23 ABI symbols and Lean/Python differential parity across all FFI modules",
+      "files": [
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p04-w3-c23-shim-all-modules",
+        "p04-w3-core-ffi-helpers"
+      ],
+      "priority": 1
+    }
+  ]
+}
