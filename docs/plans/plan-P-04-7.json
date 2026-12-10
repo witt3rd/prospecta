@@ -1,0 +1,11 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "All Phase 2 VBM Core (P-04) deliverables are landed on main: (1) Lean 4.35->C23 libprospecta_core FFI (native/prospecta_core.h, native/prospecta_core_shim.c, spec/ProspectaSpec/FFI/*.lean, prospecta/_core_ffi.py) is complete and verified across all 12 modules in tests/test_prospecta_spec_differential.py (TestUnifiedC23ABISymbols, TestUnifiedC23ABIParityAllModules); (2) duplicate pure-Python policy, scoring, reverse-delta, chunking, dreaming, eval, stages, expand, filters/ignore, and source-contract logic has been deleted and routed through libprospecta_core, including Wave 5 boilerplate deduplications (dc4d68e, 74987da, bc1c533) and dream/review constants (6c8be64, f81c5db); and (3) Decision 0062 incubating: candidate vbm-* docstrings (vbm-rank, vbm-docstore/vbm-memory, vbm-chunk) are tagged in spec/ProspectaSpec/ and documented in docs/vbm-family-extractions.md.",
+    "rationale": "All in-repo P-04 deliverables (Lean->C23 FFI cutovers, duplicate Python deletion, 12-module C23 ABI verification, and incubating: candidate vbm-* tagging) are landed on main. Further extraction/pinning into external witt3rd/vbm-* repositories (vbm-rank, vbm-docstore, vbm-memory, vbm-chunk) is external to this repository. Per planning rules, writing items=[] keeps P-04 idle and healthy.",
+    "priorities": "None: all in-repo Phase 2 VBM Core deliverables for P-04 are complete on main.",
+    "risks": "None in-repo. Note that standalone _load_core_ffi() fallbacks in prospecta modules are intentional for direct module imports outside the package path and should not be churned."
+  },
+  "items": []
+}
