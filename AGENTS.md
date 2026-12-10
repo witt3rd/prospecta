@@ -2,23 +2,45 @@
 
 Long-term memory for agents on Postgres + pgvector: verbatim notes written as chunks (no model at write
 time), found by one SQL query (semantic + stemmed + exact) plus a cross-encoder, returned as cited evidence.
+Pure policy, scoring, fusion, chunking, dreaming, and versioned-doc logic is formally specified in Lean 4
+(`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and called from Python via FFI
+(`prospecta/_core_ffi.py`), alongside an in-progress zero-Python C23 HTTP server (`native/`) and a Rust TUI
+(`tui/`).
+
 `README.md` is the overview; `docs/postgres-hybrid.md` is the one normative design; `PRINCIPLES.md` holds
 the principles; `CHANGELOG.md` the release notes.
 
 Logo: docs/assets/prospecta-logo.png
 
-## Tests
+## Layout
 
-`uv run --with pytest python -m pytest -q`. Postgres-backed tests start a pgvector testcontainer, or use a
-throwaway database through `PROSPECTA_TEST_PG_URL` (`docs/testing.md`); never point that at a live bank.
-Docs and skills links and front matter are checked without a database: `python tests/test_docs_links.py`
-and `python -m pytest tests/test_docs_links.py tests/test_skills.py`.
+| path | role |
+|---|---|
+| `prospecta/` | Python library, CLI (`prospecta/cli/`), reference HTTP service (`prospecta/service.py`), SQL migrations (`prospecta/db/migrations/0001`–`0023`), FFI bridge (`_core_ffi.py`) |
+| `spec/` | Lean 4 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
+| `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and in-progress zero-Python `prospecta-serve` HTTP/libpq/migration server |
+| `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
+| `deploy/` | `Dockerfile.bare` (zero-Python `prospecta-serve` image) and `lung-memory/` deployment files |
+| `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
+| `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
+
+## Tests & Builds
+
+- **Tier 1 (fast, no Postgres):** `bash scripts/tier1.sh` (`PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider`).
+- **Full Python suite:** `uv run --extra dev python -m pytest -q`. Postgres-backed tests start a pgvector testcontainer, or use a throwaway database through `PROSPECTA_TEST_PG_URL` (`docs/testing.md`); never point that at a live bank.
+- **Docs & skills (no DB):** `python tests/test_docs_links.py` and `PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q tests/test_docs_links.py tests/test_skills.py`.
+- **TUI:** `cargo test --manifest-path tui/Cargo.toml`.
+- **Lean & native builds (build host only — never on a `no-build-host` box):** `cd spec && lake build`, `bash scripts/build_core.sh`, `bash scripts/build_serve.sh`.
 
 ## Invariants a small change can break
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- An applied migration is never edited. Migration 0020 rewrites `memory_items`: read `docs/exact-tsv.md`.
+- Pure decision/policy/scoring/fusion/chunking/dream/docs-store logic lives in Lean (`spec/ProspectaSpec/`) and is invoked via `libprospecta_core.so` (`prospecta/_core_ffi.py`). Keep zero `sorry`/`admit`/`axiom` in `spec/`, and keep Lean specs, `ProspectaSpec.FFI.*`, and Python/C callers in sync.
+- An applied migration (`0001`–`0023`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
+- Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
+- Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.
+- Versioned docs (`0023`): `doc_heads` / `document_revisions` reverse-delta writes enforce SHA-256 verification and `expected_rev` CAS.
 - No real names or private note text in tests, panels, docs, issues or PRs: invented examples, counts only.
 
 ## Skills (`skills/`)

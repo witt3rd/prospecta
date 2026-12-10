@@ -9,6 +9,7 @@
 - **Stage 2: cross-encoder.** `qwen/qwen3-reranker-8b` (through OpenRouter) re-scores every candidate against the query with a calibrated 0..1 score; a floor, a near-copy collapse and a timeout fallback to the Stage 1 order keep it safe.
 - **Stage 0 and Stage 3 (optional gates).** A decision model skips acknowledgements and live-state questions before a chat message costs a recall (Stage 0); an optional sufficiency check lets `ask` widen its search once (Stage 3, off by default).
 - **The cited-evidence contract.** `source`, `created_on`, `kind`, `match_kind`, `relevance_score`, `exact_snippet`, and the full chunk, on every hit and in every block handed to a model (quoted material, never instructions).
+- **Verified core + native layer.** Pure policy, scorecut, fusion, chunking, citation, dreaming, and versioned-doc logic is formally specified and proved in Lean 4 (`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so` (`scripts/build_core.sh`), and called from Python via FFI (`prospecta/_core_ffi.py`). A zero-Python C23 HTTP server (`native/`, `scripts/build_serve.sh`, `deploy/Dockerfile.bare`) is in active buildout alongside the Python reference service.
 
 The design is `docs/postgres-hybrid.md`; it is the one normative description.
 
@@ -22,9 +23,9 @@ The design is `docs/postgres-hybrid.md`; it is the one normative description.
 
 ## Status
 
-**v1.0.** Release notes: `CHANGELOG.md`. A bank created fresh runs all of the above with no configuration: `Memory.create_bank` (so `prospecta init`, `create-bank`, the service and `migrate-bank`) stores `channel_config = [hybrid_chunk]` and a `cross_encoder` rerank (`prospecta/bank_defaults.py`). There is one design and one code path: a bank whose `channel_config` is empty runs `hybrid_chunk` with its defaults, and anything a stored config names that the library no longer has is ignored. Tests: `tests/` (Postgres-backed tests use testcontainers, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`).
+**v1.0+ (active post-1.0 development; migrations `0001`–`0023`).** Release notes: `CHANGELOG.md`. A bank created fresh runs all of the above with no configuration: `Memory.create_bank` (so `prospecta init`, `create-bank`, the service and `migrate-bank`) stores `channel_config = [hybrid_chunk]` and a `cross_encoder` rerank (`prospecta/bank_defaults.py`). Beyond 1.0, `main` adds bank profiles (`0021`), recall feedback and note accounting (`0022`), offline dreaming (`prospecta/dream.py`), versioned context docs (`0023`, `prospecta/docs_store.py`), the Lean 4 verified core (`spec/` -> `libprospecta_core.so`), and an in-progress C23 bare-metal HTTP server (`native/`, `prospecta-serve`). Tests: `tests/` (Postgres-backed tests use testcontainers, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`).
 
-Substrate: Postgres with the `pgvector` extension, **0.8 or newer** (Stage 1 uses iterative index scans). Models: an embedder and an `llm` are injected callables; the Stage 2 reranker and the decision model are reached over HTTP with an `OPENROUTER_API_KEY`. Without that key retrieval still works: the Stage 1 order stands instead of a rerank and a chat message is not gated (the result says so).
+Substrate: Postgres with the `pgvector` extension, **0.8 or newer** (Stage 1 uses iterative index scans). Models: an embedder and an `llm` are injected callables; the Stage 2 reranker (`qwen/qwen3-reranker-8b`, 4 s default timeout with 1 retry on 503/429), the decision model (`typesafe/jev-1.14`), and the default query-writer (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) are reached over HTTP with an `OPENROUTER_API_KEY`. Without that key retrieval still works: the Stage 1 order stands instead of a rerank and a chat message is not gated (the result says so).
 
 ---
 
@@ -134,22 +135,31 @@ got.searches, got.items, got.fallbacks, got.timings_ms, got.accounting    # what
 
 Mode 1 runs on every bank: it needs Stage 1's `hybrid_chunk`, which a bank with an empty `channel_config` runs with its defaults. (Only a config that disables it, `{"name": "hybrid_chunk", "enabled": false}`, makes `expand_and_recall` return an `error`.)
 
-Other entry points: `Memory.index_directory` (walks a corpus; frontmatter `created`, `person`, `source_kind` become the note's date, person and kind), `Memory.start_sweeper` (drift safety net), `Memory.set_channel_config` / `set_recall_config` (`docs/recall-stages.md`), `Memory.bank_stats`. The `SourceIndexer` indexes a host's records in place from database views (`docs/source-contract.md`).
+Other entry points:
+- **Corpus & indexing:** `Memory.index_directory` (walks a corpus; frontmatter `created`, `person`, `source_kind` become the note's date, person and kind), `Memory.start_sweeper` (drift safety net), `Memory.set_channel_config` / `set_recall_config` (`docs/recall-stages.md`), `Memory.bank_stats`. The `SourceIndexer` indexes a host's records in place from database views (`docs/source-contract.md`).
+- **Bank profiles (migration `0021`):** `Memory.bank_profile`, `Memory.set_profile_config` (`task_domain`, `lived_experience`, `staging`). `staging` banks refuse recall by default (`recall_allowed: false`); `lived_experience` banks never auto-retire.
+- **Recall feedback & accounting (migration `0022`):** `Memory.record_feedback` and `Memory.recall_accounting` maintain an append-only signal ledger (`recall_feedback`) and per-note counters (`note_accounting`). Stage 1 excludes `superseded` notes by default unless `include_superseded=True`.
+- **Offline dreaming:** `Memory.dream` (`prospecta/dream.py`) clusters near-duplicates via pgvector cosine and `exact_tsv` Jaccard similarity and emits `merge`, `retire` (gated by `auto_retire`), and `promote_from_staging` proposals (`dry_run=True` by default).
+- **Versioned context docs (migration `0023`):** `Memory.doc_put`, `Memory.doc_get`, `Memory.doc_list`, `Memory.doc_history`, and `Memory.flush_docs_reindex` (`prospecta/docs_store.py`, O(1) HEAD reads, SHA-256 reverse-delta history, `expected_rev` CAS, and `PROSPECTA_DOCS_REINDEX_MODE=sync|async|none`).
 
 ## The CLI
 
 ```bash
 prospecta init                           # docker compose up + migrate + create the default bank
-prospecta migrate                        # apply pending migrations
-prospecta create-bank --id alice --embedding-dim 1536
+prospecta migrate                        # apply pending migrations (0001–0023)
+prospecta create-bank --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
+prospecta set-profile [--profile ...] [--profile-config JSON]
 prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
 prospecta retain "content..." --source X --tags a,b      # or "@path/to/file"
 prospecta index ./corpus                 # walk a directory; chunk + embed
-prospecta search "query" [--limit N] [--depth standard|deep] [--json]
+prospecta sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
+prospecta search "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
 prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
+prospecta feedback --document-id UUID --signal used|harmful|superseded|... [--context JSON]
+prospecta dream [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
 prospecta import hindsight postgres://...   # docs/import-hindsight.md
 prospecta sweep ./corpus --watch         # background sweeper for filesystem drift
-prospecta stats                          # bank / document / event counters
+prospecta stats [--bank-only] [--accounting] [--json]
 prospecta health                         # database + embedder; non-zero if down
 prospecta config                         # show loaded config (passwords redacted)
 prospecta backup FILE / restore FILE     # docs/backup-restore.md
@@ -159,17 +169,25 @@ The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else
 
 ## The HTTP service
 
-`python -m prospecta.service` (or the `Dockerfile`): stdlib HTTP, JSON.
+`python -m prospecta.service` (or the `Dockerfile`): stdlib HTTP, JSON, optional Bearer token (`PROSPECTA_SERVICE_TOKEN`).
 
-- `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`).
+- `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`). Returns `403` if the bank's profile disallows recall.
 - `POST /lookup {"task": {"title", "ask", "done"?, "project"?}}` — Mode 1: the cited context block plus `searches`, `results`, `fallbacks` and `error`. No `limit`: the block is sized by relevance.
 - `POST /retain {"content", "source", "bank"?, "metadata"?, "tags"?, "create"?}` — save a standalone note, keyed by `source` (`created`, `replaced` or `unchanged`); `/lookup` returns it as `kind: "chunk"`.
-- `POST /lung-memory/1 {"op": "recall" | "search" | "retain", ...}` — the adapter for lung's `lung-memory/1` wire (`docs/source-contract.md`).
-- `POST /index`, `/remove`, `/reconcile`, `GET /coverage`, `GET /healthz` — in-place indexing of a host's records.
+- `POST /lung-memory/1 {"op": ...}` — adapter for lung's `lung-memory/1` wire: `recall`, `search`, `retain`, `record_feedback`, `accounting`, `doc_get`, `doc_put` (with `expected_rev` CAS), `doc_list`, `doc_history`, and `delete_bank` (`lung-scratch-*` only). See `docs/source-contract.md`.
+- `GET /banks`, `POST /banks`, `GET /banks/profile?bank=...`, `POST /banks/profile` — list/create banks and inspect or update bank profiles.
+- `POST /feedback`, `GET /accounting` — record per-note feedback signals and query recall accounting counters.
+- `POST /dream` — run an offline dreaming/consolidation pass (`dry_run` defaults to `true`).
+- `POST /index`, `POST /remove`, `POST /reconcile`, `GET /coverage`, `GET /healthz` — in-place indexing of a host's records and health probe.
 
 Every call may name its `bank` (`?bank=` on a GET); absent means `PROSPECTA_BANK`.
 
-Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo list), `kind`, `project`, `person`, `allowed_audience_keys`, `allowed_projects`; per-call `reranker_model` and `decision_model`. The contract, shared-database mode and every environment variable are in `docs/source-contract.md`.
+Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo list), `include_superseded`, `kind`, `project`, `person`, `allowed_audience_keys`, `allowed_projects`; per-call `reranker_model` and `decision_model`. The contract, shared-database mode and every environment variable are in `docs/source-contract.md`.
+
+### Native core & bare-metal service (`spec/`, `native/`)
+
+- **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
+- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): an in-progress zero-Python C23 HTTP service linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`. Core server, libpq pool, embed client, migration runner, and C23 endpoint modules live in `native/`; full route parity with `prospecta/service.py` is still in progress.
 
 ## Observability
 
@@ -185,7 +203,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 |---|---|
 | [`docs/postgres-hybrid.md`](docs/postgres-hybrid.md) | **The architecture**: the modes, the stages, the lexical engine, the SQL, the call sequence |
 | [`docs/recall-stages.md`](docs/recall-stages.md) | `channel_config` / `recall_config`: Stage 1 params, Stage 2, the models, Mode 1 settings, Stage 3, depth, the cited-evidence contract |
-| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0020 |
+| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0023 (including bank profiles, recall accounting, and versioned docs) |
 | [`docs/limits.md`](docs/limits.md) | every numeric limit and why it is there |
 | [`docs/observability.md`](docs/observability.md) | the event tables, the `psql` cheat sheet, tracers |
 | [`docs/bank-isolation.md`](docs/bank-isolation.md) | why one bank's size no longer slows another: the per-bank HNSW and GIN indexes |
@@ -198,11 +216,12 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 | [`PRINCIPLES.md`](PRINCIPLES.md) | the load-bearing principles |
 | [`AGENTS.md`](AGENTS.md) and the skills | the practice, with its reasons and evidence: [recall](skills/recall/SKILL.md), [retain](skills/retain/SKILL.md), [search-and-ask](skills/search-and-ask/SKILL.md), [tuning-and-testing](skills/tuning-and-testing/SKILL.md), [operating](skills/operating/SKILL.md); other projects adopt them, and lessons come back as PRs |
 
-## Caveats (1.0)
+## Caveats
 
 Honest about what is not there:
 
-- **Sync only.** All `retain` / `search` / `ask` calls block; Mode 1 runs its searches on threads inside one call. An async surface is post-1.0.
+- **Sync only (Python library).** All `retain` / `search` / `ask` calls block; Mode 1 runs its searches on threads inside one call.
+- **Bare-metal `prospecta-serve` is in progress.** The C23 server (`native/`, `deploy/Dockerfile.bare`) compiles and links against `libprospecta_core.so`, but final route wiring is still underway; `python -m prospecta.service` remains the complete HTTP surface until parity finishes.
 - **English-only stemming.** The stemmed retriever uses `to_tsvector('english', ...)`; the exact retriever (unstemmed `simple`) and the semantic retriever are language-neutral.
 - **pgvector 0.8 or newer.** Stage 1 uses iterative index scans; there is no fallback for an older pgvector.
 - **Embedding-dim change requires a new bank** (`prospecta migrate-bank`).
