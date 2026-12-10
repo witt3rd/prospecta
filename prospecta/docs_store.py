@@ -13,19 +13,91 @@ Design:
     (with `versioned = TRUE`), update `doc_heads`, and record the reverse delta on the
     previous HEAD revision (`rev = head_rev - 1`) plus the new HEAD revision row
     (`rev = head_rev`, `reverse_delta = ""`).
-  * Pure-Python reverse-delta helpers (`compute_reverse_delta`, `apply_reverse_delta`,
-    `sha256_text`) use exact line-level `difflib.SequenceMatcher` opcodes encoded as JSON
-    so arbitrary UTF-8 text (including empty strings, trailing/no-trailing newlines, binary-
-    safe control chars, and multi-line edits) round-trips losslessly and deterministically.
+  * Reverse-delta helpers (`compute_reverse_delta`, `apply_reverse_delta`) are implemented
+    in Lean 4.35 (`ProspectaSpec.FFI.DocsChunker`) and invoked via `libprospecta_core` FFI
+    (`prospecta._core_ffi`), using exact line-level opcodes encoded as JSON so arbitrary
+    UTF-8 text (including empty strings, trailing/no-trailing newlines, and multi-line
+    edits) round-trips losslessly and deterministically.
 """
 from __future__ import annotations
 
+import ctypes
 import datetime
-import difflib
 import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
+
+
+def _load_core_ffi():
+    try:
+        from prospecta._core_ffi import load_core_library
+        return load_core_library
+    except ModuleNotFoundError:
+        import importlib.util
+        from pathlib import Path
+
+        mod_path = Path(__file__).resolve().with_name("_core_ffi.py")
+        spec = importlib.util.spec_from_file_location("_prospecta_core_ffi_standalone", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.load_core_library
+
+
+load_core_library = _load_core_ffi()
+
+_INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+
+
+def _docs_chunker_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(1)
+        if res:
+            tag = ctypes.c_uint8.from_address(res + 7).value
+            lib.lean_dec_ref_cold(res)
+            if tag != 0:
+                raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker failed with tag={tag}")
+
+        lib.prospecta_lean_doc_compute_reverse_delta.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.prospecta_lean_doc_compute_reverse_delta.restype = ctypes.c_void_p
+
+        lib.prospecta_lean_doc_apply_reverse_delta.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.prospecta_lean_doc_apply_reverse_delta.restype = ctypes.c_void_p
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return ptr
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
+    if not obj:
+        raise RuntimeError("Lean DocsChunker FFI returned NULL string object")
+    try:
+        size = ctypes.c_uint64.from_address(obj + 8).value
+        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
+        return raw.decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj)
 
 
 class DocStoreError(Exception):
@@ -163,62 +235,40 @@ def _norm_meta(val: Any) -> dict[str, Any]:
 
 
 def compute_reverse_delta(new_text: str, old_text: str) -> str:
-    """Compute a lossless JSON reverse delta transforming `new_text` -> `old_text`.
-
-    Uses `difflib.SequenceMatcher` over `splitlines(keepends=True)` so exact line
-    boundaries, trailing newlines, and empty strings are preserved 100% losslessly.
-    """
+    """Compute a lossless JSON reverse delta transforming `new_text` -> `old_text` via Lean FFI."""
     if not isinstance(new_text, str) or not isinstance(old_text, str):
         raise TypeError("new_text and old_text must be str")
-    if new_text == old_text:
-        return json.dumps({"v": 1, "noop": True, "ops": []})
-
-    new_lines = new_text.splitlines(keepends=True)
-    old_lines = old_text.splitlines(keepends=True)
-    sm = difflib.SequenceMatcher(a=new_lines, b=old_lines, autojunk=False)
-    ops: list[list[Any]] = []
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            ops.append(["eq", i1, i2])
-        elif tag == "replace":
-            ops.append(["rep", old_lines[j1:j2]])
-        elif tag == "insert":
-            ops.append(["ins", old_lines[j1:j2]])
-        elif tag == "delete":
-            # Nothing emitted for deleted slice from new_text
-            continue
-    return json.dumps({"v": 1, "ops": ops}, ensure_ascii=False, separators=(",", ":"))
+    lib = _docs_chunker_lib()
+    return _read_and_dec_lean_str(
+        lib,
+        lib.prospecta_lean_doc_compute_reverse_delta(
+            _mk_lean_str(lib, new_text),
+            _mk_lean_str(lib, old_text),
+        ),
+    )
 
 
 def apply_reverse_delta(current_text: str, reverse_delta: str) -> str:
-    """Apply a JSON reverse delta produced by `compute_reverse_delta` to `current_text`."""
+    """Apply a JSON reverse delta produced by `compute_reverse_delta` to `current_text` via Lean FFI."""
     if not isinstance(current_text, str):
         raise TypeError(f"current_text must be str, got {type(current_text).__name__}")
     if not reverse_delta:
         return current_text
+    if not isinstance(reverse_delta, str):
+        raise TypeError(f"reverse_delta must be str, got {type(reverse_delta).__name__}")
 
-    payload = json.loads(reverse_delta)
-    if not isinstance(payload, dict) or payload.get("v") != 1 or "ops" not in payload:
-        raise ValueError("Unsupported reverse_delta format")
-
-    if payload.get("noop"):
-        return current_text
-
-    ops = payload["ops"]
-
-    cur_lines = current_text.splitlines(keepends=True)
-    out: list[str] = []
-    for op in ops:
-        kind = op[0]
-        if kind == "eq":
-            _, i1, i2 = op
-            out.extend(cur_lines[i1:i2])
-        elif kind in ("rep", "ins"):
-            _, lines = op
-            out.extend(lines)
-        else:
-            raise ValueError(f"Unknown reverse_delta opcode: {kind!r}")
-    return "".join(out)
+    lib = _docs_chunker_lib()
+    raw = _read_and_dec_lean_str(
+        lib,
+        lib.prospecta_lean_doc_apply_reverse_delta(
+            _mk_lean_str(lib, current_text),
+            _mk_lean_str(lib, reverse_delta),
+        ),
+    )
+    resp = json.loads(raw)
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error") or "Unsupported reverse_delta format")
+    return resp["text"]
 
 
 def _validate_source(source: str) -> str:

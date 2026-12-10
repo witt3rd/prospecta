@@ -49,7 +49,7 @@ def test_migration_0023_defines_doc_heads_revisions_and_scoped_content_hash():
     assert "content_sha256" in norm
 
 
-# ------------------------------------------------------------------ Pure-Python reverse-delta (Tier 1)
+# ------------------------------------------------------------------ Lean FFI reverse-delta (Tier 1)
 
 
 @pytest.mark.parametrize(
