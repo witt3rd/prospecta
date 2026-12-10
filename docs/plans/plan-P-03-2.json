@@ -1,0 +1,46 @@
+{
+  "initiative_id": "ccd23018-f9c2-4f2b-a1ba-720216314de6",
+  "initiative_slug": "P-03",
+  "assessment": {
+    "current_state": "ProspectaSpec and prospecta-check (tests/test_prospecta_spec_differential.py, 10/10 tests passing in ~8.7s) cover Scorecut, ProfilePolicy, Dream, DreamCluster, and DocsStore. The two remaining unformalized core pure-logic invariants in Prospecta's retrieval-to-evidence pipeline are (1) Weighted Reciprocal-Rank Fusion (prospecta/channels/fusion.py: fuse) and (2) the Cited-evidence contract (prospecta/cited.py: match_kind, supporting_snippet, build_citations, render_answer).",
+    "rationale": "Decompose the next end-to-end vertical slice of ProspectaSpec + prospecta-check into a 3-item parallelizable DAG: (1) Formalize Weighted RRF Fusion (Fusion: exact-Rat w_c / (k + rank) scoring, per-channel best-rank deduplication, zero-weight exclusion, heaviest-channel best-evidence tie-breaking, and single-channel order preservation), (2) Formalize Cited-Evidence Contract (Cited: match_kind priority order, first-seen [n] citation deduplication, 1-based bounds checking for known vs unknown citations, supporting_snippet selection, and render_answer formatting), and (3) Wire both modules into ProspectaSpec.lean, CheckMain.lean, and tests/test_prospecta_spec_differential.py. Both Lean modules use disjoint Types/Proofs files (~150-250 LOC each) so workers can swarm them in parallel.",
+    "priorities": "Priority 0: swarm Fusion (spec/ProspectaSpec/Fusion/Types.lean & Proofs.lean) and Cited (spec/ProspectaSpec/Cited/Types.lean & Proofs.lean) in parallel using Lean 4.35.0 line-1 module system (@[expose] public section, #min_imports, core Lean 4 + Lean.Data.Json, exact Nat/Int/Rat math, zero sorry/admit/axiom/unsafe/implemented_by/csimp, non-vacuity witnesses beside every conditional theorem). Priority 1: wire both into spec/ProspectaSpec.lean, spec/ProspectaSpec/CheckMain.lean, and tests/test_prospecta_spec_differential.py.",
+    "risks": "Keep Fusion arithmetic in exact ExactRat/Nat so Lean's w_c / (k + rank) sum matches Python float RRF on rational weights without floating-point rounding drift. Keep Cited marker/sentence tokenization deterministic and aligned with prospecta/cited.py's regex semantics on ASCII/Unicode inputs, and keep `lake build prospecta-check` plus differential tests well within Tier 1's <60s budget."
+  },
+  "items": [
+    {
+      "slug": "p03-w2-fusion-spec",
+      "title": "Formalize weighted RRF fusion, per-channel best-rank dedup, and single-channel order proofs",
+      "files": [
+        "spec/ProspectaSpec/Fusion/Types.lean",
+        "spec/ProspectaSpec/Fusion/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w2-cited-spec",
+      "title": "Formalize cited-evidence match_kind priority, [n] citation dedup/bounds, and render_answer proofs",
+      "files": [
+        "spec/ProspectaSpec/Cited/Types.lean",
+        "spec/ProspectaSpec/Cited/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p03-w2-differential-gate-ext",
+      "title": "Extend prospecta-check and differential conformance gate for Fusion and Cited",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p03-w2-fusion-spec",
+        "p03-w2-cited-spec"
+      ],
+      "priority": 1
+    }
+  ]
+}
