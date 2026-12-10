@@ -21,3 +21,5 @@ public import ProspectaSpec.Stages.Types
 public import ProspectaSpec.Stages.Proofs
 public import ProspectaSpec.Expand.Types
 public import ProspectaSpec.Expand.Proofs
+public import ProspectaSpec.ChunkerRegistry.Types
+public import ProspectaSpec.ChunkerRegistry.Proofs

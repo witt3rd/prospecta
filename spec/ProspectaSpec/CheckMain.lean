@@ -14,6 +14,8 @@ open ProspectaSpec.Fusion
 open ProspectaSpec.Cited
 open ProspectaSpec.Eval
 open ProspectaSpec.Stages
+open ProspectaSpec.Expand
+open ProspectaSpec.ChunkerRegistry
 
 namespace ProspectaSpec.CheckMain
 
@@ -437,6 +439,143 @@ private def decodeRerankCallResult (j : Json) : Except String ProspectaSpec.Stag
     .ok (.failed err)
   | other => .error s!"invalid RerankCallResult kind: {other}"
 
+private def decodeSimpleDate (j : Json) : Except String SimpleDate := do
+  let year ← (← getRequiredField j "year").getNat?
+  let month ← (← getRequiredField j "month").getNat?
+  let day ← (← getRequiredField j "day").getNat?
+  .ok { year := year, month := month, day := day }
+
+private def decodeSearchSpec (j : Json) : Except String SearchSpec := do
+  let query ← (← getRequiredField j "query").getStr?
+  let terms ← match getOptField? j "terms" with
+    | none => .ok []
+    | some v => decodeStrList v
+  let dateFrom? ← decodeOptStr j "date_from"
+  let dateTo? ← decodeOptStr j "date_to"
+  .ok { query := query, terms := terms, dateFrom := dateFrom?, dateTo := dateTo? }
+
+private def decodeRawDecisionInput (j : Json) : Except String RawDecisionInput := do
+  let kind ← (← getRequiredField j "kind").getStr?
+  match kind with
+  | "decision" =>
+    let nm ← decodeExactRatOrJsonNum (← getRequiredField j "needs_memory")
+    let skip := (← decodeOptBool j "skip").getD false
+    let reason? ← decodeOptStr j "reason"
+    let model? ← decodeOptStr j "model"
+    let ti? ← decodeOptInt j "tokens_in"
+    let to_? ← decodeOptInt j "tokens_out"
+    let cost? ← decodeOptExactRatOrNum j "cost_usd"
+    .ok (.decision {
+      needsMemory := nm
+      skip := skip
+      reason := reason?
+      model := model?
+      tokensIn := ti?
+      tokensOut := to_?
+      costUsd := cost?
+    })
+  | "bool" =>
+    let b ← (← getRequiredField j "value").getBool?
+    .ok (.boolVal b)
+  | "num" =>
+    let r ← decodeExactRatOrJsonNum (← getRequiredField j "value")
+    let isFinite := (← decodeOptBool j "is_finite").getD true
+    .ok (.numVal r isFinite)
+  | "mapping" =>
+    let nm? ← decodeOptExactRatOrNum j "needs_memory"
+    let isNum := (← decodeOptBool j "is_num").getD true
+    let skip := (← decodeOptBool j "skip").getD false
+    let reason? ← decodeOptStr j "reason"
+    let model? ← decodeOptStr j "model"
+    let ti? ← decodeOptInt j "tokens_in"
+    let to_? ← decodeOptInt j "tokens_out"
+    let cost? ← decodeOptExactRatOrNum j "cost_usd"
+    .ok (.mappingVal nm? isNum skip reason? model? ti? to_? cost?)
+  | "invalid" =>
+    let k := (← decodeOptStr j "label").getD "invalid"
+    .ok (.invalid k)
+  | other => .error s!"invalid RawDecisionInput kind: {other}"
+
+private def decodeMergeRecordInput (j : Json) : Except String MergeRecordInput := do
+  let documentId ← (← getRequiredField j "document_id").getStr?
+  let itemId? ← decodeOptStr j "item_id"
+  let source ← (← getRequiredField j "source").getStr?
+  let originalChunk ← (← getRequiredField j "original_chunk").getStr?
+  let score ← decodeExactRatOrJsonNum (← getRequiredField j "score")
+  let relevanceScore? ← decodeOptExactRatOrNum j "relevance_score"
+  let hasExactSnippet := (← decodeOptBool j "has_exact_snippet").getD false
+  .ok {
+    documentId := documentId
+    itemId := itemId?
+    source := source
+    originalChunk := originalChunk
+    score := score
+    relevanceScore := relevanceScore?
+    hasExactSnippet := hasExactSnippet
+  }
+
+private def decodePerSearch (j : Json) : Except String (List (Nat × List MergeRecordInput)) := do
+  let obj ← j.getObj?
+  let mut out : List (Nat × List MergeRecordInput) := []
+  for (kStr, arrJ) in obj.toList do
+    let n ← match kStr.toNat? with
+      | some n => .ok n
+      | none => .error s!"per_search key must be Nat, got {kStr}"
+    let arr ← arrJ.getArr?
+    let mut items : List MergeRecordInput := []
+    for itJ in arr do
+      items := items ++ [← decodeMergeRecordInput itJ]
+    out := out ++ [(n, items)]
+  .ok out
+
+private def decodeVectorMap (j : Json) : Except String (List (String × List Int)) := do
+  let obj ← j.getObj?
+  let mut out : List (String × List Int) := []
+  for (k, arrJ) in obj.toList do
+    out := out ++ [(k, ← decodeIntList arrJ)]
+  .ok out
+
+private def decodeChannelWeight (j : Json) : Except String ChannelWeight := do
+  match j with
+  | .num n =>
+    if n.exponent == 0 then .ok (.num (ExactRat.ofInt n.mantissa))
+    else .ok (.num { num := n.mantissa, den := 10 ^ n.exponent, den_pos := Nat.pow_pos (by decide) })
+  | .obj _ =>
+    match decodeExactRat j with
+    | .ok r => .ok (.num r)
+    | .error _ => .ok .invalid
+  | _ => .ok .invalid
+
+private def decodeChannelEntry (j : Json) : Except String ChannelEntry := do
+  match j with
+  | .obj _ =>
+    let name? ← decodeOptStr j "name"
+    let enabled := match getOptField? j "enabled" with
+      | none => true
+      | some (.bool b) => b
+      | some _ => true
+    let weight? ← match j.getObjVal? "weight" with
+      | .error _ => .ok none
+      | .ok wJ => (decodeChannelWeight wJ).map some
+    let params ← match getOptField? j "params" with
+      | none => .ok []
+      | some (.obj m) =>
+        let mut ps : List (String × String) := []
+        for (pk, pv) in m.toList do
+          ps := ps ++ [(pk, pv.compress)]
+        .ok ps
+      | some _ => .ok []
+    .ok { name := name?, enabled := enabled, weight := weight?, params := params }
+  | _ => .ok { name := none }
+
+private def decodeChannelEntries (j : Json) : Except String (List ChannelEntry) := do
+  let arr ← j.getArr?
+  let mut out : List ChannelEntry := []
+  for ej in arr do
+    out := out ++ [← decodeChannelEntry ej]
+  .ok out
+
+
 private def checkAllowedKeys (sectionName : String) (allowed : List String) (obj : List (String × Json)) :
     Except RecallConfigError Unit := do
   for (k, _) in obj do
@@ -827,6 +966,58 @@ private def citationJson (c : ProspectaSpec.Cited.Citation) : Json :=
       ("known", Json.bool false)
     ]
 
+private def searchSpecJson (s : SearchSpec) : Json :=
+  Json.mkObj [
+    ("query", Json.str s.query),
+    ("terms", Json.arr (s.terms.map Json.str).toArray),
+    ("date_from", optStrJson s.dateFrom),
+    ("date_to", optStrJson s.dateTo)
+  ]
+
+private def gateDecisionJson (d : GateDecision) : Json :=
+  Json.mkObj [
+    ("needs_memory", exactRatJson d.needsMemory),
+    ("skip", Json.bool d.skip),
+    ("reason", optStrJson d.reason),
+    ("model", optStrJson d.model),
+    ("tokens_in", optIntJson d.tokensIn),
+    ("tokens_out", optIntJson d.tokensOut),
+    ("cost_usd", match d.costUsd with
+      | none => Json.null
+      | some c => exactRatJson c)
+  ]
+
+private def mergedOutputJson (m : MergedOutput) : Json :=
+  Json.mkObj [
+    ("document_id", Json.str m.documentId),
+    ("source", Json.str m.source),
+    ("relevance_score", exactRatJson m.relevanceScore),
+    ("found_by", Json.arr (m.foundBy.map (fun n => Json.num ⟨Int.ofNat n, 0⟩)).toArray),
+    ("collapsed_ids", Json.arr (m.collapsedIds.map Json.str).toArray),
+    ("collapsed_sources", Json.arr (m.collapsedSources.map Json.str).toArray)
+  ]
+
+private def paragraphChunkJson (c : ParagraphChunk) : Json :=
+  Json.mkObj [
+    ("ordinal", Json.num ⟨Int.ofNat c.ordinal, 0⟩),
+    ("char_start", Json.num ⟨Int.ofNat c.charStart, 0⟩),
+    ("char_end", Json.num ⟨Int.ofNat c.charEnd, 0⟩),
+    ("content", Json.str c.content)
+  ]
+
+private def channelWeightJson : ChannelWeight → Json
+  | .num r => exactRatJson r
+  | .invalid => Json.null
+
+private def channelEntryJson (e : ChannelEntry) : Json :=
+  Json.mkObj [
+    ("name", optStrJson e.name),
+    ("enabled", Json.bool e.enabled),
+    ("weight", match e.weight with
+      | none => Json.null
+      | some w => channelWeightJson w)
+  ]
+
 /-! ## Command dispatch -/
 
 private def runRelCut (req : Json) : Except String Json := do
@@ -1197,6 +1388,114 @@ private def runStagesRunReranker (req : Json) : Except String Json := do
     ("fallback_reason", optStrJson res.fallbackReason)
   ])
 
+
+private def runExpandCleanWindow (req : Json) : Except String Json := do
+  let dateFrom? ← decodeOptStr req "date_from"
+  let dateTo? ← decodeOptStr req "date_to"
+  let today ← decodeSimpleDate (← getRequiredField req "today")
+  let (lo?, hi?) := cleanWindow dateFrom? dateTo? today
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("date_from", optStrJson lo?),
+    ("date_to", optStrJson hi?)
+  ])
+
+private def runExpandGuardTerms (req : Json) : Except String Json := do
+  let searchesArr ← (← getRequiredField req "searches").getArr?
+  let mut searches : List SearchSpec := []
+  for sj in searchesArr do
+    searches := searches ++ [← decodeSearchSpec sj]
+  let verbatim ← decodeStrList (← getRequiredField req "verbatim_terms")
+  let (outSearches, putBack) := guardTerms searches verbatim
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("searches", Json.arr (outSearches.map searchSpecJson).toArray),
+    ("put_back", Json.arr (putBack.map Json.str).toArray)
+  ])
+
+private def runExpandNormalizeDecision (req : Json) : Except String Json := do
+  let raw ← decodeRawDecisionInput (← getRequiredField req "input")
+  match normalizeDecision raw with
+  | .ok d =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool true),
+      ("decision", gateDecisionJson d)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool false),
+      ("error", Json.str err)
+    ])
+
+private def runExpandMergeRecords (req : Json) : Except String Json := do
+  let perSearch ← decodePerSearch (← getRequiredField req "per_search")
+  let nearCopyJaccard := (← decodeOptExactRatOrNum req "near_copy_jaccard").getD defaultNearCopyJaccard
+  let vectors? ← match getOptField? req "vectors" with
+    | none => .ok none
+    | some vJ => (decodeVectorMap vJ).map some
+  let nearCopyCosine := (← decodeOptExactRatOrNum req "near_copy_cosine").getD defaultNearCopyCosine
+  let out := mergeRecords perSearch nearCopyJaccard vectors? nearCopyCosine
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("merged", Json.arr (out.map mergedOutputJson).toArray)
+  ])
+
+private def runChunkerChunkParagraphs (req : Json) : Except String Json := do
+  let text ← (← getRequiredField req "text").getStr?
+  let maxChars := (← decodeOptNat req "max_chars").getD defaultMaxChars
+  let overlap := (← decodeOptInt req "overlap").getD (Int.ofNat defaultOverlap)
+  match chunkParagraphs text maxChars overlap with
+  | .ok chunks =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool true),
+      ("chunks", Json.arr (chunks.map paragraphChunkJson).toArray)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool false),
+      ("error", Json.str err.toString)
+    ])
+
+private def runRegistryValidateChannelConfig (req : Json) : Except String Json := do
+  let rawConfig ← getRequiredField req "config"
+  match rawConfig with
+  | .arr _ =>
+    let entries ← decodeChannelEntries rawConfig
+    match validateChannelConfig entries with
+    | .ok () =>
+      .ok (Json.mkObj [
+        ("status", Json.str "ok"),
+        ("valid", Json.bool true)
+      ])
+    | .error err =>
+      .ok (Json.mkObj [
+        ("status", Json.str "ok"),
+        ("valid", Json.bool false),
+        ("error", Json.str err.toString)
+      ])
+  | _ =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("valid", Json.bool false),
+      ("error", Json.str ChannelConfigError.notAList.toString)
+    ])
+
+private def runRegistryEffectiveChannelConfig (req : Json) : Except String Json := do
+  let entries ← decodeChannelEntries (← getRequiredField req "stored")
+  let eff := effectiveChannelConfig entries
+  let ignored := ignoredChannels entries
+  let built := buildChannels eff
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("effective", Json.arr (eff.map channelEntryJson).toArray),
+    ("ignored", Json.arr (ignored.map Json.str).toArray),
+    ("built_names", Json.arr (built.filterMap (fun e => e.name.map Json.str)).toArray)
+  ])
+
 private def dispatch (req : Json) : Except String Json := do
   let op ← (← getRequiredField req "op").getStr?
   match op with
@@ -1225,6 +1524,13 @@ private def dispatch (req : Json) : Except String Json := do
   | "stages_rerank_cut" => runStagesRerankCut req
   | "stages_is_date_only" => runStagesIsDateOnly req
   | "stages_run_reranker" => runStagesRunReranker req
+  | "expand_clean_window" => runExpandCleanWindow req
+  | "expand_guard_terms" => runExpandGuardTerms req
+  | "expand_normalize_decision" => runExpandNormalizeDecision req
+  | "expand_merge_records" => runExpandMergeRecords req
+  | "chunker_chunk_paragraphs" => runChunkerChunkParagraphs req
+  | "registry_validate_channel_config" => runRegistryValidateChannelConfig req
+  | "registry_effective_channel_config" => runRegistryEffectiveChannelConfig req
   | other => .error s!"unknown op: {other}"
 
 end ProspectaSpec.CheckMain

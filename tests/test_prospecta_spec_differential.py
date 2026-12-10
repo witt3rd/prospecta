@@ -11,6 +11,8 @@ and compares Lean specification outputs against the Python reference implementat
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
   8. `prospecta.evaluation` (`Eval`): `score_ranking`, `abstention_counts`, `verdict`
   9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
+ 10. `prospecta._expand` (`Expand`): `clean_window`, `guard_terms`, `normalize_decision`, `merge_records`
+ 11. `prospecta._chunker` & `prospecta.channels.registry` (`ChunkerRegistry`): `chunk_paragraphs`, `validate_channel_config`, `effective_channel_config`, `ignored_channels`, `build_channels`
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -69,8 +71,9 @@ def _ensure_dream_importable() -> None:
 
 _ensure_dream_importable()
 
-from prospecta import _scorecut, bank_defaults, cited, evaluation, stages  # noqa: E402
-from prospecta._types import RecalledMemory  # noqa: E402
+from prospecta import _chunker, _expand, _scorecut, bank_defaults, cited, evaluation, stages  # noqa: E402
+from prospecta._types import GateDecision, RecalledMemory, SearchSpec  # noqa: E402
+from prospecta.channels import registry as channel_registry  # noqa: E402
 from prospecta.channels.base import Candidate  # noqa: E402
 from prospecta.channels.fusion import FusedDoc, fuse  # noqa: E402
 from prospecta.docs_store import (  # noqa: E402
@@ -1523,6 +1526,272 @@ class TestStagesDifferential(unittest.TestCase):
             self.assertEqual(lean_fail["ordered_ids"], [it.doc.document_id for it in py_ord_f])
             self.assertEqual(lean_fail["skipped"], bool(py_rec_f.get("skipped", False)))
             self.assertEqual(lean_fail["fallback_reason"], py_rec_f.get("fallback_reason"))
+
+
+class TestExpandDifferential(unittest.TestCase):
+    def test_clean_window_conformance(self) -> None:
+        today = datetime.date(2026, 4, 15)
+        today_json = {"year": today.year, "month": today.month, "day": today.day}
+        cases: list[tuple[str | None, str | None]] = [
+            (None, None),
+            ("2026", None),
+            (None, "2026-02"),
+            ("2024-02", "2024-02"),
+            ("2025-03-01T12:30:00Z", "2025-03-15 08:00:00"),
+            ("  1990-01-01 ", " 2027-04-16 "),
+            ("1989-12-31", "2026-01-01"),
+            ("2026-01-01", "2027-04-17"),
+            ("2026-05-01", "2026-04-01"),
+            ("2025-02-29", "2025-03-01"),
+            ("not-a-date", "2026-01-01"),
+        ]
+        for df, dt in cases:
+            py_lo, py_hi = _expand.clean_window(df, dt, today)
+            lean_resp = _run_lean(
+                {
+                    "op": "expand_clean_window",
+                    "date_from": df,
+                    "date_to": dt,
+                    "today": today_json,
+                }
+            )
+            self.assertEqual((lean_resp["date_from"], lean_resp["date_to"]), (py_lo, py_hi))
+
+    def test_guard_terms_conformance(self) -> None:
+        prompt = 'Check "harbour lights" with HybridChunks and Dan Maycock before v1.14.'
+        verbatim = _expand.verbatim_terms(prompt)
+        scenarios: list[list[SearchSpec]] = [
+            [],
+            [
+                SearchSpec(query="harbour status", terms=("HybridChunks",)),
+                SearchSpec(query="maycock notes", terms=("v1.14",)),
+            ],
+            [
+                SearchSpec(query="all present", terms=('"harbour lights"', "hybridchunks", "v1.14", "Dan Maycock")),
+            ],
+        ]
+        for searches in scenarios:
+            py_out, py_back = _expand.guard_terms(searches, prompt)
+            lean_resp = _run_lean(
+                {
+                    "op": "expand_guard_terms",
+                    "searches": [
+                        {
+                            "query": s.query,
+                            "terms": list(s.terms),
+                            "date_from": s.date_from,
+                            "date_to": s.date_to,
+                        }
+                        for s in searches
+                    ],
+                    "verbatim_terms": verbatim,
+                }
+            )
+            self.assertEqual(lean_resp["put_back"], py_back)
+            self.assertEqual(
+                [(s["query"], tuple(s["terms"]), s["date_from"], s["date_to"]) for s in lean_resp["searches"]],
+                [(s.query, s.terms, s.date_from, s.date_to) for s in py_out],
+            )
+
+    def test_normalize_decision_conformance(self) -> None:
+        cases: list[tuple[Any, dict[str, Any]]] = [
+            (
+                GateDecision(needs_memory=0.75, skip=False, reason="ok", model="jev", tokens_in=10, tokens_out=2),
+                {
+                    "kind": "decision",
+                    "needs_memory": _rat(3, 4),
+                    "skip": False,
+                    "reason": "ok",
+                    "model": "jev",
+                    "tokens_in": 10,
+                    "tokens_out": 2,
+                },
+            ),
+            (True, {"kind": "bool", "value": True}),
+            (False, {"kind": "bool", "value": False}),
+            (0.4, {"kind": "num", "value": _rat(2, 5), "is_finite": True}),
+            (1.5, {"kind": "num", "value": _rat(3, 2), "is_finite": True}),
+            (float("nan"), {"kind": "num", "value": _rat(0, 1), "is_finite": False}),
+            (
+                {"needs_memory": 0.6, "skip": True, "reason": "cached"},
+                {"kind": "mapping", "needs_memory": _rat(3, 5), "is_num": True, "skip": True, "reason": "cached"},
+            ),
+            ({"skip": True}, {"kind": "mapping", "needs_memory": None, "is_num": True}),
+            ("invalid-string", {"kind": "invalid", "label": "str"}),
+        ]
+        for py_in, lean_in in cases:
+            py_ok = True
+            py_dec = None
+            try:
+                py_dec = _expand.normalize_decision(py_in)
+            except ValueError:
+                py_ok = False
+            lean_resp = _run_lean({"op": "expand_normalize_decision", "input": lean_in})
+            self.assertEqual(lean_resp["ok"], py_ok, f"mismatch for {py_in!r}")
+            if py_ok and py_dec is not None:
+                d = lean_resp["decision"]
+                self.assertAlmostEqual(d["needs_memory"]["num"] / d["needs_memory"]["den"], py_dec.needs_memory, places=12)
+                self.assertEqual(d["skip"], py_dec.skip)
+                self.assertEqual(d["reason"], py_dec.reason)
+                self.assertEqual(d["model"], py_dec.model)
+
+    def test_merge_records_conformance(self) -> None:
+        def mk_mem(
+            doc_id: str,
+            source: str,
+            chunk: str,
+            score_pair: tuple[int, int],
+            *,
+            item_id: str | None = None,
+            rel_pair: tuple[int, int] | None = None,
+            exact_snippet: str | None = None,
+        ) -> tuple[RecalledMemory, dict[str, Any]]:
+            py_m = RecalledMemory(
+                content=chunk,
+                original_chunk=chunk,
+                source=source,
+                score=score_pair[0] / score_pair[1],
+                scores={"hybrid_chunk": score_pair[0] / score_pair[1]},
+                metadata={},
+                bank_id="bank-expand",
+                document_id=doc_id,
+                item_id=item_id,
+                relevance_score=(rel_pair[0] / rel_pair[1]) if rel_pair is not None else None,
+                exact_snippet=exact_snippet,
+            )
+            lean_m = {
+                "document_id": doc_id,
+                "item_id": item_id,
+                "source": source,
+                "original_chunk": chunk,
+                "score": _rat(*score_pair),
+                "relevance_score": _rat(*rel_pair) if rel_pair is not None else None,
+                "has_exact_snippet": exact_snippet is not None,
+            }
+            return py_m, lean_m
+
+        # Same doc across searches (tie-break by exact_snippet), plus wording near-copy and meaning near-copy
+        d1_s1 = mk_mem("d1", "s1.md", "alpha beta gamma delta", (5, 10), item_id="i1")
+        d1_s2 = mk_mem("d1", "s1.md", "alpha beta gamma delta", (5, 10), item_id="i1", exact_snippet="<<alpha>>")
+        d2_word_copy = mk_mem("d2", "s2.md", "alpha beta gamma delta", (3, 10), item_id="i2")
+        d3_meaning_copy = mk_mem("d3", "s3.md", "completely different wording about lanterns", (4, 10), item_id="i3")
+        d4_distinct = mk_mem("d4", "s4.md", "harbour tide schedule for autumn", (2, 10), item_id="i4")
+
+        per_search = {
+            2: [d1_s2],
+            1: [d1_s1, d2_word_copy, d3_meaning_copy, d4_distinct],
+        }
+        vectors = {
+            "i1": [10, 0],
+            "i3": [9, 1],  # cos = 9/sqrt(82) ~ 0.994 >= 0.90
+            "i4": [0, 10],
+        }
+
+        for vec_arg in (None, vectors):
+            py_per = {n: [p for p, _ in items] for n, items in per_search.items()}
+            py_vecs = ({k: [float(x) for x in v] for k, v in vec_arg.items()} if vec_arg is not None else None)
+            py_out = _expand.merge_records(py_per, vectors=py_vecs)
+
+            lean_resp = _run_lean(
+                {
+                    "op": "expand_merge_records",
+                    "per_search": {str(n): [lm for _, lm in items] for n, items in per_search.items()},
+                    "vectors": vec_arg,
+                }
+            )
+            lean_out = lean_resp["merged"]
+            self.assertEqual(len(lean_out), len(py_out))
+            for lm, pm in zip(lean_out, py_out):
+                self.assertEqual(lm["document_id"], pm.document_id)
+                self.assertEqual(lm["source"], pm.source)
+                self.assertAlmostEqual(
+                    lm["relevance_score"]["num"] / lm["relevance_score"]["den"],
+                    pm.relevance_score,
+                    places=12,
+                )
+                self.assertEqual(tuple(lm["found_by"]), pm.found_by)
+                self.assertEqual(tuple(lm["collapsed_ids"]), pm.collapsed_ids or ())
+                self.assertEqual(tuple(lm["collapsed_sources"]), pm.collapsed_sources or ())
+
+
+class TestChunkerRegistryDifferential(unittest.TestCase):
+    def test_chunk_paragraphs_conformance(self) -> None:
+        cases: list[tuple[str, int, int]] = [
+            ("", 1000, 100),
+            ("   \n\n  \t  ", 100, 20),
+            ("Para one.\n\nPara two.\n \t \n\nPara three.", 20, 5),
+            ("alpha beta gamma delta epsilon zeta eta theta iota kappa", 18, 6),
+            ("supercalifragilisticexpialidocious", 10, 3),
+            ("one two three\n\nfour five six\n\nseven eight", 15, 10),
+            ("hello", 0, 10),
+        ]
+        for text, max_chars, overlap in cases:
+            py_ok = True
+            py_chunks = []
+            try:
+                py_chunks = _chunker.chunk_paragraphs(text, max_chars=max_chars, overlap=overlap)
+            except ValueError:
+                py_ok = False
+
+            lean_resp = _run_lean(
+                {
+                    "op": "chunker_chunk_paragraphs",
+                    "text": text,
+                    "max_chars": max_chars,
+                    "overlap": overlap,
+                }
+            )
+            self.assertEqual(lean_resp["ok"], py_ok, f"ok mismatch for max_chars={max_chars}")
+            if py_ok:
+                lean_chunks = lean_resp["chunks"]
+                self.assertEqual(len(lean_chunks), len(py_chunks))
+                for lc, pc in zip(lean_chunks, py_chunks):
+                    self.assertEqual(lc["ordinal"], pc.ordinal)
+                    self.assertEqual(lc["char_start"], pc.char_start)
+                    self.assertEqual(lc["char_end"], pc.char_end)
+                    self.assertEqual(lc["content"], pc.content)
+                    self.assertEqual(text[lc["char_start"]:lc["char_end"]], lc["content"])
+
+    def test_validate_channel_config_conformance(self) -> None:
+        cases: list[Any] = [
+            [],
+            [{"name": "hybrid_chunk"}],
+            [{"name": "hybrid_chunk", "enabled": True, "weight": 0}],
+            [{"name": "hybrid_chunk", "enabled": False, "weight": 2.5, "params": {"ef_search": 80}}],
+            "not-a-list",
+            [{"name": "dense_chunk"}],
+            [{}],
+            [{"name": "hybrid_chunk"}, {"name": "hybrid_chunk"}],
+            [{"name": "hybrid_chunk", "weight": -1}],
+            [{"name": "hybrid_chunk", "weight": True}],
+            [{"name": "hybrid_chunk", "weight": None}],
+        ]
+        for cfg in cases:
+            py_ok = True
+            try:
+                channel_registry.validate_channel_config(cfg)
+            except ValueError:
+                py_ok = False
+            lean_resp = _run_lean({"op": "registry_validate_channel_config", "config": cfg})
+            self.assertEqual(lean_resp["valid"], py_ok, f"validity mismatch for cfg={cfg!r}")
+
+    def test_effective_channel_config_and_build_conformance(self) -> None:
+        cases: list[list[dict[str, Any]]] = [
+            [],
+            [{"name": "dense_chunk", "weight": 1}, {"name": "meta", "enabled": True}],
+            [{"name": "hybrid_chunk", "enabled": True, "weight": 2.0}],
+            [{"name": "hybrid_chunk", "enabled": False}],
+            [{"name": "dense_chunk"}, {"name": "hybrid_chunk", "enabled": True, "weight": 0.5}],
+        ]
+        for stored in cases:
+            py_eff = channel_registry.effective_channel_config(stored)
+            py_ign = channel_registry.ignored_channels(stored)
+            py_built = channel_registry.build_channels(py_eff)
+
+            lean_resp = _run_lean({"op": "registry_effective_channel_config", "stored": stored})
+            self.assertEqual([e.get("name") for e in lean_resp["effective"]], [e.get("name") for e in py_eff])
+            self.assertEqual(lean_resp["ignored"], py_ign)
+            self.assertEqual(lean_resp["built_names"], [c.name for c in py_built])
 
 if __name__ == "__main__":
     unittest.main()
