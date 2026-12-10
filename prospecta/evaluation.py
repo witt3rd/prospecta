@@ -26,12 +26,14 @@ either gold, or cover@10 0.03 or more on questions with two or more gold notes.
 from __future__ import annotations
 
 import copy
+import ctypes
 import json
-import re
 import sys
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from prospecta._template import render_prompt
 from prospecta.stages import parse_json_object, read_recall_config
@@ -39,6 +41,130 @@ from prospecta.stages import parse_json_object, read_recall_config
 MARGIN = 0.03
 TOP = 10
 METRICS = ("hit1", "hit10", "mrr", "cover10")
+
+
+def _load_core_ffi():
+    try:
+        from prospecta._core_ffi import load_core_library
+        return load_core_library
+    except ModuleNotFoundError:
+        import importlib.util
+
+        mod_path = Path(__file__).resolve().with_name("_core_ffi.py")
+        spec = importlib.util.spec_from_file_location("_prospecta_core_ffi_standalone", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.load_core_library
+
+
+load_core_library = _load_core_ffi()
+
+_INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+
+
+def _eval_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Eval(1)
+        if not res:
+            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Eval returned NULL")
+        tag = ctypes.c_uint8.from_address(res + 7).value
+        lib.lean_dec_ref_cold(res)
+        if tag != 0:
+            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Eval failed (tag={tag})")
+
+        for sym in (
+            "prospecta_lean_eval_norm_note_name",
+            "prospecta_lean_eval_score_ranking",
+            "prospecta_lean_eval_abstention_counts",
+            "prospecta_lean_eval_summarize",
+            "prospecta_lean_eval_parse_questions",
+            "prospecta_lean_eval_ablation_verdict",
+        ):
+            fn = getattr(lib, sym)
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = ctypes.c_void_p
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> int:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return int(ptr)
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj_ptr: int) -> str:
+    if not obj_ptr:
+        raise RuntimeError("Lean Eval FFI returned NULL string object")
+    try:
+        size = ctypes.c_size_t.from_address(obj_ptr + _LEAN_STR_SIZE_OFFSET).value
+        return ctypes.string_at(obj_ptr + _LEAN_STR_DATA_OFFSET, size - 1).decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj_ptr)
+
+
+def _call_eval_str(sym: str, arg: str) -> dict[str, Any]:
+    lib = _eval_lib()
+    fn = getattr(lib, sym)
+    out_obj = fn(_mk_lean_str(lib, arg))
+    return json.loads(_read_and_dec_lean_str(lib, out_obj))
+
+
+def _call_eval_json(sym: str, payload: dict[str, Any]) -> dict[str, Any]:
+    resp = _call_eval_str(sym, json.dumps(payload))
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error") or f"{sym} failed")
+    return resp
+
+
+def _rat(value: float | int | Fraction) -> dict[str, int]:
+    f = Fraction(value).limit_denominator(10_000_000)
+    return {"num": int(f.numerator), "den": int(f.denominator)}
+
+
+def _rat_float(r: dict[str, Any]) -> float:
+    return int(r["num"]) / int(r["den"])
+
+
+def _encode_metric_score(sc: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "hit1": _rat(sc["hit1"]),
+        "hit10": _rat(sc["hit10"]),
+        "mrr": _rat(sc["mrr"]),
+        "cover10": _rat(sc["cover10"]),
+        "first_rank": sc.get("first_rank"),
+    }
+
+
+def _encode_metric_summary(ms: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "hit1": _rat(ms["hit1"]),
+        "hit10": _rat(ms["hit10"]),
+        "mrr": _rat(ms["mrr"]),
+        "cover10": _rat(ms["cover10"]),
+        "n": int(ms["n"]),
+    }
+
+
+def _decode_metric_summary(ms: dict[str, Any]) -> dict[str, Any]:
+    return {m: _rat_float(ms[m]) for m in METRICS} | {"n": int(ms["n"])}
 
 
 @dataclass(frozen=True)
@@ -52,85 +178,27 @@ class Question:
 
 
 def _norm(name: str) -> str:
-    n = name.strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
-    return n[:-3] if n.endswith(".md") else n
-
-
-def _names(value: str) -> list[str]:
-    return [p.strip() for p in re.split(r"[,;]", value) if p.strip()]
-
-
-def _parse_qblocks(text: str) -> list[Question]:
-    """The project's questions.md: `### Qnnn` blocks with `class:` / `question:` /
-    `gold:` (and optional `gold2:` / `answer:`) lines; `question:` may continue
-    on the following unlabelled lines."""
-    out: list[Question] = []
-    for block in re.split(r"^###[ \t]+", text, flags=re.M)[1:]:
-        head, _, body = block.partition("\n")
-        qid = head.strip().split()[0] if head.strip() else ""
-        if not qid:
-            raise ValueError("a question block has an empty id after '###'")
-        fields: dict[str, str] = {}
-        last = None
-        for line in body.splitlines():
-            m = re.match(r"^[-*]?\s*(gold2|gold|answer|class|question):[ \t]*(.*)$", line.strip(), re.I)
-            if m:
-                last = m.group(1).lower()
-                fields[last] = m.group(2).strip()
-            elif line.strip() and last == "question":
-                fields["question"] += " " + line.strip()
-        if not fields.get("question"):
-            raise ValueError(f"question {qid}: no `question:` line")
-        gold = _names(fields.get("gold", ""))
-        if not gold:
-            raise ValueError(f"question {qid}: no `gold:` line")
-        out.append(Question(
-            id=qid, text=fields["question"], gold=gold, gold2=_names(fields.get("gold2", "")),
-            cls=fields.get("class", ""), answer=fields.get("answer") or None))
-    return out
+    resp = _call_eval_str("prospecta_lean_eval_norm_note_name", name)
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error") or "prospecta_lean_eval_norm_note_name failed")
+    return str(resp["norm"])
 
 
 def parse_questions(text: str) -> list[Question]:
-    if re.search(r"^###[ \t]+Q", text, flags=re.M) and not re.search(r"^##[ \t]+[^#]", text, flags=re.M):
-        out = _parse_qblocks(text)
-        ids = [q.id for q in out]
-        dup = {i for i in ids if ids.count(i) > 1}
-        if dup:
-            raise ValueError(f"duplicate question ids: {sorted(dup)}")
-        if out:
-            return out
-    out: list[Question] = []
-    blocks = re.split(r"^##[ \t]+", text, flags=re.M)[1:]
-    for block in blocks:
-        head, _, body = block.partition("\n")
-        qid, _, cls = head.partition("|")
-        qid, cls = qid.strip(), cls.strip()
-        if not qid:
-            raise ValueError("a question block has an empty id after '##'")
-        fields: dict[str, str] = {}
-        lines: list[str] = []
-        for line in body.splitlines():
-            m = re.match(r"^(gold2|gold|answer|class):[ \t]*(.*)$", line.strip(), re.I)
-            if m:
-                fields[m.group(1).lower()] = m.group(2).strip()
-            elif line.strip():
-                lines.append(line.strip())
-        question = " ".join(lines)
-        if not question:
-            raise ValueError(f"question {qid}: no question text")
-        gold = _names(fields.get("gold", ""))
-        if not gold:
-            raise ValueError(f"question {qid}: no `gold:` line")
-        out.append(Question(
-            id=qid, text=question, gold=gold, gold2=_names(fields.get("gold2", "")),
-            cls=fields.get("class", cls), answer=fields.get("answer") or None))
-    if not out:
-        raise ValueError("no questions found (expected '## <id>' or '### Qnnn' blocks)")
-    ids = [q.id for q in out]
-    dup = {i for i in ids if ids.count(i) > 1}
-    if dup:
-        raise ValueError(f"duplicate question ids: {sorted(dup)}")
-    return out
+    resp = _call_eval_str("prospecta_lean_eval_parse_questions", text)
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error") or "parse_questions failed")
+    return [
+        Question(
+            id=q["id"],
+            text=q["text"],
+            gold=list(q["gold"]),
+            gold2=list(q["gold2"]),
+            cls=q["cls"],
+            answer=q["answer"],
+        )
+        for q in resp["questions"]
+    ]
 
 
 def load_questions(path: str | Path) -> list[Question]:
@@ -141,19 +209,13 @@ def load_questions(path: str | Path) -> list[Question]:
 
 def score_ranking(ranked: list[str], gold: list[str]) -> dict:
     """Metrics for one question and one gold; `ranked` are note names, best first."""
-    g = {_norm(x) for x in gold}
-    seen: list[str] = []
-    for r in ranked:   # note-level: a note counts once, at its best position
-        n = _norm(r)
-        if n not in seen:
-            seen.append(n)
-    first = next((i + 1 for i, n in enumerate(seen) if n in g), None)
+    resp = _call_eval_json("prospecta_lean_eval_score_ranking", {"ranked": ranked, "gold": gold})
     return {
-        "hit1": 1.0 if first == 1 else 0.0,
-        "hit10": 1.0 if first is not None and first <= TOP else 0.0,
-        "mrr": 1.0 / first if first else 0.0,
-        "cover10": len(g & set(seen[:TOP])) / len(g),
-        "first_rank": first,
+        "hit1": _rat_float(resp["hit1"]),
+        "hit10": _rat_float(resp["hit10"]),
+        "mrr": _rat_float(resp["mrr"]),
+        "cover10": _rat_float(resp["cover10"]),
+        "first_rank": resp["first_rank"],
     }
 
 
@@ -164,12 +226,19 @@ def abstention_counts(rows: list[dict]) -> dict:
     right; None: no ground truth, unjudged). The two numbers always come together;
     `false_abstain` is None only when no row has ground truth; with ground truth
     and no abstention it is 0."""
-    abst = [r for r in rows if r.get("abstained")]
-    judged = [r for r in rows if r.get("has_gold") is not None]
-    return {"abstained": len(abst),
-            "false_abstain": sum(bool(r["abstained"]) and bool(r["has_gold"])
-                                 for r in judged) if judged else None,
-            "ground_truth": len(judged)}
+    norm_rows = [
+        {
+            "abstained": bool(r.get("abstained")),
+            "has_gold": None if r.get("has_gold") is None else bool(r.get("has_gold")),
+        }
+        for r in rows
+    ]
+    resp = _call_eval_json("prospecta_lean_eval_abstention_counts", {"rows": norm_rows})
+    return {
+        "abstained": int(resp["abstained"]),
+        "false_abstain": resp["false_abstain"],
+        "ground_truth": int(resp["ground_truth"]),
+    }
 
 
 def format_abstention(c: dict) -> str:
@@ -177,26 +246,28 @@ def format_abstention(c: dict) -> str:
     return f"abstained {c['abstained']}, false abstain {fa} (of {c['ground_truth']} questions with ground truth)"
 
 
-def _mean(rows: list[dict], key: str) -> float:
-    return sum(r[key] for r in rows) / len(rows) if rows else 0.0
-
-
 def summarize(per_question: list[dict]) -> dict:
     """Aggregate per-question score rows ({gold, gold2?, n_gold, cls}) into means."""
-    out: dict = {"n": len(per_question),
-                 "abstention": abstention_counts(per_question)}
-    for which in ("gold", "gold2"):
-        rows = [q[which] for q in per_question if q.get(which)]
-        out[which] = {m: _mean(rows, m) for m in METRICS} | {"n": len(rows)}
-    multi = [q["gold"] for q in per_question if q["n_gold"] >= 2]
-    out["multinote_cover10"] = _mean(multi, "cover10") if multi else None
-    by_cls: dict[str, list[dict]] = {}
-    for q in per_question:
-        if q["cls"]:
-            by_cls.setdefault(q["cls"], []).append(q["gold"])
-    out["by_class"] = {c: {m: _mean(r, m) for m in METRICS} | {"n": len(r)}
-                       for c, r in sorted(by_cls.items())}
-    return out
+    rows = [
+        {
+            "gold": _encode_metric_score(q["gold"]),
+            "gold2": _encode_metric_score(q["gold2"]) if q.get("gold2") else None,
+            "n_gold": int(q["n_gold"]),
+            "cls": q.get("cls") or "",
+            "abstained": bool(q.get("abstained")),
+            "has_gold": None if q.get("has_gold") is None else bool(q.get("has_gold")),
+        }
+        for q in per_question
+    ]
+    resp = _call_eval_json("prospecta_lean_eval_summarize", {"per_question": rows})
+    return {
+        "n": int(resp["n"]),
+        "abstention": resp["abstention"],
+        "gold": _decode_metric_summary(resp["gold"]),
+        "gold2": _decode_metric_summary(resp["gold2"]),
+        "multinote_cover10": None if resp["multinote_cover10"] is None else _rat_float(resp["multinote_cover10"]),
+        "by_class": {c: _decode_metric_summary(ms) for c, ms in resp["by_class"].items()},
+    }
 
 
 # ----------------------------------------------------------------- variants
@@ -215,21 +286,25 @@ def ablation_variants(channel_config: list[dict], recall_cfg: dict) -> list[dict
 
 def verdict(full: dict, variant: dict, kind: str = "stage_off") -> dict:
     """Does the ablation cost at least MARGIN?"""
-    deltas: dict[str, float] = {}
-    for which in ("gold", "gold2"):
-        if full[which]["n"] == 0:
-            continue
-        for m in ("hit10", "hit1", "mrr", "cover10"):
-            deltas[f"{which}.{m}"] = variant[which][m] - full[which][m]
-    if full.get("multinote_cover10") is not None:
-        deltas["multinote.cover10"] = (variant["multinote_cover10"] or 0.0) - full["multinote_cover10"]
-    sign = -1.0                                 # ablation: a drop is what counts
-    # cover@10 counts only on the multi-note questions (design 8.7)
-    hit = [k for k, d in deltas.items()
-           if not (k.endswith(".cover10") and not k.startswith("multinote."))
-           and sign * d >= MARGIN - 1e-9]
-    earns = bool(hit)
-    return {"deltas": deltas, "earns": earns, "because": hit}
+    payload = {
+        "margin": _rat(MARGIN),
+        "full": {
+            "gold": _encode_metric_summary(full["gold"]),
+            "gold2": _encode_metric_summary(full["gold2"]) if full.get("gold2") else None,
+            "multinote_cover10": None if full.get("multinote_cover10") is None else _rat(full["multinote_cover10"]),
+        },
+        "variant": {
+            "gold": _encode_metric_summary(variant["gold"]),
+            "gold2": _encode_metric_summary(variant["gold2"]) if variant.get("gold2") else None,
+            "multinote_cover10": None if variant.get("multinote_cover10") is None else _rat(variant["multinote_cover10"]),
+        },
+    }
+    resp = _call_eval_json("prospecta_lean_eval_ablation_verdict", payload)
+    return {
+        "deltas": {k: _rat_float(v) for k, v in resp["deltas"].items()},
+        "earns": bool(resp["earns"]),
+        "because": list(resp["because"]),
+    }
 
 
 # ------------------------------------------------------------------ running
