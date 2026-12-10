@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from prospecta._chunker import Chunk, chunk_file, chunk_text
+from prospecta._chunker import Chunk, ParagraphChunk, chunk_file, chunk_paragraphs, chunk_text
 
 
 def _chunks(content: str, **kwargs) -> list[Chunk]:
@@ -76,3 +76,44 @@ def test_chunk_file_reads_and_chunks(tmp_path: Path):
 def test_chunk_file_missing_returns_empty(tmp_path: Path):
     chunks = list(chunk_file(tmp_path / "nope.md"))
     assert chunks == []
+
+
+def test_chunk_paragraphs_via_ffi_basic_and_empty():
+    assert chunk_paragraphs("") == []
+    assert chunk_paragraphs("   \n\n\t  ") == []
+
+    text = "Hello there.\n\nSecond para."
+    cs = chunk_paragraphs(text)
+    assert cs == [ParagraphChunk(ordinal=0, char_start=0, char_end=len(text), content=text)]
+
+
+def test_chunk_paragraphs_via_ffi_bounds_and_overlap():
+    text = "\n\n".join(["A" * 400, "B" * 400, "tail " * 4, "C" * 400, "D" * 400])
+    cs = chunk_paragraphs(text, max_chars=1000, overlap=100)
+    assert len(cs) >= 2
+    for i, c in enumerate(cs):
+        assert c.ordinal == i
+        assert len(c.content) <= 1000
+        assert text[c.char_start:c.char_end] == c.content
+    assert cs[0].content.rstrip().endswith("tail tail tail tail")
+    assert cs[1].content.startswith("tail")
+
+
+def test_chunk_paragraphs_via_ffi_splits_long_and_rejects_non_positive():
+    text = " ".join(f"w{i}" for i in range(400))
+    cs = chunk_paragraphs(text, max_chars=200, overlap=40)
+    assert len(cs) >= 3
+    for a, b in zip(cs, cs[1:]):
+        assert len(a.content) <= 200
+        assert b.char_start < a.char_end
+        assert text[a.char_start:a.char_end] == a.content
+    assert text[cs[-1].char_start:cs[-1].char_end] == cs[-1].content
+    assert cs[-1].char_end == len(text)
+
+    for bad in (0, -5):
+        try:
+            chunk_paragraphs("hello", max_chars=bad)
+        except ValueError as exc:
+            assert "max_chars must be positive" in str(exc)
+        else:
+            raise AssertionError(f"expected ValueError for max_chars={bad}")
