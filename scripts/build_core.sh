@@ -11,6 +11,46 @@ NATIVE_DIR="${ROOT_DIR}/native"
 OUT_SO="${1:-${NATIVE_DIR}/build/libprospecta_core.so}"
 OUT_DIR="$(dirname "${OUT_SO}")"
 
+# Resolve system C compiler BEFORE adding Lean's bin dir (which bundles a freestanding clang).
+CC_BIN="${CC:-}"
+if [ -z "${CC_BIN}" ]; then
+  if command -v clang >/dev/null 2>&1; then
+    CC_BIN="$(command -v clang)"
+  elif command -v gcc >/dev/null 2>&1; then
+    CC_BIN="$(command -v gcc)"
+  elif [ -x /usr/bin/clang ]; then
+    CC_BIN="/usr/bin/clang"
+  elif [ -x /usr/bin/gcc ]; then
+    CC_BIN="/usr/bin/gcc"
+  else
+    echo "error: no C compiler (clang/gcc) found in PATH" >&2
+    exit 1
+  fi
+fi
+
+# Resolve Lean 4.35 toolchain: bypass mise shims when no mise version is active in cwd/env.
+_is_real_lean() {
+  local p="$1"
+  [ -x "${p}" ] || return 1
+  case "${p}" in
+    */shims/*) return 1 ;;
+  esac
+  local resolved
+  resolved="$(readlink -f "${p}" 2>/dev/null || echo "${p}")"
+  [ "$(basename "${resolved}")" != "mise" ] || return 1
+  "${p}" --version >/dev/null 2>&1
+}
+
+LEAN_CUR="$(command -v lean 2>/dev/null || true)"
+if [ -z "${LEAN_CUR}" ] || ! _is_real_lean "${LEAN_CUR}"; then
+  for cand in     "${HOME}/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "${HOME}/.elan/toolchains/leanprover--lean4---4.35.0/bin"; do
+    if [ -x "${cand}/lean" ] && [ -x "${cand}/lake" ]; then
+      export PATH="${cand}:${PATH}"
+      break
+    fi
+  done
+fi
+
 if ! command -v lean >/dev/null 2>&1; then
   echo "error: lean not found in PATH" >&2
   exit 1
@@ -18,20 +58,6 @@ fi
 if ! command -v lake >/dev/null 2>&1; then
   echo "error: lake not found in PATH" >&2
   exit 1
-fi
-
-CC_BIN="${CC:-}"
-if [ -z "${CC_BIN}" ]; then
-  if command -v clang >/dev/null 2>&1; then
-    CC_BIN="clang"
-  elif command -v gcc >/dev/null 2>&1; then
-    CC_BIN="gcc"
-  elif command -v leanc >/dev/null 2>&1; then
-    CC_BIN="leanc"
-  else
-    echo "error: no C compiler (clang/gcc/leanc) found in PATH" >&2
-    exit 1
-  fi
 fi
 
 LEAN_PREFIX="$(lean --print-prefix)"
