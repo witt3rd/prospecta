@@ -144,3 +144,22 @@ def test_deduplicate_near_copies_via_lean_ffi():
     assert collapsed == {0: 3, 1: 3}
 
     assert deduplicate_near_copies([], []) == ([], {})
+
+
+def test_deduplicate_by_meaning_via_lean_ffi():
+    from prospecta.stages import deduplicate_by_meaning
+
+    vectors = [
+        [1.0, 0.0, 0.0],          # 0: collapses into 1
+        [0.99, 0.1, 0.0],         # 1: best-scored survivor
+        None,                     # 2: missing vector -> kept as is
+        [0.0, 0.0, 0.0],          # 3: zero norm -> kept as is
+        [1.0, 2.0],               # 4: wrong dim -> kept as is
+        [float("nan"), 1.0, 0.0], # 5: non-finite -> kept as is
+        [0.0, 1.0, 0.0],          # 6: orthogonal -> kept
+    ]
+    survivors, collapsed = deduplicate_by_meaning(vectors, [1, 0, 2, 3, 4, 5, 6], threshold=0.90)
+    assert survivors == [1, 2, 3, 4, 5, 6]
+    assert collapsed == {0: 1}
+
+    assert deduplicate_by_meaning([], []) == ([], {})

@@ -104,20 +104,26 @@ def _stages_lib() -> ctypes.CDLL:
         lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
         lib.lean_dec_ref_cold.restype = None
 
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages.restype = ctypes.c_void_p
+        for init_sym in (
+            "initialize_ProspectaSpec_ProspectaSpec_FFI_Stages",
+            "initialize_ProspectaSpec_ProspectaSpec_FFI_Expand",
+        ):
+            init_fn = getattr(lib, init_sym)
+            init_fn.argtypes = [ctypes.c_uint8]
+            init_fn.restype = ctypes.c_void_p
 
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Stages(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Stages returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Stages failed (tag={tag})")
+            res = init_fn(1)
+            if not res:
+                raise RuntimeError(f"{init_sym} returned NULL")
+            tag = ctypes.c_uint8.from_address(res + 7).value
+            lib.lean_dec_ref_cold(res)
+            if tag != 0:
+                raise RuntimeError(f"{init_sym} failed (tag={tag})")
 
         for sym in (
             "prospecta_lean_stages_validate_recall_config",
             "prospecta_lean_stages_deduplicate_near_copies",
+            "prospecta_lean_expand_deduplicate_by_meaning",
         ):
             fn = getattr(lib, sym)
             fn.argtypes = [ctypes.c_void_p]
@@ -378,14 +384,21 @@ def deduplicate_near_copies(texts: Sequence[str], order: Sequence[int],
     return survivors, collapsed
 
 
-def _numpy():
-    """numpy when it is installed (pgvector needs it, so it is), else None: the pure-Python path
-    below gives the same answer, only slower."""
-    try:
-        import numpy
-        return numpy
-    except ImportError:         # pragma: no cover
+def _quantize_opt_vector(vec: Sequence[float] | None) -> list[int] | None:
+    if vec is None:
         return None
+    vals: list[float] = []
+    for x in vec:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+            return []
+        vals.append(float(x))
+    if not vals:
+        return []
+    max_abs = max(abs(x) for x in vals)
+    if max_abs == 0.0:
+        return [0] * len(vals)
+    scale = 1_000_000.0 / max_abs
+    return [int(round(x * scale)) for x in vals]
 
 
 def deduplicate_by_meaning(vectors: Sequence[Sequence[float] | None], order: Sequence[int],
@@ -396,53 +409,20 @@ def deduplicate_by_meaning(vectors: Sequence[Sequence[float] | None], order: Seq
     a record is compared with the kept ones only, never with one that collapsed. A record without a
     usable vector (None, zero, not finite, or not of the usual length) is kept as it is and never
     compared. Returns (the surviving indexes, in `order`; {collapsed index: the survivor it
-    collapsed into}), like deduplicate_near_copies."""
-    sizes: dict[int, int] = {}
-    for i in order:
-        v = vectors[i]
-        if v is not None:
-            sizes[len(v)] = sizes.get(len(v), 0) + 1
-    dim = max(sizes, key=lambda d: (sizes[d], d), default=0)
-    np = _numpy()
-    unit: dict[int, Any] = {}
-    for i in order:
-        v = vectors[i]
-        if v is None or len(v) != dim or dim == 0:
-            continue
-        if np is not None:
-            a = np.asarray(v, dtype=np.float64)
-            norm = float(np.linalg.norm(a)) if np.isfinite(a).all() else 0.0
-            if norm > 0:
-                unit[i] = a / norm
-        else:
-            vals = [float(x) for x in v]
-            norm = math.sqrt(sum(x * x for x in vals)) if all(math.isfinite(x) for x in vals) else 0.0
-            if norm > 0:
-                unit[i] = [x / norm for x in vals]
-    survivors: list[int] = []
-    collapsed: dict[int, int] = {}
-    kept: list[int] = []                    # the survivors that have a vector, best first
-    matrix = np.zeros((len(unit), dim)) if np is not None else None
-    for i in order:
-        u = unit.get(i)
-        if u is None:
-            survivors.append(i)
-            continue
-        twin = None
-        if kept:
-            if np is not None:
-                hits = np.flatnonzero(matrix[:len(kept)] @ u >= threshold - 1e-12)
-                twin = kept[int(hits[0])] if len(hits) else None
-            else:
-                twin = next((k for k in kept
-                             if sum(x * y for x, y in zip(unit[k], u)) >= threshold - 1e-12), None)
-        if twin is not None:
-            collapsed[i] = twin
-            continue
-        survivors.append(i)
-        if matrix is not None:
-            matrix[len(kept)] = u
-        kept.append(i)
+    collapsed into}), like deduplicate_near_copies.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Expand.leanExpandDeduplicateByMeaning`)
+    and invoked via `libprospecta_core` FFI."""
+    resp = _call_stages_lean(
+        "prospecta_lean_expand_deduplicate_by_meaning",
+        {
+            "vectors": [_quantize_opt_vector(v) for v in vectors],
+            "order": [int(i) for i in order],
+            "threshold": _to_exact_rat(threshold),
+        },
+    )
+    survivors = [int(i) for i in resp["survivors"]]
+    collapsed = {int(i): int(twin) for i, twin in resp["collapsed"]}
     return survivors, collapsed
 
 
