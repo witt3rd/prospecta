@@ -34,11 +34,19 @@ _BUILD_SCRIPT = _REPO_ROOT / "scripts" / "build_core.sh"
 
 
 def _lean_toolchain_available() -> bool:
-    return (
-        shutil.which("lean") is not None
-        and shutil.which("lake") is not None
-        and (shutil.which("clang") is not None or shutil.which("gcc") is not None or shutil.which("leanc") is not None)
-    )
+    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
+    if not has_cc:
+        return False
+    if shutil.which("lean") is not None and shutil.which("lake") is not None:
+        return True
+    for base in (
+        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.35.0" / "bin",
+        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"),
+        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.35.0" / "bin",
+    ):
+        if (base / "lean").is_file() and (base / "lake").is_file():
+            return True
+    return False
 
 
 class TestCoreFFIScaffold(unittest.TestCase):

@@ -11,6 +11,57 @@ NATIVE_DIR="${ROOT_DIR}/native"
 OUT_SO="${1:-${NATIVE_DIR}/build/libprospecta_core.so}"
 OUT_DIR="$(dirname "${OUT_SO}")"
 
+# Resolve Lean 4.35 toolchain even when invoked under mise shims without an active dir config.
+_resolve_lean_bin() {
+  local lean_cmd
+  lean_cmd="$(command -v lean 2>/dev/null || true)"
+  if [ -n "${lean_cmd}" ]; then
+    local resolved
+    resolved="$(readlink -f "${lean_cmd}" 2>/dev/null || echo "${lean_cmd}")"
+    if [[ "${lean_cmd}" != *"/shims/"* ]] && [ "$(basename "${resolved}")" != "mise" ]; then
+      return 0
+    fi
+  fi
+
+  local candidate
+  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.35.0/bin"; do
+    if [ -x "${candidate}/lean" ] && [ -x "${candidate}/lake" ]; then
+      export PATH="${candidate}:${PATH}"
+      return 0
+    fi
+  done
+
+  if command -v mise >/dev/null 2>&1; then
+    local mise_dir
+    mise_dir="$(mise where github:leanprover/lean4@4.35.0 2>/dev/null || true)"
+    if [ -n "${mise_dir}" ] && [ -x "${mise_dir}/bin/lean" ]; then
+      export PATH="${mise_dir}/bin:${PATH}"
+      return 0
+    fi
+  fi
+}
+
+# Resolve system C compiler before prepending Lean toolchain bin/ (Lean ships a bare clang).
+CC_BIN="${CC:-}"
+if [ -z "${CC_BIN}" ]; then
+  if command -v clang >/dev/null 2>&1; then
+    CC_BIN="$(command -v clang)"
+  elif command -v gcc >/dev/null 2>&1; then
+    CC_BIN="$(command -v gcc)"
+  elif [ -x /usr/bin/clang ]; then
+    CC_BIN="/usr/bin/clang"
+  elif [ -x /usr/bin/gcc ]; then
+    CC_BIN="/usr/bin/gcc"
+  elif command -v leanc >/dev/null 2>&1; then
+    CC_BIN="$(command -v leanc)"
+  else
+    echo "error: no C compiler (clang/gcc/leanc) found in PATH" >&2
+    exit 1
+  fi
+fi
+
+_resolve_lean_bin
+
 if ! command -v lean >/dev/null 2>&1; then
   echo "error: lean not found in PATH" >&2
   exit 1
@@ -23,31 +74,6 @@ fi
 LEAN_PREFIX="$(lean --print-prefix)"
 LEAN_INC="${LEAN_PREFIX}/include"
 LEAN_LIB="${LEAN_PREFIX}/lib/lean"
-
-CC_BIN="${CC:-}"
-if [ -z "${CC_BIN}" ]; then
-  if [ -x /usr/bin/clang ]; then
-    CC_BIN="/usr/bin/clang"
-  elif [ -x /usr/bin/gcc ]; then
-    CC_BIN="/usr/bin/gcc"
-  elif command -v clang >/dev/null 2>&1; then
-    CC_BIN="$(command -v clang)"
-  elif command -v gcc >/dev/null 2>&1; then
-    CC_BIN="$(command -v gcc)"
-  elif command -v leanc >/dev/null 2>&1; then
-    CC_BIN="$(command -v leanc)"
-  else
-    echo "error: no C compiler (clang/gcc/leanc) found in PATH" >&2
-    exit 1
-  fi
-fi
-
-# When using Lean's bundled clang directly, its resource-dir lacks C stdlib headers
-# unless ${LEAN_INC}/clang is added as a system include directory.
-EXTRA_INC_FLAGS=()
-if [ -d "${LEAN_INC}/clang" ] && [[ "${CC_BIN}" == "${LEAN_PREFIX}/"* ]]; then
-  EXTRA_INC_FLAGS+=(-isystem "${LEAN_INC}/clang")
-fi
 
 # Build all ProspectaSpec.FFI.* modules currently present under spec/ProspectaSpec/FFI/.
 FFI_MODULES=()
@@ -87,14 +113,14 @@ OBJS=()
 idx=0
 for c_file in "${C_FILES[@]}"; do
   obj="${OBJ_DIR}/lean_${idx}.o"
-  "${CC_BIN}" -c -fPIC -O2 "${EXTRA_INC_FLAGS[@]}" -isystem "${LEAN_INC}" -o "${obj}" "${c_file}"
+  "${CC_BIN}" -c -fPIC -O2 -isystem "${LEAN_INC}" -o "${obj}" "${c_file}"
   OBJS+=("${obj}")
   idx=$((idx + 1))
 done
 
 # Compile C23 native shim with strict warning flags
 SHIM_OBJ="${OBJ_DIR}/prospecta_core_shim.o"
-"${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic   "${EXTRA_INC_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}"   -o "${SHIM_OBJ}" "${NATIVE_DIR}/prospecta_core_shim.c"
+"${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic   -I"${NATIVE_DIR}" -isystem "${LEAN_INC}"   -o "${SHIM_OBJ}" "${NATIVE_DIR}/prospecta_core_shim.c"
 OBJS+=("${SHIM_OBJ}")
 
 # Link shared library against Lean runtime shared libraries with rpath
