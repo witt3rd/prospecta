@@ -2,9 +2,7 @@
 derived from parsed frontmatter and/or retain metadata (migration 0005)."""
 from __future__ import annotations
 
-import ctypes
 import datetime as _dt
-import json
 import logging
 import os
 from pathlib import Path
@@ -16,8 +14,8 @@ logger = logging.getLogger(__name__)
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta._core_ffi import call_lean_json, init_lean_module, load_core_library
+        return load_core_library, init_lean_module, call_lean_json
     except ModuleNotFoundError:
         import importlib.util
 
@@ -26,64 +24,16 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod.load_core_library, mod.init_lean_module, mod.call_lean_json
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+load_core_library, _init_lean_module, _call_lean_json = _load_core_ffi()
 
 
-def _filters_ignore_lib() -> ctypes.CDLL:
+def _filters_ignore_lib():
     lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore failed (tag={tag})")
-
-        lib.prospecta_lean_coerce_date.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_coerce_date.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_filter_fields.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_filter_fields.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+    _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean FiltersIgnore FFI returned NULL string object")
-    try:
-        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
-        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 def _encode_json_value(val: Any) -> Any:
@@ -115,9 +65,7 @@ def coerce_date(value: Any) -> _dt.date | None:
     if not isinstance(value, (_dt.date, str)):
         return None
     lib = _filters_ignore_lib()
-    payload = json.dumps({"value": _encode_json_value(value)})
-    out_obj = lib.prospecta_lean_coerce_date(_mk_lean_str(lib, payload))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = _call_lean_json(lib, "prospecta_lean_coerce_date", {"value": _encode_json_value(value)})
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or "prospecta_lean_coerce_date failed")
     iso = resp.get("date")
@@ -149,9 +97,7 @@ def filter_fields(*sources: dict | None) -> dict:
         _encode_json_value(src) if src else None
         for src in sources
     ]
-    payload = json.dumps({"sources": encoded_sources})
-    out_obj = lib.prospecta_lean_filter_fields(_mk_lean_str(lib, payload))
-    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    resp = _call_lean_json(lib, "prospecta_lean_filter_fields", {"sources": encoded_sources})
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or "prospecta_lean_filter_fields failed")
     iso = resp.get("created_on")
