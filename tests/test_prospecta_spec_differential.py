@@ -71,16 +71,24 @@ CHECK_BIN = SPEC_DIR / ".lake" / "build" / "bin" / "prospecta-check"
 _BUILT_BIN: Path | None = None
 
 
-def _resolve_lake() -> str | None:
+def _resolve_lake_cmd() -> tuple[list[str], str | None] | None:
     lake = shutil.which("lake")
-    if lake:
-        return lake
-    candidate = Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.35.0" / "bin" / "lake"
-    if candidate.is_file():
-        return str(candidate)
-    dt_candidate = Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin/lake")
-    if dt_candidate.is_file():
-        return str(dt_candidate)
+    if lake is not None:
+        lake_path = Path(lake)
+        if "shims" not in lake_path.parts and lake_path.resolve().name != "mise":
+            return [lake], str(lake_path.parent)
+
+    for base in (
+        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4",
+        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4"),
+    ):
+        candidate = base / "4.35.0" / "bin" / "lake"
+        if candidate.is_file():
+            return [str(candidate)], str(candidate.parent)
+
+    if lake is not None and shutil.which("mise") is not None:
+        return ["mise", "x", "github:leanprover/lean4@4.35.0", "--", "lake"], None
+
     return None
 
 
@@ -89,13 +97,14 @@ def _get_check_bin() -> Path:
     if _BUILT_BIN is not None and _BUILT_BIN.is_file():
         return _BUILT_BIN
 
-    lake = _resolve_lake()
-    if lake is not None:
+    resolved = _resolve_lake_cmd()
+    if resolved is not None:
+        cmd_prefix, lake_dir = resolved
         env = os.environ.copy()
-        lake_dir = str(Path(lake).parent)
-        env["PATH"] = f"{lake_dir}:{env.get('PATH', '')}"
+        if lake_dir is not None:
+            env["PATH"] = f"{lake_dir}:{env.get('PATH', '')}"
         proc = subprocess.run(
-            [lake, "build", "prospecta-check"],
+            [*cmd_prefix, "build", "prospecta-check"],
             cwd=SPEC_DIR,
             env=env,
             capture_output=True,
