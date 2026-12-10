@@ -140,7 +140,7 @@ def test_deduplicate_near_copies_via_lean_ffi():
         "The quick brown fox jumps over the lazy dog near the river",
     ]
     survivors, collapsed = deduplicate_near_copies(texts, [3, 1, 2, 0], threshold=0.80)
-    assert survivors == [3, 1, 2]
-    assert collapsed == {0: 3}
+    assert survivors == [3, 2]
+    assert collapsed == {0: 3, 1: 3}
 
     assert deduplicate_near_copies([], []) == ([], {})

@@ -1,6 +1,8 @@
 module
 
 public import Lean.Data.Json
+public import Std.Data.HashMap
+public import Std.Data.HashSet
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Stages.Types
 
@@ -8,6 +10,7 @@ namespace ProspectaSpec.FFI.Stages
 
 open Lean (Json)
 open ProspectaSpec
+open ProspectaSpec.Cited
 open ProspectaSpec.Stages
 
 /-! ## JSON helpers -/
@@ -300,6 +303,105 @@ public def leanStagesValidateRecallConfig (reqJson : String) : String :=
           ("error", Json.str err.toString)
         ]).compress
 
+private def wordSetFast (text : String) : Array String × Std.HashSet String := Id.run do
+  let mut set : Std.HashSet String := {}
+  let mut arr : Array String := #[]
+  let mut cur : List Char := []
+  for c in text.toList do
+    if isWordChar c then
+      cur := toLowerAscii c :: cur
+    else if !cur.isEmpty then
+      let tok := String.ofList cur.reverse
+      cur := []
+      if !set.contains tok then
+        set := set.insert tok
+        arr := arr.push tok
+  if !cur.isEmpty then
+    let tok := String.ofList cur.reverse
+    if !set.contains tok then
+      set := set.insert tok
+      arr := arr.push tok
+  return (arr, set)
+
+private def jaccardExceedsFast (aArr : Array String) (bSet : Std.HashSet String) (threshold : ExactRat) : Bool :=
+  if aArr.isEmpty || bSet.isEmpty then
+    false
+  else Id.run do
+    let mut inter : Nat := 0
+    for t in aArr do
+      if bSet.contains t then
+        inter := inter + 1
+    let union := aArr.size + bSet.size - inter
+    if union == 0 then
+      return false
+    -- threshold < inter / union  <=>  threshold.num * union < inter * threshold.den
+    return decide (threshold.num * Int.ofNat union < Int.ofNat inter * Int.ofNat threshold.den)
+
+private def prefixLen (n : Nat) (threshold : ExactRat) : Nat :=
+  if threshold.num ≤ 0 then
+    n
+  else
+    -- ceil(threshold * n): smallest k such that k * den >= num * n
+    let numN : Int := threshold.num * Int.ofNat n
+    let den : Int := Int.ofNat threshold.den
+    let ceilVal : Int := (numN + den - 1) / den
+    let raw : Int := Int.ofNat n - ceilVal + 1
+    if raw < 1 then 1 else raw.toNat
+
+private def deduplicateNearCopiesFast (texts : List String) (order : List Nat) (threshold : ExactRat) :
+    List Nat × List (Nat × Nat) := Id.run do
+  let textArr := texts.toArray
+  let mut wordArrs : Std.HashMap Nat (Array String) := {}
+  let mut wordSets : Std.HashMap Nat (Std.HashSet String) := {}
+  let mut freq : Std.HashMap String Nat := {}
+  for i in order do
+    if !wordArrs.contains i then
+      let txt := textArr[i]?.getD ""
+      let (arr, set) := wordSetFast txt
+      wordArrs := wordArrs.insert i arr
+      wordSets := wordSets.insert i set
+      for t in arr do
+        freq := freq.insert t ((freq.getD t 0) + 1)
+  let mut invIndex : Std.HashMap String (Array Nat) := {}
+  let mut survivors : Array Nat := #[]
+  let mut collapsed : Array (Nat × Nat) := #[]
+  for i in order do
+    let arr := wordArrs.getD i #[]
+    if arr.isEmpty then
+      survivors := survivors.push i
+    else
+      let ranked := arr.qsort fun a b =>
+        let fa := freq.getD a 0
+        let fb := freq.getD b 0
+        if fa != fb then fa < fb else a < b
+      let pLen := min ranked.size (prefixLen ranked.size threshold)
+      let mut candSet : Std.HashSet Nat := {}
+      let mut cands : Array Nat := #[]
+      for k in [0:pLen] do
+        let t := ranked[k]!
+        for pos in invIndex.getD t #[] do
+          if !candSet.contains pos then
+            candSet := candSet.insert pos
+            cands := cands.push pos
+      let sortedCands := cands.qsort (· < ·)
+      let mut twin? : Option Nat := none
+      for pos in sortedCands do
+        let s := survivors[pos]!
+        let sSet := wordSets.getD s {}
+        if jaccardExceedsFast arr sSet threshold then
+          twin? := some s
+          break
+      match twin? with
+      | some twin =>
+        collapsed := collapsed.push (i, twin)
+      | none =>
+        let pos := survivors.size
+        survivors := survivors.push i
+        for k in [0:pLen] do
+          let t := ranked[k]!
+          invIndex := invIndex.insert t ((invIndex.getD t #[]).push pos)
+  return (survivors.toList, collapsed.toList)
+
 /-- Greedy near-copy deduplication over token Jaccard (`prospecta/stages.py:deduplicate_near_copies`).
     Request: `{"texts": [str, ...], "order": [nat, ...], "threshold": ExactRat | number | null}`
     Response: `{"ok": true, "survivors": [nat, ...], "collapsed": {"<idx>": <survivor_idx>, ...}}`
@@ -313,7 +415,7 @@ public def leanStagesDeduplicateNearCopies (reqJson : String) : String :=
       let texts ← decodeStrList (← getRequiredField req "texts")
       let order ← decodeNatList (← getRequiredField req "order")
       let threshold := (← decodeOptExactRat req "threshold").getD defaultNearCopyJaccard
-      let (survivors, collapsed) := deduplicateNearCopies texts order threshold
+      let (survivors, collapsed) := deduplicateNearCopiesFast texts order threshold
       let collapsedJson := Json.mkObj (collapsed.map fun (k, v) => (ToString.toString k, Json.num ⟨Int.ofNat v, 0⟩))
       .ok (Json.mkObj [
         ("ok", Json.bool true),
