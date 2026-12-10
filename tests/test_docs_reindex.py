@@ -470,7 +470,13 @@ class DocsReindexTests(unittest.TestCase):
             gate.set()
             results = mem.flush_docs_reindex(timeout=5.0)
             statuses = [res.status for res in results]
-            self.assertIn("indexed", statuses)
+            # rev 3 may already have finished before flush() snapshotted _pending;
+            # either flush saw an "indexed" result or stats()["completed"] >= 1.
+            reindexer_stats = mem._get_docs_reindexer().stats()
+            self.assertTrue(
+                "indexed" in statuses or reindexer_stats["completed"] >= 1,
+                f"expected indexed result or completed>=1, got statuses={statuses!r}, stats={reindexer_stats!r}",
+            )
             # Final memory_items must reflect rev 3
             items = mem._pool.state["memory_items"]
             self.assertEqual(len(items), 1)
