@@ -11,21 +11,21 @@ callable, the exact retriever's query, the merge of the searches' records (near-
 wording and by meaning) and the settings' resolution."""
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import json
 import logging
 import math
 import os
 import re
-from datetime import date, timedelta
+from datetime import date
+from fractions import Fraction
 from typing import Any, Callable, Mapping, Sequence
 
 from prospecta._common_words import COMMON_WORDS
 from prospecta._template import render_prompt
 from prospecta._types import GateDecision, RecalledMemory, SearchSpec, TaskBrief
-from prospecta.stages import (
-    NEAR_COPY_COSINE, NEAR_COPY_JACCARD, deduplicate_by_meaning, deduplicate_near_copies,
-)
+from prospecta.stages import NEAR_COPY_COSINE, NEAR_COPY_JACCARD
 
 DEFAULT_QUERY_WRITER_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
 DEFAULT_MAX_SEARCHES = 20          # the hard maximum: a bad model output cannot explode the fan-out
@@ -42,6 +42,96 @@ VECTORS_TIMEOUT_S = 2.0            # reading the survivors' chunk vectors for th
 
 logger = logging.getLogger("prospecta.expand")
 _SPACES = re.compile(r"\s+")
+
+
+def _load_core_ffi():
+    try:
+        from prospecta._core_ffi import load_core_library
+        return load_core_library
+    except ModuleNotFoundError:
+        import importlib.util
+        from pathlib import Path
+
+        mod_path = Path(__file__).resolve().with_name("_core_ffi.py")
+        spec = importlib.util.spec_from_file_location("_prospecta_core_ffi_standalone", mod_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.load_core_library
+
+
+load_core_library = _load_core_ffi()
+
+_INITIALIZED_LIBS: set[int] = set()
+_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
+_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+
+
+def _expand_lib() -> ctypes.CDLL:
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    key = id(lib)
+    if key not in _INITIALIZED_LIBS:
+        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
+
+        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
+        lib.lean_dec_ref_cold.restype = None
+
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand.argtypes = [ctypes.c_uint8]
+        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand.restype = ctypes.c_void_p
+
+        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Expand(1)
+        if not res:
+            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_Expand returned NULL")
+        tag = ctypes.c_uint8.from_address(res + 7).value
+        lib.lean_dec_ref_cold(res)
+        if tag != 0:
+            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Expand failed (tag={tag})")
+
+        for sym in (
+            "prospecta_lean_expand_clean_window",
+            "prospecta_lean_expand_norm_term",
+            "prospecta_lean_expand_guard_terms",
+            "prospecta_lean_expand_normalize_decision",
+            "prospecta_lean_expand_merge_records",
+        ):
+            fn = getattr(lib, sym)
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = ctypes.c_void_p
+
+        _INITIALIZED_LIBS.add(key)
+    return lib
+
+
+def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
+    raw = value.encode("utf-8")
+    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
+    if not ptr:
+        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
+    return ptr
+
+
+def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
+    if not obj:
+        raise RuntimeError("Lean Expand FFI returned NULL string object")
+    try:
+        size = ctypes.c_size_t.from_address(obj + _LEAN_STR_SIZE_OFFSET).value
+        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
+        return raw.decode("utf-8")
+    finally:
+        lib.lean_dec_ref_cold(obj)
+
+
+def _call_expand_json(fn_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    lib = _expand_lib()
+    fn = getattr(lib, fn_name)
+    out_obj = fn(_mk_lean_str(lib, json.dumps(payload)))
+    return json.loads(_read_and_dec_lean_str(lib, out_obj))
+
+
+def _to_exact_rat(value: float | int) -> dict[str, int]:
+    f = Fraction(value).limit_denominator(10_000_000)
+    return {"num": int(f.numerator), "den": int(f.denominator)}
 
 
 # ------------------------------------------------------------------ settings
@@ -116,38 +206,23 @@ def _clean_text(v: Any) -> str:
     return _SPACES.sub(" ", v).strip() if isinstance(v, str) else ""
 
 
-def _parse_day(v: Any, *, end: bool) -> date | None:
-    """YYYY-MM-DD, or YYYY-MM / YYYY (the first day, or with `end` the last), else None."""
-    if not isinstance(v, str):
-        return None
-    m = re.fullmatch(r"\s*(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[T ].*)?\s*", v)
-    if not m:
-        return None
-    y, mo, d = int(m.group(1)), m.group(2), m.group(3)
-    try:
-        if d:
-            return date(y, int(mo), int(d))
-        if mo:
-            first = date(y, int(mo), 1)
-            return (date(y + (first.month == 12), first.month % 12 + 1, 1) - timedelta(days=1)
-                    if end else first)
-        return date(y, 12, 31) if end else date(y, 1, 1)
-    except ValueError:
-        return None
-
-
 def clean_window(date_from: Any, date_to: Any, today: date) -> tuple[str | None, str | None]:
     """A period the writer named, as ISO dates, or (None, None): each date real, between
     MIN_DATE and a year ahead, and from <= to (a window that fails any of that is no window:
-    a wrong window would hide the notes, a missing one only widens the search)."""
-    lo, hi = _parse_day(date_from, end=False), _parse_day(date_to, end=True)
-    limit = today + timedelta(days=366)
-    for d in (lo, hi):
-        if d is not None and not MIN_DATE <= d <= limit:
-            return None, None
-    if lo is not None and hi is not None and lo > hi:
-        return None, None
-    return (lo.isoformat() if lo else None, hi.isoformat() if hi else None)
+    a wrong window would hide the notes, a missing one only widens the search).
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Expand.leanExpandCleanWindow`)."""
+    resp = _call_expand_json(
+        "prospecta_lean_expand_clean_window",
+        {
+            "date_from": date_from if isinstance(date_from, str) else None,
+            "date_to": date_to if isinstance(date_to, str) else None,
+            "today": today.isoformat(),
+        },
+    )
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "prospecta_lean_expand_clean_window failed")
+    return resp.get("date_from"), resp.get("date_to")
 
 
 def _terms_of(v: Any) -> tuple[str, ...]:
@@ -454,7 +529,13 @@ def keep_term(term: str, prompt: "str | TermContext") -> bool:
 
 
 def _norm(term: str) -> str:
-    return _SPACES.sub(" ", term.strip().strip('"').strip()).lower()
+    """Normalize a verbatim term for comparison (`ProspectaSpec.FFI.Expand.leanExpandNormTerm`)."""
+    lib = _expand_lib()
+    out_obj = lib.prospecta_lean_expand_norm_term(_mk_lean_str(lib, term))
+    resp = json.loads(_read_and_dec_lean_str(lib, out_obj))
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "prospecta_lean_expand_norm_term failed")
+    return resp["norm"]
 
 
 def guard_terms(searches: list[SearchSpec], prompt_text: str) -> tuple[list[SearchSpec], list[str]]:
@@ -462,15 +543,38 @@ def guard_terms(searches: list[SearchSpec], prompt_text: str) -> tuple[list[Sear
     prompt that no search carries in its terms is put into the FIRST search's terms (as written
     in the prompt). Returns (the searches, the terms put back). A term counts as carried when
     its text is inside some search's terms, ignoring case, quotes and spacing. Common words never
-    come back (verbatim_terms has none) and neither do the all-caps words of instructions."""
+    come back (verbatim_terms has none) and neither do the all-caps words of instructions.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Expand.leanExpandGuardTerms`)."""
     if not searches:
         return searches, []
-    have = " | ".join(_norm(t) for s in searches for t in s.terms)
-    back = [t for t in verbatim_terms(prompt_text) if _norm(t) not in have]
-    if not back:
-        return searches, []
-    first = dataclasses.replace(searches[0], terms=searches[0].terms + tuple(back))
-    return [first] + searches[1:], back
+    resp = _call_expand_json(
+        "prospecta_lean_expand_guard_terms",
+        {
+            "searches": [
+                {
+                    "query": s.query,
+                    "terms": list(s.terms),
+                    "date_from": s.date_from,
+                    "date_to": s.date_to,
+                }
+                for s in searches
+            ],
+            "verbatim_terms": verbatim_terms(prompt_text),
+        },
+    )
+    if not resp.get("ok"):
+        raise RuntimeError(resp.get("error") or "prospecta_lean_expand_guard_terms failed")
+    out_searches = [
+        SearchSpec(
+            query=s["query"],
+            terms=tuple(s["terms"]),
+            date_from=s["date_from"],
+            date_to=s["date_to"],
+        )
+        for s in resp["searches"]
+    ]
+    return out_searches, list(resp["put_back"])
 
 
 def exact_query(terms: Sequence[str]) -> str | None:
@@ -545,18 +649,61 @@ def normalize_decision(out: Any) -> GateDecision:
     """An injected decision callable's return value as a GateDecision: a GateDecision, a number
     (needs_memory in 0..1), a bool (needs memory or not), or a mapping with `needs_memory` (and
     optionally skip / reason / model / cost_usd). Anything else is an error (the caller goes on
-    without the gate)."""
+    without the gate).
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Expand.leanExpandNormalizeDecision`)."""
     if isinstance(out, GateDecision):
         return out
     if isinstance(out, bool):
-        return GateDecision(needs_memory=1.0 if out else 0.0)
-    if isinstance(out, (int, float)) and math.isfinite(out) and 0 <= out <= 1:
-        return GateDecision(needs_memory=float(out))
-    if isinstance(out, Mapping) and isinstance(out.get("needs_memory"), (int, float)):
-        known = {f.name for f in dataclasses.fields(GateDecision)}
-        return GateDecision(**{k: v for k, v in out.items() if k in known})
-    raise ValueError(f"a gate decision must be a GateDecision, a number in 0..1, a bool or a mapping "
-                     f"with needs_memory, not {type(out).__name__}")
+        payload: dict[str, Any] = {"kind": "bool", "value": out}
+    elif isinstance(out, (int, float)):
+        is_finite = math.isfinite(out)
+        payload = {
+            "kind": "num",
+            "value": _to_exact_rat(out) if is_finite else {"num": 0, "den": 1},
+            "is_finite": is_finite,
+        }
+    elif isinstance(out, Mapping):
+        nm = out.get("needs_memory")
+        is_num = isinstance(nm, (int, float)) and not isinstance(nm, bool) and math.isfinite(nm)
+        cost = out.get("cost_usd")
+        cost_rat = (
+            _to_exact_rat(cost)
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost)
+            else None
+        )
+        payload = {
+            "kind": "mapping",
+            "is_num": is_num,
+            "needs_memory": _to_exact_rat(nm) if is_num else None,
+            "skip": bool(out.get("skip", False)),
+            "reason": out.get("reason") if isinstance(out.get("reason"), str) else None,
+            "model": out.get("model") if isinstance(out.get("model"), str) else None,
+            "tokens_in": out.get("tokens_in") if isinstance(out.get("tokens_in"), int) and not isinstance(out.get("tokens_in"), bool) else None,
+            "tokens_out": out.get("tokens_out") if isinstance(out.get("tokens_out"), int) and not isinstance(out.get("tokens_out"), bool) else None,
+            "cost_usd": cost_rat,
+        }
+    else:
+        payload = {"kind": "invalid", "invalid_kind": type(out).__name__}
+
+    resp = _call_expand_json("prospecta_lean_expand_normalize_decision", payload)
+    if not resp.get("ok"):
+        raise ValueError(
+            resp.get("error")
+            or f"a gate decision must be a GateDecision, a number in 0..1, a bool or a mapping "
+               f"with needs_memory, not {type(out).__name__}"
+        )
+    d = resp["decision"]
+    cost_usd = d.get("cost_usd")
+    return GateDecision(
+        needs_memory=d["needs_memory"]["num"] / d["needs_memory"]["den"],
+        skip=bool(d.get("skip", False)),
+        reason=d.get("reason"),
+        model=d.get("model"),
+        tokens_in=d.get("tokens_in"),
+        tokens_out=d.get("tokens_out"),
+        cost_usd=None if cost_usd is None else cost_usd["num"] / cost_usd["den"],
+    )
 
 
 # ------------------------------------------------------------------ the merge
@@ -584,19 +731,45 @@ def resolve_near_copy_cosine(call: float | None = None, bank: float | None = Non
     return NEAR_COPY_COSINE
 
 
-@dataclasses.dataclass
-class _Merged:
-    item: RecalledMemory
-    score: float
-    found_by: set[int]
-    collapsed: list[tuple[str, str]] = dataclasses.field(default_factory=list)   # (document id, source), best first
+def _quantize_vector(vec: Sequence[float]) -> list[int] | None:
+    vals: list[float] = []
+    for x in vec:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+            return None
+        vals.append(float(x))
+    if not vals:
+        return []
+    max_abs = max(abs(x) for x in vals)
+    if max_abs == 0.0:
+        return [0] * len(vals)
+    scale = 1_000_000.0 / max_abs
+    return [int(round(x * scale)) for x in vals]
 
-    def absorb(self, other: "_Merged") -> None:
-        """`other` is a near-copy of this record: it joins it, with the searches that found it and
-        the records that had already collapsed into it."""
-        self.found_by |= other.found_by
-        self.collapsed.append((other.item.document_id, other.item.source))
-        self.collapsed.extend(other.collapsed)
+
+def _quantize_vectors_map(known: Mapping[str, Sequence[float]]) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    for k, vec in known.items():
+        q = _quantize_vector(vec)
+        if q is not None:
+            out[str(k)] = q
+    return out
+
+
+def _pick_winning_item(candidates: list[RecalledMemory], target_rat: dict[str, int]) -> RecalledMemory:
+    target_num = int(target_rat["num"])
+    target_den = int(target_rat["den"])
+    matching = []
+    for it in candidates:
+        s = float(it.relevance_score if it.relevance_score is not None else it.score)
+        r = _to_exact_rat(s)
+        if r["num"] * target_den == target_num * r["den"]:
+            matching.append(it)
+    if not matching:
+        return candidates[0]
+    for it in matching:
+        if it.exact_snippet:
+            return it
+    return matching[0]
 
 
 def merge_records(per_search: Mapping[int, Sequence[RecalledMemory]], *,
@@ -615,41 +788,78 @@ def merge_records(per_search: Mapping[int, Sequence[RecalledMemory]], *,
     (RecalledMemory.item_id) -> embedding, or a callable that returns it for the chunk ids it is
     given: those of the records the wording collapse kept, and only when there are two or more. A
     record whose vector is missing stays as it is. Ordered by score, best first; nothing is cut by
-    count."""
-    best: dict[str, _Merged] = {}
+    count.
+
+    Implemented in Lean 4.35 (`ProspectaSpec.FFI.Expand.leanExpandMergeRecords`)."""
+    if not per_search:
+        return []
+    candidates: dict[str, list[RecalledMemory]] = {}
+    lean_per_search: dict[str, list[dict[str, Any]]] = {}
     for n in sorted(per_search):
-        for it in per_search[n]:
-            score = float(it.relevance_score if it.relevance_score is not None else it.score)
-            m = best.get(it.document_id)
-            if m is None:
-                best[it.document_id] = _Merged(it, score, {n})
-                continue
-            m.found_by.add(n)
-            if score > m.score or (score == m.score and it.exact_snippet and not m.item.exact_snippet):
-                m.item, m.score = it, score        # a tie keeps the copy that says why it matched
-    ordered = sorted(best.values(), key=lambda m: (-m.score, -len(m.found_by), m.item.source,
-                                                   m.item.document_id))
-    survivors, collapsed = deduplicate_near_copies([m.item.original_chunk for m in ordered],
-                                                   list(range(len(ordered))), near_copy_jaccard)
-    for i, j in collapsed.items():
-        ordered[j].absorb(ordered[i])
-    if vectors is not None and len(survivors) >= 2:
-        ids = [ordered[i].item.item_id for i in survivors]
-        known = vectors([x for x in ids if x]) if callable(vectors) else vectors
-        by_pos = [known.get(x) if x else None for x in ids]
-        kept, by_meaning = deduplicate_by_meaning(
-            by_pos, list(range(len(survivors))),
-            NEAR_COPY_COSINE if near_copy_cosine is None else near_copy_cosine)
-        for pos, twin in by_meaning.items():
-            ordered[survivors[twin]].absorb(ordered[survivors[pos]])
-        survivors = [survivors[p] for p in kept]
-    out = []
-    for i in survivors:
-        m = ordered[i]
-        extra = {}
-        if m.collapsed:
-            extra = {"collapsed_ids": tuple(d for d, _ in m.collapsed),
-                     "collapsed_sources": tuple(dict.fromkeys(src for _, src in m.collapsed))}
-        out.append(dataclasses.replace(m.item, relevance_score=m.score,
-                                       found_by=tuple(sorted(m.found_by)), **extra))
+        items = per_search[n]
+        lean_items: list[dict[str, Any]] = []
+        for it in items:
+            candidates.setdefault(it.document_id, []).append(it)
+            lean_items.append({
+                "document_id": it.document_id,
+                "item_id": it.item_id,
+                "source": it.source,
+                "original_chunk": it.original_chunk,
+                "score": _to_exact_rat(float(it.score)),
+                "relevance_score": (
+                    None if it.relevance_score is None else _to_exact_rat(float(it.relevance_score))
+                ),
+                "has_exact_snippet": bool(it.exact_snippet),
+            })
+        lean_per_search[str(int(n))] = lean_items
+
+    jaccard_rat = _to_exact_rat(float(near_copy_jaccard))
+    cosine_rat = _to_exact_rat(float(NEAR_COPY_COSINE if near_copy_cosine is None else near_copy_cosine))
+
+    def _call_merge(vec_map: dict[str, list[int]] | None) -> list[dict[str, Any]]:
+        resp = _call_expand_json(
+            "prospecta_lean_expand_merge_records",
+            {
+                "per_search": lean_per_search,
+                "near_copy_jaccard": jaccard_rat,
+                "vectors": vec_map,
+                "near_copy_cosine": cosine_rat,
+            },
+        )
+        if not resp.get("ok"):
+            raise RuntimeError(resp.get("error") or "prospecta_lean_expand_merge_records failed")
+        return resp["records"]
+
+    if vectors is None:
+        records = _call_merge(None)
+    elif callable(vectors):
+        records = _call_merge(None)
+        if len(records) >= 2:
+            ids = [
+                _pick_winning_item(candidates[r["document_id"]], r["relevance_score"]).item_id
+                for r in records
+            ]
+            known = vectors([x for x in ids if x])
+            records = _call_merge(_quantize_vectors_map(known))
+    else:
+        records = _call_merge(_quantize_vectors_map(vectors))
+
+    out: list[RecalledMemory] = []
+    for r in records:
+        winning = _pick_winning_item(candidates[r["document_id"]], r["relevance_score"])
+        score = r["relevance_score"]["num"] / r["relevance_score"]["den"]
+        extra: dict[str, Any] = {}
+        if r["collapsed_ids"]:
+            extra = {
+                "collapsed_ids": tuple(r["collapsed_ids"]),
+                "collapsed_sources": tuple(r["collapsed_sources"]),
+            }
+        out.append(
+            dataclasses.replace(
+                winning,
+                relevance_score=score,
+                found_by=tuple(r["found_by"]),
+                **extra,
+            )
+        )
     return out
