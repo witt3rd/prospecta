@@ -1,9 +1,9 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0022` build it
+The Postgres schema as the migrations `0001` to `0023` build it
 (`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
 database; the design that uses it is `docs/postgres-hybrid.md`. Everything below was
-read from a database migrated from nothing to 0022 (pgvector 0.8.7), not from the design
+read from a database migrated from nothing to 0023 (pgvector 0.8.7), not from the design
 notes.
 
 ## Layout in one screen
@@ -11,6 +11,7 @@ notes.
 ```
 banks ──< documents ──< memory_items            kind = 'chunk' (the retrieval unit)
   │            ├──< source_refs                  (records indexed in place from host views)
+  ├──< doc_heads ──< document_revisions          (versioned context docs, reverse deltas)
   ├──< retain_events, recall_events ──< recall_event_candidates, llm_calls
   └──< sweep_passes, sweeper_state
 
@@ -92,7 +93,8 @@ The source of truth for what was retained: the verbatim note.
 | `bank_id` | text → banks | |
 | `source` | text | the caller's identifier of the origin (a path, a URL, `turn:41`); opaque to the library; the anti-echo filter and re-retain key on it |
 | `original_text` | text, not null | the full note, never truncated; `''` for the empty anchor of a source-view record |
-| `content_hash` | text | sha256 of the text; **UNIQUE (bank_id, content_hash)** |
+| `content_hash` | text | sha256 of the text; unique per `(bank_id, content_hash)` when `versioned = false` |
+| `versioned` | boolean `false` (0023) | `true` for versioned context docs (`doc_heads`/`document_revisions`); `false` for unversioned `retain`/source-view docs |
 | `tags` | text[] | GIN-indexed |
 | `document_metadata`, `retain_params` | jsonb | the caller's metadata over the frontmatter-derived `created`, `created_on`, `person` |
 | `created_on` | date (0005, 0013) | the note's own date (the `metadata=` argument, else frontmatter; keys `created_on`, `created`, `date`), else **today in `PROSPECTA_TIMEZONE`** (UTC when unset): `retain` always stamps it |
@@ -100,7 +102,11 @@ The source of truth for what was retained: the verbatim note.
 | `created_at`, `updated_at` | timestamptz | when the row was written |
 
 Indexes: `(bank_id, source)`, `(bank_id, created_at DESC)`, `(bank_id, created_on)`,
-`(bank_id, person)`, GIN on `tags`, and the unique `(bank_id, content_hash)`.
+`(bank_id, person)`, GIN on `tags`, and two partial unique indexes (`0023`, replacing the
+unconditional `(bank_id, content_hash)` constraint):
+`documents_bank_unversioned_content_hash_uidx` on `(bank_id, content_hash) WHERE versioned = FALSE`
+and `documents_bank_versioned_source_uidx` on `(bank_id, source) WHERE versioned = TRUE` (so
+versioned context documents can share identical content across distinct `(bank_id, source)` paths).
 
 The **note date** every date filter and every citation uses is
 `COALESCE(documents.created_on, documents.created_at::date)`.
@@ -171,6 +177,33 @@ Evidence-gated recall accounting for documents, used by `/lung-memory/1` and off
 
 Stage 1 (`_STAGE1_SQL`) excludes notes whose `note_accounting.verification_status = 'superseded'`
 by default unless `include_superseded=True` is requested.
+
+### doc_heads and document_revisions (0023)
+
+Versioned context document store (`prospecta/docs_store.py`) backed by reverse deltas:
+
+- **`doc_heads`**: O(1) HEAD pointer and metadata per `(bank_id, source)` (`PRIMARY KEY (bank_id, source)`,
+  `bank_id` → `banks` cascade, `document_id` → `documents` cascade): `head_rev` (`integer >= 1`),
+  `content_hash` (`text`), `size_bytes` (`integer >= 0`), `metadata` (`jsonb '{}'`), `tags`
+  (`text[] '{}'`), `created_at`, and `updated_at` (`timestamptz`). Indexes:
+  `doc_heads_bank_updated_idx` on `(bank_id, updated_at DESC)` and `doc_heads_document_idx` on
+  `(document_id)`.
+- **`document_revisions`**: append-only reverse-delta revision log keyed by `(bank_id, source, rev)`
+  (`PRIMARY KEY (bank_id, source, rev)`, `FOREIGN KEY (bank_id, source)` → `doc_heads` cascade,
+  `document_id` → `documents` cascade): `rev` (`integer >= 1`), `content_sha256` (`text`),
+  `size_bytes` (`integer >= 0`), `reverse_delta` (`text`, `''` at HEAD), `author` (`text`),
+  `message` (`text`), `metadata` (`jsonb '{}'`), and `created_at` (`timestamptz`). Indexes:
+  `document_revisions_bank_source_rev_desc_idx` on `(bank_id, source, rev DESC)` and
+  `document_revisions_document_idx` on `(document_id)`.
+
+HEAD reads (`rev is None` or `rev == head_rev`) are O(1) directly from `documents` + `doc_heads`.
+Historical reads (`rev < head_rev`) walk backwards from HEAD (`head_rev - 1` down to `rev`),
+applying line-level JSON reverse deltas (`compute_reverse_delta` / `apply_reverse_delta`) and
+verifying the reconstructed text against `content_sha256` (raising `RevisionIntegrityError` on
+mismatch). Writes (`doc_put`) serialize per `(bank_id, source)` via `pg_advisory_xact_lock`,
+enforce optimistic concurrency control via `expected_rev` CAS (raising `RevisionConflictError` on
+mismatch), update `documents` (`versioned = TRUE`) and `doc_heads`, and record the reverse delta
+on `rev = head_rev - 1` plus the new HEAD row (`reverse_delta = ''`).
 
 ### Event tables
 
@@ -265,3 +298,4 @@ entity and link rows (if the bank has any) and its `source_refs` row by cascade.
 | 0020 | `memory_items.exact_tsv` + GIN (**rewrites `memory_items`**) |
 | 0021 | `banks.profile` (`task_domain`, `lived_experience`, `staging`) and `banks.profile_config` (additive) |
 | 0022 | `recall_feedback` and `note_accounting` tables + indexes (additive) |
+| 0023 | `documents.versioned` + partial unique indexes (`versioned = FALSE` on `(bank_id, content_hash)`, `versioned = TRUE` on `(bank_id, source)`), `doc_heads`, and `document_revisions` (additive) |
