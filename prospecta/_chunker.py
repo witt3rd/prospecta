@@ -19,8 +19,8 @@ from typing import Iterator
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta import _core_ffi
+        return _core_ffi
     except ModuleNotFoundError:
         import importlib.util
 
@@ -29,45 +29,26 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod
 
 
-load_core_library = _load_core_ffi()
+_core_ffi = _load_core_ffi()
 
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_SIZE_OFFSET = ctypes.sizeof(ctypes.c_size_t)
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_BOUND_LIBS: set[int] = set()
 
 
 def _docs_chunker_lib() -> ctypes.CDLL:
-    lib = load_core_library(auto_build=True, verify_abi=True)
+    lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
+    _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker")
     key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(1)
-        if not res:
-            raise RuntimeError("initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker returned NULL")
-        tag = ctypes.c_uint8.from_address(res + 7).value
-        lib.lean_dec_ref_cold(res)
-        if tag != 0:
-            raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker failed (tag={tag})")
-
+    if key not in _BOUND_LIBS:
         lib.prospecta_lean_chunk_paragraphs.argtypes = [
             ctypes.c_void_p,
             ctypes.c_uint32,
             ctypes.c_int32,
         ]
         lib.prospecta_lean_chunk_paragraphs.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+        _BOUND_LIBS.add(key)
     return lib
 
 
@@ -233,19 +214,9 @@ def chunk_paragraphs(
     clamped_overlap = max(0, min(int(overlap), max_chars // 2, 0x7FFFFFFF))
 
     lib = _docs_chunker_lib()
-    raw_text = text.encode("utf-8")
-    lean_text = lib.lean_mk_string_from_bytes(raw_text, len(raw_text))
-    if not lean_text:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-
+    lean_text = _core_ffi.mk_lean_string(lib, text)
     out_obj = lib.prospecta_lean_chunk_paragraphs(lean_text, int(max_chars), clamped_overlap)
-    if not out_obj:
-        raise RuntimeError("prospecta_lean_chunk_paragraphs returned NULL")
-    try:
-        size = ctypes.c_size_t.from_address(out_obj + _LEAN_STR_SIZE_OFFSET).value
-        raw_resp = ctypes.string_at(out_obj + _LEAN_STR_DATA_OFFSET, size - 1).decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(out_obj)
+    raw_resp = _core_ffi.read_lean_string(lib, out_obj, context="prospecta_lean_chunk_paragraphs")
 
     resp = json.loads(raw_resp)
     if not resp.get("ok"):

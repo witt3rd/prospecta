@@ -6,8 +6,6 @@ Weighted RRF fusion is implemented in Lean 4.35 (`ProspectaSpec.FFI.Fusion`)
 and invoked via `libprospecta_core` FFI (`prospecta._core_ffi`)."""
 from __future__ import annotations
 
-import ctypes
-import json
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -16,8 +14,8 @@ from prospecta.channels.base import Candidate
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta import _core_ffi
+        return _core_ffi
     except ModuleNotFoundError:
         import importlib.util
         from pathlib import Path
@@ -27,13 +25,10 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_core_ffi = _load_core_ffi()
 
 
 @dataclass(frozen=True)
@@ -46,53 +41,10 @@ class FusedDoc:
     scores: dict[str, float] = field(default_factory=dict)  # channel -> own score
 
 
-def _fusion_lib() -> ctypes.CDLL:
-    lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string.argtypes = [ctypes.c_char_p]
-        lib.lean_mk_string.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion(1)
-        if res:
-            tag = ctypes.c_uint8.from_address(res + 7).value
-            lib.lean_dec_ref_cold(res)
-            if tag != 0:
-                raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion failed with tag={tag}")
-
-        lib.prospecta_lean_fusion_fuse_json.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_fusion_fuse_json.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_fusion_default_rrf_k.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_fusion_default_rrf_k.restype = ctypes.c_uint32
-
-        _INITIALIZED_LIBS.add(key)
+def _fusion_lib():
+    lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
+    _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    ptr = lib.lean_mk_string(value.encode("utf-8"))
-    if not ptr:
-        raise RuntimeError("lean_mk_string returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean fusion FFI returned NULL string object")
-    try:
-        raw = ctypes.c_char_p(obj + _LEAN_STR_DATA_OFFSET).value
-        if raw is None:
-            raise RuntimeError("Lean fusion FFI returned empty string buffer")
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 def _to_exact_rat(value: float | int) -> dict[str, int]:
@@ -145,8 +97,7 @@ def fuse(
     }
 
     lib = _fusion_lib()
-    req_obj = _mk_lean_str(lib, json.dumps(payload))
-    resp = json.loads(_read_and_dec_lean_str(lib, lib.prospecta_lean_fusion_fuse_json(req_obj)))
+    resp = _core_ffi.call_lean_json(lib, "prospecta_lean_fusion_fuse_json", payload)
     if resp.get("status") != "ok":
         raise ValueError(resp.get("error") or "fusion FFI error")
 

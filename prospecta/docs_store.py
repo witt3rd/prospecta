@@ -21,7 +21,6 @@ Design:
 """
 from __future__ import annotations
 
-import ctypes
 import datetime
 import hashlib
 import json
@@ -31,8 +30,8 @@ from typing import Any
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta import _core_ffi
+        return _core_ffi
     except ModuleNotFoundError:
         import importlib.util
         from pathlib import Path
@@ -42,62 +41,16 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_core_ffi = _load_core_ffi()
 
 
-def _docs_chunker_lib() -> ctypes.CDLL:
-    lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string_from_bytes.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.lean_mk_string_from_bytes.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(1)
-        if res:
-            tag = ctypes.c_uint8.from_address(res + 7).value
-            lib.lean_dec_ref_cold(res)
-            if tag != 0:
-                raise RuntimeError(f"initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker failed with tag={tag}")
-
-        lib.prospecta_lean_doc_compute_reverse_delta.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        lib.prospecta_lean_doc_compute_reverse_delta.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_doc_apply_reverse_delta.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        lib.prospecta_lean_doc_apply_reverse_delta.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+def _docs_chunker_lib():
+    lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
+    _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    raw = value.encode("utf-8")
-    ptr = lib.lean_mk_string_from_bytes(raw, len(raw))
-    if not ptr:
-        raise RuntimeError("lean_mk_string_from_bytes returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean DocsChunker FFI returned NULL string object")
-    try:
-        size = ctypes.c_uint64.from_address(obj + 8).value
-        raw = ctypes.string_at(obj + _LEAN_STR_DATA_OFFSET, size - 1)
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 class DocStoreError(Exception):
@@ -239,12 +192,8 @@ def compute_reverse_delta(new_text: str, old_text: str) -> str:
     if not isinstance(new_text, str) or not isinstance(old_text, str):
         raise TypeError("new_text and old_text must be str")
     lib = _docs_chunker_lib()
-    return _read_and_dec_lean_str(
-        lib,
-        lib.prospecta_lean_doc_compute_reverse_delta(
-            _mk_lean_str(lib, new_text),
-            _mk_lean_str(lib, old_text),
-        ),
+    return _core_ffi.call_lean_str(
+        lib, "prospecta_lean_doc_compute_reverse_delta", new_text, old_text
     )
 
 
@@ -258,12 +207,8 @@ def apply_reverse_delta(current_text: str, reverse_delta: str) -> str:
         raise TypeError(f"reverse_delta must be str, got {type(reverse_delta).__name__}")
 
     lib = _docs_chunker_lib()
-    raw = _read_and_dec_lean_str(
-        lib,
-        lib.prospecta_lean_doc_apply_reverse_delta(
-            _mk_lean_str(lib, current_text),
-            _mk_lean_str(lib, reverse_delta),
-        ),
+    raw = _core_ffi.call_lean_str(
+        lib, "prospecta_lean_doc_apply_reverse_delta", current_text, reverse_delta
     )
     resp = json.loads(raw)
     if not resp.get("ok"):

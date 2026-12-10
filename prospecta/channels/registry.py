@@ -16,7 +16,6 @@ Channel validation and config resolution are implemented in Lean 4.35
 (`ProspectaSpec.FFI.DocsChunker`) and invoked via `libprospecta_core` FFI (`prospecta._core_ffi`)."""
 from __future__ import annotations
 
-import ctypes
 import json
 from dataclasses import dataclass, field
 
@@ -25,8 +24,8 @@ from prospecta.channels.hybrid import HybridChunks
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import load_core_library
-        return load_core_library
+        from prospecta import _core_ffi
+        return _core_ffi
     except ModuleNotFoundError:
         import importlib.util
         from pathlib import Path
@@ -36,13 +35,10 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library
+        return mod
 
 
-load_core_library = _load_core_ffi()
-
-_INITIALIZED_LIBS: set[int] = set()
-_LEAN_STR_DATA_OFFSET = ctypes.sizeof(ctypes.c_size_t) * 4
+_core_ffi = _load_core_ffi()
 
 REGISTRY: dict[str, type] = {
     HybridChunks.name: HybridChunks,
@@ -62,55 +58,10 @@ class ConfiguredChannel:
         return self.channel.name  # type: ignore[attr-defined]
 
 
-def _registry_lib() -> ctypes.CDLL:
-    lib = load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _INITIALIZED_LIBS:
-        lib.lean_mk_string.argtypes = [ctypes.c_char_p]
-        lib.lean_mk_string.restype = ctypes.c_void_p
-
-        lib.lean_dec_ref_cold.argtypes = [ctypes.c_void_p]
-        lib.lean_dec_ref_cold.restype = None
-
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.argtypes = [ctypes.c_uint8]
-        lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker.restype = ctypes.c_void_p
-
-        res = lib.initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(1)
-        if res:
-            tag = ctypes.c_uint8.from_address(res + 7).value
-            lib.lean_dec_ref_cold(res)
-            if tag != 0:
-                raise RuntimeError(
-                    f"initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker failed with tag={tag}"
-                )
-
-        lib.prospecta_lean_validate_channel_config.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_validate_channel_config.restype = ctypes.c_void_p
-
-        lib.prospecta_lean_effective_channel_config.argtypes = [ctypes.c_void_p]
-        lib.prospecta_lean_effective_channel_config.restype = ctypes.c_void_p
-
-        _INITIALIZED_LIBS.add(key)
+def _registry_lib():
+    lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
+    _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker")
     return lib
-
-
-def _mk_lean_str(lib: ctypes.CDLL, value: str) -> ctypes.c_void_p:
-    ptr = lib.lean_mk_string(value.encode("utf-8"))
-    if not ptr:
-        raise RuntimeError("lean_mk_string returned NULL")
-    return ptr
-
-
-def _read_and_dec_lean_str(lib: ctypes.CDLL, obj: ctypes.c_void_p) -> str:
-    if not obj:
-        raise RuntimeError("Lean DocsChunker FFI returned NULL string object")
-    try:
-        raw = ctypes.c_char_p(obj + _LEAN_STR_DATA_OFFSET).value
-        if raw is None:
-            raise RuntimeError("Lean DocsChunker FFI returned empty string buffer")
-        return raw.decode("utf-8")
-    finally:
-        lib.lean_dec_ref_cold(obj)
 
 
 def _decode_weight(w: object) -> int | float:
@@ -135,9 +86,7 @@ def _decode_entry(entry: dict) -> dict:
 
 def _lean_effective_channel_config_raw(stored: list[dict] | None) -> dict:
     lib = _registry_lib()
-    payload = "null" if stored is None else json.dumps(stored)
-    req_obj = _mk_lean_str(lib, payload)
-    resp = json.loads(_read_and_dec_lean_str(lib, lib.prospecta_lean_effective_channel_config(req_obj)))
+    resp = _core_ffi.call_lean_json(lib, "prospecta_lean_effective_channel_config", stored)
     if not resp.get("ok"):
         raise ValueError(resp.get("error") or "effective_channel_config FFI error")
     return resp
@@ -151,8 +100,9 @@ def validate_channel_config(config: list[dict]) -> None:
         payload = json.dumps(config)
     except TypeError as exc:
         raise ValueError(f"channel_config must be JSON-serializable: {exc}") from exc
-    req_obj = _mk_lean_str(lib, payload)
-    resp = json.loads(_read_and_dec_lean_str(lib, lib.prospecta_lean_validate_channel_config(req_obj)))
+    resp = json.loads(
+        _core_ffi.call_lean_str(lib, "prospecta_lean_validate_channel_config", payload)
+    )
     if not resp.get("valid"):
         raise ValueError(resp.get("error") or "invalid channel_config")
 
