@@ -13,6 +13,8 @@ and compares Lean specification outputs against the Python reference implementat
   9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
  10. `prospecta._expand` (`Expand`): `clean_window`, `guard_terms`, `normalize_decision`, `merge_records`
  11. `prospecta._chunker` & `prospecta.channels.registry` (`ChunkerRegistry`): `chunk_paragraphs`, `validate_channel_config`, `effective_channel_config`, `ignored_channels`, `build_channels`
+ 12. `prospecta._filters`, `prospecta._retain`, `prospecta._ignore`, `prospecta.docs_reindex` (`FiltersIgnore`): `filter_fields`, `_doc_metadata`, `_body_and_offset`, `should_ignore`, `resolve_reindex_mode`
+ 13. `prospecta.source`, `prospecta.db.queries`, `prospecta._embed_migrate` (`SourceContract`): `default_concurrency`, `SourceConfig.from_env`, `_IDENT`/`validate_bank_id`, `document_record_id`, `ref_metadata`, `SourceIndexer.coverage`, `retrying_embed`/`_embed_all`/migration grouping
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -71,7 +73,26 @@ def _ensure_dream_importable() -> None:
 
 _ensure_dream_importable()
 
-from prospecta import _chunker, _expand, _scorecut, bank_defaults, cited, evaluation, stages  # noqa: E402
+import tempfile  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from prospecta import (  # noqa: E402
+    _chunker,
+    _embed_migrate,
+    _expand,
+    _filters,
+    _ignore,
+    _retain,
+    _scorecut,
+    bank_defaults,
+    cited,
+    docs_reindex,
+    evaluation,
+    source,
+    stages,
+)
+from prospecta._parser import parse_frontmatter  # noqa: E402
+from prospecta.db.queries import validate_bank_id  # noqa: E402
 from prospecta._types import GateDecision, RecalledMemory, SearchSpec  # noqa: E402
 from prospecta.channels import registry as channel_registry  # noqa: E402
 from prospecta.channels.base import Candidate  # noqa: E402
@@ -1792,6 +1813,440 @@ class TestChunkerRegistryDifferential(unittest.TestCase):
             self.assertEqual([e.get("name") for e in lean_resp["effective"]], [e.get("name") for e in py_eff])
             self.assertEqual(lean_resp["ignored"], py_ign)
             self.assertEqual(lean_resp["built_names"], [c.name for c in py_built])
+
+class TestFiltersIgnoreDifferential(unittest.TestCase):
+    @staticmethod
+    def _to_lean_scalar(v: Any) -> Any:
+        if v is None or isinstance(v, (bool, int, str)):
+            return v
+        if isinstance(v, datetime.datetime):
+            d = v.date()
+            return {"__kind": "date", "year": d.year, "month": d.month, "day": d.day}
+        if isinstance(v, datetime.date):
+            return {"__kind": "date", "year": v.year, "month": v.month, "day": v.day}
+        if isinstance(v, dict):
+            return {}
+        return str(v)
+
+    @classmethod
+    def _to_lean_source(cls, src: dict[str, Any] | None) -> dict[str, Any] | None:
+        if src is None:
+            return None
+        out: dict[str, Any] = {}
+        for k, v in src.items():
+            if isinstance(v, (list, tuple)):
+                out[k] = [cls._to_lean_scalar(x) for x in v]
+            else:
+                out[k] = cls._to_lean_scalar(v)
+        return out
+
+    def test_filter_fields_conformance(self) -> None:
+        scenarios: list[list[dict[str, Any] | None]] = [
+            [],
+            [None, {}],
+            [
+                {"created_on": "2026-04-01", "person": "  Alice  ", "type": "note"},
+                {"created_on": "2020-01-01", "person": "Bob", "source_kind": "journal"},
+            ],
+            [
+                {"created": "2025-12-31T08:00:00Z", "date": "2020-01-01", "person": ["  Carol ", "Dan"]},
+                {"source_kind": "meeting", "type": "memo"},
+            ],
+            [
+                {"created_on": "not-a-date", "person": "   ", "source_kind": True},
+                {"date": datetime.date(2024, 2, 29), "person": 42, "type": ["  spec  "]},
+            ],
+            [
+                {"created_on": datetime.datetime(2026, 1, 15, 9, 30), "person": False},
+            ],
+        ]
+        for srcs in scenarios:
+            py_res = _filters.filter_fields(*srcs)
+            lean_resp = _run_lean(
+                {
+                    "op": "filters_filter_fields",
+                    "sources": [self._to_lean_source(s) for s in srcs],
+                }
+            )
+            self.assertEqual(
+                lean_resp["created_on"],
+                py_res["created_on"].isoformat() if py_res["created_on"] is not None else None,
+            )
+            self.assertEqual(lean_resp["person"], py_res["person"])
+            self.assertEqual(lean_resp["source_kind"], py_res["source_kind"])
+
+    def test_doc_metadata_and_body_offset_conformance(self) -> None:
+        cases: list[tuple[dict[str, Any], str]] = [
+            (
+                {},
+                "---\ncreated: 2026-03-10\nperson: Alice\n---\n\nBody line 1\nBody line 2",
+            ),
+            (
+                {"created": "custom-date", "extra": "val"},
+                "---\ncreated_on: 2026-04-01\nperson: Bob\n---\n\nHello body",
+            ),
+            (
+                {"person": "Caller"},
+                "---\n---\n   \n",
+            ),
+            (
+                {},
+                "Plain note without frontmatter.",
+            ),
+        ]
+        for meta, content in cases:
+            py_meta = _retain._doc_metadata(meta, content)
+            fm = parse_frontmatter(content).frontmatter or {}
+            lean_meta_resp = _run_lean(
+                {
+                    "op": "filters_doc_metadata",
+                    "metadata": self._to_lean_source(meta),
+                    "frontmatter": self._to_lean_source(fm),
+                }
+            )
+            self.assertEqual(lean_meta_resp["metadata"], py_meta)
+
+            py_body, py_off = _retain._body_and_offset(content)
+            parsed_body = parse_frontmatter(content).body
+            lean_body_resp = _run_lean(
+                {
+                    "op": "filters_body_and_offset",
+                    "content": content,
+                    "parsed_body": parsed_body,
+                }
+            )
+            self.assertEqual((lean_body_resp["body"], lean_body_resp["offset"]), (py_body, py_off))
+
+    def test_should_ignore_conformance(self) -> None:
+        ignore_text = """
+# Comment line
+
+*.tmp
+private/
+!keep.tmp
+sub/*.log
+"""
+        rel_paths = [
+            ".git/config",
+            "src/__pycache__/mod.pyc",
+            "notes.pyc",
+            "scratch.tmp",
+            "keep.tmp",
+            "private/secret.md",
+            "nested/private/file.md",
+            "sub/app.log",
+            "other/app.log",
+            "notes/readme.md",
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / ".memoryignore").write_text(ignore_text, encoding="utf-8")
+            _ignore.clear_ignore_cache()
+            try:
+                root_parts = list(root.parts)
+                for rel in rel_paths:
+                    p = root / rel
+                    py_ignored = _ignore.should_ignore(p, root)
+                    lean_resp = _run_lean(
+                        {
+                            "op": "ignore_should_ignore",
+                            "path_parts": list(p.parts),
+                            "root_parts": root_parts,
+                            "ignore_text": ignore_text,
+                        }
+                    )
+                    self.assertEqual(lean_resp["ignored"], py_ignored, f"ignore mismatch for {rel}")
+            finally:
+                _ignore.clear_ignore_cache()
+
+    def test_resolve_reindex_mode_conformance(self) -> None:
+        cases: list[tuple[str | None, str | None]] = [
+            (None, None),
+            (None, "async"),
+            (None, "  NONE "),
+            ("  ", "async"),
+            ("SYNC", "none"),
+            ("async", None),
+            ("none", "sync"),
+            ("invalid", "sync"),
+            (None, "bogus"),
+        ]
+        for mode, env_mode in cases:
+            env_patch = {} if env_mode is None else {docs_reindex.ENV_REINDEX_MODE: env_mode}
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                if env_mode is None:
+                    os.environ.pop(docs_reindex.ENV_REINDEX_MODE, None)
+                py_ok = True
+                py_mode = None
+                try:
+                    py_mode = docs_reindex.resolve_reindex_mode(mode)
+                except ValueError:
+                    py_ok = False
+                lean_resp = _run_lean(
+                    {
+                        "op": "reindex_resolve_mode",
+                        "mode": mode,
+                        "env_mode": env_mode,
+                    }
+                )
+                self.assertEqual(lean_resp["ok"], py_ok, f"ok mismatch for mode={mode!r}, env={env_mode!r}")
+                if py_ok:
+                    self.assertEqual(lean_resp["mode"], py_mode)
+
+
+class TestSourceContractDifferential(unittest.TestCase):
+    def test_clamp_concurrency_and_identifiers_conformance(self) -> None:
+        for raw_n in [-5, 0, 1, 8, 16, 32, 100]:
+            with mock.patch.dict(os.environ, {"PROSPECTA_INDEX_CONCURRENCY": str(raw_n)}, clear=False):
+                py_n = source.default_concurrency()
+            lean_resp = _run_lean({"op": "source_clamp_concurrency", "n": raw_n})
+            self.assertEqual(lean_resp["concurrency"], py_n)
+
+        id_cases = [
+            "",
+            "_valid_1",
+            "host_app",
+            "1bad",
+            "has-hyphen",
+            "a" * 63,
+            "a" * 64,
+        ]
+        for cand in id_cases:
+            py_ident = bool(source._IDENT.match(cand))
+            py_bank = True
+            try:
+                validate_bank_id(cand)
+            except ValueError:
+                py_bank = False
+            lean_resp = _run_lean({"op": "source_validate_ids", "ident": cand, "bank_id": cand})
+            self.assertEqual(lean_resp["valid_ident"], py_ident, f"ident mismatch for {cand!r}")
+            self.assertEqual(lean_resp["valid_bank_id"], py_bank, f"bank_id mismatch for {cand!r}")
+
+    def test_source_config_from_env_and_metadata_conformance(self) -> None:
+        env_cases: list[tuple[str | None, str | None]] = [
+            (None, None),
+            ("   ", "records"),
+            ("host_app", None),
+            ("  host_app  ", " records , , events "),
+            ("1bad", "records"),
+            ("host_app", "records, 1bad"),
+        ]
+        for schema_raw, views_raw in env_cases:
+            env_patch: dict[str, str] = {}
+            if schema_raw is not None:
+                env_patch["PROSPECTA_SOURCE_SCHEMA"] = schema_raw
+            if views_raw is not None:
+                env_patch["PROSPECTA_SOURCE_VIEWS"] = views_raw
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                if schema_raw is None:
+                    os.environ.pop("PROSPECTA_SOURCE_SCHEMA", None)
+                if views_raw is None:
+                    os.environ.pop("PROSPECTA_SOURCE_VIEWS", None)
+                py_ok = True
+                py_cfg = None
+                try:
+                    py_cfg = source.SourceConfig.from_env()
+                except source.SourceContractError:
+                    py_ok = False
+
+            views_list = views_raw.split(",") if views_raw is not None else []
+            lean_resp = _run_lean(
+                {
+                    "op": "source_validate_config",
+                    "schema": schema_raw,
+                    "views": views_list,
+                }
+            )
+            if not py_ok:
+                self.assertTrue(lean_resp["present"])
+                self.assertFalse(lean_resp["valid"])
+            elif py_cfg is None:
+                self.assertFalse(lean_resp["present"])
+            else:
+                self.assertTrue(lean_resp["present"])
+                self.assertTrue(lean_resp["valid"])
+                self.assertEqual(lean_resp["schema"], py_cfg.schema)
+                self.assertEqual(tuple(lean_resp["views"]), py_cfg.views)
+
+        for project, title in [
+            ("alpha", "Spec"),
+            ("a/b", r'Quote "here" and \slash'),
+        ]:
+            py_id = source.document_record_id(project, title)
+            lean_resp = _run_lean(
+                {
+                    "op": "source_document_record_id",
+                    "project": project,
+                    "title": title,
+                }
+            )
+            self.assertEqual(lean_resp["record_id"], py_id)
+
+        rec = {
+            "kind": "note",
+            "record_id": "r-1",
+            "revision": "rev-2",
+            "person": "Alice",
+            "project": "",
+            "audience_key": "team",
+            "created_date": datetime.date(2026, 4, 15),
+        }
+        py_meta = source.ref_metadata(rec)
+        lean_meta_resp = _run_lean(
+            {
+                "op": "source_ref_metadata",
+                "kind": rec["kind"],
+                "record_id": rec["record_id"],
+                "revision": rec["revision"],
+                "person": rec["person"],
+                "project": rec["project"],
+                "audience_key": rec["audience_key"],
+                "created_date": rec["created_date"].isoformat(),
+            }
+        )
+        self.assertEqual(lean_meta_resp["metadata"], py_meta)
+
+    def test_coverage_tally_conformance(self) -> None:
+        # Compare Python SourceIndexer.coverage() for a single (kind, project) bucket against Lean tallyCoverage
+        host_rows = [
+            ("note", "proj-a", "r1", "v1", None),
+            ("note", "proj-a", "r2", "v1", None),
+            ("note", "proj-a", "r3", "v2", None),
+            ("note", "proj-a", "r4", "v1", datetime.datetime(2026, 4, 1, tzinfo=datetime.timezone.utc)),
+            ("note", "proj-a", "r5", "v1", datetime.datetime(2026, 4, 1, tzinfo=datetime.timezone.utc)),
+        ]
+        ref_rows = [
+            ("note", "proj-a", "r1", "v1"),
+            ("note", "proj-a", "r3", "v1"),
+            ("note", "proj-a", "r4", "v1"),
+            ("note", "proj-a", "r-orphan", "v1"),
+            ("note", "proj-a", 'doc:["proj-a", "Doc1"]', "doc-v2"),
+        ]
+        doc_states = {
+            'doc:["proj-a", "Doc1"]': {"revision": "doc-v2"},
+        }
+
+        class _FakeCovPool:
+            max_size = 1
+
+            class _FakeConn:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def execute(self, sql, params=None):
+                    class _Res:
+                        def __init__(self, rows):
+                            self._rows = rows
+
+                        def fetchall(self):
+                            return self._rows
+
+                    s = " ".join(sql.split()).lower()
+                    if "from source_refs" in s:
+                        return _Res(ref_rows)
+                    return _Res(host_rows)
+
+                def rollback(self):
+                    pass
+
+            def connection(self):
+                return self._FakeConn()
+
+        class _FakeMem:
+            _default_bank_id = "bank-cov"
+            _pool = _FakeCovPool()
+
+        indexer = source.SourceIndexer(_FakeMem(), source.SourceConfig(schema="host_app"))
+        indexer._document_state = lambda k, rid: doc_states.get(rid)
+        py_covs = indexer.coverage(kind="note", project="proj-a")
+        self.assertEqual(len(py_covs), 1)
+        py_cov = py_covs[0]
+
+        derived_map = {(k, rid): rev for k, _, rid, rev in ref_rows}
+        host_keys = {(k, rid) for k, _, rid, _, _ in host_rows}
+        lean_host_entries = [
+            {
+                "row": {
+                    "kind": k,
+                    "project": p,
+                    "record_id": rid,
+                    "revision": rev,
+                    "deleted": deleted is not None,
+                },
+                "have_rev": derived_map.get((k, rid)),
+            }
+            for k, p, rid, rev, deleted in sorted(host_rows, key=lambda r: (r[0], r[1] or "", r[2]))
+        ]
+        lean_unmatched = [
+            {
+                "record_id": rid,
+                "have_rev": rev,
+                "doc_rev": doc_states[rid]["revision"] if rid in doc_states else None,
+            }
+            for (k, _, rid, rev) in sorted(ref_rows, key=lambda r: (r[0], r[2]))
+            if (k, rid) not in host_keys
+        ]
+        lean_resp = _run_lean(
+            {
+                "op": "source_tally_coverage",
+                "kind": "note",
+                "project": "proj-a",
+                "host_entries": lean_host_entries,
+                "unmatched_derived": lean_unmatched,
+            }
+        )
+        lc = lean_resp["coverage"]
+        self.assertEqual(lc["live"], py_cov.live)
+        self.assertEqual(lc["indexed"], py_cov.indexed)
+        self.assertEqual(lc["missing"], [m["record_id"] for m in py_cov.missing])
+        self.assertEqual(lc["stale"], [s["record_id"] for s in py_cov.stale])
+        self.assertEqual(lc["orphaned"], [o["record_id"] for o in py_cov.orphaned])
+
+    def test_embed_migration_planning_and_backoff_conformance(self) -> None:
+        source_docs = [
+            {"doc_id": "d1", "content_hash": "h1", "chunk_count": 5},
+            {"doc_id": "d2", "content_hash": "h2", "chunk_count": 8},
+            {"doc_id": "d3", "content_hash": "h3", "chunk_count": 6},
+            {"doc_id": "d4", "content_hash": "h4", "chunk_count": 10},
+            {"doc_id": "d5", "content_hash": "h5", "chunk_count": 3},
+        ]
+        migrated_ids = ["d2"]
+
+        # Verify retry schedule matches retrying_embed sleep delays
+        delays: list[float] = []
+        attempts = {"n": 0}
+
+        def flaky_embed(texts: list[str]) -> list[list[float]]:
+            attempts["n"] += 1
+            if attempts["n"] <= 3:
+                raise RuntimeError("429")
+            return [[0.0] for _ in texts]
+
+        wrapped = _embed_migrate.retrying_embed(
+            flaky_embed, retries=4, base_delay=0.5, sleep=delays.append
+        )
+        wrapped(["hello"])
+
+        lean_resp = _run_lean(
+            {
+                "op": "source_embed_plan",
+                "batch_size": 10,
+                "source_docs": source_docs,
+                "migrated_ids": migrated_ids,
+                "max_docs": 3,
+                "base_delay": _rat(1, 2),
+                "retries": 3,
+            }
+        )
+        self.assertEqual(lean_resp["pending_ids"], ["d1", "d3", "d4", "d5"])
+        self.assertEqual(lean_resp["budgeted_ids"], ["d1", "d3", "d4"])
+        self.assertEqual(lean_resp["groups"], [["d1", "d3"], ["d4"]])
+        lean_delays = [r["num"] / r["den"] for r in lean_resp["retry_schedule"]]
+        self.assertEqual(lean_delays, delays)
+
 
 if __name__ == "__main__":
     unittest.main()

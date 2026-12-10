@@ -23,3 +23,7 @@ public import ProspectaSpec.Expand.Types
 public import ProspectaSpec.Expand.Proofs
 public import ProspectaSpec.ChunkerRegistry.Types
 public import ProspectaSpec.ChunkerRegistry.Proofs
+public import ProspectaSpec.FiltersIgnore.Types
+public import ProspectaSpec.FiltersIgnore.Proofs
+public import ProspectaSpec.SourceContract.Types
+public import ProspectaSpec.SourceContract.Proofs

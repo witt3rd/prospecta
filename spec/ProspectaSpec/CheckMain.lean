@@ -16,6 +16,8 @@ open ProspectaSpec.Eval
 open ProspectaSpec.Stages
 open ProspectaSpec.Expand
 open ProspectaSpec.ChunkerRegistry
+open ProspectaSpec.FiltersIgnore
+open ProspectaSpec.SourceContract
 
 namespace ProspectaSpec.CheckMain
 
@@ -576,6 +578,79 @@ private def decodeChannelEntries (j : Json) : Except String (List ChannelEntry) 
   .ok out
 
 
+
+private def decodeScalarValue (j : Json) : Except String ScalarValue := do
+  match j with
+  | .null => .ok .null
+  | .bool b => .ok (.bool b)
+  | .num n =>
+    if n.exponent == 0 then .ok (.int n.mantissa)
+    else .error "non-integer number in ScalarValue"
+  | .str s => .ok (.str s)
+  | .obj _ =>
+    let kind? ← decodeOptStr j "__kind"
+    match kind? with
+    | some "date" =>
+      let d ← decodeSimpleDate j
+      .ok (.date d)
+    | _ => .ok .mapping
+  | .arr _ => .error "nested array in ScalarValue"
+
+private def decodeFilterValue (j : Json) : Except String FilterValue := do
+  match j with
+  | .arr a =>
+    let mut xs : List ScalarValue := []
+    for elem in a do
+      xs := xs ++ [← decodeScalarValue elem]
+    .ok (.list xs)
+  | _ => .ok (.scalar (← decodeScalarValue j))
+
+private def decodeFilterSource (j : Json) : Except String FilterSource := do
+  let obj ← j.getObj?
+  let mut out : FilterSource := []
+  for (k, v) in obj.toList do
+    out := out ++ [(k, ← decodeFilterValue v)]
+  .ok out
+
+private def decodeHostRow (j : Json) : Except String HostRow := do
+  let kind ← (← getRequiredField j "kind").getStr?
+  let project? ← decodeOptStr j "project"
+  let recordId ← (← getRequiredField j "record_id").getStr?
+  let revision ← (← getRequiredField j "revision").getStr?
+  let deleted := (← decodeOptBool j "deleted").getD false
+  .ok {
+    kind := kind
+    project := project?
+    recordId := recordId
+    revision := revision
+    deleted := deleted
+  }
+
+private def decodeHostEntries (j : Json) : Except String (List (HostRow × Option String)) := do
+  let arr ← j.getArr?
+  let mut out : List (HostRow × Option String) := []
+  for elem in arr do
+    let row ← decodeHostRow (← getRequiredField elem "row")
+    let haveRev? ← decodeOptStr elem "have_rev"
+    out := out ++ [(row, haveRev?)]
+  .ok out
+
+private def decodeUnmatchedDerived (j : Json) : Except String (List (String × String × Option String)) := do
+  let arr ← j.getArr?
+  let mut out : List (String × String × Option String) := []
+  for elem in arr do
+    let rid ← (← getRequiredField elem "record_id").getStr?
+    let haveRev ← (← getRequiredField elem "have_rev").getStr?
+    let docRev? ← decodeOptStr elem "doc_rev"
+    out := out ++ [(rid, haveRev, docRev?)]
+  .ok out
+
+private def decodeMigrationDoc (j : Json) : Except String MigrationDoc := do
+  let docId ← (← getRequiredField j "doc_id").getStr?
+  let contentHash := (← decodeOptStr j "content_hash").getD ""
+  let chunkCount ← (← getRequiredField j "chunk_count").getNat?
+  .ok { docId := docId, contentHash := contentHash, chunkCount := chunkCount }
+
 private def checkAllowedKeys (sectionName : String) (allowed : List String) (obj : List (String × Json)) :
     Except RecallConfigError Unit := do
   for (k, _) in obj do
@@ -1016,6 +1091,33 @@ private def channelEntryJson (e : ChannelEntry) : Json :=
     ("weight", match e.weight with
       | none => Json.null
       | some w => channelWeightJson w)
+  ]
+
+
+private def scalarValueJson : ScalarValue → Json
+  | .null => Json.null
+  | .bool b => Json.bool b
+  | .int n => Json.num ⟨n, 0⟩
+  | .str s => Json.str s
+  | .date d => Json.str d.toIso
+  | .mapping => Json.mkObj []
+
+private def filterValueJson : FilterValue → Json
+  | .scalar v => scalarValueJson v
+  | .list xs => Json.arr (xs.map scalarValueJson).toArray
+
+private def filterSourceJson (src : FilterSource) : Json :=
+  Json.mkObj (src.map fun (k, v) => (k, filterValueJson v))
+
+private def coverageSummaryJson (c : CoverageSummary) : Json :=
+  Json.mkObj [
+    ("kind", Json.str c.kind),
+    ("project", optStrJson c.project),
+    ("live", Json.num ⟨Int.ofNat c.live, 0⟩),
+    ("indexed", Json.num ⟨Int.ofNat c.indexed, 0⟩),
+    ("missing", Json.arr (c.missing.map Json.str).toArray),
+    ("stale", Json.arr (c.stale.map Json.str).toArray),
+    ("orphaned", Json.arr (c.orphaned.map Json.str).toArray)
   ]
 
 /-! ## Command dispatch -/
@@ -1496,6 +1598,175 @@ private def runRegistryEffectiveChannelConfig (req : Json) : Except String Json 
     ("built_names", Json.arr (built.filterMap (fun e => e.name.map Json.str)).toArray)
   ])
 
+
+private def runFiltersFilterFields (req : Json) : Except String Json := do
+  let srcsArr ← (← getRequiredField req "sources").getArr?
+  let mut srcs : List FilterSource := []
+  for sj in srcsArr do
+    match sj with
+    | .null => pure ()
+    | _ => srcs := srcs ++ [← decodeFilterSource sj]
+  let res := filterFields srcs
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("created_on", optStrJson (res.createdOn.map SimpleDate.toIso)),
+    ("person", optStrJson res.person),
+    ("source_kind", optStrJson res.sourceKind)
+  ])
+
+private def runFiltersDocMetadata (req : Json) : Except String Json := do
+  let meta_ ← match getOptField? req "metadata" with
+    | none => .ok []
+    | some j => decodeFilterSource j
+  let fm ← match getOptField? req "frontmatter" with
+    | none => .ok []
+    | some j => decodeFilterSource j
+  let out := docMetadata meta_ fm
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("metadata", filterSourceJson out)
+  ])
+
+private def runFiltersBodyAndOffset (req : Json) : Except String Json := do
+  let content ← (← getRequiredField req "content").getStr?
+  let parsedBody ← (← getRequiredField req "parsed_body").getStr?
+  let (body, off) := bodyAndOffset content parsedBody
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("body", Json.str body),
+    ("offset", Json.num ⟨Int.ofNat off, 0⟩)
+  ])
+
+private def runIgnoreShouldIgnore (req : Json) : Except String Json := do
+  let pathParts ← decodeStrList (← getRequiredField req "path_parts")
+  let rootParts ← decodeStrList (← getRequiredField req "root_parts")
+  let ignoreText := (← decodeOptStr req "ignore_text").getD ""
+  let patterns := parseIgnorePatterns ignoreText
+  let ignored := shouldIgnore pathParts rootParts patterns
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("ignored", Json.bool ignored),
+    ("patterns", Json.arr (patterns.map Json.str).toArray)
+  ])
+
+private def runReindexResolveMode (req : Json) : Except String Json := do
+  let mode? ← decodeOptStr req "mode"
+  let envMode? ← decodeOptStr req "env_mode"
+  match resolveReindexMode mode? envMode? with
+  | .ok m =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool true),
+      ("mode", Json.str m.toString)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool false),
+      ("error", Json.str err)
+    ])
+
+private def runSourceClampConcurrency (req : Json) : Except String Json := do
+  let n ← (← getRequiredField req "n").getInt?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("concurrency", Json.num ⟨Int.ofNat (clampConcurrency n), 0⟩)
+  ])
+
+private def runSourceValidateConfig (req : Json) : Except String Json := do
+  let schemaRaw? ← decodeOptStr req "schema"
+  let viewsRaw ← match getOptField? req "views" with
+    | none => .ok []
+    | some j => decodeStrList j
+  match sourceConfigFromEnv schemaRaw? viewsRaw with
+  | none =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("present", Json.bool false),
+      ("valid", Json.bool true)
+    ])
+  | some (.ok cfg) =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("present", Json.bool true),
+      ("valid", Json.bool true),
+      ("schema", Json.str cfg.schema),
+      ("views", Json.arr (cfg.views.map Json.str).toArray)
+    ])
+  | some (.error err) =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("present", Json.bool true),
+      ("valid", Json.bool false),
+      ("error", Json.str err.toString)
+    ])
+
+private def runSourceValidateIds (req : Json) : Except String Json := do
+  let ident ← (← getRequiredField req "ident").getStr?
+  let bankId ← (← getRequiredField req "bank_id").getStr?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("valid_ident", Json.bool (isValidIdent ident)),
+    ("valid_bank_id", Json.bool (isValidBankId bankId))
+  ])
+
+private def runSourceDocumentRecordId (req : Json) : Except String Json := do
+  let project ← (← getRequiredField req "project").getStr?
+  let title ← (← getRequiredField req "title").getStr?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("record_id", Json.str (documentRecordId project title))
+  ])
+
+private def runSourceRefMetadata (req : Json) : Except String Json := do
+  let kind ← (← getRequiredField req "kind").getStr?
+  let recordId ← (← getRequiredField req "record_id").getStr?
+  let revision ← (← getRequiredField req "revision").getStr?
+  let person? ← decodeOptStr req "person"
+  let project? ← decodeOptStr req "project"
+  let audienceKey? ← decodeOptStr req "audience_key"
+  let createdDate? ← decodeOptStr req "created_date"
+  let pairs := refMetadata kind recordId revision person? project? audienceKey? createdDate?
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("metadata", Json.mkObj (pairs.map fun (k, v) => (k, Json.str v)))
+  ])
+
+private def runSourceTallyCoverage (req : Json) : Except String Json := do
+  let kind ← (← getRequiredField req "kind").getStr?
+  let project? ← decodeOptStr req "project"
+  let hostEntries ← decodeHostEntries (← getRequiredField req "host_entries")
+  let unmatched ← match getOptField? req "unmatched_derived" with
+    | none => .ok []
+    | some j => decodeUnmatchedDerived j
+  let cov := tallyCoverage kind project? hostEntries unmatched
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("coverage", coverageSummaryJson cov)
+  ])
+
+private def runSourceEmbedPlan (req : Json) : Except String Json := do
+  let batchSize ← (← getRequiredField req "batch_size").getNat?
+  let docsArr ← (← getRequiredField req "source_docs").getArr?
+  let mut sourceDocs : List MigrationDoc := []
+  for dj in docsArr do
+    sourceDocs := sourceDocs ++ [← decodeMigrationDoc dj]
+  let migratedIds ← decodeStrList (← getRequiredField req "migrated_ids")
+  let maxDocs? ← decodeOptNat req "max_docs"
+  let baseDelay := (← decodeOptExactRatOrNum req "base_delay").getD (ExactRat.ofNat 1)
+  let retries := (← decodeOptNat req "retries").getD 6
+  let pending := pendingDocs sourceDocs migratedIds
+  let budgeted := budgetedDocs pending maxDocs?
+  let groups := planMigrationGroups batchSize budgeted
+  let schedule := retrySchedule baseDelay retries
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("pending_ids", Json.arr (pending.map (fun d => Json.str d.docId)).toArray),
+    ("budgeted_ids", Json.arr (budgeted.map (fun d => Json.str d.docId)).toArray),
+    ("groups", Json.arr (groups.map fun g => Json.arr (g.map (fun d => Json.str d.docId)).toArray).toArray),
+    ("retry_schedule", Json.arr (schedule.map exactRatJson).toArray)
+  ])
+
 private def dispatch (req : Json) : Except String Json := do
   let op ← (← getRequiredField req "op").getStr?
   match op with
@@ -1531,6 +1802,18 @@ private def dispatch (req : Json) : Except String Json := do
   | "chunker_chunk_paragraphs" => runChunkerChunkParagraphs req
   | "registry_validate_channel_config" => runRegistryValidateChannelConfig req
   | "registry_effective_channel_config" => runRegistryEffectiveChannelConfig req
+  | "filters_filter_fields" => runFiltersFilterFields req
+  | "filters_doc_metadata" => runFiltersDocMetadata req
+  | "filters_body_and_offset" => runFiltersBodyAndOffset req
+  | "ignore_should_ignore" => runIgnoreShouldIgnore req
+  | "reindex_resolve_mode" => runReindexResolveMode req
+  | "source_clamp_concurrency" => runSourceClampConcurrency req
+  | "source_validate_config" => runSourceValidateConfig req
+  | "source_validate_ids" => runSourceValidateIds req
+  | "source_document_record_id" => runSourceDocumentRecordId req
+  | "source_ref_metadata" => runSourceRefMetadata req
+  | "source_tally_coverage" => runSourceTallyCoverage req
+  | "source_embed_plan" => runSourceEmbedPlan req
   | other => .error s!"unknown op: {other}"
 
 end ProspectaSpec.CheckMain
