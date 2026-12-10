@@ -5,6 +5,8 @@ and compares Lean specification outputs against the Python reference implementat
   1. `prospecta._scorecut`: `rel_cut`, `split_batches`, `pool_min_rel`
   2. `prospecta.bank_defaults`: `validate_profile_config`, `effective_profile_config`
   3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `_apply_proposals`
+  4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
+  5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -18,6 +20,7 @@ import subprocess
 import sys
 import types
 import unittest
+import uuid
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -57,10 +60,20 @@ def _ensure_dream_importable() -> None:
 _ensure_dream_importable()
 
 from prospecta import _scorecut, bank_defaults  # noqa: E402
+from prospecta.docs_store import (  # noqa: E402
+    DocumentNotFoundError,
+    RevisionConflictError,
+    apply_reverse_delta,
+    compute_reverse_delta,
+    doc_get,
+    doc_put,
+    sha256_text,
+)
 from prospecta.dream import (  # noqa: E402
     DreamProposal,
     NoteSnapshot,
     _apply_proposals,
+    cluster_near_duplicates,
     plan_dream,
 )
 
@@ -170,6 +183,178 @@ class _FakeConn:
 
     def cursor(self):
         return self._FakeCursor()
+
+
+class _FakeDocStoreConn:
+    """Minimal in-memory fake DB for `doc_put` / `doc_get` differential checks."""
+
+    class _Cursor:
+        def __init__(self, state: dict[str, Any]):
+            self._state = state
+            self._one = None
+            self._all: list[Any] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, params=None):
+            s = " ".join(sql.split()).lower()
+            self._one = None
+            self._all = []
+
+            if "pg_advisory_xact_lock" in s:
+                return
+
+            if "from doc_heads h join documents d on d.id = h.document_id" in s:
+                key = (params["bank_id"], params["source"])
+                head = self._state["doc_heads"].get(key)
+                if head is None:
+                    self._one = None
+                    return
+                doc = self._state["documents"][head["document_id"]]
+                if "h.created_at, h.updated_at" in s:
+                    self._one = (
+                        head["document_id"],
+                        head["head_rev"],
+                        head["content_hash"],
+                        head["size_bytes"],
+                        head["metadata"],
+                        head["tags"],
+                        head["created_at"],
+                        head["updated_at"],
+                        doc["original_text"],
+                        doc["versioned"],
+                    )
+                else:
+                    self._one = (
+                        head["document_id"],
+                        head["head_rev"],
+                        head["content_hash"],
+                        head["metadata"],
+                        head["tags"],
+                        doc["original_text"],
+                    )
+                return
+
+            if s.startswith("insert into documents"):
+                doc_id = str(uuid.uuid4())
+                now = datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+                self._state["documents"][doc_id] = {
+                    "id": doc_id,
+                    "bank_id": params["bank_id"],
+                    "source": params["source"],
+                    "original_text": params["original_text"],
+                    "content_hash": params["content_hash"],
+                    "tags": list(params["tags"]),
+                    "document_metadata": json.loads(params["metadata"]),
+                    "versioned": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                self._one = (doc_id,)
+                return
+
+            if s.startswith("insert into doc_heads"):
+                now = datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+                key = (params["bank_id"], params["source"])
+                self._state["doc_heads"][key] = {
+                    "bank_id": params["bank_id"],
+                    "source": params["source"],
+                    "document_id": params["doc_id"],
+                    "head_rev": 1,
+                    "content_hash": params["content_hash"],
+                    "size_bytes": params["size_bytes"],
+                    "metadata": json.loads(params["metadata"]),
+                    "tags": list(params["tags"]),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                return
+
+            if s.startswith("insert into document_revisions"):
+                rev = params.get("rev", 1)
+                now = datetime.datetime(2026, 4, 1, 12, 0, rev, tzinfo=datetime.timezone.utc)
+                key = (params["bank_id"], params["source"], rev)
+                self._state["document_revisions"][key] = {
+                    "bank_id": params["bank_id"],
+                    "source": params["source"],
+                    "rev": rev,
+                    "document_id": params["doc_id"],
+                    "content_sha256": params["content_sha256"],
+                    "size_bytes": params["size_bytes"],
+                    "reverse_delta": params.get("reverse_delta", ""),
+                    "author": params["author"],
+                    "message": params["message"],
+                    "metadata": json.loads(params["metadata"]),
+                    "created_at": now,
+                }
+                return
+
+            if s.startswith("update document_revisions set reverse_delta"):
+                key = (params["bank_id"], params["source"], params["prev_rev"])
+                self._state["document_revisions"][key]["reverse_delta"] = params["reverse_delta"]
+                return
+
+            if s.startswith("update documents set original_text"):
+                doc = self._state["documents"][params["doc_id"]]
+                doc["original_text"] = params["original_text"]
+                doc["content_hash"] = params["content_hash"]
+                doc["tags"] = list(params["tags"])
+                doc["document_metadata"] = json.loads(params["metadata"])
+                return
+
+            if s.startswith("update doc_heads set head_rev"):
+                key = (params["bank_id"], params["source"])
+                head = self._state["doc_heads"][key]
+                head["head_rev"] = params["head_rev"]
+                head["content_hash"] = params["content_hash"]
+                head["size_bytes"] = params["size_bytes"]
+                head["metadata"] = json.loads(params["metadata"])
+                head["tags"] = list(params["tags"])
+                return
+
+            if "from document_revisions" in s and "rev >= %(target_rev)s" in s:
+                rows = [
+                    r
+                    for r in self._state["document_revisions"].values()
+                    if r["bank_id"] == params["bank_id"]
+                    and r["source"] == params["source"]
+                    and params["target_rev"] <= r["rev"] < params["head_rev"]
+                ]
+                rows.sort(key=lambda r: r["rev"], reverse=True)
+                self._all = [
+                    (
+                        r["rev"],
+                        r["content_sha256"],
+                        r["size_bytes"],
+                        r["reverse_delta"],
+                        r["metadata"],
+                        r["created_at"],
+                    )
+                    for r in rows
+                ]
+                return
+
+            raise AssertionError(f"Unhandled SQL in fake cursor: {sql}")
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return self._all
+
+    def __init__(self):
+        self.state: dict[str, Any] = {
+            "documents": {},
+            "doc_heads": {},
+            "document_revisions": {},
+        }
+
+    def cursor(self):
+        return self._Cursor(self.state)
 
 
 class TestScorecutDifferential(unittest.TestCase):
@@ -465,6 +650,283 @@ class TestDreamDifferential(unittest.TestCase):
             self.assertEqual(lp["applied"], py_prop.applied)
             self.assertEqual(lp["auto_apply_allowed"], py_prop.auto_apply_allowed)
             self.assertEqual(lp["blocked_reason"], py_prop.blocked_reason)
+
+
+class TestDreamClusterDifferential(unittest.TestCase):
+    def test_cluster_near_duplicates_conformance(self) -> None:
+        def mk_note(
+            doc_id: str,
+            source: str,
+            *,
+            embedding: list[int] | None = None,
+            tokens: list[str] = (),
+            considered: int = 0,
+            recalled: int = 0,
+            used: int = 0,
+            harmful: int = 0,
+            verification_status: str = "unverified",
+        ) -> tuple[NoteSnapshot, dict[str, Any]]:
+            snap = NoteSnapshot(
+                bank_id="bank-cluster",
+                document_id=doc_id,
+                source=source,
+                content=f"Synthetic cluster note {doc_id}",
+                embedding=[float(x) for x in embedding] if embedding is not None else None,
+                exact_tokens=frozenset(tokens),
+                considered=considered,
+                recalled=recalled,
+                used=used,
+                harmful=harmful,
+                verification_status=verification_status,
+            )
+            lean_note = {
+                "document_id": doc_id,
+                "source": source,
+                "considered": considered,
+                "recalled": recalled,
+                "used": used,
+                "harmful": harmful,
+                "verification_status": verification_status,
+                "embedding": embedding,
+                "exact_tokens": list(tokens),
+            }
+            return snap, lean_note
+
+        # Transitive bridge via cosine + Jaccard, plus superseded & harmful guardrails and singleton
+        raw_notes = [
+            mk_note(
+                "d-unv-high",
+                "s2",
+                embedding=[10, 0],
+                tokens=["alpha", "beta", "gamma", "delta"],
+                used=8,
+                recalled=10,
+                verification_status="unverified",
+            ),
+            mk_note(
+                "d-ver-low",
+                "s3",
+                embedding=[9, 1],  # cos = 9/sqrt(82) ~ 0.994 >= 0.90
+                tokens=["alpha", "beta", "epsilon", "zeta"],
+                used=1,
+                recalled=2,
+                verification_status="verified",
+            ),
+            mk_note(
+                "d-tsv-bridge",
+                "s1",
+                embedding=[0, 10],  # orthogonal to d-ver-low, but shares 9/10 tokens with d-tsv-mate
+                tokens=["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"],
+                used=3,
+                verification_status="unverified",
+            ),
+            mk_note(
+                "d-tsv-mate",
+                "s4",
+                embedding=None,
+                tokens=["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"],  # 9/10 = 0.90 >= 0.85
+                used=5,
+                verification_status="unverified",
+            ),
+            mk_note(
+                "d-superseded",
+                "s0",
+                embedding=[10, 0],
+                tokens=["alpha", "beta", "gamma", "delta"],
+                used=99,
+                verification_status="superseded",
+            ),
+            mk_note(
+                "d-harmful",
+                "s0b",
+                embedding=[10, 0],
+                tokens=["alpha", "beta", "gamma", "delta"],
+                harmful=2,
+                verification_status="harmful",
+            ),
+            mk_note(
+                "d-singleton",
+                "s9",
+                embedding=[1, 10],
+                tokens=["omega", "psi"],
+                used=4,
+            ),
+        ]
+        py_notes = [n for n, _ in raw_notes]
+        lean_notes = [ln for _, ln in raw_notes]
+
+        for include_superseded, include_harmful in [
+            (False, True),
+            (False, False),
+            (True, True),
+            (True, False),
+        ]:
+            py_clusters = cluster_near_duplicates(
+                py_notes,
+                include_superseded=include_superseded,
+                include_harmful=include_harmful,
+            )
+            lean_resp = _run_lean(
+                {
+                    "op": "cluster_near_duplicates",
+                    "include_superseded": include_superseded,
+                    "include_harmful": include_harmful,
+                    "notes": lean_notes,
+                }
+            )
+            lean_clusters = lean_resp["clusters"]
+            self.assertEqual(
+                len(lean_clusters),
+                len(py_clusters),
+                f"cluster count mismatch for include_superseded={include_superseded}, include_harmful={include_harmful}",
+            )
+            for lc, pc in zip(lean_clusters, py_clusters):
+                self.assertEqual(lc["canonical_id"], pc.canonical.document_id)
+                self.assertEqual(lc["duplicate_ids"], [d.document_id for d in pc.duplicates])
+                self.assertEqual(lc["note_ids"], [n.document_id for n in pc.notes])
+                self.assertEqual(lc["match_signals"], list(pc.match_signals))
+
+
+class TestDocsStoreDifferential(unittest.TestCase):
+    def test_reverse_delta_roundtrip_conformance(self) -> None:
+        cases: list[tuple[str, str]] = [
+            ("", ""),
+            ("", "hello\nworld\n"),
+            ("hello\nworld\n", ""),
+            ("line 1\nline 2\nline 3\n", "line 1\nline TWO\nline 3\n"),
+            ("no trailing newline", "no trailing newline\nadded line"),
+            ("alpha\nbeta\ngamma", "alpha\ndelta\nepsilon\ngamma\nzeta"),
+            ("only\nidentical\nlines", "only\nidentical\nlines"),
+        ]
+        for old_text, new_text in cases:
+            py_delta_json = compute_reverse_delta(new_text, old_text)
+            py_reconstructed = apply_reverse_delta(new_text, py_delta_json)
+            self.assertEqual(py_reconstructed, old_text)
+
+            lean_resp = _run_lean(
+                {
+                    "op": "doc_reverse_delta",
+                    "new_text": new_text,
+                    "old_text": old_text,
+                }
+            )
+            self.assertEqual(lean_resp["reconstructed"], py_reconstructed)
+
+            # Cross-check: Lean applies Python's delta and Python applies Lean's delta
+            py_delta_obj = json.loads(py_delta_json)
+            lean_from_py = _run_lean(
+                {
+                    "op": "doc_apply_reverse_delta",
+                    "current_text": new_text,
+                    "delta": py_delta_obj,
+                }
+            )
+            self.assertEqual(lean_from_py["reconstructed"], old_text)
+
+            py_from_lean = apply_reverse_delta(new_text, json.dumps(lean_resp["delta"]))
+            self.assertEqual(py_from_lean, old_text)
+
+    def test_doc_put_and_doc_get_cas_conformance(self) -> None:
+        conn = _FakeDocStoreConn()
+        lean_state: dict[str, Any] | None = None
+
+        def step_put(
+            content: str,
+            *,
+            expected_rev: int | None = None,
+            metadata: dict[str, Any] | None = None,
+            tags: list[str] | None = None,
+        ) -> None:
+            nonlocal lean_state
+            meta_dict = dict(metadata or {})
+            tags_list = list(tags or [])
+            payload = {
+                "content_hash": sha256_text(content),
+                "metadata_key": json.dumps(meta_dict, sort_keys=True),
+                "tags_key": tags_list,
+            }
+            py_err: int | None = None
+            py_res = None
+            try:
+                py_res = doc_put(
+                    conn,
+                    bank_id="ctx-spec",
+                    source="notes/guide.md",
+                    content=content,
+                    expected_rev=expected_rev,
+                    metadata=meta_dict,
+                    tags=tags_list,
+                )
+            except RevisionConflictError as exc:
+                py_err = exc.actual_rev
+
+            lean_resp = _run_lean(
+                {
+                    "op": "doc_put",
+                    "state": lean_state,
+                    "content": content,
+                    "payload": payload,
+                    "expected_rev": expected_rev,
+                    "valid_source": True,
+                }
+            )
+            if py_err is not None:
+                self.assertFalse(lean_resp["ok"])
+                self.assertEqual(lean_resp["error"]["kind"], "revision_conflict")
+                self.assertEqual(lean_resp["error"]["actual_rev"], py_err)
+            else:
+                assert py_res is not None
+                self.assertTrue(lean_resp["ok"])
+                self.assertEqual(lean_resp["rev"], py_res.rev)
+                self.assertEqual(lean_resp["put_status"], py_res.status)
+                lean_state = lean_resp["state"]
+
+        def step_get(rev: int | None = None) -> None:
+            py_not_found = False
+            py_rec = None
+            try:
+                py_rec = doc_get(conn, bank_id="ctx-spec", source="notes/guide.md", rev=rev)
+            except (DocumentNotFoundError, ValueError):
+                py_not_found = True
+
+            lean_resp = _run_lean(
+                {
+                    "op": "doc_get",
+                    "state": lean_state or {"head_rev": 0, "revisions": []},
+                    "rev": rev,
+                }
+            )
+            if py_not_found:
+                self.assertFalse(lean_resp["ok"])
+                self.assertEqual(lean_resp["error"]["kind"], "document_not_found")
+            else:
+                assert py_rec is not None
+                self.assertTrue(lean_resp["ok"])
+                self.assertEqual(lean_resp["rev"], py_rec.rev)
+                self.assertEqual(lean_resp["content"], py_rec.content)
+
+        # Absent doc: get fails, CAS expected_rev=1 fails, create with expected_rev=0 succeeds
+        step_get(None)
+        step_put("v1\nline 2\n", expected_rev=1)
+        step_put("v1\nline 2\n", expected_rev=0, metadata={"k": "1"}, tags=["t1"])
+
+        # Idempotent unchanged put
+        step_put("v1\nline 2\n", expected_rev=1, metadata={"k": "1"}, tags=["t1"])
+
+        # CAS mismatch on existing rev 1
+        step_put("v2\nline 2\n", expected_rev=0)
+
+        # Update to rev 2 and rev 3
+        step_put("v2\nline 2 edited\nline 3\n", expected_rev=1, metadata={"k": "2"}, tags=["t1", "t2"])
+        step_put("v3\nline 3\n", expected_rev=2, metadata={"k": "3"}, tags=["t2"])
+
+        # Historical reads & OOB rev checks
+        step_get(None)
+        step_get(3)
+        step_get(2)
+        step_get(1)
+        step_get(0)
+        step_get(4)
 
 
 if __name__ == "__main__":

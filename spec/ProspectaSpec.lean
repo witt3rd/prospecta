@@ -7,3 +7,7 @@ public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.ProfilePolicy.Proofs
 public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.Dream.Proofs
+public import ProspectaSpec.DreamCluster.Types
+public import ProspectaSpec.DreamCluster.Proofs
+public import ProspectaSpec.DocsStore.Types
+public import ProspectaSpec.DocsStore.Proofs

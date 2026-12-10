@@ -8,6 +8,8 @@ open ProspectaSpec
 open ProspectaSpec.Scorecut
 open ProspectaSpec.ProfilePolicy
 open ProspectaSpec.Dream
+open ProspectaSpec.DreamCluster
+open ProspectaSpec.DocsStore
 
 namespace ProspectaSpec.CheckMain
 
@@ -181,6 +183,108 @@ private def decodeDreamProposal (j : Json) : Except String DreamProposal := do
     promoteReason? := promoteReason?
   }
 
+private def decodeIntList (j : Json) : Except String (List Int) := do
+  let arr ← j.getArr?
+  let mut out : List Int := []
+  for v in arr do
+    out := out ++ [← v.getInt?]
+  .ok out
+
+private def decodeStrList (j : Json) : Except String (List String) := do
+  let arr ← j.getArr?
+  let mut out : List String := []
+  for v in arr do
+    out := out ++ [← v.getStr?]
+  .ok out
+
+private def decodeClusterNoteView (j : Json) : Except String ClusterNoteView := do
+  let note ← decodeNoteView j
+  let embedding? ← match getOptField? j "embedding" with
+    | none => .ok none
+    | some v => (decodeIntList v).map some
+  let exactTokens ← match getOptField? j "exact_tokens" with
+    | none => .ok []
+    | some v => decodeStrList v
+  .ok {
+    note := note
+    embedding? := embedding?
+    exactTokens := exactTokens
+  }
+
+private def decodeDocPayload (j : Json) : Except String DocPayload := do
+  let contentHash ← (← getRequiredField j "content_hash").getStr?
+  let metadataKey := (← decodeOptStr j "metadata_key").getD ""
+  let tagsKey ← match getOptField? j "tags_key" with
+    | none => .ok []
+    | some v => decodeStrList v
+  .ok {
+    contentHash := contentHash
+    metadataKey := metadataKey
+    tagsKey := tagsKey
+  }
+
+private def decodeDeltaOp (j : Json) : Except String DeltaOp := do
+  let arr ← j.getArr?
+  match arr.toList with
+  | [kindJ, aJ, bJ] =>
+    let kind ← kindJ.getStr?
+    if kind == "eq" then
+      let i1 ← aJ.getNat?
+      let i2 ← bJ.getNat?
+      .ok (.eq i1 i2)
+    else
+      .error s!"invalid 3-arg DeltaOp kind: {kind}"
+  | [kindJ, linesJ] =>
+    let kind ← kindJ.getStr?
+    let lines ← decodeStrList linesJ
+    if kind == "rep" then .ok (.rep lines)
+    else if kind == "ins" then .ok (.ins lines)
+    else .error s!"invalid 2-arg DeltaOp kind: {kind}"
+  | _ => .error "invalid DeltaOp array shape"
+
+private def decodeReverseDelta (j : Json) : Except String ReverseDelta := do
+  let noop := (← decodeOptBool j "noop").getD false
+  let opsArr ← (← getRequiredField j "ops").getArr?
+  let mut ops : List DeltaOp := []
+  for opJ in opsArr do
+    ops := ops ++ [← decodeDeltaOp opJ]
+  .ok { noop := noop, ops := ops }
+
+private def decodeRevRecord (j : Json) : Except String (RevRecord ReverseDelta) := do
+  let rev ← (← getRequiredField j "rev").getNat?
+  let content ← (← getRequiredField j "content").getStr?
+  let contentHash ← (← getRequiredField j "content_hash").getStr?
+  let reverseDelta ← match getOptField? j "reverse_delta" with
+    | none => .ok none
+    | some v => (decodeReverseDelta v).map some
+  .ok {
+    rev := rev
+    content := content
+    contentHash := contentHash
+    reverseDelta := reverseDelta
+  }
+
+private def decodeDocState (j : Json) : Except String DocState := do
+  let headRev := (← decodeOptNat j "head_rev").getD 0
+  let headText? ← decodeOptStr j "head_text"
+  let headPayload? ← match getOptField? j "head_payload" with
+    | none => .ok none
+    | some v => (decodeDocPayload v).map some
+  let revisions ← match getOptField? j "revisions" with
+    | none => .ok []
+    | some v => do
+      let arr ← v.getArr?
+      let mut out : List (RevRecord ReverseDelta) := []
+      for rj in arr do
+        out := out ++ [← decodeRevRecord rj]
+      .ok out
+  .ok {
+    headRev := headRev
+    headText? := headText?
+    headPayload? := headPayload?
+    revisions := revisions
+  }
+
 /-! ## JSON encoding helpers -/
 
 private def optStrJson : Option String → Json
@@ -253,6 +357,75 @@ private def dreamProposalJson (p : DreamProposal) : Json :=
     ("retire_reason", optStrJson (p.retireReason?.map retireReasonToString)),
     ("promote_reason", optStrJson (p.promoteReason?.map promoteReasonToString))
   ]
+
+private def dreamClusterJson (c : DreamClusterSpec) : Json :=
+  Json.mkObj [
+    ("note_ids", Json.arr (c.notes.map (fun n => Json.str n.documentId)).toArray),
+    ("canonical_id", Json.str c.canonical.documentId),
+    ("duplicate_ids", Json.arr (c.duplicates.map (fun n => Json.str n.documentId)).toArray),
+    ("match_signals", Json.arr (c.matchSignals.map (fun s => Json.str s.toString)).toArray)
+  ]
+
+private def deltaOpJson : DeltaOp → Json
+  | .eq i1 i2 => Json.arr #[Json.str "eq", Json.num ⟨Int.ofNat i1, 0⟩, Json.num ⟨Int.ofNat i2, 0⟩]
+  | .rep lines => Json.arr #[Json.str "rep", Json.arr (lines.map Json.str).toArray]
+  | .ins lines => Json.arr #[Json.str "ins", Json.arr (lines.map Json.str).toArray]
+
+private def reverseDeltaJson (d : ReverseDelta) : Json :=
+  Json.mkObj [
+    ("v", Json.num ⟨1, 0⟩),
+    ("noop", Json.bool d.noop),
+    ("ops", Json.arr (d.ops.map deltaOpJson).toArray)
+  ]
+
+private def docPayloadJson (p : DocPayload) : Json :=
+  Json.mkObj [
+    ("content_hash", Json.str p.contentHash),
+    ("metadata_key", Json.str p.metadataKey),
+    ("tags_key", Json.arr (p.tagsKey.map Json.str).toArray)
+  ]
+
+private def revRecordJson (r : RevRecord ReverseDelta) : Json :=
+  Json.mkObj [
+    ("rev", Json.num ⟨Int.ofNat r.rev, 0⟩),
+    ("content", Json.str r.content),
+    ("content_hash", Json.str r.contentHash),
+    ("reverse_delta", match r.reverseDelta with
+      | none => Json.null
+      | some d => reverseDeltaJson d)
+  ]
+
+private def docStateJson (s : DocState) : Json :=
+  Json.mkObj [
+    ("head_rev", Json.num ⟨Int.ofNat s.headRev, 0⟩),
+    ("head_text", optStrJson s.headText?),
+    ("head_payload", match s.headPayload? with
+      | none => Json.null
+      | some p => docPayloadJson p),
+    ("revisions", Json.arr (s.revisions.map revRecordJson).toArray)
+  ]
+
+private def docErrorJson : DocError → Json
+  | .invalidSource => Json.mkObj [("kind", Json.str "invalid_source")]
+  | .invalidExpectedRev => Json.mkObj [("kind", Json.str "invalid_expected_rev")]
+  | .revisionConflict expected actual =>
+    Json.mkObj [
+      ("kind", Json.str "revision_conflict"),
+      ("expected_rev", Json.num ⟨Int.ofNat expected, 0⟩),
+      ("actual_rev", Json.num ⟨Int.ofNat actual, 0⟩)
+    ]
+  | .documentNotFound rev? =>
+    Json.mkObj [
+      ("kind", Json.str "document_not_found"),
+      ("rev", match rev? with
+        | none => Json.null
+        | some r => Json.num ⟨Int.ofNat r, 0⟩)
+    ]
+  | .integrityMismatch rev =>
+    Json.mkObj [
+      ("kind", Json.str "integrity_mismatch"),
+      ("rev", Json.num ⟨Int.ofNat rev, 0⟩)
+    ]
 
 /-! ## Command dispatch -/
 
@@ -377,6 +550,83 @@ private def runApplyProposals (req : Json) : Except String Json := do
     ("proposals", Json.arr (out.map dreamProposalJson).toArray)
   ])
 
+private def runClusterNearDuplicates (req : Json) : Except String Json := do
+  let cosineThreshold := (← decodeOptExactRat req "cosine_threshold").getD defaultCosineThreshold
+  let jaccardThreshold := (← decodeOptExactRat req "jaccard_threshold").getD defaultJaccardThreshold
+  let includeSuperseded := (← decodeOptBool req "include_superseded").getD false
+  let includeHarmful := (← decodeOptBool req "include_harmful").getD true
+  let notesArr ← (← getRequiredField req "notes").getArr?
+  let mut notes : List ClusterNoteView := []
+  for nj in notesArr do
+    notes := notes ++ [← decodeClusterNoteView nj]
+  let clusters := clusterNearDuplicates notes cosineThreshold jaccardThreshold includeSuperseded includeHarmful
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("clusters", Json.arr (clusters.map dreamClusterJson).toArray)
+  ])
+
+private def runDocReverseDelta (req : Json) : Except String Json := do
+  let newText ← (← getRequiredField req "new_text").getStr?
+  let oldText ← (← getRequiredField req "old_text").getStr?
+  let delta := computeReverseDelta newText oldText
+  let reconstructed := applyReverseDelta newText delta
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("delta", reverseDeltaJson delta),
+    ("reconstructed", Json.str reconstructed)
+  ])
+
+private def runDocApplyReverseDelta (req : Json) : Except String Json := do
+  let currentText ← (← getRequiredField req "current_text").getStr?
+  let delta ← decodeReverseDelta (← getRequiredField req "delta")
+  let reconstructed := applyReverseDelta currentText delta
+  .ok (Json.mkObj [
+    ("status", Json.str "ok"),
+    ("reconstructed", Json.str reconstructed)
+  ])
+
+private def runDocPut (req : Json) : Except String Json := do
+  let state ← match getOptField? req "state" with
+    | none => .ok DocState.empty
+    | some j => decodeDocState j
+  let content ← (← getRequiredField req "content").getStr?
+  let payload ← decodeDocPayload (← getRequiredField req "payload")
+  let expectedRev? ← decodeOptNat req "expected_rev"
+  let validSource := (← decodeOptBool req "valid_source").getD true
+  match docPut state content payload expectedRev? validSource with
+  | .ok out =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool true),
+      ("rev", Json.num ⟨Int.ofNat out.rev, 0⟩),
+      ("put_status", Json.str out.status.toString),
+      ("state", docStateJson out.state)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool false),
+      ("error", docErrorJson err)
+    ])
+
+private def runDocGet (req : Json) : Except String Json := do
+  let state ← decodeDocState (← getRequiredField req "state")
+  let rev? ← decodeOptNat req "rev"
+  match docGet state rev? with
+  | .ok (rev, content) =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool true),
+      ("rev", Json.num ⟨Int.ofNat rev, 0⟩),
+      ("content", Json.str content)
+    ])
+  | .error err =>
+    .ok (Json.mkObj [
+      ("status", Json.str "ok"),
+      ("ok", Json.bool false),
+      ("error", docErrorJson err)
+    ])
+
 private def dispatch (req : Json) : Except String Json := do
   let op ← (← getRequiredField req "op").getStr?
   match op with
@@ -387,6 +637,11 @@ private def dispatch (req : Json) : Except String Json := do
   | "effective_profile_config" => runEffectiveProfileConfig req
   | "plan_note_proposals" => runPlanNoteProposals req
   | "apply_proposals" => runApplyProposals req
+  | "cluster_near_duplicates" => runClusterNearDuplicates req
+  | "doc_reverse_delta" => runDocReverseDelta req
+  | "doc_apply_reverse_delta" => runDocApplyReverseDelta req
+  | "doc_put" => runDocPut req
+  | "doc_get" => runDocGet req
   | other => .error s!"unknown op: {other}"
 
 end ProspectaSpec.CheckMain
