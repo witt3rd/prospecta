@@ -246,7 +246,7 @@ def _write_document(memory, target_bank, d, chunk_vecs, report) -> None:
                                        tags, document_metadata, retain_params,
                                        created_at, created_on, person, source_kind)
                 VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s)
-                ON CONFLICT (bank_id, content_hash) DO NOTHING
+                ON CONFLICT (bank_id, content_hash) WHERE versioned = FALSE DO NOTHING
                 RETURNING id
                 """,
                 (target_bank, d["source"], d["original_text"], d["content_hash"],
