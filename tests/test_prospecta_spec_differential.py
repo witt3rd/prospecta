@@ -2949,7 +2949,10 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         dm_resp = _call_c23_json(
             self.lib,
             self.lib.prospecta_doc_metadata,
-            {"metadata": {"person": "Caller"}, "frontmatter": dm_fm},
+            {
+                "metadata": TestFiltersIgnoreDifferential._to_lean_source({"person": "Caller"}),
+                "frontmatter": TestFiltersIgnoreDifferential._to_lean_source(dm_fm),
+            },
         )
         self.assertEqual(dm_resp["metadata"], _retain._doc_metadata({"person": "Caller"}, dm_content))
 
