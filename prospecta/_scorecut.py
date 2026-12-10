@@ -49,20 +49,16 @@ DEFAULT_DEPTH = "standard"
 
 _DEPTH_TO_CODE = {None: -1, "standard": 0, "deep": 1}
 _CODE_TO_DEPTH = {0: "standard", 1: "deep"}
-_BOUND_LIBS: set[int] = set()
-
-
 def _scorecut_lib() -> ctypes.CDLL:
     lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
     _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut")
-    key = id(lib)
-    if key not in _BOUND_LIBS:
+    if not getattr(lib, "_prospecta_scorecut_bound", False):
         lib.prospecta_lean_scorecut_estimate_tokens_len.argtypes = [ctypes.c_uint64]
         lib.prospecta_lean_scorecut_estimate_tokens_len.restype = ctypes.c_uint64
 
         lib.prospecta_lean_scorecut_resolve_depth.argtypes = [ctypes.c_int32, ctypes.c_int32]
         lib.prospecta_lean_scorecut_resolve_depth.restype = ctypes.c_int32
-        _BOUND_LIBS.add(key)
+        lib._prospecta_scorecut_bound = True
     return lib
 
 

@@ -35,23 +35,21 @@ logger = logging.getLogger(__name__)
 MAX_INDEX_CONCURRENCY = 32
 DEFAULT_INDEX_CONCURRENCY = 8
 
-_BOUND_SCALAR_LIBS: set[int] = set()
 _SCALAR_LOCK = threading.Lock()
 
 
 def _source_contract_lib() -> ctypes.CDLL:
     lib = load_core_library(auto_build=True, verify_abi=True)
     init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract")
-    key = id(lib)
     with _SCALAR_LOCK:
-        if key not in _BOUND_SCALAR_LIBS:
+        if not getattr(lib, "_prospecta_source_scalar_bound", False):
             lib.prospecta_lean_source_clamp_concurrency.argtypes = [ctypes.c_int64]
             lib.prospecta_lean_source_clamp_concurrency.restype = ctypes.c_uint32
 
             lib.prospecta_lean_source_is_valid_ident.argtypes = [ctypes.c_void_p]
             lib.prospecta_lean_source_is_valid_ident.restype = ctypes.c_uint8
 
-            _BOUND_SCALAR_LIBS.add(key)
+            lib._prospecta_source_scalar_bound = True
     return lib
 
 

@@ -66,17 +66,13 @@ def _load_core_ffi():
 
 
 _load_core_library, _init_lean_module, _mk_lean_string = _load_core_ffi()
-_BOUND_BANK_ID_LIBS: set[int] = set()
-
-
 def _source_contract_bank_id_lib() -> ctypes.CDLL:
     lib = _load_core_library(auto_build=True, verify_abi=True)
-    key = id(lib)
-    if key not in _BOUND_BANK_ID_LIBS:
+    if not getattr(lib, "_prospecta_bank_id_bound", False):
         _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract")
         lib.prospecta_lean_source_is_valid_bank_id.argtypes = [ctypes.c_void_p]
         lib.prospecta_lean_source_is_valid_bank_id.restype = ctypes.c_uint8
-        _BOUND_BANK_ID_LIBS.add(key)
+        lib._prospecta_bank_id_bound = True
     return lib
 
 

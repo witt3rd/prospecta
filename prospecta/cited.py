@@ -55,14 +55,10 @@ def _load_core_ffi():
     _call_lean_json,
 ) = _load_core_ffi()
 
-_BOUND_MATCH_KIND_LIBS: set[int] = set()
-
-
 def _cited_lib() -> ctypes.CDLL:
     lib = load_core_library(auto_build=True, verify_abi=True)
     _init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_Cited")
-    key = id(lib)
-    if key not in _BOUND_MATCH_KIND_LIBS:
+    if not getattr(lib, "_prospecta_cited_bound", False):
         lib.prospecta_lean_cited_match_kind.argtypes = [
             ctypes.c_uint8,
             ctypes.c_uint8,
@@ -70,7 +66,7 @@ def _cited_lib() -> ctypes.CDLL:
             ctypes.c_uint8,
         ]
         lib.prospecta_lean_cited_match_kind.restype = ctypes.c_void_p
-        _BOUND_MATCH_KIND_LIBS.add(key)
+        lib._prospecta_cited_bound = True
     return lib
 
 

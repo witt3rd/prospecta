@@ -34,21 +34,17 @@ def _load_core_ffi():
 
 _core_ffi = _load_core_ffi()
 
-_BOUND_LIBS: set[int] = set()
-
-
 def _docs_chunker_lib() -> ctypes.CDLL:
     lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
     _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker")
-    key = id(lib)
-    if key not in _BOUND_LIBS:
+    if not getattr(lib, "_prospecta_docs_chunker_bound", False):
         lib.prospecta_lean_chunk_paragraphs.argtypes = [
             ctypes.c_void_p,
             ctypes.c_uint32,
             ctypes.c_int32,
         ]
         lib.prospecta_lean_chunk_paragraphs.restype = ctypes.c_void_p
-        _BOUND_LIBS.add(key)
+        lib._prospecta_docs_chunker_bound = True
     return lib
 
 

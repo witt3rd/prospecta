@@ -63,20 +63,16 @@ PROFILE_CONFIG_KEYS: tuple[str, ...] = (
     "window",
 )
 
-_BOUND_LIBS: set[int] = set()
-
-
 def _profile_lib() -> ctypes.CDLL:
     lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
     _core_ffi.init_lean_module(lib, "initialize_ProspectaSpec_ProspectaSpec_FFI_ProfilePolicy")
-    key = id(lib)
-    if key not in _BOUND_LIBS:
+    if not getattr(lib, "_prospecta_profile_bound", False):
         lib.prospecta_lean_validate_bank_profile.argtypes = [ctypes.c_void_p]
         lib.prospecta_lean_validate_bank_profile.restype = ctypes.c_uint32
 
         lib.prospecta_lean_retire_block_code.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.prospecta_lean_retire_block_code.restype = ctypes.c_uint32
-        _BOUND_LIBS.add(key)
+        lib._prospecta_profile_bound = True
     return lib
 
 
