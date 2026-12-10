@@ -96,11 +96,14 @@ fi
 
 (
   cd "${SPEC_DIR}"
-  lake build "${FFI_MODULES[@]}"
+  lake build ProspectaSpec "${FFI_MODULES[@]}"
 )
 
-# Collect generated C files for ProspectaSpec (core + FFI modules)
+# Collect generated C files for ProspectaSpec (root + core + FFI modules)
 C_FILES=()
+if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
+  C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
+fi
 while IFS= read -r c_file; do
   C_FILES+=("${c_file}")
 done < <(find "${SPEC_DIR}/.lake/build/ir/ProspectaSpec" -name '*.c' | sort)
