@@ -1,0 +1,85 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "Wave 4 landed the remaining pure-Python->Lean FFI cutovers (stages.deduplicate_by_meaning, _retain._doc_metadata/_body_and_offset, db/queries.validate_bank_id) and migrated _filters.py, _ignore.py, docs_reindex.py, dream.py, cited.py, _expand.py, evaluation.py, and source.py to prospecta._core_ffi shared helpers. However: (1) 7 Python modules (_scorecut.py, bank_defaults.py, channels/fusion.py, channels/registry.py, docs_store.py, _chunker.py, and stages.py) still duplicate local _LEAN_STR_* / _mk_lean_str / _read_and_dec_lean_str ctypes boilerplate instead of using prospecta._core_ffi; (2) dream threshold constants (REVIEW_HARMFUL_MIN, REVIEW_RECALLED_WITHOUT_USE_MIN in db/queries.py and DEFAULT_PROMOTE_USED_MIN in dream.py) and retire_block_code in bank_defaults.py still hardcode values or omit calls to already-exported libprospecta_core FFI symbols; and (3) tests/test_prospecta_spec_differential.py still lacks C23 ABI wrapper verification for the remaining 10 modules in native/prospecta_core.h.",
+    "rationale": "Decompose Phase 2 Wave 5 into a 7-item, depth<=1 parallelizable DAG across three disjoint-file deliverables: (1) Eliminate all remaining duplicated ctypes Lean string/module-init boilerplate across _scorecut.py, bank_defaults.py, channels/fusion.py, channels/registry.py, docs_store.py, _chunker.py, and stages.py by migrating them to prospecta._core_ffi shared helpers; (2) Wire remaining exported Lean constants/checks (dream thresholds in db/queries.py and dream.py, retire_block_code in bank_defaults.py) to libprospecta_core; and (3) Complete C23 ABI wrapper verification for all 12 modules in tests/test_prospecta_spec_differential.py.",
+    "priorities": "Priority 0: land the 4 disjoint ctypes-boilerplate cleanups (_scorecut/bank_defaults, channels/fusion+registry, docs_store/_chunker, stages.py) and the 2 Lean-constant cutovers (db/queries.py dream thresholds, dream.py DEFAULT_PROMOTE_USED_MIN) in parallel\u20146 strictly file-disjoint root slices. Priority 1: complete C23 ABI wrapper symbol verification across all 12 modules in tests/test_prospecta_spec_differential.py.",
+    "risks": "Worker sandboxes run offline without Postgres or pre-vendored vendor/ pins, so all Wave 5 slices must compile cleanly against Lean 4.35.0 and pass Tier 1 (PROSPECTA_TIER1=1). Standalone module imports (when prospecta package is not on sys.path) must preserve _load_core_ffi() fallback loading _core_ffi.py by path, and db/queries.py + dream.py threshold lookups must remain fast and side-effect-safe at import time."
+  },
+  "items": [
+    {
+      "slug": "p04-w5-dedup-ffi-glue-scorecut-bank",
+      "title": "Replace duplicate ctypes Lean string boilerplate in _scorecut.py and bank_defaults.py with _core_ffi helpers and wire retire_block_code",
+      "files": [
+        "prospecta/_scorecut.py",
+        "prospecta/bank_defaults.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-dedup-ffi-glue-channels",
+      "title": "Replace duplicate ctypes Lean string boilerplate in channels/fusion.py and channels/registry.py with _core_ffi helpers",
+      "files": [
+        "prospecta/channels/fusion.py",
+        "prospecta/channels/registry.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-dedup-ffi-glue-docs-chunker",
+      "title": "Replace duplicate ctypes Lean string boilerplate in docs_store.py and _chunker.py with _core_ffi helpers",
+      "files": [
+        "prospecta/docs_store.py",
+        "prospecta/_chunker.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-dedup-ffi-glue-stages",
+      "title": "Replace duplicate ctypes Lean string boilerplate in stages.py with _core_ffi helpers",
+      "files": [
+        "prospecta/stages.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-cutover-dream-constants-queries",
+      "title": "Load REVIEW_HARMFUL_MIN and REVIEW_RECALLED_WITHOUT_USE_MIN in db/queries.py from libprospecta_core",
+      "files": [
+        "prospecta/db/queries.py",
+        "tests/test_dream_policy.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-cutover-dream-promote-constant",
+      "title": "Load DEFAULT_PROMOTE_USED_MIN in dream.py from libprospecta_core",
+      "files": [
+        "prospecta/dream.py",
+        "tests/test_dream.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w5-c23-abi-wrapper-verification",
+      "title": "Verify all 12-module C23 ABI wrapper symbols in native/prospecta_core.h via differential tests",
+      "files": [
+        "tests/test_prospecta_spec_differential.py"
+      ],
+      "deps": [
+        "p04-w5-dedup-ffi-glue-scorecut-bank",
+        "p04-w5-dedup-ffi-glue-channels",
+        "p04-w5-dedup-ffi-glue-docs-chunker",
+        "p04-w5-dedup-ffi-glue-stages"
+      ],
+      "priority": 1
+    }
+  ]
+}
