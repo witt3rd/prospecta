@@ -1,0 +1,76 @@
+{
+  "initiative_id": "bef314b0-0a1a-4b47-8cc0-26a20f8e186c",
+  "initiative_slug": "P-02",
+  "assessment": {
+    "current_state": "Main has migrations 0001-0022 (banks, documents, memory_items, bank profiles, and recall accounting), Memory/Service/CLI retain and lookup flows, and POST /lung-memory/1 with recall, search, retain, delete_bank, record_feedback, and accounting ops. There is currently no doc_heads or document_revisions schema, no reverse-delta versioned context store, no configurable sync|async|none re-indexing pipeline for context documents, no /lung-memory/1 doc_get/doc_put/doc_list/doc_history wire ops, and no `prospecta sync-docs` CLI.",
+    "rationale": "Decompose Zero-Disk Versioned DB Context & /lung-memory/1 Doc Wire into a 5-item parallelizable vertical-slice DAG: (1) Migration 0023 + pure-Python/SQL reverse-delta doc store (`doc_heads` + `document_revisions` + sha256 verification) as the shared contract/schema foundation; (2) three parallel, file-disjoint mid-layer and surface slices \u2014 configurable `sync|async|none` re-indexing & `Memory.doc_*` API, `/lung-memory/1` wire ops (`doc_get`, `doc_put` with `expected_rev` CAS/conflict, `doc_list`, `doc_history`), and one-way `prospecta sync-docs` CLI; and (3) schema, source-contract, and changelog documentation once all runtime slices land.",
+    "priorities": "Priority 0: land Migration 0023 (`doc_heads`, `document_revisions`, scoped `content_hash`) and `prospecta/docs_store.py` (O(1) HEAD reads, sha256-verified reverse-delta reconstruction, `expected_rev` CAS, `versioned` flag), then swarm `Memory`/re-indexing (`sync|async|none`) and `/lung-memory/1` doc wire ops in parallel. Priority 1: `prospecta sync-docs` one-way CLI. Priority 2: update `docs/schema.md`, `docs/source-contract.md`, and `CHANGELOG.md` (100% generic/open-source clean).",
+    "risks": "Worker sandboxes run offline under PROSPECTA_TIER1=1 without Postgres, so Migration 0023 SQL and `docs_store.py` queries must be verified with fake-pool/cursor unit tests and pure-Python reverse-delta + sha256 round-trip tests. Concurrent workers must respect disjoint file ownership (`memory.py` vs `service.py` vs `cli/sync_docs.py`) and keep `docs_store.py` generic and open-source clean."
+  },
+  "items": [
+    {
+      "slug": "p02-w0-schema-docs-store",
+      "title": "Add Migration 0023 (doc_heads, document_revisions, scoped content_hash) and reverse-delta docs_store",
+      "files": [
+        "prospecta/db/migrations/0023_versioned_docs.sql",
+        "prospecta/docs_store.py",
+        "tests/test_docs_store.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p02-w0-memory-docs-reindex",
+      "title": "Add configurable sync|async|none memory_items re-indexing and Memory.doc_get/doc_put/doc_list/doc_history",
+      "files": [
+        "prospecta/docs_reindex.py",
+        "prospecta/memory.py",
+        "tests/test_docs_reindex.py"
+      ],
+      "deps": [
+        "p02-w0-schema-docs-store"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p02-w0-lung-wire-doc-ops",
+      "title": "Expose doc_get, doc_put (expected_rev CAS), doc_list, and doc_history on POST /lung-memory/1",
+      "files": [
+        "prospecta/service.py",
+        "tests/test_service_lung_docs.py"
+      ],
+      "deps": [
+        "p02-w0-schema-docs-store"
+      ],
+      "priority": 0
+    },
+    {
+      "slug": "p02-w0-cli-sync-docs",
+      "title": "Add one-way prospecta sync-docs CLI subcommand backed by versioned docs_store",
+      "files": [
+        "prospecta/cli/sync_docs.py",
+        "prospecta/cli/__main__.py",
+        "tests/test_cli_sync_docs.py"
+      ],
+      "deps": [
+        "p02-w0-schema-docs-store"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p02-w0-docs-versioned-context",
+      "title": "Document Migration 0023, versioned DB context, re-indexing modes, /lung-memory/1 doc ops, and sync-docs CLI",
+      "files": [
+        "docs/schema.md",
+        "docs/source-contract.md",
+        "CHANGELOG.md"
+      ],
+      "deps": [
+        "p02-w0-memory-docs-reindex",
+        "p02-w0-lung-wire-doc-ops",
+        "p02-w0-cli-sync-docs"
+      ],
+      "priority": 2
+    }
+  ]
+}
