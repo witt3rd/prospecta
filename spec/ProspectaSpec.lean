@@ -15,3 +15,5 @@ public import ProspectaSpec.Fusion.Types
 public import ProspectaSpec.Fusion.Proofs
 public import ProspectaSpec.Cited.Types
 public import ProspectaSpec.Cited.Proofs
+public import ProspectaSpec.Eval.Types
+public import ProspectaSpec.Eval.Proofs
