@@ -1,0 +1,125 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "Four C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/http_server.*) and native/pg_migrate.h (10946b5) are landed on main, while native/pg_migrate.c, the three endpoint modules (ep_retain_banks, ep_lookup_lung, ep_dream_feedback), prospecta-cli, and prospecta-serve are still unlanded. In lung.item_deps, ready/queued items are deadlocked on non-ready/non-in-flight retry items (p05-rewire-pg-migrate-impl-retry, p05-rewire-ep-*-retry, p05-c23-migrations-retry-part-2-retry, p05-c23-endpoint-*-retry).",
+    "rationale": "Break the deadlock by emitting fresh remediation items with smaller, single-responsibility slices (header/impl/test or single-module) so no worker hits runFailed/timeout on a 3-file monolith. At depth 0, 5 workers run in parallel on strictly disjoint files: (1) native/pg_migrate.c matching the already-landed native/pg_migrate.h ABI; (2) native/ep_retain_banks.h + .c; (3) native/ep_lookup_lung.h + .c; (4) native/ep_dream_feedback.h + .c. At depth 1, 5 workers run in parallel on the 4 standalone Tier 1 test suites (tests/test_native_migrations.py, tests/test_native_ep_retain_banks.py, tests/test_native_ep_lookup_lung.py, tests/test_native_ep_dream_feedback.py) plus prospecta-cli. At depth 2, prospecta-serve + deploy/Dockerfile.bare links everything with zero Python runtime.",
+    "priorities": "Depth 0 (priority 0): land native/pg_migrate.c and the 3 disjoint C23 endpoint implementations (ep_retain_banks, ep_lookup_lung, ep_dream_feedback) in parallel. Depth 1 (priority 1): land each standalone Tier 1 test suite and prospecta-cli in parallel. Depth 2 (priority 2): link prospecta-serve and package deploy/Dockerfile.bare.",
+    "risks": "Keep native/pg_migrate.c strictly aligned with native/pg_migrate.h; keep each endpoint module under ~350 lines by delegating policy/fusion/chunking to libprospecta_core; ensure every test_native_*.py compiles with -std=c23 and passes Tier 1 without a live Postgres."
+  },
+  "items": [
+    {
+      "slug": "p05-rewire1-pg-migrate-impl",
+      "title": "C23 Postgres migration runner implementation (native/pg_migrate.c) matching landed pg_migrate.h ABI",
+      "files": [
+        "native/pg_migrate.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire1-ep-retain-banks-impl",
+      "title": "C23 handlers for /banks, /banks/profile, and /retain (native/ep_retain_banks.h, .c)",
+      "files": [
+        "native/ep_retain_banks.h",
+        "native/ep_retain_banks.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire1-ep-lookup-lung-impl",
+      "title": "C23 handlers for /lookup and /lung-memory/1 (native/ep_lookup_lung.h, .c)",
+      "files": [
+        "native/ep_lookup_lung.h",
+        "native/ep_lookup_lung.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire1-ep-dream-feedback-impl",
+      "title": "C23 handlers for /feedback, /accounting, and /dream (native/ep_dream_feedback.h, .c)",
+      "files": [
+        "native/ep_dream_feedback.h",
+        "native/ep_dream_feedback.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire1-pg-migrate-tests",
+      "title": "C23 Postgres migration runner standalone compile+ctypes Tier 1 test suite",
+      "files": [
+        "tests/test_native_migrations.py"
+      ],
+      "deps": [
+        "p05-rewire1-pg-migrate-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire1-ep-retain-banks-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /banks, /banks/profile, and /retain",
+      "files": [
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [
+        "p05-rewire1-ep-retain-banks-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire1-ep-lookup-lung-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /lookup and /lung-memory/1",
+      "files": [
+        "tests/test_native_ep_lookup_lung.py"
+      ],
+      "deps": [
+        "p05-rewire1-ep-lookup-lung-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire1-ep-dream-feedback-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /feedback, /accounting, and /dream",
+      "files": [
+        "tests/test_native_ep_dream_feedback.py"
+      ],
+      "deps": [
+        "p05-rewire1-ep-dream-feedback-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire1-cli",
+      "title": "Bare-metal prospecta-cli binary (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c",
+        "scripts/build_cli.sh",
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-rewire1-pg-migrate-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire1-serve-binary",
+      "title": "Link bare-metal prospecta-serve binary, verify zero-Python ldd/size, and add deploy/Dockerfile.bare",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "deploy/Dockerfile.bare",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-rewire1-pg-migrate-impl",
+        "p05-rewire1-ep-retain-banks-impl",
+        "p05-rewire1-ep-lookup-lung-impl",
+        "p05-rewire1-ep-dream-feedback-impl"
+      ],
+      "priority": 2
+    }
+  ]
+}
