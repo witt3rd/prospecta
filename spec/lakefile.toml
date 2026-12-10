@@ -1,6 +1,10 @@
 name = "ProspectaSpec"
 version = "0.1.0"
-defaultTargets = ["ProspectaSpec"]
+defaultTargets = ["ProspectaSpec", "prospecta-check"]
 
 [[lean_lib]]
 name = "ProspectaSpec"
+
+[[lean_exe]]
+name = "prospecta-check"
+root = "ProspectaSpec.CheckMain"
