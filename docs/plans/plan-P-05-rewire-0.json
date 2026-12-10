@@ -1,0 +1,95 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "In P-05, four C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/http_server.*) plus native/pg_migrate.h (10946b5) are landed on main. However, lung.item_deps has a dependency deadlock: p05-c23-migrations-retry-part-3 is blocked on non-ready p05-c23-migrations-retry-part-2-retry (native/pg_migrate.c is not yet landed), and p05-serve-binary-and-container is blocked on non-ready p05-c23-endpoint-dream-feedback-retry, p05-c23-endpoint-lookup-lung-retry, and p05-c23-endpoint-retain-banks-retry.",
+    "rationale": "Unblock the P-05 dependency deadlock by replacing the deadlocked items with a clean, disjoint-file, depth<=2 parallelizable DAG of 8 remediation items: (1) complete native/pg_migrate.c (depth 0) and tests/test_native_migrations.py (depth 1); (2) implement the 3 disjoint C23 endpoint slices (ep_retain_banks, ep_lookup_lung, ep_dream_feedback) at depth 0 since their substrates (json_min, pg_pool, embed_client, prospecta_core.h) are already landed on main; (3) build prospecta-cli at depth 1 (depending only on pg_migrate.c); and (4) link prospecta-serve + deploy/Dockerfile.bare at depth 1 (depending on the 3 endpoint slices and pg_migrate.c).",
+    "priorities": "Priority 0: land native/pg_migrate.c and the 3 independent endpoint modules (ep_retain_banks, ep_lookup_lung, ep_dream_feedback) in parallel (4 workers simultaneously). Priority 1: land tests/test_native_migrations.py, prospecta-cli, and prospecta-serve + deploy/Dockerfile.bare once their single-hop dependencies land.",
+    "risks": "Keep native/pg_migrate.c strictly aligned with the already-landed native/pg_migrate.h ABI; keep each endpoint module focused (~200-350 lines) with standalone compile+ctypes Tier 1 tests so workers do not exceed run limits; ensure deploy/Dockerfile.bare packages prospecta-serve with zero Python runtime and passes ldd verification."
+  },
+  "items": [
+    {
+      "slug": "p05-rewire-pg-migrate-impl",
+      "title": "C23 Postgres migration runner implementation (native/pg_migrate.c) matching landed pg_migrate.h ABI",
+      "files": [
+        "native/pg_migrate.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire-ep-retain-banks",
+      "title": "C23 handlers for /banks, /banks/profile, and /retain (libprospecta_core + libpq + embed) with Tier 1 tests",
+      "files": [
+        "native/ep_retain_banks.h",
+        "native/ep_retain_banks.c",
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire-ep-lookup-lung",
+      "title": "C23 handlers for /lookup (hybrid SQL + RRF + scorecut + citations) and /lung-memory/1 with Tier 1 tests",
+      "files": [
+        "native/ep_lookup_lung.h",
+        "native/ep_lookup_lung.c",
+        "tests/test_native_ep_lookup_lung.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire-ep-dream-feedback",
+      "title": "C23 handlers for /feedback, /accounting, and /dream (libprospecta_core policy/clustering) with Tier 1 tests",
+      "files": [
+        "native/ep_dream_feedback.h",
+        "native/ep_dream_feedback.c",
+        "tests/test_native_ep_dream_feedback.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire-pg-migrate-tests",
+      "title": "C23 Postgres migration runner standalone compile+ctypes Tier 1 test suite",
+      "files": [
+        "tests/test_native_migrations.py"
+      ],
+      "deps": [
+        "p05-rewire-pg-migrate-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire-cli",
+      "title": "Bare-metal prospecta-cli binary (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c",
+        "scripts/build_cli.sh",
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-rewire-pg-migrate-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire-serve-binary",
+      "title": "Link bare-metal prospecta-serve binary, verify zero-Python ldd/size, and add deploy/Dockerfile.bare",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "deploy/Dockerfile.bare",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-rewire-pg-migrate-impl",
+        "p05-rewire-ep-retain-banks",
+        "p05-rewire-ep-lookup-lung",
+        "p05-rewire-ep-dream-feedback"
+      ],
+      "priority": 1
+    }
+  ]
+}
