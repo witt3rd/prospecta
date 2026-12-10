@@ -1,0 +1,115 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "On main, the four C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/http_server.*), native/pg_migrate.h (10946b5), native/ep_dream_feedback.* + tests (f325c6b, 44cecb9), native/ep_lookup_lung.* (25dec85), and the initial prospecta-serve binary + deploy/Dockerfile.bare (e182798) are landed. However, lung.item_deps is deadlocked because p05-cli-binary, p05-pg-migrate-tests, p05-ep-retain-banks-tests, and p05-serve-wire-endpoints depend on non-ready retry items p05-pg-migrate-impl-retry and p05-ep-retain-banks-impl-retry.",
+    "rationale": "Replace the two oversized failed implementations and the four deadlocked downstream items with a 9-item, depth<=2, strictly disjoint-file DAG. Decompose pg_migrate implementation into core runner (native/pg_migrate.c) and post-commit index/backfill helpers (native/pg_migrate_post.c) matching the landed native/pg_migrate.h ABI, and decompose ep_retain_banks into header (native/ep_retain_banks.h), bank/profile handlers (native/ep_banks.c), and retain/chunking handler (native/ep_retain.c). This keeps every worker slice focused (~80-300 lines) while unblocking tests/test_native_migrations.py, tests/test_native_ep_retain_banks.py, prospecta-cli, and full prospecta-serve endpoint wiring.",
+    "priorities": "Depth 0 (priority 0): land native/pg_migrate.c, native/pg_migrate_post.c, and native/ep_retain_banks.h in parallel. Depth 1 (priority 1): land tests/test_native_migrations.py, native/ep_banks.c, native/ep_retain.c, and prospecta-cli in parallel. Depth 2 (priority 2): land tests/test_native_ep_retain_banks.py and wire ep_retain_banks, ep_lookup_lung, and pg_migrate into prospecta-serve and scripts/build_serve.sh.",
+    "risks": "Keep native/pg_migrate.c and native/pg_migrate_post.c strictly aligned with the landed native/pg_migrate.h ABI without modifying pg_migrate.h; ensure ep_retain.c exports prospecta_ep_retain_for_lung matching prospecta_ep_lung_retain_fn so ep_lookup_lung can delegate op=retain cleanly; verify all new C23 units compile with -std=c23 -Wall -Wextra -Werror -Wpedantic and pass Tier 1 without a live Postgres instance."
+  },
+  "items": [
+    {
+      "slug": "p05-rewire3-pg-migrate-core",
+      "title": "C23 Postgres migration core runner (native/pg_migrate.c: render_sql, discover_dir, get_version, run)",
+      "files": [
+        "native/pg_migrate.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire3-pg-migrate-post",
+      "title": "C23 Postgres migration post-commit builders (native/pg_migrate_post.c: finish_0004, finish_0005, exact_tsv/lexical indexes)",
+      "files": [
+        "native/pg_migrate_post.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire3-ep-retain-banks-hdr",
+      "title": "C23 header ABI for /banks, /banks/profile, /retain, and lung retain callback (native/ep_retain_banks.h)",
+      "files": [
+        "native/ep_retain_banks.h"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire3-pg-migrate-tests",
+      "title": "C23 Postgres migration runner standalone compile+ctypes Tier 1 test suite",
+      "files": [
+        "tests/test_native_migrations.py"
+      ],
+      "deps": [
+        "p05-rewire3-pg-migrate-core",
+        "p05-rewire3-pg-migrate-post"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire3-ep-banks-impl",
+      "title": "C23 handlers for /banks and /banks/profile (native/ep_banks.c)",
+      "files": [
+        "native/ep_banks.c"
+      ],
+      "deps": [
+        "p05-rewire3-ep-retain-banks-hdr"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire3-ep-retain-impl",
+      "title": "C23 handler for /retain and prospecta_ep_retain_for_lung via libprospecta_core + embed_client (native/ep_retain.c)",
+      "files": [
+        "native/ep_retain.c"
+      ],
+      "deps": [
+        "p05-rewire3-ep-retain-banks-hdr"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire3-cli-binary",
+      "title": "Bare-metal prospecta-cli binary (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c",
+        "scripts/build_cli.sh",
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-rewire3-pg-migrate-core",
+        "p05-rewire3-pg-migrate-post"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire3-ep-retain-banks-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /banks, /banks/profile, and /retain",
+      "files": [
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [
+        "p05-rewire3-ep-banks-impl",
+        "p05-rewire3-ep-retain-impl"
+      ],
+      "priority": 2
+    },
+    {
+      "slug": "p05-rewire3-serve-wire-endpoints",
+      "title": "Wire ep_retain_banks, ep_lookup_lung, and pg_migrate into prospecta-serve and build_serve.sh",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-rewire3-pg-migrate-core",
+        "p05-rewire3-pg-migrate-post",
+        "p05-rewire3-ep-banks-impl",
+        "p05-rewire3-ep-retain-impl"
+      ],
+      "priority": 2
+    }
+  ]
+}
