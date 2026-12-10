@@ -1,0 +1,107 @@
+{
+  "initiative_id": "788127b3-2bc1-4f8e-b7b0-5557ceb48d7e",
+  "initiative_slug": "P-04",
+  "assessment": {
+    "current_state": "Wave 0 landed the Lean 4.35->C23 FFI scaffold (native/prospecta_core.h, prospecta_core_shim.c, FFI/Runtime.lean, scripts/build_core.sh, prospecta/_core_ffi.py), Decision 0062 incubating vbm-* docstring tags, all four Wave 0 Lean FFI export modules (Scorecut, ProfilePolicy, Fusion, DocsChunker), and the Python cutover for _scorecut.py and bank_defaults.py. However: (1) prospecta/channels/fusion.py still runs pure-Python RRF; (2) prospecta/docs_store.py, prospecta/_chunker.py, and prospecta/channels/registry.py still run duplicate pure-Python reverse-delta, chunking, and channel-registry logic despite FFI/DocsChunker.lean already exporting those symbols; (3) Dream, DreamCluster, Cited, and FiltersIgnore still lack Lean FFI exports and Python cutovers; and (4) native/prospecta_core_shim.c only initializes Runtime and Scorecut (DocsChunker, Fusion, ProfilePolicy are not yet wired into the C23 header/shim).",
+    "rationale": "Decompose Phase 2 Wave 1 into an 8-item, depth<=1 parallelizable DAG across three disjoint-file deliverables: (1) Finish Wave 0 cutovers by deleting duplicate pure-Python logic in channels/fusion.py, _chunker.py, channels/registry.py, and docs_store.py (using the already-landed FFI/Fusion.lean and FFI/DocsChunker.lean exports); (2) Export three new Lean @[export] C-ABI modules in parallel (Dream/DreamCluster, Cited, FiltersIgnore) with ctypes parity tests; and (3) Cut over prospecta/cited.py and prospecta/_filters.py + prospecta/_ignore.py to call libprospecta_core directly.",
+    "priorities": "Priority 0: land the 4 remaining Wave 0 Python cutovers (channels/fusion.py, _chunker.py, channels/registry.py, docs_store.py) and the 3 new Lean @[export] FFI modules (FFI/Dream.lean, FFI/Cited.lean, FFI/FiltersIgnore.lean) in parallel\u20147 independent root tasks. Priority 1: delete duplicate pure-Python logic in prospecta/cited.py, prospecta/_filters.py, and prospecta/_ignore.py once their Lean FFI exports land.",
+    "risks": "Worker sandboxes run offline without Postgres or pre-vendored vendor/ pins, so all Wave 1 slices must compile cleanly against Lean 4.35.0 and pass Tier 1 (PROSPECTA_TIER1=1). Each FFI module that initializes via initialize_ProspectaSpec_ProspectaSpec_FFI_* directly from _core_ffi.py must avoid editing shared native/prospecta_core_shim.c in parallel so all 7 root slices stay strictly file-disjoint; Python cutovers must preserve exact exception types and dataclass shapes."
+  },
+  "items": [
+    {
+      "slug": "p04-w1-cutover-fusion",
+      "title": "Delete duplicate Python RRF fusion logic in channels/fusion.py via libprospecta_core FFI",
+      "files": [
+        "prospecta/channels/fusion.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-cutover-chunker",
+      "title": "Delete duplicate Python paragraph chunking in _chunker.py via FFI/DocsChunker.lean",
+      "files": [
+        "prospecta/_chunker.py",
+        "tests/test_chunker.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-cutover-channel-registry",
+      "title": "Delete duplicate Python channel validation and config resolution in channels/registry.py via FFI",
+      "files": [
+        "prospecta/channels/registry.py",
+        "tests/test_channels.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-cutover-docs-store-delta",
+      "title": "Delete duplicate Python reverse-delta compute/apply in docs_store.py via FFI/DocsChunker.lean",
+      "files": [
+        "prospecta/docs_store.py",
+        "tests/test_docs_store.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-ffi-dream-export",
+      "title": "Export Dream and DreamCluster C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Dream.lean",
+        "tests/test_ffi_dream.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-ffi-cited-export",
+      "title": "Export Cited evidence/citation C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/Cited.lean",
+        "tests/test_ffi_cited.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-ffi-filters-ignore-export",
+      "title": "Export FiltersIgnore date/field/ignore C23 ABI symbols from Lean and verify via ctypes parity tests",
+      "files": [
+        "spec/ProspectaSpec/FFI/FiltersIgnore.lean",
+        "tests/test_ffi_filters_ignore.py"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p04-w1-cutover-cited",
+      "title": "Delete duplicate Python citation and snippet logic in cited.py via FFI/Cited.lean",
+      "files": [
+        "prospecta/cited.py",
+        "tests/test_cited_evidence_modes.py"
+      ],
+      "deps": [
+        "p04-w1-ffi-cited-export"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p04-w1-cutover-filters-ignore",
+      "title": "Delete duplicate Python filter_fields and should_ignore logic in _filters.py and _ignore.py via FFI",
+      "files": [
+        "prospecta/_filters.py",
+        "prospecta/_ignore.py",
+        "tests/test_filters.py",
+        "tests/test_ignore.py"
+      ],
+      "deps": [
+        "p04-w1-ffi-filters-ignore-export"
+      ],
+      "priority": 1
+    }
+  ]
+}
