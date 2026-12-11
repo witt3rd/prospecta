@@ -5,6 +5,7 @@ public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Stages.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Stages
 
@@ -12,58 +13,9 @@ open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.Cited
 open ProspectaSpec.Stages
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON helpers -/
-
-private def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
-
-private def decodeNatList (j : Json) : Except String (List Nat) := do
-  let arr ← j.getArr?
-  let mut out : List Nat := []
-  for v in arr do
-    out := out ++ [← v.getNat?]
-  .ok out
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  match j with
-  | .obj _ =>
-    let num ← (← getRequiredField j "num").getInt?
-    let den ← (← getRequiredField j "den").getNat?
-    if h : den > 0 then
-      .ok { num := num, den := den, den_pos := h }
-    else
-      .error s!"ExactRat denominator must be > 0, got {den}"
-  | .num n =>
-    if n.exponent == 0 then
-      .ok (ExactRat.ofInt n.mantissa)
-    else
-      .ok {
-        num := n.mantissa
-        den := 10 ^ n.exponent
-        den_pos := Nat.pow_pos (by decide)
-      }
-  | _ => .error "expected ExactRat object or JSON number"
-
-private def decodeOptExactRat (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRat v).map some
-
-private def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
 
 /-! ## `recall_config` JSON parser & validator -/
 

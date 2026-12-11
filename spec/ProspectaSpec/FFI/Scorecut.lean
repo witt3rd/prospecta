@@ -3,6 +3,7 @@ module
 public import Lean.Data.Json
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Scorecut.Types
+public import ProspectaSpec.FFI.Codec
 
 @[expose] public section
 
@@ -11,6 +12,7 @@ namespace ProspectaSpec.FFI.Scorecut
 open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.Scorecut
+open ProspectaSpec.FFI.Codec
 
 def parseDepthOpt (depth : Int64) : Except String (Option RecallDepth) :=
   match depth.toInt with
@@ -23,37 +25,14 @@ def depthToInt32 : RecallDepth → Int32
   | .standard => 0
   | .deep => 1
 
-def parseExactRatJson (j : Json) : Except String ExactRat := do
-  let num ← (← j.getObjVal? "num").getInt?
-  let den ← (← j.getObjVal? "den").getNat?
-  if h : den > 0 then
-    .ok { num := num, den := den, den_pos := h }
-  else
-    .error s!"ExactRat denominator must be > 0, got {den}"
-
-def exactRatJson (r : ExactRat) : Json :=
-  Json.mkObj [
-    ("num", Json.num ⟨r.num, 0⟩),
-    ("den", Json.num ⟨Int.ofNat r.den, 0⟩)
-  ]
-
 def decodeDepthOptField (j : Json) (k : String) : Except String (Option RecallDepth) :=
-  match j.getObjVal? k with
-  | .error _ => .ok none
-  | .ok v =>
-    if v.isNull then .ok none
-    else do
-      let s ← v.getStr?
-      match RecallDepth.ofString? s with
-      | some d => .ok (some d)
-      | none => .error s!"invalid RecallDepth: {s}"
-
-def decodeExactRatOptField (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match j.getObjVal? k with
-  | .error _ => .ok none
-  | .ok v =>
-    if v.isNull then .ok none
-    else (parseExactRatJson v).map some
+  match getOptField? j k with
+  | none => .ok none
+  | some v => do
+    let s ← v.getStr?
+    match RecallDepth.ofString? s with
+    | some d => .ok (some d)
+    | none => .error s!"invalid RecallDepth: {s}"
 
 /-- Scalar token estimate for a character length (`prospecta/_scorecut.py:estimate_tokens`). -/
 @[export prospecta_lean_scorecut_estimate_tokens_len]
@@ -76,7 +55,7 @@ def leanPoolMinRelJson (reqStr : String) : String :=
   let res : Except String Json := do
     let req ← Json.parse reqStr
     let depth? ← decodeDepthOptField req "depth"
-    let cfgExplicit? ← decodeExactRatOptField req "cfg_explicit"
+    let cfgExplicit? ← decodeOptExactRatObj req "cfg_explicit"
     let cfgDepth? ← decodeDepthOptField req "cfg_depth"
     let r := poolMinRel depth? cfgExplicit? cfgDepth?
     .ok (Json.mkObj [
@@ -94,12 +73,12 @@ def leanPoolMinRelJson (reqStr : String) : String :=
 def leanRelCutJson (reqStr : String) : String :=
   let res : Except String Json := do
     let req ← Json.parse reqStr
-    let rel ← parseExactRatJson (← req.getObjVal? "rel")
-    let itemsArr ← (← req.getObjVal? "items").getArr?
+    let rel ← decodeExactRatObj (← getRequiredField req "rel")
+    let itemsArr ← (← getRequiredField req "items").getArr?
     let mut items : List (String × ExactRat) := []
     for item in itemsArr do
-      let id ← (← item.getObjVal? "id").getStr?
-      let score ← parseExactRatJson (← item.getObjVal? "score")
+      let id ← (← getRequiredField item "id").getStr?
+      let score ← decodeExactRatObj (← getRequiredField item "score")
       items := items ++ [(id, score)]
     let kept := relCut Prod.snd rel items
     .ok (Json.mkObj [

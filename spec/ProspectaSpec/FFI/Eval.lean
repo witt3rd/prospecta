@@ -3,86 +3,16 @@ module
 public import Lean.Data.Json
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Eval.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Eval
 
 open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.Eval
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON helpers -/
-
-private def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptBool (j : Json) (k : String) : Except String (Option Bool) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getBool?.map some
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
-
-private def pow10 (n : Nat) : Nat :=
-  10 ^ n
-
-private theorem pow10_pos (n : Nat) : pow10 n > 0 :=
-  Nat.pow_pos (by decide)
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  match j with
-  | .obj _ =>
-    let num ← (← getRequiredField j "num").getInt?
-    let den ← (← getRequiredField j "den").getNat?
-    if h : den > 0 then
-      .ok { num := num, den := den, den_pos := h }
-    else
-      .error s!"ExactRat denominator must be > 0, got {den}"
-  | .num n =>
-    if n.exponent == 0 then
-      .ok (ExactRat.ofInt n.mantissa)
-    else
-      .ok {
-        num := n.mantissa
-        den := pow10 n.exponent
-        den_pos := pow10_pos n.exponent
-      }
-  | _ => .error "expected ExactRat object or JSON number"
-
-private def decodeOptExactRat (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRat v).map some
-
-private def exactRatJson (r : ExactRat) : Json :=
-  Json.mkObj [
-    ("num", Json.num ⟨r.num, 0⟩),
-    ("den", Json.num ⟨Int.ofNat r.den, 0⟩)
-  ]
-
-private def optNatJson : Option Nat → Json
-  | none => Json.null
-  | some n => Json.num ⟨Int.ofNat n, 0⟩
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-private def optExactRatJson : Option ExactRat → Json
-  | none => Json.null
-  | some r => exactRatJson r
-
-private def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
 
 /-! ## MetricScore / MetricSummary / EvalSummary codecs -/
 

@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import ProspectaSpec.Fusion.Types
+import ProspectaSpec.FFI.Codec
 
 section
 
@@ -10,51 +11,9 @@ namespace ProspectaSpec.FFI.Fusion
 open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.Fusion
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON decoding helpers -/
-
-private def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeOptNat (j : Json) (k : String) : Except String (Option Nat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getNat?.map some
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  match j with
-  | .obj _ =>
-    let num ← (← getRequiredField j "num").getInt?
-    let den ← (← getRequiredField j "den").getNat?
-    if h : den > 0 then
-      .ok { num := num, den := den, den_pos := h }
-    else
-      .error s!"ExactRat denominator must be > 0, got {den}"
-  | .num n =>
-    if n.exponent == 0 then
-      .ok (ExactRat.ofInt n.mantissa)
-    else
-      .ok {
-        num := n.mantissa
-        den := 10 ^ n.exponent
-        den_pos := Nat.pow_pos (by decide)
-      }
-  | _ => .error "expected ExactRat object or JSON number"
-
-private def decodeOptExactRat (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRat v).map some
 
 private def decodeCandidate (j : Json) : Except String Candidate := do
   let documentId ← (← getRequiredField j "document_id").getStr?
@@ -93,16 +52,6 @@ private def decodeWeights (j : Json) : Except String (List (String × ExactRat))
   .ok out
 
 /-! ## JSON encoding helpers -/
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-private def exactRatJson (r : ExactRat) : Json :=
-  Json.mkObj [
-    ("num", Json.num ⟨r.num, 0⟩),
-    ("den", Json.num ⟨Int.ofNat r.den, 0⟩)
-  ]
 
 private def candidateJson (c : Candidate) : Json :=
   Json.mkObj [
