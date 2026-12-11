@@ -1,0 +1,21 @@
+name = "vbm-simd"
+scope = "Bit-vector model of vector instructions, a trusted shim per instruction set, proved kernels."
+kind = "foundation"
+status = "live"
+license = "Apache-2.0"
+consumers = []
+
+[links]
+docs = "lib/vbm-simd/docs"
+
+[scores]
+spec_lines = 0
+proof_lines = 1447
+code_lines = 415
+trusted_native_lines = 346
+unproved_escapes = 0
+trust_ledger_entries = 12
+
+[scores.provenance]
+commit = "7ceec2bb6827e872d45d9e003b4fa36694d733f6"
+tool_version = "0.1.0"

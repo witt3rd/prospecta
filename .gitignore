@@ -8,3 +8,5 @@ build/
 htmlcov/
 .coverage
 .mypy_cache/
+spec/.lake/
+vendor/*/.lake/

@@ -8,3 +8,11 @@ name = "ProspectaSpec"
 [[lean_exe]]
 name = "prospecta-check"
 root = "ProspectaSpec.CheckMain"
+
+[[require]]
+name = "vbm-simd"
+path = "../vendor/vbm-simd"
+
+[[require]]
+name = "vbm-json"
+path = "../vendor/vbm-json"

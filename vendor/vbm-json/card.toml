@@ -1,0 +1,21 @@
+name = "vbm-json"
+scope = "Verified JSON codec."
+kind = "library"
+status = "live"
+license = "Apache-2.0"
+consumers = []
+
+[links]
+docs = "lib/vbm-json/docs"
+
+[scores]
+spec_lines = 0
+proof_lines = 12805
+code_lines = 3638
+trusted_native_lines = 527
+unproved_escapes = 0
+trust_ledger_entries = 12
+
+[scores.provenance]
+commit = "85d1641d668305cda67738bc5ed8a0b4289d7c47"
+tool_version = "0.1.0"

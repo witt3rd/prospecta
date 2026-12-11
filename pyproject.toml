@@ -48,3 +48,7 @@ prospecta = "prospecta.cli.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["prospecta"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["vendor", ".lake", ".git", ".venv"]

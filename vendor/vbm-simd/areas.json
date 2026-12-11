@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "areas": [
+    {
+      "name": "vbm-simd",
+      "paths": [
+        "*"
+      ],
+      "steps": [
+        {
+          "run": "mise exec -- scripts/tier1.sh"
+        }
+      ],
+      "exclude": [
+        "README.md",
+        "CHANGELOG.md",
+        "NOTICE",
+        "LICENSE",
+        "areas.json",
+        "deps"
+      ]
+    },
+    {
+      "name": "vbm-simd__docs",
+      "paths": [
+        "README.md",
+        "CHANGELOG.md",
+        "NOTICE",
+        "LICENSE"
+      ],
+      "steps": []
+    }
+  ]
+}
