@@ -1,59 +1,11 @@
 module
 
 public import ProspectaSpec.Scorecut.Types
+import ProspectaSpec.ExactRat
 
 @[expose] public section
 
 namespace ProspectaSpec.Scorecut
-
-/-! ## ExactRat helper lemmas -/
-
-theorem ExactRat.le_refl (a : ExactRat) : ExactRat.le a a = true := by
-  simp [ExactRat.le]
-
-theorem ExactRat.le_total (a b : ExactRat) :
-    ExactRat.le a b = true ∨ ExactRat.le b a = true := by
-  simp only [ExactRat.le, decide_eq_true_eq]
-  omega
-
-theorem ExactRat.le_trans {a b c : ExactRat}
-    (hab : ExactRat.le a b = true) (hbc : ExactRat.le b c = true) :
-    ExactRat.le a c = true := by
-  simp only [ExactRat.le, decide_eq_true_eq] at hab hbc ⊢
-  have hbd : (0 : Int) < Int.ofNat b.den := Int.ofNat_lt.mpr b.den_pos
-  have had : (0 : Int) < Int.ofNat a.den := Int.ofNat_lt.mpr a.den_pos
-  have hcd : (0 : Int) < Int.ofNat c.den := Int.ofNat_lt.mpr c.den_pos
-  have h1 : a.num * Int.ofNat b.den * Int.ofNat c.den ≤ b.num * Int.ofNat a.den * Int.ofNat c.den :=
-    Int.mul_le_mul_of_nonneg_right hab (Int.le_of_lt hcd)
-  have h2 : b.num * Int.ofNat c.den * Int.ofNat a.den ≤ c.num * Int.ofNat b.den * Int.ofNat a.den :=
-    Int.mul_le_mul_of_nonneg_right hbc (Int.le_of_lt had)
-  have h12 : a.num * Int.ofNat c.den * Int.ofNat b.den ≤ c.num * Int.ofNat a.den * Int.ofNat b.den := by
-    have eq1 : a.num * Int.ofNat c.den * Int.ofNat b.den = a.num * Int.ofNat b.den * Int.ofNat c.den := by
-      rw [Int.mul_assoc, Int.mul_comm (Int.ofNat c.den) (Int.ofNat b.den), ← Int.mul_assoc]
-    have eq2 : b.num * Int.ofNat a.den * Int.ofNat c.den = b.num * Int.ofNat c.den * Int.ofNat a.den := by
-      rw [Int.mul_assoc, Int.mul_comm (Int.ofNat a.den) (Int.ofNat c.den), ← Int.mul_assoc]
-    have eq3 : c.num * Int.ofNat b.den * Int.ofNat a.den = c.num * Int.ofNat a.den * Int.ofNat b.den := by
-      rw [Int.mul_assoc, Int.mul_comm (Int.ofNat b.den) (Int.ofNat a.den), ← Int.mul_assoc]
-    omega
-  exact Int.le_of_mul_le_mul_right h12 hbd
-
-theorem ExactRat.mul_le_left {a b : ExactRat}
-    (ha_pos : 0 < a.num) (hb_le_one : ExactRat.le b ExactRat.one = true) :
-    ExactRat.le (ExactRat.mul b a) a = true := by
-  have hb_le_int : b.num * Int.ofNat 1 ≤ Int.ofNat 1 * Int.ofNat b.den :=
-    of_decide_eq_true hb_le_one
-  have hb_le : b.num ≤ Int.ofNat b.den := by
-    simpa using hb_le_int
-  have had : (0 : Int) ≤ Int.ofNat a.den := Int.le_of_lt (Int.ofNat_lt.mpr a.den_pos)
-  have h1 : b.num * a.num ≤ Int.ofNat b.den * a.num :=
-    Int.mul_le_mul_of_nonneg_right hb_le (Int.le_of_lt ha_pos)
-  have h2 : (b.num * a.num) * Int.ofNat a.den ≤ (Int.ofNat b.den * a.num) * Int.ofNat a.den :=
-    Int.mul_le_mul_of_nonneg_right h1 had
-  have h_eq : (Int.ofNat b.den * a.num) * Int.ofNat a.den = a.num * Int.ofNat (b.den * a.den) := by
-    rw [Int.ofNat_eq_natCast, Int.ofNat_eq_natCast, Int.ofNat_eq_natCast, Int.natCast_mul]
-    rw [Int.mul_comm (b.den : Int) a.num, Int.mul_assoc]
-  rw [h_eq] at h2
-  exact decide_eq_true h2
 
 /-! ## Depth & pool_min_rel theorems -/
 
