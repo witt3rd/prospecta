@@ -24,6 +24,8 @@ Logo: docs/assets/prospecta-logo.png
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
 
+- **Lean 4.36.0 VBM skill (load first):** Before authoring, refactoring, or debugging Lean 4.36.0 specs or proofs, load `.agents/skills/lean4-vbm/SKILL.md` (line-1 `module` / `.olean.private` RAM hygiene, `#min_imports`, ~150–250 LOC `Types`/`Proofs` splits, zero-sorry/axiom & non-vacuity rules, dual-kernel `nl-fast` checks, `bwrap` worktree discipline, and Lean 4.36.0 gotchas like `String.<` / `trimAscii` / `Std.lt_irrefl`).
+
 ## Tests & Builds
 
 - **Tier 1 (fast, no Postgres):** `bash scripts/tier1.sh` (`PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider`).
