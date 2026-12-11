@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import ProspectaSpec.Basic
@@ -9,7 +9,7 @@ import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Stages
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Cited
 open ProspectaSpec.Stages

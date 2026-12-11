@@ -1,12 +1,12 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.FiltersIgnore.Types
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.FiltersIgnore
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Expand
 open ProspectaSpec.FiltersIgnore

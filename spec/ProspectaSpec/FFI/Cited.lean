@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.Cited.Types
 public import ProspectaSpec.FFI.Codec
 
@@ -8,7 +8,7 @@ public import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Cited
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec.Cited
 open ProspectaSpec.FFI.Codec
 

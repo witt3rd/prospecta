@@ -99,7 +99,8 @@ fi
   lake build ProspectaSpec "${FFI_MODULES[@]}"
 )
 
-# Collect generated C files for ProspectaSpec (root + core + FFI modules)
+# Collect generated C files for ProspectaSpec (root + core + FFI modules) and vbm-json LeanJson.Compat
+VBM_JSON_IR_DIR="${ROOT_DIR}/vendor/vbm-json/.lake/build/ir"
 C_FILES=()
 if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
   C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
@@ -107,6 +108,15 @@ fi
 while IFS= read -r c_file; do
   C_FILES+=("${c_file}")
 done < <(find "${SPEC_DIR}/.lake/build/ir/ProspectaSpec" -name '*.c' | sort)
+
+if [ -f "${VBM_JSON_IR_DIR}/LeanJson/Compat.c" ]; then
+  C_FILES+=("${VBM_JSON_IR_DIR}/LeanJson/Compat.c")
+fi
+if [ -d "${VBM_JSON_IR_DIR}/LeanJson/Compat" ]; then
+  while IFS= read -r c_file; do
+    C_FILES+=("${c_file}")
+  done < <(find "${VBM_JSON_IR_DIR}/LeanJson/Compat" -name '*.c' | sort)
+fi
 
 if [ "${#C_FILES[@]}" -eq 0 ]; then
   echo "error: no generated Lean C files found in ${SPEC_DIR}/.lake/build/ir/ProspectaSpec" >&2
@@ -125,7 +135,11 @@ fi
 OBJS=()
 PIDS=()
 for c_file in "${C_FILES[@]}"; do
-  rel_c="${c_file#${SPEC_DIR}/.lake/build/ir/}"
+  if [[ "${c_file}" == "${VBM_JSON_IR_DIR}/"* ]]; then
+    rel_c="vbm_json/${c_file#${VBM_JSON_IR_DIR}/}"
+  else
+    rel_c="${c_file#${SPEC_DIR}/.lake/build/ir/}"
+  fi
   obj_name="${rel_c//\//__}"
   obj="${OBJ_DIR}/${obj_name%.c}.o"
   OBJS+=("${obj}")

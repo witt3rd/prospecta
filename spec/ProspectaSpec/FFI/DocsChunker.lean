@@ -1,13 +1,13 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.DocsStore.Types
 public import ProspectaSpec.ChunkerRegistry.Types
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.DocsChunker
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.DocsStore
 open ProspectaSpec.ChunkerRegistry

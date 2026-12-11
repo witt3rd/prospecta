@@ -1,12 +1,12 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.SourceContract.Types
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.SourceContract
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.SourceContract
 open ProspectaSpec.FFI.Codec

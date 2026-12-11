@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.Fusion.Types
 import ProspectaSpec.FFI.Codec
 
@@ -8,7 +8,7 @@ section
 
 namespace ProspectaSpec.FFI.Fusion
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Fusion
 open ProspectaSpec.FFI.Codec

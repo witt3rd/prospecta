@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.Basic
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.Dream.Types
@@ -11,7 +11,7 @@ section
 
 namespace ProspectaSpec.FFI.Dream
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.ProfilePolicy
 open ProspectaSpec.Dream

@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Scorecut.Types
 public import ProspectaSpec.FFI.Codec
@@ -9,7 +9,7 @@ public import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Scorecut
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Scorecut
 open ProspectaSpec.FFI.Codec

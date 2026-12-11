@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.ProfilePolicy.Proofs
 
@@ -8,7 +8,7 @@ public import ProspectaSpec.ProfilePolicy.Proofs
 
 namespace ProspectaSpec.FFI.ProfilePolicy
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.ProfilePolicy
 

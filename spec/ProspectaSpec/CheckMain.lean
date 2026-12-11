@@ -1,10 +1,10 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec
 public import ProspectaSpec.FFI.Codec
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Scorecut
 open ProspectaSpec.ProfilePolicy

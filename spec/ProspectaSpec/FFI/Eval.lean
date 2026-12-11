@@ -1,13 +1,13 @@
 module
 
-public import Lean.Data.Json
+public import LeanJson.Compat
 public import ProspectaSpec.Basic
 public import ProspectaSpec.Eval.Types
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Eval
 
-open Lean (Json)
+open LeanJson.Compat (Json)
 open ProspectaSpec
 open ProspectaSpec.Eval
 open ProspectaSpec.FFI.Codec
