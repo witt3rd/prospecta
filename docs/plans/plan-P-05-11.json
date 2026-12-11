@@ -1,0 +1,76 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "On main, all four C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/http_server.*), the Postgres migration runner + tests (native/pg_migrate.h, native/pg_migrate.c, native/pg_migrate_post.c, tests/test_native_migrations.py), native/ep_dream_feedback.* + tests, native/ep_lookup_lung.* + tests, native/ep_retain_banks.h, native/ep_banks.c (7d6ca49), and the initial prospecta-serve binary + deploy/Dockerfile.bare (e182798) are landed and green. Remaining unshipped P-05 deliverables are: (1) native/ep_retain.c (POST /retain, prospecta_ep_retain_for_lung, prospecta_ep_retain_banks_register) and tests/test_native_ep_retain_banks.py; (2) the bare-metal prospecta-cli binary (native/prospecta_cli_main.c, scripts/build_cli.sh, tests/test_native_cli.py); and (3) wiring ep_banks.c, ep_retain.c, ep_lookup_lung.c, pg_migrate.c, and pg_migrate_post.c into native/prospecta_serve_main.c, scripts/build_serve.sh, and tests/test_native_serve_binary.py to replace the 501 stubs.",
+    "rationale": "Emit a clean 6-item, depth<=2, strictly disjoint-file parallel DAG for the three remaining unshipped P-05 deliverables. At depth 0 (parallel): (1) native/ep_retain.c implementing POST /retain, prospecta_ep_retain_for_lung, and prospecta_ep_retain_banks_register against the landed native/ep_retain_banks.h ABI; and (2) native/prospecta_cli_main.c implementing the bare-metal C23 CLI entrypoint (kept single-file to keep worker scope focused). At depth 1 (parallel): (3) tests/test_native_ep_retain_banks.py once ep_retain.c lands; (4) wiring ep_banks.c, ep_retain.c, ep_lookup_lung.c, pg_migrate.c, and pg_migrate_post.c into prospecta-serve (native/prospecta_serve_main.c, scripts/build_serve.sh, tests/test_native_serve_binary.py) once ep_retain.c lands; and (5) scripts/build_cli.sh once prospecta_cli_main.c lands. At depth 2: (6) tests/test_native_cli.py once scripts/build_cli.sh lands.",
+    "priorities": "Depth 0 (priority 0): land native/ep_retain.c and native/prospecta_cli_main.c in parallel. Depth 1 (priority 1): land tests/test_native_ep_retain_banks.py, wire all endpoints + pg_migrate into prospecta-serve, and land scripts/build_cli.sh in parallel. Depth 2 (priority 2): land tests/test_native_cli.py.",
+    "risks": "Keep native/ep_retain.c strictly aligned with the landed native/ep_retain_banks.h ABI without modifying ep_retain_banks.h or ep_banks.c; ensure prospecta_ep_retain_for_lung matches prospecta_ep_lung_retain_fn in ep_lookup_lung.h; keep every C23 unit compiling cleanly under -std=c23 -Wall -Wextra -Werror -Wpedantic and passing Tier 1 without a live Postgres instance."
+  },
+  "items": [
+    {
+      "slug": "p05-11-ep-retain-impl",
+      "title": "C23 handler for POST /retain, prospecta_ep_retain_for_lung, and prospecta_ep_retain_banks_register (native/ep_retain.c)",
+      "files": [
+        "native/ep_retain.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-11-cli-main",
+      "title": "Bare-metal prospecta-cli C23 entrypoint (health, migrate, create-bank, set-profile, retain, search, dream, stats)",
+      "files": [
+        "native/prospecta_cli_main.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-11-ep-retain-banks-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /banks, /banks/profile, and /retain",
+      "files": [
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [
+        "p05-11-ep-retain-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-11-serve-wire-endpoints",
+      "title": "Wire ep_banks, ep_retain, ep_lookup_lung, and pg_migrate into prospecta-serve and build_serve.sh",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-11-ep-retain-impl"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-11-cli-build",
+      "title": "Build script for bare-metal prospecta-cli binary (scripts/build_cli.sh)",
+      "files": [
+        "scripts/build_cli.sh"
+      ],
+      "deps": [
+        "p05-11-cli-main"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-11-cli-tests",
+      "title": "Standalone C23 compile+CLI Tier 1 test suite for prospecta-cli (tests/test_native_cli.py)",
+      "files": [
+        "tests/test_native_cli.py"
+      ],
+      "deps": [
+        "p05-11-cli-build"
+      ],
+      "priority": 2
+    }
+  ]
+}
