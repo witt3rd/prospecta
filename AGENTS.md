@@ -53,8 +53,8 @@ Logo: docs/assets/prospecta-logo.png
 | [`tuning-and-testing`](skills/tuning-and-testing/SKILL.md) | changing recall without guessing: invented panels, before and after, read-only replay, counts-only reports |
 | [`operating`](skills/operating/SKILL.md) | backups, migrations, restarts, the live-plugin rule, per-bank settings, what never to do |
 
-Spire and rung-memory-prospecta adopt or adapt these skills; lessons found elsewhere come back as PRs to
-these skills; every recall PR states the skill it follows or changes.
+Spire and rung-memory-prospecta adopt or adapt these skills; lessons found elsewhere land directly back to
+these skills via `.land/land-direct`; every recall change states the skill it follows or changes.
 
 ## Landing (`vbm-land`)
 

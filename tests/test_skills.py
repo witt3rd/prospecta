@@ -53,5 +53,5 @@ def test_agents_md_lists_every_skill_and_carries_the_adoption_rule():
     for name in EXPECTED:
         assert f"skills/{name}/SKILL.md" in text, f"AGENTS.md does not list {name}"
     assert "adopt or adapt these skills" in text
-    assert "come back as PRs to" in text
-    assert "every recall PR states the skill it follows or changes" in text
+    assert "land directly back to" in text
+    assert "every recall change states the skill it follows or changes" in text
