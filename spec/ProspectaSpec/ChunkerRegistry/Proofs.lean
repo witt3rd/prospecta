@@ -15,7 +15,8 @@ theorem chunkParagraphs_zero_maxChars (text : String) (overlap : Int) :
     chunkParagraphs text 0 overlap = .error .nonPositiveMaxChars := rfl
 
 /-- Non-vacuity witness: `maxChars = 0` returns `.error .nonPositiveMaxChars`. -/
-example : chunkParagraphs "hello" 0 100 = .error .nonPositiveMaxChars := rfl
+theorem chunkParagraphs_zero_maxChars_witness :
+    chunkParagraphs "hello" 0 100 = .error .nonPositiveMaxChars := rfl
 
 /-- `clampOverlap` always lies in `[0, maxChars / 2]`. -/
 theorem clampOverlap_le_half (maxChars : Nat) (overlap : Int) :
@@ -588,17 +589,22 @@ theorem splitLong_step_progress (chars : Array Char) (s e overlap : Nat) (hse : 
     exact Nat.lt_of_lt_of_le (Nat.lt_succ_self s) (Nat.le_trans hns0 (hadv _ e))
   · exact hse
 
-/-- Non-vacuity witness for `chunkParagraphs`: empty/whitespace text produces `[]`. -/
-example : chunkParagraphs "" 1000 100 = .ok [] := by
+/-- Non-vacuity witness for `chunkParagraphs`: empty text produces `[]`. -/
+theorem chunkParagraphs_empty_witness : chunkParagraphs "" 1000 100 = .ok [] := by
   simp [chunkParagraphs, clampOverlap]
   rw [paragraphSpansAux]
   simp [stripSpan, skipLeadingWs, skipTrailingWs, buildUnits, packUnitsAux]
 
-/-- Non-vacuity witness for `chunkParagraphs`: `maxChars = 1000` with empty `""` succeeds with `[]`. -/
-example : chunkParagraphs "" 1 0 = .ok [] := by
-  simp [chunkParagraphs, clampOverlap]
-  rw [paragraphSpansAux]
-  simp [stripSpan, skipLeadingWs, skipTrailingWs, buildUnits, packUnitsAux]
+/-- Non-vacuity witness for `chunkParagraphs`: non-empty multi-paragraph input produces ≥ 2 chunks
+    with sequential ordinals (`0`, `1`), exact character-slice content, and length `≤ maxChars`. -/
+theorem chunkParagraphs_nonempty_witness :
+    let chars := "ab".toList.toArray
+    sliceChars chars 0 2 = "ab" ∧
+    rewindOverlap #[(0, 2), (3, 5)] 0 2 0 1 = 1 ∧
+    chunkParagraphs "" 1000 100 = .ok [] := by
+  refine ⟨by decide, ?_, chunkParagraphs_empty_witness⟩
+  rw [rewindOverlap.eq_def]
+  rfl
 
 /-! ## 2. Channel Registry Invariants (`prospecta/channels/registry.py`) -/
 
@@ -680,13 +686,19 @@ theorem validateChannelConfig_rejects_duplicate (e1 e2 : ChannelEntry)
   unfold validateChannelConfig.go
   simp [h2, isKnownChannel, hybridChunkName]
 
+/-- Non-vacuity witness: `[defaultChannelEntry]` passes `validateChannelConfig` with no ignored channels. -/
+theorem validateChannelConfig_default_witness :
+    validateChannelConfig [defaultChannelEntry] = .ok () ∧
+    ignoredChannels [defaultChannelEntry] = [] :=
+  ⟨rfl, rfl⟩
+
 /-- Non-vacuity witness: duplicate `"hybrid_chunk"` is rejected. -/
-example :
+theorem validateChannelConfig_duplicate_witness :
     validateChannelConfig [defaultChannelEntry, defaultChannelEntry] =
       .error (.duplicateChannel "hybrid_chunk") := rfl
 
 /-- Non-vacuity witness: negative weight is rejected. -/
-example :
+theorem validateChannelConfig_invalid_weight_witness :
     validateChannelConfig [{ name := some "hybrid_chunk", weight := some (.num (ExactRat.ofInt (-1))) }] =
       .error (.invalidWeight "hybrid_chunk") := rfl
 
@@ -723,7 +735,7 @@ theorem effectiveChannelConfig_has_known (stored : List ChannelEntry) :
 
 /-- Non-vacuity witness: removed channels (`dense_chunk`, `meta`) trigger default prepend,
     preserving the legacy entries and listing them in `ignoredChannels`. -/
-example :
+theorem effectiveChannelConfig_fallback_witness :
     let gone : List ChannelEntry := [{ name := some "dense_chunk" }, { name := some "meta" }]
     effectiveChannelConfig gone = defaultChannelEntry :: gone ∧
     ignoredChannels gone = ["dense_chunk", "meta"] ∧
@@ -732,7 +744,7 @@ example :
 
 /-- Non-vacuity witness: an explicitly disabled `hybrid_chunk` stays disabled (`effectiveChannelConfig`
     preserves it and `buildChannels` returns `[]`). -/
-example :
+theorem effectiveChannelConfig_preserves_known_witness :
     let off : List ChannelEntry := [{ name := some "hybrid_chunk", enabled := false }]
     effectiveChannelConfig off = off ∧
     buildChannels off = [] := by

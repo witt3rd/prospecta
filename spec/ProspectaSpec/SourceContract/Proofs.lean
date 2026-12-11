@@ -183,13 +183,21 @@ theorem refMetadata_has_required_keys (kind recordId revision : String)
   simp only [List.append_assoc]
   rfl
 
-/-- Non-vacuity witnesses for `SourceConfig`, `isValidIdent`, `isValidBankId`, and `documentRecordId`. -/
-example : isValidIdent "host_app" = true := by decide
-example : isValidIdent "1bad" = false := by decide
-example : isValidBankId "notes-v2" = true := by decide
-example : (validateSourceConfig { schema := "public_host", views := ["records", "events"] }).isOk = true := by
+/-- Non-vacuity witnesses for `SourceConfig`, `isValidIdent`, `isValidBankId`, `sourceConfigFromEnv`, and `documentRecordId`. -/
+theorem ident_and_sourceConfig_witness :
+    isValidIdent "host_app" = true ∧
+    isValidIdent "1bad" = false ∧
+    isValidIdent (String.ofList (List.replicate 64 'a')) = false ∧
+    isValidBankId "notes-v2" = true ∧
+    (validateSourceConfig { schema := "public_host", views := ["records", "events"] }).isOk = true := by
   decide
-example : documentRecordId "alpha" "Spec" = "doc:[\"alpha\", \"Spec\"]" := by
+
+theorem sourceConfigFromEnv_witness :
+    sourceConfigFromEnv (some "public_host") [] =
+      some (.ok { schema := "public_host", views := defaultViews }) := rfl
+
+theorem documentRecordId_witness :
+    documentRecordId "alpha" "Spec" = "doc:[\"alpha\", \"Spec\"]" := by
   unfold documentRecordId
   decide
 
@@ -296,7 +304,7 @@ theorem tallyCoverage_partition (kind : String) (project : Option String)
   exact ⟨h2.1, Nat.le_trans h2.2 (by omega)⟩
 
 /-- Non-vacuity witness for `tallyCoverage`: 1 indexed, 1 missing, 1 stale, 1 orphaned, 1 ignored. -/
-example :
+theorem tallyCoverage_partition_witness :
     let host : List (HostRow × Option String) := [
       ({ kind := "note", recordId := "r1", revision := "v1" }, some "v1"),
       ({ kind := "note", recordId := "r2", revision := "v1" }, none),
@@ -437,8 +445,8 @@ theorem planMigrationGroups_flatten (batchSize : Nat) (docs : List MigrationDoc)
     simp only [List.flatten_cons, ih]
     simpa [res] using takeGroupAux_flatten batchSize [] 0 (d :: ds)
 
-/-- Non-vacuity witnesses for `embedBatches`, `retrySchedule`, `pendingDocs`, and `planMigrationGroups`. -/
-example : embedBatches 2 [1, 2, 3, 4, 5] = [[1, 2], [3, 4], [5]] := by
+/-- Non-vacuity witnesses for `embedBatches`, `retrySchedule`, `pendingDocs`, `budgetedDocs`, and `planMigrationGroups`. -/
+theorem embedBatches_witness : embedBatches 2 [1, 2, 3, 4, 5] = [[1, 2], [3, 4], [5]] := by
   unfold embedBatches; simp only [Nat.reduceEqDiff, ↓reduceDIte, List.take_succ_cons,
     List.take_zero, List.drop_succ_cons, List.drop_zero]
   unfold embedBatches; simp only [Nat.reduceEqDiff, ↓reduceDIte, List.take_succ_cons,
@@ -446,16 +454,29 @@ example : embedBatches 2 [1, 2, 3, 4, 5] = [[1, 2], [3, 4], [5]] := by
   unfold embedBatches; simp only [Nat.reduceEqDiff, ↓reduceDIte, List.take_succ_cons,
     List.drop_succ_cons, List.drop_nil, List.take_nil]
   unfold embedBatches; rfl
-example :
+
+theorem retrySchedule_witness :
     retrySchedule (ExactRat.ofNat 1) 4 =
       [ExactRat.ofNat 1, ExactRat.ofNat 2, ExactRat.ofNat 4, ExactRat.ofNat 8] := by
   decide
-example :
+
+theorem pendingDocs_and_plan_witness :
     let d1 : MigrationDoc := { docId := "d1", contentHash := "h1", chunkCount := 5 }
     let d2 : MigrationDoc := { docId := "d2", contentHash := "h2", chunkCount := 8 }
     let d3 : MigrationDoc := { docId := "d3", contentHash := "h3", chunkCount := 4 }
-    pendingDocs [d1, d2, d3] ["d2"] = [d1, d3] := by
-  decide
+    pendingDocs [d1, d2, d3] ["d2"] = [d1, d3] ∧
+    (budgetedDocs [d1, d2, d3] (some 2)).length = 2 ∧
+    (planMigrationGroups 12 [d1, d2, d3]).map (List.map (·.docId)) = [["d1", "d2"], ["d3"]] := by
+  refine ⟨by decide, by decide, ?_⟩
+  have h5 : ¬(0 + 5 ≥ 12) := by decide
+  have h13 : 0 + 5 + 8 ≥ 12 := by decide
+  have h4 : ¬(0 + 4 ≥ 12) := by decide
+  rw [planMigrationGroups.eq_def]
+  simp only [takeGroupAux, h5, h13, ↓reduceIte, List.nil_append, List.cons_append]
+  rw [planMigrationGroups.eq_def]
+  simp only [takeGroupAux, h4, ↓reduceIte, List.nil_append]
+  rw [planMigrationGroups.eq_def]
+  rfl
 
 end ProspectaSpec.SourceContract
 

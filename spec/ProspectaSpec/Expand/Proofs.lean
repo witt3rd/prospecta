@@ -8,7 +8,6 @@ namespace ProspectaSpec.Expand
 
 open ProspectaSpec
 open ProspectaSpec.Stages
-open ProspectaSpec.DreamCluster
 
 /-! ## 1. `clean_window` Bounds & Ordering Invariants -/
 
@@ -78,23 +77,29 @@ theorem cleanWindowDates_drops_inverted {lo hi : SimpleDate} {limit : SimpleDate
   · rfl
   · simp [hinv]
 
-/-- Non-vacuity witnesses for `cleanWindow` and `cleanWindowDates`. -/
-example :
+/-- Non-vacuity witnesses for `cleanWindowDates`: inverted, valid, before `minDate`, and after `limit`. -/
+theorem cleanWindowDates_drops_inverted_witness :
     cleanWindowDates (some { year := 2024, month := 3, day := 1 })
       (some { year := 2024, month := 2, day := 29 })
       { year := 2026, month := 1, day := 1 } = (none, none) := by
   decide
 
-example :
+theorem cleanWindowDates_valid_witness :
     cleanWindowDates (some { year := 2024, month := 3, day := 1 })
       (some { year := 2024, month := 4, day := 30 })
       { year := 2026, month := 1, day := 1 } =
       (some { year := 2024, month := 3, day := 1 }, some { year := 2024, month := 4, day := 30 }) := by
   decide
 
-example :
+theorem cleanWindowDates_drops_before_minDate_witness :
     cleanWindowDates (some { year := 1989, month := 12, day := 31 })
       (some { year := 2024, month := 4, day := 1 })
+      { year := 2026, month := 1, day := 1 } = (none, none) := by
+  decide
+
+theorem cleanWindowDates_drops_after_limit_witness :
+    cleanWindowDates (some { year := 2024, month := 3, day := 1 })
+      (some { year := 2027, month := 1, day := 1 })
       { year := 2026, month := 1, day := 1 } = (none, none) := by
   decide
 
@@ -165,13 +170,20 @@ theorem guardTerms_empty_verbatim (searches : List SearchSpec) :
   | cons s0 rest =>
     simp [guardTerms]
 
-/-- Non-vacuity witness for `guardTerms`: checks `normTerm` and `containsSubstr` behavior. -/
-example :
-    normTerm "  \"Dan  Maycock\" " = "dan maycock" := by
+/-- Non-vacuity witnesses for `guardTerms`: `normTerm`, `isInfixChars`, and putting back missing terms. -/
+theorem guardTerms_normTerm_witness :
+    normTerm "  \"Dan  Maycock\" " = "dan maycock" ∧
+    isInfixChars "harbour".toList "harbour | lamps".toList = true := by
   decide
 
-example :
-    isInfixChars "harbour".toList "harbour | lamps".toList = true := by
+theorem guardTerms_putBack_witness :
+    let s0 : SearchSpec := { query := "harbour lights", terms := ["harbour"] }
+    let s1 : SearchSpec := { query := "dockyard", terms := ["pier"] }
+    let (out, back) := guardTerms [s0, s1] ["harbour", "beacon"]
+    back = ["beacon"] ∧
+    out.length = 2 ∧
+    (out.head?.map (·.terms)) = some ["harbour", "beacon"] := by
+  simp [guardTerms, haveTermsString, normTerm, containsSubstr]
   decide
 
 /-! ## 3. `normalize_decision` Contract Theorems -/
@@ -205,13 +217,21 @@ theorem normalizeDecision_mapping_missing_nm
     ∃ err, normalizeDecision (.mappingVal none true skip reason model ti to_ cost) = .error err :=
   ⟨_, rfl⟩
 
-/-- Non-vacuity witnesses for `normalizeDecision`. -/
-example :
+/-- Non-vacuity witnesses for `normalizeDecision`: `boolVal`, valid `numVal`, out-of-range `numVal`, and missing `needs_memory`. -/
+theorem normalizeDecision_bool_witness :
     normalizeDecision (.boolVal true) = .ok { needsMemory := ExactRat.one } := rfl
 
-example :
+theorem normalizeDecision_num_ok_witness :
+    let r : ExactRat := { num := 3, den := 4, den_pos := by decide }
+    inUnitInterval r = true ∧ normalizeDecision (.numVal r true) = .ok { needsMemory := r } :=
+  ⟨by decide, rfl⟩
+
+theorem normalizeDecision_num_bad_witness :
     (normalizeDecision (.numVal (ExactRat.ofNat 2) true)).isOk = false := by
   decide
+
+theorem normalizeDecision_mapping_missing_nm_witness :
+    (normalizeDecision (.mappingVal none true false none none none none none)).isOk = false := rfl
 
 /-! ## 4. `merge_records` & `deduplicateByMeaning` Invariants -/
 
@@ -394,9 +414,17 @@ theorem deduplicateByMeaning_partition (vectors : List (Option (List Int))) (ord
     (fun x => by simp) (fun _ h => by contradiction) (fun _ h => by contradiction)
     (fun _ h => by contradiction) rfl
 
+/-- Non-vacuity witness for `deduplicateByMeaning`:
+    identical non-empty vectors collapse with `surv.length + coll.length = 2`. -/
+theorem deduplicateByMeaning_partition_witness :
+    let vecs : List (Option (List Int)) := [some [10, 0], some [10, 0]]
+    let (surv, coll) := deduplicateByMeaning vecs [0, 1] { num := 9, den := 10, den_pos := by decide }
+    surv = [0] ∧ coll = [(1, 0)] ∧ surv.length + coll.length = 2 := by
+  decide
+
 /-- Non-vacuity witness for `mergeRecords`:
     deduplicates same-document hits across searches and preserves `foundBy` in sorted order. -/
-example :
+theorem mergeRecords_witness :
     let aLow : MergeRecordInput :=
       { documentId := "a", itemId := some "ia", source := "a.md",
         originalChunk := "kappa lambda mu", score := { num := 4, den := 10, den_pos := by decide } }

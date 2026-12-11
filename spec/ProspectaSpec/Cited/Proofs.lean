@@ -24,9 +24,17 @@ theorem matchKind_exact_dominates (lexical semantic date : Bool) :
       some (if semantic then .exactSemantic else .exact) := by
   simp [matchKind]
 
+/-- Non-vacuity witness: `MatchKind.ofString?` round-trips through `MatchKind.toString`. -/
+theorem MatchKind.ofString?_witness :
+    MatchKind.ofString? "exact+semantic" = some .exactSemantic ∧
+    MatchKind.toString .exactSemantic = "exact+semantic" :=
+  ⟨rfl, rfl⟩
+
 /-- Non-vacuity witness: `exact` dominates `lexical` and `date`. -/
-example : matchKind true true true true = some .exactSemantic := rfl
-example : matchKind true true false true = some .exact := rfl
+theorem matchKind_exact_dominates_witness :
+    matchKind true true true true = some .exactSemantic ∧
+    matchKind true true false true = some .exact :=
+  ⟨rfl, rfl⟩
 
 /-- When `exact = false` and `lexical = true`, `matchKind` always returns `some .lexical`,
     dominating `semantic` and `date`. -/
@@ -35,7 +43,8 @@ theorem matchKind_lexical_dominates (semantic date : Bool) :
   simp [matchKind]
 
 /-- Non-vacuity witness: `lexical` dominates `semantic` and `date`. -/
-example : matchKind false true true true = some .lexical := rfl
+theorem matchKind_lexical_dominates_witness :
+    matchKind false true true true = some .lexical := rfl
 
 /-- When `exact = false`, `lexical = false`, `semantic = true`, `matchKind` returns `some .semantic`,
     dominating `date`. -/
@@ -44,7 +53,8 @@ theorem matchKind_semantic_dominates_date (date : Bool) :
   simp [matchKind]
 
 /-- Non-vacuity witness: `semantic` dominates `date`. -/
-example : matchKind false false true true = some .semantic := rfl
+theorem matchKind_semantic_dominates_date_witness :
+    matchKind false false true true = some .semantic := rfl
 
 /-- `date` is the last-resort fallback: it is returned iff `exact = false ∧ lexical = false ∧ semantic = false ∧ date = true`. -/
 theorem matchKind_eq_date_iff (exact lexical semantic date : Bool) :
@@ -57,6 +67,12 @@ theorem matchKind_eq_none_iff (exact lexical semantic date : Bool) :
     matchKind exact lexical semantic date = none ↔
       exact = false ∧ lexical = false ∧ semantic = false ∧ date = false := by
   cases exact <;> cases lexical <;> cases semantic <;> cases date <;> simp [matchKind]
+
+/-- Non-vacuity witness: `date` fallback and `none` when all flags are `false`. -/
+theorem matchKind_date_and_none_witness :
+    matchKind false false false true = some .date ∧
+    matchKind false false false false = none :=
+  ⟨rfl, rfl⟩
 
 /-! ## 2. `supportingSnippet` selection & tie-breaking theorems -/
 
@@ -141,12 +157,12 @@ theorem supportingSnippet_zero_overlap_first (chunk claim s0 : String) (rest : L
   exact Nat.zero_le _
 
 /-- Non-vacuity witness for `supportingSnippet`: picks higher-overlap sentence, and first on tie. -/
-example :
+theorem supportingSnippet_witness :
     supportingSnippet "Alpha opened the gate. Beta watched the harbour lights! Gamma slept."
-      "who watched the harbour" = "Beta watched the harbour lights!" := rfl
-example :
+      "who watched the harbour" = "Beta watched the harbour lights!" ∧
     supportingSnippet "Alpha opened the gate. Beta watched the harbour lights! Gamma slept."
-      "nothing in common" = "Alpha opened the gate." := rfl
+      "nothing in common" = "Alpha opened the gate." :=
+  ⟨rfl, rfl⟩
 
 /-! ## 3. 1-based bounds & `[n]` citation deduplication theorems -/
 
@@ -268,8 +284,18 @@ theorem buildCitations_known_iff_in_bounds (answer : String) (items : List Recal
   (buildCitationsFromPairsAux_nodup_and_bounds items [] [] (flattenMarkerSpans (scanMarkers answer))
     List.nodup_nil (fun _ h => by contradiction) (fun _ h => by contradiction)).2
 
+/-- Non-vacuity witness for `mkCitation` in-bounds and out-of-bounds cases. -/
+theorem mkCitation_bounds_witness :
+    let items : List RecalledItem :=
+      [ { source := "a.md", createdOn := some "2024-01-01",
+          originalChunk := "Alpha opened the gate." } ]
+    (mkCitation items "Alpha" 1).known = true ∧
+    (mkCitation items "Alpha" 0).known = false ∧
+    (mkCitation items "Alpha" 2).known = false :=
+  ⟨rfl, rfl, rfl⟩
+
 /-- Non-vacuity witness for `buildCitations`: deduplicates `[1, 2]` after `[1][2]` and marks `[3]` unknown. -/
-example :
+theorem buildCitations_witness :
     let items : List RecalledItem :=
       [ { source := "a.md", createdOn := some "2024-01-01",
           originalChunk := "Alpha opened the gate. Beta watched the harbour lights! Gamma slept." },
@@ -310,11 +336,13 @@ theorem renderAnswer_has_known (answer : String) (citations : List Citation)
     | cons _ _ => rfl
   simp [hne]
 
-/-- Non-vacuity witness for `renderAnswer` matching `tests/test_cited_evidence_modes.py`. -/
-example :
-    renderAnswer "no markers" [] = "no markers" := rfl
+/-- Non-vacuity witnesses for `renderAnswer` matching `tests/test_cited_evidence_modes.py`. -/
+theorem renderAnswer_no_known_witness :
+    renderAnswer "no markers" [] = "no markers" ∧
+    renderAnswer "unknown [9]." [{ n := 9, known := false }] = "unknown [9]." :=
+  ⟨rfl, rfl⟩
 
-example :
+theorem renderAnswer_has_known_witness :
     let cites : List Citation :=
       [ { n := 1, known := true, source := some "a.md", createdOn := some "2024-01-01",
           snippet := some "Beta watched the harbour lights!" },

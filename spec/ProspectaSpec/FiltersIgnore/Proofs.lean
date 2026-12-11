@@ -30,6 +30,14 @@ theorem coerceDate_non_date_non_str :
     (∀ xs, coerceDate (.list xs) = none) := by
   refine ⟨rfl, fun _ => rfl, fun _ => rfl, rfl, fun _ => rfl⟩
 
+/-- Non-vacuity witness: `coerceDate` accepts valid `SimpleDate` and rejects invalid `SimpleDate`. -/
+theorem coerceDate_date_witness :
+    let dGood : SimpleDate := { year := 2026, month := 4, day := 1 }
+    let dBad : SimpleDate := { year := 2026, month := 2, day := 30 }
+    coerceDate (.scalar (.date dGood)) = some dGood ∧
+    coerceDate (.scalar (.date dBad)) = none := by
+  decide
+
 /-- `filterFields []` returns all `none`. -/
 theorem filterFields_nil :
     filterFields [] = { createdOn := none, person := none, sourceKind := none } := rfl
@@ -140,10 +148,14 @@ theorem extractDate_createdOn_beats_others {src : FilterSource} {d : SimpleDate}
   simp [extractDate, dateKeys, h]
 
 /-- Non-vacuity witness for `filterFields` precedence:
-    first source beats second source, and `"created_on"` beats `"created"`. -/
-example :
-    let meta_ : FilterSource := [("created_on", .scalar (.str "2026-04-01")), ("person", .scalar (.str "  Alice  "))]
-    let fm : FilterSource := [("created_on", .scalar (.str "2020-01-01")), ("person", .scalar (.str "Bob")), ("type", .scalar (.str "note"))]
+    first source beats second source, fallback fills missing fields, and `"created_on"` beats `"created"`. -/
+theorem filterFields_precedence_witness :
+    let meta_ : FilterSource :=
+      [("created", .scalar (.str "2025-01-01")), ("created_on", .scalar (.str "2026-04-01")),
+       ("person", .scalar (.str "  Alice  "))]
+    let fm : FilterSource :=
+      [("created_on", .scalar (.str "2020-01-01")), ("person", .scalar (.str "Bob")),
+       ("type", .scalar (.str "note"))]
     filterFields [meta_, fm] =
       { createdOn := some { year := 2026, month := 4, day := 1 }
         person := some "Alice"
@@ -265,15 +277,23 @@ theorem bodyAndOffset_slice_recovers {content parsedBody : String} {off : Nat}
   rw [htake parsedBody.toList (content.toList.drop off) hpref]
   exact String.ofList_toList
 
-/-- Non-vacuity witness for `docMetadata` and `bodyAndOffset`. -/
-example :
+/-- Non-vacuity witnesses for `docMetadata` and `bodyAndOffset`. -/
+theorem docMetadata_caller_wins_witness :
     let meta_ : FilterSource := [("created", .scalar (.str "custom-date"))]
     let fm : FilterSource := [("created", .scalar (.str "2026-04-01")), ("person", .scalar (.str "Alice"))]
     lookupKey (docMetadata meta_ fm) "created" = some (.scalar (.str "custom-date")) ∧
     lookupKey (docMetadata meta_ fm) "person" = some (.scalar (.str "Alice")) := by
   decide
 
-example :
+theorem docMetadata_derives_created_witness :
+    let d : SimpleDate := { year := 2026, month := 4, day := 1 }
+    let meta_ : FilterSource := [("topic", .scalar (.str "notes"))]
+    let fm : FilterSource := [("created_on", .scalar (.date d))]
+    lookupKey (docMetadata meta_ fm) "created" = some (.scalar (.str d.toIso)) ∧
+    lookupKey (docMetadata meta_ fm) "created_on" = some (.scalar (.str d.toIso)) :=
+  ⟨rfl, rfl⟩
+
+theorem bodyAndOffset_slice_recovers_witness :
     let content := "---
 title: Hi
 ---
@@ -336,15 +356,19 @@ theorem shouldIgnore_trailing_negation {pathParts rootParts prefixPats : List St
   · rw [hm]; simp
 
 /-- Non-vacuity witnesses for `shouldIgnore`. -/
-example :
+theorem shouldIgnore_defaultDir_witness :
     shouldIgnore ["repo", ".git", "config"] ["repo"] ["!config"] = true := by
   decide
 
-example :
+theorem shouldIgnore_empty_patterns_witness :
+    shouldIgnore ["repo", "notes.md"] ["repo"] [] = false := by
+  decide
+
+theorem shouldIgnore_trailing_negation_witness :
     shouldIgnore ["repo", "keep.md"] ["repo"] ["*.md", "!keep.md"] = false := by
   simp [shouldIgnore, defaultIgnoreDirs, relativeParts, stepIgnorePattern, globMatch, globMatchChars]
 
-example :
+theorem shouldIgnore_prefix_dir_witness :
     shouldIgnore ["repo", "private", "x.md"] ["repo"] ["private/"] = true := by
   simp [shouldIgnore, defaultIgnoreDirs, relativeParts, stepIgnorePattern, stripTrailingSlashes,
     isPrefixChars]
@@ -371,17 +395,12 @@ theorem resolveReindexMode_ok_valid {mode envMode : Option String} {m : ReindexM
   cases m <;> simp
 
 /-- Case-insensitive and whitespace-trimmed canonical inputs resolve to their `ReindexMode`. -/
-example :
-    resolveReindexMode (some "  ASYNC ") (some "none") = .ok .async := rfl
-
-example :
-    resolveReindexMode none (some "none") = .ok .none := rfl
-
-example :
-    resolveReindexMode (some "   ") (some "async") = .ok .sync := rfl
-
-example :
-    (resolveReindexMode (some "invalid") none).isOk = false := rfl
+theorem resolveReindexMode_witness :
+    resolveReindexMode (some "  ASYNC ") (some "none") = .ok .async ∧
+    resolveReindexMode none (some "none") = .ok .none ∧
+    resolveReindexMode (some "   ") (some "async") = .ok .sync ∧
+    (resolveReindexMode (some "invalid") none).isOk = false :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 end ProspectaSpec.FiltersIgnore
 

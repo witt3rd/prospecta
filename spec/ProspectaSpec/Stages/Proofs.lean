@@ -87,14 +87,22 @@ theorem validateRecallConfig_enabled_requires_stage
     · cases hstage
 
 /-- Non-vacuity witness: `{ rerank := { enabled := true, stage := none } }` is rejected. -/
-example :
+theorem validateRecallConfig_missing_stage_witness :
     validateRecallConfig { rerank := { enabled := true, stage := none } } =
       .error .missingStageWhenEnabled := rfl
 
-/-- Non-vacuity witness: `{ rerank := { enabled := true, stage := some "cross_encoder" } }` is valid. -/
-example :
-    validateRecallConfig { rerank := { enabled := true, stage := some "cross_encoder" } } =
-      .ok { rerank := { enabled := true, stage := some "cross_encoder" } } := rfl
+/-- Non-vacuity witness: valid `RecallConfig` with `depth`, `stage`, `minScore`, and `minRelScore` set. -/
+theorem validateRecallConfig_valid_witness :
+    let cfg : RecallConfig := {
+      depth := some "deep"
+      rerank := {
+        enabled := true
+        stage := some "cross_encoder"
+        minScore := some { num := 15, den := 100, den_pos := by decide }
+        minRelScore := some { num := 5, den := 10, den_pos := by decide }
+      }
+    }
+    validateRecallConfig cfg = .ok cfg := rfl
 
 /-- Any valid `RecallConfig` with `rerank.stage = some st` has `st ∈ supportedStages`. -/
 theorem validateRecallConfig_ok_stage_supported {cfg out : RecallConfig} {st : String}
@@ -109,7 +117,7 @@ theorem validateRecallConfig_ok_stage_supported {cfg out : RecallConfig} {st : S
   · cases hstage
 
 /-- Non-vacuity witness: unsupported `rerank.stage = some "sonnet"` is rejected. -/
-example :
+theorem validateRecallConfig_invalid_stage_witness :
     validateRecallConfig { rerank := { enabled := true, stage := some "sonnet" } } =
       .error (.invalidStage "sonnet") := rfl
 
@@ -124,7 +132,7 @@ theorem validateRecallConfig_ok_depth_valid {cfg out : RecallConfig} {d : String
   · cases hdepth
 
 /-- Non-vacuity witness: invalid `depth = some "shallow"` is rejected. -/
-example :
+theorem validateRecallConfig_invalid_depth_witness :
     validateRecallConfig { depth := some "shallow" } = .error (.invalidDepth "shallow") := rfl
 
 /-- Any valid `RecallConfig` has `minScore ∈ [0, 1]` whenever `minScore = some r`. -/
@@ -140,7 +148,7 @@ theorem validateRecallConfig_ok_minRelScore_unit {cfg out : RecallConfig} {r : E
   checkOptUnitInterval_ok (validateRecallConfig_parts_ok h).2.2.2.1 hr
 
 /-- Non-vacuity witness: `min_score = 2` is rejected. -/
-example :
+theorem validateRecallConfig_invalid_minScore_witness :
     validateRecallConfig { rerank := { minScore := some (ExactRat.ofNat 2) } } =
       .error (.invalidUnitInterval "min_score") := rfl
 
@@ -263,7 +271,7 @@ theorem deduplicateNearCopies_partition (texts : List String) (order : List Nat)
 
 /-- Non-vacuity witness for `deduplicateNearCopies`:
     identical non-empty texts collapse the second into the first, conserving `1 + 1 = 2`. -/
-example :
+theorem deduplicateNearCopies_partition_witness :
     let (surv, coll) := deduplicateNearCopies ["alpha beta gamma", "alpha beta gamma"] [0, 1] defaultNearCopyJaccard
     surv = [0] ∧ coll = [(1, 0)] ∧ surv.length + coll.length = 2 := by
   decide
@@ -278,7 +286,7 @@ theorem dedupStep_empty_tokens_survives (texts : List String) (threshold : Exact
   simp [hempty]
 
 /-- Non-vacuity witness: two empty-word texts both survive without collapsing. -/
-example :
+theorem dedupStep_empty_tokens_witness :
     deduplicateNearCopies ["...", "---"] [0, 1] defaultNearCopyJaccard = ([0, 1], []) := by
   decide
 
@@ -309,7 +317,7 @@ theorem rerankCut_nOverTopN_eq_zero_of_le (items : List StageItem) (scores : Lis
 
 /-- Non-vacuity witness for `rerankCut`:
     score below `minScore` (0.15) is cut, near-copy collapses, and `top_n = 1` truncates. -/
-example :
+theorem rerankCut_witness :
     let items : List StageItem := [
       { documentId := "d0", evidence := "cat sat on the warm mat" },
       { documentId := "d1", evidence := "cat sat on the warm mat" },
@@ -395,23 +403,24 @@ theorem runReranker_failed_keeps_fused_order (items : List StageItem) (err : Str
   cases hdate : isDateOnly items <;> simp
 
 /-- Non-vacuity witness: date-only listing skips even when `callResult` is `.failed`. -/
-example :
+theorem runReranker_dateOnly_skips_witness :
     let items : List StageItem := [
       { documentId := "d1", flags := { date := true } },
       { documentId := "d2", flags := { date := true } }
     ]
     let res := runReranker items (.failed "TimeoutError: timed out")
-    res.ordered = items ∧ res.skipped = true ∧ res.fallbackReason = some dateOnlyReason := by
+    isDateOnly items = true ∧ res.ordered = items ∧ res.skipped = true ∧
+    res.fallbackReason = some dateOnlyReason := by
   decide
 
 /-- Non-vacuity witness: non-date listing on `.failed` keeps fused order with `"fused order stands: ..."`. -/
-example :
+theorem runReranker_failed_keeps_fused_order_witness :
     let items : List StageItem := [
       { documentId := "d1", flags := { lexical := true } },
       { documentId := "d2", flags := { semantic := true } }
     ]
     let res := runReranker items (.failed "TimeoutError: timed out")
-    res.ordered = items ∧ res.skipped = false ∧
+    isDateOnly items = false ∧ res.ordered = items ∧ res.skipped = false ∧
     res.fallbackReason = some "fused order stands: TimeoutError: timed out" := by
   decide
 
