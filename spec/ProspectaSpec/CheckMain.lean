@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import ProspectaSpec
+public import ProspectaSpec.FFI.Codec
 
 open Lean (Json)
 open ProspectaSpec
@@ -18,51 +19,11 @@ open ProspectaSpec.Expand
 open ProspectaSpec.ChunkerRegistry
 open ProspectaSpec.FiltersIgnore
 open ProspectaSpec.SourceContract
+open ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.CheckMain
 
 /-! ## JSON decoding helpers -/
-
-private def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeOptBool (j : Json) (k : String) : Except String (Option Bool) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getBool?.map some
-
-private def decodeOptInt (j : Json) (k : String) : Except String (Option Int) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getInt?.map some
-
-private def decodeOptNat (j : Json) (k : String) : Except String (Option Nat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getNat?.map some
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  let num ← (← getRequiredField j "num").getInt?
-  let den ← (← getRequiredField j "den").getNat?
-  if h : den > 0 then
-    .ok { num := num, den := den, den_pos := h }
-  else
-    .error s!"ExactRat denominator must be > 0, got {den}"
-
-private def decodeOptExactRat (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRat v).map some
 
 private def decodeRecallDepth (s : String) : Except String RecallDepth :=
   match RecallDepth.ofString? s with
@@ -190,20 +151,6 @@ private def decodeDreamProposal (j : Json) : Except String DreamProposal := do
     retireReason? := retireReason?
     promoteReason? := promoteReason?
   }
-
-private def decodeIntList (j : Json) : Except String (List Int) := do
-  let arr ← j.getArr?
-  let mut out : List Int := []
-  for v in arr do
-    out := out ++ [← v.getInt?]
-  .ok out
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
 
 private def decodeClusterNoteView (j : Json) : Except String ClusterNoteView := do
   let note ← decodeNoteView j
@@ -379,25 +326,6 @@ private def decodeEvalSummary (j : Json) : Except String ProspectaSpec.Eval.Eval
   let multi? ← decodeOptExactRat j "multinote_cover10"
   .ok { gold := gold, gold2 := gold2, multinoteCover10 := multi? }
 
-private def decodeExactRatOrJsonNum (j : Json) : Except String ExactRat :=
-  match j with
-  | .obj _ => decodeExactRat j
-  | .num n =>
-    if n.exponent == 0 then
-      .ok (ExactRat.ofInt n.mantissa)
-    else
-      .ok {
-        num := n.mantissa
-        den := 10 ^ n.exponent
-        den_pos := Nat.pow_pos (by decide)
-      }
-  | _ => .error "expected ExactRat object or JSON number"
-
-private def decodeOptExactRatOrNum (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRatOrJsonNum v).map some
-
 private def decodeRankFlags (j : Json) : Except String ProspectaSpec.Stages.RankFlags := do
   let exact := (← decodeOptBool j "exact").getD false
   let lexical := (← decodeOptBool j "lexical").getD false
@@ -419,15 +347,8 @@ private def decodeNatPairList (j : Json) : Except String (List (Nat × ExactRat)
   let mut out : List (Nat × ExactRat) := []
   for elem in arr do
     let idx ← (← getRequiredField elem "idx").getNat?
-    let score ← decodeExactRatOrJsonNum (← getRequiredField elem "score")
+    let score ← decodeExactRat (← getRequiredField elem "score")
     out := out ++ [(idx, score)]
-  .ok out
-
-private def decodeNatList (j : Json) : Except String (List Nat) := do
-  let arr ← j.getArr?
-  let mut out : List Nat := []
-  for v in arr do
-    out := out ++ [← v.getNat?]
   .ok out
 
 private def decodeRerankCallResult (j : Json) : Except String ProspectaSpec.Stages.RerankCallResult := do
@@ -460,13 +381,13 @@ private def decodeRawDecisionInput (j : Json) : Except String RawDecisionInput :
   let kind ← (← getRequiredField j "kind").getStr?
   match kind with
   | "decision" =>
-    let nm ← decodeExactRatOrJsonNum (← getRequiredField j "needs_memory")
+    let nm ← decodeExactRat (← getRequiredField j "needs_memory")
     let skip := (← decodeOptBool j "skip").getD false
     let reason? ← decodeOptStr j "reason"
     let model? ← decodeOptStr j "model"
     let ti? ← decodeOptInt j "tokens_in"
     let to_? ← decodeOptInt j "tokens_out"
-    let cost? ← decodeOptExactRatOrNum j "cost_usd"
+    let cost? ← decodeOptExactRat j "cost_usd"
     .ok (.decision {
       needsMemory := nm
       skip := skip
@@ -480,18 +401,18 @@ private def decodeRawDecisionInput (j : Json) : Except String RawDecisionInput :
     let b ← (← getRequiredField j "value").getBool?
     .ok (.boolVal b)
   | "num" =>
-    let r ← decodeExactRatOrJsonNum (← getRequiredField j "value")
+    let r ← decodeExactRat (← getRequiredField j "value")
     let isFinite := (← decodeOptBool j "is_finite").getD true
     .ok (.numVal r isFinite)
   | "mapping" =>
-    let nm? ← decodeOptExactRatOrNum j "needs_memory"
+    let nm? ← decodeOptExactRat j "needs_memory"
     let isNum := (← decodeOptBool j "is_num").getD true
     let skip := (← decodeOptBool j "skip").getD false
     let reason? ← decodeOptStr j "reason"
     let model? ← decodeOptStr j "model"
     let ti? ← decodeOptInt j "tokens_in"
     let to_? ← decodeOptInt j "tokens_out"
-    let cost? ← decodeOptExactRatOrNum j "cost_usd"
+    let cost? ← decodeOptExactRat j "cost_usd"
     .ok (.mappingVal nm? isNum skip reason? model? ti? to_? cost?)
   | "invalid" =>
     let k := (← decodeOptStr j "label").getD "invalid"
@@ -503,8 +424,8 @@ private def decodeMergeRecordInput (j : Json) : Except String MergeRecordInput :
   let itemId? ← decodeOptStr j "item_id"
   let source ← (← getRequiredField j "source").getStr?
   let originalChunk ← (← getRequiredField j "original_chunk").getStr?
-  let score ← decodeExactRatOrJsonNum (← getRequiredField j "score")
-  let relevanceScore? ← decodeOptExactRatOrNum j "relevance_score"
+  let score ← decodeExactRat (← getRequiredField j "score")
+  let relevanceScore? ← decodeOptExactRat j "relevance_score"
   let hasExactSnippet := (← decodeOptBool j "has_exact_snippet").getD false
   .ok {
     documentId := documentId
@@ -863,20 +784,6 @@ private def parseRawRecallConfig (j : Json) : Except RecallConfigError RecallCon
   | _ => .error .notAnObject
 
 /-! ## JSON encoding helpers -/
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-private def optIntJson : Option Int → Json
-  | none => Json.null
-  | some n => Json.num ⟨n, 0⟩
-
-private def exactRatJson (r : ExactRat) : Json :=
-  Json.mkObj [
-    ("num", Json.num ⟨r.num, 0⟩),
-    ("den", Json.num ⟨Int.ofNat r.den, 0⟩)
-  ]
 
 private def profileConfigJson (cfg : ProfileConfig) : Json :=
   let fields : List (String × Json) := []
@@ -1407,7 +1314,7 @@ private def runEvalAbstentionCounts (req : Json) : Except String Json := do
   ])
 
 private def runEvalVerdict (req : Json) : Except String Json := do
-  let margin := (← decodeOptExactRatOrNum req "margin").getD ablationMargin
+  let margin := (← decodeOptExactRat req "margin").getD ablationMargin
   let full ← decodeEvalSummary (← getRequiredField req "full")
   let variant ← decodeEvalSummary (← getRequiredField req "variant")
   let v := ablationVerdict margin full variant
@@ -1436,7 +1343,7 @@ private def runStagesValidateRecallConfig (req : Json) : Except String Json := d
 private def runStagesDeduplicateNearCopies (req : Json) : Except String Json := do
   let texts ← decodeStrList (← getRequiredField req "texts")
   let order ← decodeNatList (← getRequiredField req "order")
-  let threshold := (← decodeOptExactRatOrNum req "threshold").getD defaultNearCopyJaccard
+  let threshold := (← decodeOptExactRat req "threshold").getD defaultNearCopyJaccard
   let (survivors, collapsed) := deduplicateNearCopies texts order threshold
   let collapsedJson := Json.mkObj (collapsed.map fun (k, v) => (ToString.toString k, Json.num ⟨Int.ofNat v, 0⟩))
   .ok (Json.mkObj [
@@ -1451,10 +1358,10 @@ private def runStagesRerankCut (req : Json) : Except String Json := do
   for itJ in itemsArr do
     items := items ++ [← decodeStageItem itJ]
   let scores ← decodeNatPairList (← getRequiredField req "scores")
-  let minScore := (← decodeOptExactRatOrNum req "min_score").getD defaultRerankMinScore
+  let minScore := (← decodeOptExactRat req "min_score").getD defaultRerankMinScore
   let topN := (← decodeOptNat req "top_n").getD defaultRerankTopN
   let deduplicate := (← decodeOptBool req "deduplicate").getD true
-  let threshold := (← decodeOptExactRatOrNum req "jaccard_threshold").getD defaultNearCopyJaccard
+  let threshold := (← decodeOptExactRat req "jaccard_threshold").getD defaultNearCopyJaccard
   let out := rerankCut items scores minScore topN deduplicate threshold
   let collapsedJson := Json.mkObj (out.collapsed.map fun (k, v) => (ToString.toString k, Json.num ⟨Int.ofNat v, 0⟩))
   .ok (Json.mkObj [
@@ -1533,11 +1440,11 @@ private def runExpandNormalizeDecision (req : Json) : Except String Json := do
 
 private def runExpandMergeRecords (req : Json) : Except String Json := do
   let perSearch ← decodePerSearch (← getRequiredField req "per_search")
-  let nearCopyJaccard := (← decodeOptExactRatOrNum req "near_copy_jaccard").getD defaultNearCopyJaccard
+  let nearCopyJaccard := (← decodeOptExactRat req "near_copy_jaccard").getD defaultNearCopyJaccard
   let vectors? ← match getOptField? req "vectors" with
     | none => .ok none
     | some vJ => (decodeVectorMap vJ).map some
-  let nearCopyCosine := (← decodeOptExactRatOrNum req "near_copy_cosine").getD defaultNearCopyCosine
+  let nearCopyCosine := (← decodeOptExactRat req "near_copy_cosine").getD defaultNearCopyCosine
   let out := mergeRecords perSearch nearCopyJaccard vectors? nearCopyCosine
   .ok (Json.mkObj [
     ("status", Json.str "ok"),
@@ -1753,7 +1660,7 @@ private def runSourceEmbedPlan (req : Json) : Except String Json := do
     sourceDocs := sourceDocs ++ [← decodeMigrationDoc dj]
   let migratedIds ← decodeStrList (← getRequiredField req "migrated_ids")
   let maxDocs? ← decodeOptNat req "max_docs"
-  let baseDelay := (← decodeOptExactRatOrNum req "base_delay").getD (ExactRat.ofNat 1)
+  let baseDelay := (← decodeOptExactRat req "base_delay").getD (ExactRat.ofNat 1)
   let retries := (← decodeOptNat req "retries").getD 6
   let pending := pendingDocs sourceDocs migratedIds
   let budgeted := budgetedDocs pending maxDocs?

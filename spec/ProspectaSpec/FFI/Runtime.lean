@@ -4,10 +4,10 @@ module
 
 namespace ProspectaSpec.FFI.Runtime
 
-/-- ABI version exposed by the Lean 4.35 core library. -/
+/-- ABI version exposed by the Lean 4.36.0 core library. -/
 def abiVersion : UInt32 := 1
 
-/-- Health-check ping value returned by the Lean 4.35 runtime. -/
+/-- Health-check ping value returned by the Lean 4.36.0 runtime. -/
 def pingValue : UInt32 := 42
 
 @[export prospecta_lean_abi_version]
