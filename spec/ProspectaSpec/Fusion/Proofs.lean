@@ -8,46 +8,42 @@ namespace ProspectaSpec.Fusion
 
 open ProspectaSpec
 
-/-! ## 1. ExactRatOps Arithmetic & RRF Monotonicity Theorems -/
-
-/-- `eqv` is reflexive. -/
-theorem ExactRatOps.eqv_refl (a : ExactRat) : ExactRatOps.eqv a a = true := by
-  simp [ExactRatOps.eqv]
+/-! ## 1. RRF Monotonicity Theorems -/
 
 /-- If `w > 0` and `k + rank > 0`, then `rrfTerm w k rank > 0`. -/
-theorem ExactRatOps.rrfTerm_pos {w : ExactRat} {k rank : Nat}
+theorem rrfTerm_pos {w : ExactRat} {k rank : Nat}
     (hw : ExactRat.isPos w = true) (hdenom : k + rank > 0) :
-    ExactRat.isPos (ExactRatOps.rrfTerm w k rank) = true := by
-  unfold ExactRatOps.rrfTerm
+    ExactRat.isPos (rrfTerm w k rank) = true := by
+  unfold rrfTerm
   simp only [hdenom, ↓reduceDIte]
   exact hw
 
 /-- If `w.num = 0`, then `(rrfTerm w k rank).num = 0`. -/
-theorem ExactRatOps.rrfTerm_num_eq_zero {w : ExactRat} (hw : w.num = 0) (k rank : Nat) :
-    (ExactRatOps.rrfTerm w k rank).num = 0 := by
-  unfold ExactRatOps.rrfTerm
+theorem rrfTerm_num_eq_zero {w : ExactRat} (hw : w.num = 0) (k rank : Nat) :
+    (rrfTerm w k rank).num = 0 := by
+  unfold rrfTerm
   dsimp
   split
   · exact hw
   · rfl
 
 /-- If `w = ExactRat.zero`, then `(rrfTerm w k rank).num = 0`. -/
-theorem ExactRatOps.rrfTerm_zero_num (k rank : Nat) :
-    (ExactRatOps.rrfTerm ExactRat.zero k rank).num = 0 :=
-  ExactRatOps.rrfTerm_num_eq_zero rfl k rank
+theorem rrfTerm_zero_num (k rank : Nat) :
+    (rrfTerm ExactRat.zero k rank).num = 0 :=
+  rrfTerm_num_eq_zero rfl k rank
 
 /-- If `w.num = 0`, then `rrfTerm w k rank` is not positive (`isPos = false`). -/
-theorem ExactRatOps.rrfTerm_nonpos_of_num_eq_zero {w : ExactRat} (hw : w.num = 0) (k rank : Nat) :
-    ExactRat.isPos (ExactRatOps.rrfTerm w k rank) = false := by
-  simp [ExactRat.isPos, ExactRatOps.rrfTerm_num_eq_zero hw k rank]
+theorem rrfTerm_nonpos_of_num_eq_zero {w : ExactRat} (hw : w.num = 0) (k rank : Nat) :
+    ExactRat.isPos (rrfTerm w k rank) = false := by
+  simp [ExactRat.isPos, rrfTerm_num_eq_zero hw k rank]
 
 /-- Monotonicity of `rrfTerm`: for `w > 0` and `r1 < r2` (with `k + r1 > 0`),
     `w / (k + r2) < w / (k + r1)`. -/
-theorem ExactRatOps.rrfTerm_strict_anti {w : ExactRat} {k r1 r2 : Nat}
+theorem rrfTerm_strict_anti {w : ExactRat} {k r1 r2 : Nat}
     (hw : ExactRat.isPos w = true) (hr1 : k + r1 > 0) (hlt : r1 < r2) :
-    ExactRat.lt (ExactRatOps.rrfTerm w k r2) (ExactRatOps.rrfTerm w k r1) = true := by
+    ExactRat.lt (rrfTerm w k r2) (rrfTerm w k r1) = true := by
   have hr2 : k + r2 > 0 := Nat.lt_trans hr1 (Nat.add_lt_add_left hlt k)
-  unfold ExactRatOps.rrfTerm
+  unfold rrfTerm
   simp only [hr1, hr2, ↓reduceDIte, ExactRat.lt, decide_eq_true_eq]
   have hw_pos : (0 : Int) < w.num := of_decide_eq_true hw
   have hwd_pos : (0 : Int) < Int.ofNat w.den := Int.ofNat_lt.mpr w.den_pos
@@ -60,11 +56,11 @@ theorem ExactRatOps.rrfTerm_strict_anti {w : ExactRat} {k r1 r2 : Nat}
 
 /-- Non-strict monotonicity of `rrfTerm`: for `w ≥ 0` and `r1 ≤ r2` (with `k + r1 > 0`),
     `w / (k + r2) ≤ w / (k + r1)`. -/
-theorem ExactRatOps.rrfTerm_anti {w : ExactRat} {k r1 r2 : Nat}
+theorem rrfTerm_anti {w : ExactRat} {k r1 r2 : Nat}
     (hw : ExactRat.isNonNeg w = true) (hr1 : k + r1 > 0) (hle : r1 ≤ r2) :
-    ExactRat.le (ExactRatOps.rrfTerm w k r2) (ExactRatOps.rrfTerm w k r1) = true := by
+    ExactRat.le (rrfTerm w k r2) (rrfTerm w k r1) = true := by
   have hr2 : k + r2 > 0 := Nat.lt_of_lt_of_le hr1 (Nat.add_le_add_left hle k)
-  unfold ExactRatOps.rrfTerm
+  unfold rrfTerm
   simp only [hr1, hr2, ↓reduceDIte, ExactRat.le, decide_eq_true_eq]
   have hw_nn : (0 : Int) ≤ w.num := of_decide_eq_true hw
   have hwd_pos : (0 : Int) < Int.ofNat w.den := Int.ofNat_lt.mpr w.den_pos
@@ -74,16 +70,6 @@ theorem ExactRatOps.rrfTerm_anti {w : ExactRat} {k r1 r2 : Nat}
     rw [Int.ofNat_eq_natCast, Int.ofNat_eq_natCast, Int.natCast_mul, Int.natCast_mul]
     exact Int.mul_le_mul_of_nonneg_left hle_int (Int.le_of_lt hwd_pos)
   exact Int.mul_le_mul_of_nonneg_left hden_le hw_nn
-
-/-- Adding two zero-numerator `ExactRat`s preserves `.num = 0`. -/
-theorem ExactRatOps.add_zero_num {a b : ExactRat} (ha : a.num = 0) (hb : b.num = 0) :
-    (ExactRatOps.add a b).num = 0 := by
-  simp [ExactRatOps.add, ha, hb]
-
-/-- Subtracting two zero-numerator `ExactRat`s preserves `.num = 0`. -/
-theorem ExactRatOps.sub_zero_num {a b : ExactRat} (ha : a.num = 0) (hb : b.num = 0) :
-    (ExactRatOps.sub a b).num = 0 := by
-  simp [ExactRatOps.sub, ha, hb]
 
 /-! ## 2. Pool Truncation & Output Ordering Properties -/
 
@@ -101,25 +87,6 @@ theorem fuse_pool_none_is_take_all (lists : List (String × List Candidate))
     fuse lists weights k (some p) = (fuse lists weights k none).take p := by
   simp [fuse]
 
-private theorem sortBy_mem_iff {α : Type} (lt : α → α → Bool) (xs : List α) (x : α) :
-    x ∈ sortBy lt xs ↔ x ∈ xs := by
-  induction xs with
-  | nil => simp [sortBy]
-  | cons y ys ih =>
-    simp only [sortBy, List.mem_cons]
-    suffices h : ∀ (z : α) (zs : List α), x ∈ sortBy.insertSorted lt z zs ↔ x = z ∨ x ∈ zs by
-      rw [h y (sortBy lt ys), ih]
-    intro z zs
-    induction zs with
-    | nil => simp [sortBy.insertSorted]
-    | cons w ws ih_ins =>
-      simp only [sortBy.insertSorted]
-      split
-      · simp [List.mem_cons]
-      · simp only [List.mem_cons, ih_ins]
-        exact ⟨fun h => by rcases h with rfl | rfl | h <;> simp [*],
-               fun h => by rcases h with rfl | rfl | h <;> simp [*]⟩
-
 /-- Every document returned by `fuse` has strictly positive score (`isPos d.score = true`). -/
 theorem fuse_all_positive (lists : List (String × List Candidate))
     (weights : List (String × ExactRat)) (k : Nat) (pool : Option Nat) :
@@ -133,7 +100,7 @@ theorem fuse_all_positive (lists : List (String × List Candidate))
       exact List.mem_of_mem_take hd
   unfold fuse at hd_none
   dsimp at hd_none
-  rw [sortBy_mem_iff] at hd_none
+  rw [SortText.sortBy_mem_iff] at hd_none
   rw [List.mem_map] at hd_none
   rcases hd_none with ⟨acc, hacc_mem, hacc_eq⟩
   rw [List.mem_filter] at hacc_mem
@@ -162,15 +129,15 @@ private theorem updateDocAcc_zero_weight_preserves_zero_num (channel : String) (
   | none =>
     dsimp
     simp only [hpos, Bool.false_eq_true, ↓reduceIte]
-    exact ExactRatOps.add_zero_num hd0 (ExactRatOps.rrfTerm_num_eq_zero hw k c.rank)
+    exact ExactRat.add_zero_num hd0 (rrfTerm_num_eq_zero hw k c.rank)
   | some prevRank =>
     dsimp
     split
     · exact hd0
     · simp only [hpos, Bool.false_eq_true, ↓reduceIte]
-      exact ExactRatOps.add_zero_num
-        (ExactRatOps.sub_zero_num hd0 (ExactRatOps.rrfTerm_num_eq_zero hw k prevRank))
-        (ExactRatOps.rrfTerm_num_eq_zero hw k c.rank)
+      exact ExactRat.add_zero_num
+        (ExactRat.sub_zero_num hd0 (rrfTerm_num_eq_zero hw k prevRank))
+        (rrfTerm_num_eq_zero hw k c.rank)
 
 private theorem stepCandidate_zero_weight_preserves_zero_num (channel : String) (w : ExactRat)
     (hw : w.num = 0) (k : Nat) (acc : List DocAcc) (c : Candidate)
@@ -182,7 +149,7 @@ private theorem stepCandidate_zero_weight_preserves_zero_num (channel : String) 
     rw [List.mem_append, List.mem_singleton] at hd
     rcases hd with hd_acc | rfl
     · exact hacc d hd_acc
-    · exact ExactRatOps.rrfTerm_num_eq_zero hw k c.rank
+    · exact rrfTerm_num_eq_zero hw k c.rank
   · intro d hd
     rw [List.mem_map] at hd
     rcases hd with ⟨d0, hd0_mem, rfl⟩
@@ -212,7 +179,7 @@ theorem fuse_all_zero_weights_empty (lists : List (String × List Candidate))
     unfold accumulate
     have hsorted : ∀ p ∈ sortChannels lists, (lookupWeight weights p.1).num = 0 := by
       intro p hp
-      rw [sortChannels, sortBy_mem_iff] at hp
+      rw [sortChannels, SortText.sortBy_mem_iff] at hp
       exact hzero p hp
     suffices h : ∀ (chs : List (String × List Candidate)) (init : List DocAcc),
         (∀ p ∈ chs, (lookupWeight weights p.1).num = 0) →
@@ -236,7 +203,7 @@ theorem fuse_all_zero_weights_empty (lists : List (String × List Candidate))
     simp [ExactRat.isPos, hdz]
   unfold fuse
   rw [hpos_empty]
-  cases pool <;> simp [sortBy]
+  cases pool <;> simp [SortText.sortBy]
 
 /-- Non-vacuity witness: zero-weight channel contributes nothing and is excluded. -/
 example :
@@ -323,7 +290,7 @@ example :
     let out1 := fuse [("a", [c1, c2])] [("a", ExactRat.one)] 60 none
     let out2 := fuse [("a", [c2])] [("a", ExactRat.one)] 60 none
     out1.length = 1 ∧ out2.length = 1 ∧
-    (out1.head?.map (fun f => ExactRatOps.eqv f.score (ExactRatOps.rrfTerm ExactRat.one 60 1)) = some true) ∧
+    (out1.head?.map (fun f => ExactRat.eqv f.score (rrfTerm ExactRat.one 60 1)) = some true) ∧
     (out1.head?.map FusedDoc.ranks = out2.head?.map FusedDoc.ranks) := by
   decide
 
@@ -335,19 +302,19 @@ example :
 theorem singleChannel_rank_order_preserved (w : ExactRat) (k : Nat) (c1 c2 : Candidate)
     (hw : ExactRat.isPos w = true) (hk : k + c1.rank > 0) (hrank : c1.rank < c2.rank)
     (f1 f2 : FusedDoc)
-    (hf1 : f1.score = ExactRatOps.rrfTerm w k c1.rank)
-    (hf2 : f2.score = ExactRatOps.rrfTerm w k c2.rank) :
+    (hf1 : f1.score = rrfTerm w k c1.rank)
+    (hf2 : f2.score = rrfTerm w k c2.rank) :
     fusedDocLt f1 f2 = true := by
   unfold fusedDocLt
   rw [hf1, hf2]
-  have hlt := ExactRatOps.rrfTerm_strict_anti hw hk hrank
+  have hlt := rrfTerm_strict_anti hw hk hrank
   simp [hlt]
 
 /-- Tie-breaking by `source` name when two `FusedDoc`s have equal RRF scores:
-    if `f1.score == f2.score` (via `ExactRatOps.eqv`) and `f1.source < f2.source`,
+    if `f1.score == f2.score` (via `ExactRat.eqv`) and `f1.source < f2.source`,
     then `fusedDocLt f1 f2 = true` (deterministic order independent of channel insertion order). -/
 theorem fusedDocLt_tie_breaks_by_source (f1 f2 : FusedDoc)
-    (heqv : ExactRatOps.eqv f1.score f2.score = true)
+    (heqv : ExactRat.eqv f1.score f2.score = true)
     (hsrc : f1.source < f2.source) :
     fusedDocLt f1 f2 = true := by
   unfold fusedDocLt

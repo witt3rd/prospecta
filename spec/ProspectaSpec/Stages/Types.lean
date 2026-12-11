@@ -1,6 +1,8 @@
 module
 
 public import ProspectaSpec.Basic
+public import ProspectaSpec.ExactRat
+public import ProspectaSpec.SortText
 public import ProspectaSpec.Cited.Types
 public import ProspectaSpec.DreamCluster.Types
 
@@ -219,7 +221,7 @@ def wordTokensAux (curRev : List Char) (accRev : List String) : List Char → Li
   | [] =>
     let acc' :=
       if curRev.isEmpty then accRev
-      else String.ofList (curRev.reverse.map toLowerAscii) :: accRev
+      else String.ofList (curRev.reverse.map SortText.toLowerAscii) :: accRev
     acc'.reverse
   | c :: cs =>
     if isWordChar c then
@@ -227,7 +229,7 @@ def wordTokensAux (curRev : List Char) (accRev : List String) : List Char → Li
     else
       let acc' :=
         if curRev.isEmpty then accRev
-        else String.ofList (curRev.reverse.map toLowerAscii) :: accRev
+        else String.ofList (curRev.reverse.map SortText.toLowerAscii) :: accRev
       wordTokensAux [] acc' cs
 
 /-- Deduplicated lowercased `\w+` token list (`_words` in `prospecta/stages.py`). -/
@@ -295,17 +297,8 @@ structure RerankCutOutcome where
 /-- Sort comparator for `(idx, score)` pairs: descending by `score`, then ascending by `idx`. -/
 def scoredIdxLt (a b : Nat × ExactRat) : Bool :=
   if ExactRat.lt b.2 a.2 then true
-  else if a.2.num * Int.ofNat b.2.den == b.2.num * Int.ofNat a.2.den then a.1 < b.1
+  else if ExactRat.eqv a.2 b.2 then a.1 < b.1
   else false
-
-/-- Simple stable insertion sort. -/
-def sortBy {α : Type} (lt : α → α → Bool) : List α → List α
-  | [] => []
-  | x :: xs => insertSorted lt x (sortBy lt xs)
-where
-  insertSorted {α : Type} (lt : α → α → Bool) (x : α) : List α → List α
-    | [] => [x]
-    | y :: ys => if lt x y then x :: y :: ys else y :: insertSorted lt x ys
 
 /-- Pure specification of `CrossEncoderReranker.rerank` post-scoring pipeline:
     1. Sort candidates by `(-score, index)`.
@@ -316,7 +309,7 @@ def rerankCut (items : List StageItem) (scores : List (Nat × ExactRat))
     (minScore : ExactRat := defaultRerankMinScore) (topN : Nat := defaultRerankTopN)
     (deduplicate : Bool := true) (jaccardThreshold : ExactRat := defaultNearCopyJaccard) :
     RerankCutOutcome :=
-  let ranked := sortBy scoredIdxLt scores
+  let ranked := SortText.sortBy scoredIdxLt scores
   let keptPairs := ranked.filter (fun p => ExactRat.le minScore p.2)
   let nBelow := ranked.length - keptPairs.length
   let keptIdx := keptPairs.map Prod.fst

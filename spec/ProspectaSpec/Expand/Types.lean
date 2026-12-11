@@ -406,10 +406,10 @@ def mergeRecords (perSearch : List (Nat × List MergeRecordInput))
     (nearCopyJaccard : ExactRat := defaultNearCopyJaccard)
     (vectors : Option (List (String × List Int)) := none)
     (nearCopyCosine : ExactRat := defaultNearCopyCosine) : List MergedOutput :=
-  let sortedSearches := Stages.sortBy (fun a b => a.1 < b.1) perSearch
+  let sortedSearches := SortText.sortBy (fun a b => a.1 < b.1) perSearch
   let best := sortedSearches.foldl (fun acc (n, items) =>
     items.foldl (fun acc' it => upsertMerged n it acc') acc) []
-  let ordered0 := Stages.sortBy mergedAccLt best
+  let ordered0 := SortText.sortBy mergedAccLt best
   let chunks := ordered0.map (fun m => m.item.originalChunk)
   let (survivors0, jaccardColl) :=
     deduplicateNearCopies chunks (List.range ordered0.length) nearCopyJaccard

@@ -1,6 +1,7 @@
 module
 
 public import ProspectaSpec.Basic
+public import ProspectaSpec.SortText
 
 @[expose] public section
 
@@ -90,21 +91,15 @@ def validateSourceConfig (cfg : SourceConfig) : Except SourceIdentError SourceCo
     | some bad => .error (.invalidView bad)
     | none => .ok cfg
 
-def isAsciiWs (c : Char) : Bool :=
-  c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c'
-
-def trimWs (s : String) : String :=
-  String.ofList (((s.toList.dropWhile isAsciiWs).reverse.dropWhile isAsciiWs).reverse)
-
 /-- Construct `SourceConfig` from `(schema?, views?)` (`prospecta/source.py:SourceConfig.from_env`),
     returning `none` when `schema` is missing/empty (after trimming) and defaulting empty `views` to `["records"]`. -/
 def sourceConfigFromEnv (schemaRaw : Option String) (viewsRaw : List String) :
     Option (Except SourceIdentError SourceConfig) :=
-  let schema := trimWs (schemaRaw.getD "")
+  let schema := SortText.trimString (schemaRaw.getD "")
   if schema.isEmpty then
     none
   else
-    let views := (viewsRaw.map trimWs).filter (fun v => !v.isEmpty)
+    let views := (viewsRaw.map SortText.trimString).filter (fun v => !v.isEmpty)
     let views' := if views.isEmpty then defaultViews else views
     some (validateSourceConfig { schema := schema, views := views' })
 

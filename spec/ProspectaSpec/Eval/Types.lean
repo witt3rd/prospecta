@@ -1,6 +1,8 @@
 module
 
 public import ProspectaSpec.Basic
+public import ProspectaSpec.ExactRat
+public import ProspectaSpec.SortText
 
 @[expose] public section
 
@@ -17,52 +19,20 @@ def ablationMargin : ExactRat :=
 /-- Top-k cutoff `10` for `hit@10` and `cover@10` (`prospecta/evaluation.py:TOP`). -/
 def evalTop : Nat := 10
 
-/-! ## ExactRat arithmetic helpers -/
-
-/-- Exact addition `a + b`. -/
-def ratAdd (a b : ExactRat) : ExactRat :=
-  { num := a.num * Int.ofNat b.den + b.num * Int.ofNat a.den
-    den := a.den * b.den
-    den_pos := Nat.mul_pos a.den_pos b.den_pos }
-
-/-- Exact subtraction `a - b`. -/
-def ratSub (a b : ExactRat) : ExactRat :=
-  { num := a.num * Int.ofNat b.den - b.num * Int.ofNat a.den
-    den := a.den * b.den
-    den_pos := Nat.mul_pos a.den_pos b.den_pos }
-
-/-- Exact rational equality `a.num * b.den = b.num * a.den`. -/
-def ratEqv (a b : ExactRat) : Bool :=
-  decide (a.num * Int.ofNat b.den = b.num * Int.ofNat a.den)
-
-/-- Exact rational division by a positive natural number `a / n`. -/
-def ratDivNat (a : ExactRat) (n : Nat) : ExactRat :=
-  if h : n > 0 then
-    { num := a.num
-      den := a.den * n
-      den_pos := Nat.mul_pos a.den_pos h }
-  else
-    ExactRat.zero
+/-! ## ExactRat aggregate helpers -/
 
 /-- Sum of a list of `ExactRat` values. -/
 def sumRat : List ExactRat → ExactRat
   | [] => ExactRat.zero
-  | x :: xs => ratAdd x (sumRat xs)
+  | x :: xs => ExactRat.add x (sumRat xs)
 
 /-- Arithmetic mean of a list of `ExactRat` values (`0` when empty, matching `_mean`). -/
 def meanRat (xs : List ExactRat) : ExactRat :=
   match xs with
   | [] => ExactRat.zero
-  | _ :: _ => ratDivNat (sumRat xs) xs.length
+  | _ :: _ => ExactRat.divNat (sumRat xs) xs.length
 
 /-! ## Note-name normalization (`prospecta/evaluation.py:_norm`) -/
-
-def isAsciiSpace (c : Char) : Bool :=
-  c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c'
-
-def trimChars (cs : List Char) : List Char :=
-  let dropLeft := cs.dropWhile isAsciiSpace
-  (dropLeft.reverse.dropWhile isAsciiSpace).reverse
 
 def lastSegmentAfterSlash (cs : List Char) : List Char :=
   let rec go (cur : List Char) : List Char → List Char
@@ -78,7 +48,7 @@ def stripMdSuffix (cs : List Char) : List Char :=
 /-- Normalize a note name (`prospecta/evaluation.py:_norm`):
     strip whitespace, normalize `\` to `/`, take basename, lowercase, strip trailing `.md`. -/
 def normNoteName (name : String) : String :=
-  let trimmed := trimChars name.toList
+  let trimmed := SortText.trimChars name.toList
   let slashed := trimmed.map (fun c => if c == '\\' then '/' else c)
   let base := lastSegmentAfterSlash slashed
   let lowered := base.map Char.toLower
@@ -228,23 +198,23 @@ def ablationVerdict (margin : ExactRat) (full variant : EvalSummary) : AblationV
     if full.gold.n == 0 then []
     else
       (metricPairs full.gold).zip (metricPairs variant.gold) |>.map fun ((m, fv), (_, vv)) =>
-        ("gold." ++ m, ratSub vv fv)
+        ("gold." ++ m, ExactRat.sub vv fv)
   let gold2Deltas :=
     if full.gold2.n == 0 then []
     else
       (metricPairs full.gold2).zip (metricPairs variant.gold2) |>.map fun ((m, fv), (_, vv)) =>
-        ("gold2." ++ m, ratSub vv fv)
+        ("gold2." ++ m, ExactRat.sub vv fv)
   let multiDeltas :=
     match full.multinoteCover10 with
     | none => []
     | some fv =>
       let vv := variant.multinoteCover10.getD ExactRat.zero
-      [("multinote.cover10", ratSub vv fv)]
+      [("multinote.cover10", ExactRat.sub vv fv)]
   let deltas := goldDeltas ++ gold2Deltas ++ multiDeltas
   let qualifying (k : String) (d : ExactRat) : Bool :=
     !((k.toList.reverse.take 8 == ".cover10".toList.reverse) &&
       !(k.toList.take 10 == "multinote.".toList)) &&
-      ExactRat.le margin (ratSub ExactRat.zero d)
+      ExactRat.le margin (ExactRat.sub ExactRat.zero d)
   let because := deltas.filterMap fun (k, d) =>
     if qualifying k d then some k else none
   { deltas := deltas, earns := !because.isEmpty, because := because }

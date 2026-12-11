@@ -261,7 +261,7 @@ private def wordSetFast (text : String) : Array String × Std.HashSet String := 
   let mut cur : List Char := []
   for c in text.toList do
     if isWordChar c then
-      cur := toLowerAscii c :: cur
+      cur := SortText.toLowerAscii c :: cur
     else if !cur.isEmpty then
       let tok := String.ofList cur.reverse
       cur := []

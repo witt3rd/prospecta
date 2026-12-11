@@ -1,6 +1,10 @@
 module
 
+public import ProspectaSpec.SortText
+
 @[expose] public section
+
+open ProspectaSpec
 
 namespace ProspectaSpec.Cited
 
@@ -58,38 +62,26 @@ def matchKind (exact lexical semantic : Bool) (date : Bool := false) : Option Ma
 def isSentenceEnd (c : Char) : Bool :=
   c == '.' || c == '!' || c == '?'
 
-/-- ASCII/Unicode whitespace check matching Python `str.strip()`. -/
-def isWhitespace (c : Char) : Bool :=
-  c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c'
-
 /-- Word character matching Python's `\w` on ASCII + Latin letters/digits/underscore.
     (Note: in Python `\w` matches `[a-zA-Z0-9_]` + Unicode letters/digits; we mirror
     `c.isAlphanum || c == '_'` which agrees on all ASCII and standard Unicode letters/digits.) -/
 def isWordChar (c : Char) : Bool :=
   c.isAlphanum || c == '_'
 
-/-- Trim leading and trailing whitespace characters from a `List Char`. -/
-def trimChars (cs : List Char) : List Char :=
-  let dropLeft := cs.dropWhile isWhitespace
-  (dropLeft.reverse.dropWhile isWhitespace).reverse
-
-def trimString (s : String) : String :=
-  String.ofList (trimChars s.toList)
-
 /-- Sentence scanner matching `re.compile(r"[^.!?\n]+[.!?]?")` followed by
     `if m.group().strip()`, returning trimmed non-empty sentence strings in order. -/
 def splitSentencesAux (curRev : List Char) (accRev : List String) : List Char → List String
   | [] =>
-    let trimmed := trimChars curRev.reverse
+    let trimmed := SortText.trimChars curRev.reverse
     let acc' := if trimmed.isEmpty then accRev else String.ofList trimmed :: accRev
     acc'.reverse
   | c :: cs =>
     if c == '\n' then
-      let trimmed := trimChars curRev.reverse
+      let trimmed := SortText.trimChars curRev.reverse
       let acc' := if trimmed.isEmpty then accRev else String.ofList trimmed :: accRev
       splitSentencesAux [] acc' cs
     else if isSentenceEnd c then
-      let trimmed := trimChars (c :: curRev).reverse
+      let trimmed := SortText.trimChars (c :: curRev).reverse
       let acc' := if trimmed.isEmpty then accRev else String.ofList trimmed :: accRev
       splitSentencesAux [] acc' cs
     else
@@ -99,16 +91,12 @@ def splitSentencesAux (curRev : List Char) (accRev : List String) : List Char �
 def splitSentences (chunk : String) : List String :=
   splitSentencesAux [] [] chunk.toList
 
-/-- Lowercase ASCII letters; leaves non-ASCII characters unchanged. -/
-def toLowerAscii (c : Char) : Char :=
-  if 'A' ≤ c && c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c
-
 /-- Extract all maximal `\w{3,}` tokens lowercased, matching `_WORD.findall(s.lower())`. -/
 def extractWordsAux (curRev : List Char) (accRev : List String) : List Char → List String
   | [] =>
     let acc' :=
       if curRev.length ≥ 3 then
-        String.ofList (curRev.reverse.map toLowerAscii) :: accRev
+        String.ofList (curRev.reverse.map SortText.toLowerAscii) :: accRev
       else
         accRev
     acc'.reverse
@@ -118,7 +106,7 @@ def extractWordsAux (curRev : List Char) (accRev : List String) : List Char → 
     else
       let acc' :=
         if curRev.length ≥ 3 then
-          String.ofList (curRev.reverse.map toLowerAscii) :: accRev
+          String.ofList (curRev.reverse.map SortText.toLowerAscii) :: accRev
         else
           accRev
       extractWordsAux [] acc' cs
@@ -146,7 +134,7 @@ def maxFirstBy {α : Type} (score : α → Nat) : α → List α → α
     (first sentence on tie or zero overlap; `chunk.strip()` if `chunk` has no non-empty sentences). -/
 def supportingSnippet (chunk claim : String) : String :=
   match splitSentences chunk with
-  | [] => trimString chunk
+  | [] => SortText.trimString chunk
   | s0 :: rest =>
     let claimWords := uniqueWords claim
     maxFirstBy (wordOverlap claimWords) s0 rest
@@ -182,7 +170,7 @@ def isDigitChar (c : Char) : Bool :=
   '0' ≤ c && c ≤ '9'
 
 def isCommaOrSpace (c : Char) : Bool :=
-  c == ',' || isWhitespace c
+  c == ',' || SortText.isAsciiSpace c
 
 /-- Parse `\d+` at the start of `cs`, returning `some (n, rest)` if at least one digit is present. -/
 def parseNatAux (acc : Nat) (hasDigit : Bool) : List Char → Option (Nat × List Char)
@@ -200,10 +188,10 @@ def parseMarkerRest (fuel : Nat) (accRev : List Nat) (rest : List Char) : Option
   match fuel with
   | 0 => none
   | fuel' + 1 =>
-    match rest.dropWhile isWhitespace with
+    match rest.dropWhile SortText.isAsciiSpace with
     | ']' :: after => some (accRev.reverse, after)
     | ',' :: afterComma =>
-      match parseNatAux 0 false (afterComma.dropWhile isWhitespace) with
+      match parseNatAux 0 false (afterComma.dropWhile SortText.isAsciiSpace) with
       | some (n, rem) => parseMarkerRest fuel' (n :: accRev) rem
       | none => none
     | _ => none

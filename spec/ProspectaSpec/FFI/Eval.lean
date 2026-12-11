@@ -73,7 +73,7 @@ private def questionJson (q : ParsedQuestion) : Json :=
   ]
 
 private def trimStr (s : String) : String :=
-  String.ofList (trimChars s.toList)
+  SortText.trimString s
 
 private def isHWS (c : Char) : Bool :=
   c == ' ' || c == '\t'
@@ -163,8 +163,8 @@ private def matchFieldLine (allowBullet : Bool) (allowedKeys : List String) (str
   let cs1 :=
     if allowBullet then
       match cs0 with
-      | '-' :: rest => rest.dropWhile isAsciiSpace
-      | '*' :: rest => rest.dropWhile isAsciiSpace
+      | '-' :: rest => rest.dropWhile SortText.isAsciiSpace
+      | '*' :: rest => rest.dropWhile SortText.isAsciiSpace
       | _ => cs0
     else cs0
   let s1 := String.ofList cs1
@@ -185,8 +185,8 @@ private def setField (fields : List (String × String)) (k v : String) : List (S
   fields ++ [(k, v)]
 
 private def firstToken (s : String) : String :=
-  let cs := s.toList.dropWhile isAsciiSpace
-  String.ofList (cs.takeWhile (fun c => !isAsciiSpace c))
+  let cs := s.toList.dropWhile SortText.isAsciiSpace
+  String.ofList (cs.takeWhile (fun c => !SortText.isAsciiSpace c))
 
 private def joinSpace (parts : List String) : String :=
   String.intercalate " " parts

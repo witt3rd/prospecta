@@ -1,6 +1,7 @@
 module
 
 public import ProspectaSpec.Dream.Types
+public import ProspectaSpec.SortText
 
 @[expose] public section
 
@@ -209,19 +210,9 @@ def CanonicalRankKey.le (a b : CanonicalRankKey) : Bool :=
 def canonicalRankLe (a b : ClusterNoteView) : Bool :=
   CanonicalRankKey.le (canonicalRankKey a) (canonicalRankKey b)
 
-/-- Structural insertion helper for deterministic sorting. -/
-def insertBy {α : Type} (le : α → α → Bool) (x : α) : List α → List α
-  | [] => [x]
-  | y :: ys => if le x y then x :: y :: ys else y :: insertBy le x ys
-
-/-- Structural insertion sort (kernel-reducible for `decide` witnesses). -/
-def sortBy {α : Type} (le : α → α → Bool) : List α → List α
-  | [] => []
-  | x :: xs => insertBy le x (sortBy le xs)
-
 /-- Sort notes deterministically by `_canonical_rank_key`. -/
 def rankClusterNotes (notes : List ClusterNoteView) : List ClusterNoteView :=
-  sortBy canonicalRankLe notes
+  SortText.sortBy canonicalRankLe notes
 
 /-! ## Connected-Component Clustering -/
 
@@ -260,7 +251,7 @@ def componentIndices
     (start : Nat) : List Nat :=
   if start < active.length then
     let visited := bfsComponentAux adj active active.length [start] [start]
-    sortBy (fun a b => decide (a ≤ b)) visited
+    SortText.sortBy (fun a b => decide (a ≤ b)) visited
   else
     []
 

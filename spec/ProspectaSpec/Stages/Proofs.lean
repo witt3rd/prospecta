@@ -305,10 +305,10 @@ theorem rerankCut_nOverTopN_eq_zero_of_le (items : List StageItem) (scores : Lis
     (minScore : ExactRat) (topN : Nat) (dedup : Bool) (jaccard : ExactRat)
     (hle : (if dedup then
         (deduplicateNearCopies (items.map StageItem.evidence)
-          (((sortBy scoredIdxLt scores).filter (fun p => ExactRat.le minScore p.2)).map Prod.fst)
+          (((SortText.sortBy scoredIdxLt scores).filter (fun p => ExactRat.le minScore p.2)).map Prod.fst)
           jaccard).1
       else
-        (((sortBy scoredIdxLt scores).filter (fun p => ExactRat.le minScore p.2)).map Prod.fst)).length ≤ topN) :
+        (((SortText.sortBy scoredIdxLt scores).filter (fun p => ExactRat.le minScore p.2)).map Prod.fst)).length ≤ topN) :
     (rerankCut items scores minScore topN dedup jaccard).nOverTopN = 0 := by
   unfold rerankCut
   dsimp

@@ -470,80 +470,15 @@ theorem canonicalRankLe_trans (a b c : ClusterNoteView)
     canonicalRankLe a c = true :=
   CanonicalRankKey.le_trans hab hbc
 
-private theorem insertBy_perm {α : Type} (le : α → α → Bool) (x : α) (xs : List α) :
-    (insertBy le x xs).Perm (x :: xs) := by
-  induction xs with
-  | nil => exact List.Perm.refl [x]
-  | cons y ys ih =>
-    unfold insertBy
-    split
-    · exact List.Perm.refl _
-    · exact List.Perm.trans (List.Perm.cons y ih) (List.Perm.swap x y ys)
-
-private theorem sortBy_perm {α : Type} (le : α → α → Bool) (xs : List α) :
-    (sortBy le xs).Perm xs := by
-  induction xs with
-  | nil => exact List.Perm.refl []
-  | cons x xs ih =>
-    unfold sortBy
-    exact List.Perm.trans (insertBy_perm le x (sortBy le xs)) (List.Perm.cons x ih)
-
-private theorem insertBy_mem {α : Type} (le : α → α → Bool) (x z : α) (xs : List α) :
-    z ∈ insertBy le x xs ↔ z = x ∨ z ∈ xs :=
-  (insertBy_perm le x xs).mem_iff.trans List.mem_cons
-
-private theorem insertBy_pairwise {α : Type} (le : α → α → Bool)
-    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
-    (total : ∀ a b, (le a b || le b a) = true)
-    (x : α) (xs : List α)
-    (hxs : List.Pairwise (fun a b => le a b = true) xs) :
-    List.Pairwise (fun a b => le a b = true) (insertBy le x xs) := by
-  induction xs with
-  | nil => exact List.pairwise_singleton _ x
-  | cons y ys ih =>
-    unfold insertBy
-    cases hxy : le x y with
-    | true =>
-      simp only [↓reduceIte, List.pairwise_cons]
-      refine ⟨?_, (List.pairwise_cons.mp hxs).1, (List.pairwise_cons.mp hxs).2⟩
-      intro z hz
-      rcases List.mem_cons.mp hz with rfl | hzs
-      · exact hxy
-      · exact trans x y z hxy ((List.pairwise_cons.mp hxs).1 z hzs)
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, List.pairwise_cons]
-      have hyx : le y x = true := by
-        have ht := total x y
-        simp [hxy] at ht
-        exact ht
-      have hpw := List.pairwise_cons.mp hxs
-      refine ⟨?_, ih hpw.2⟩
-      intro z hz
-      rw [insertBy_mem] at hz
-      rcases hz with rfl | hzs
-      · exact hyx
-      · exact hpw.1 z hzs
-
-private theorem sortBy_pairwise {α : Type} (le : α → α → Bool)
-    (trans : ∀ a b c, le a b = true → le b c = true → le a c = true)
-    (total : ∀ a b, (le a b || le b a) = true)
-    (xs : List α) :
-    List.Pairwise (fun a b => le a b = true) (sortBy le xs) := by
-  induction xs with
-  | nil => exact List.Pairwise.nil
-  | cons x xs ih =>
-    unfold sortBy
-    exact insertBy_pairwise le trans total x (sortBy le xs) ih
-
 /-- `rankClusterNotes` is a permutation of its input (no notes lost or duplicated). -/
 theorem rankClusterNotes_perm (notes : List ClusterNoteView) :
     (rankClusterNotes notes).Perm notes :=
-  sortBy_perm canonicalRankLe notes
+  SortText.sortBy_perm canonicalRankLe notes
 
 /-- `rankClusterNotes` produces a list sorted pairwise by `canonicalRankLe`. -/
 theorem rankClusterNotes_pairwise (notes : List ClusterNoteView) :
     List.Pairwise (fun a b => canonicalRankLe a b = true) (rankClusterNotes notes) :=
-  sortBy_pairwise canonicalRankLe canonicalRankLe_trans canonicalRankLe_total notes
+  SortText.sortBy_pairwise canonicalRankLe canonicalRankLe_trans canonicalRankLe_total notes
 
 /-- In any non-empty ranked list `c :: dups = rankClusterNotes notes`, the head `c` has
     `canonicalRankLe c n = true` for every `n ∈ notes`. -/
