@@ -254,6 +254,254 @@ theorem divNat_anti {a : ExactRat} {m n : Nat}
     exact Int.mul_le_mul_of_nonneg_left hle_int (Int.le_of_lt had_pos)
   exact Int.mul_le_mul_of_nonneg_left hden_le ha_nn
 
+/-! ## Normalization (`normalize` via `Nat.gcd`) & congruence lemmas -/
+
+/-- Reduce an `ExactRat` to lowest terms using `Nat.gcd a.num.natAbs a.den`. -/
+def normalize (a : ExactRat) : ExactRat :=
+  let g := Nat.gcd a.num.natAbs a.den
+  have hg_pos : g > 0 := Nat.gcd_pos_of_pos_right a.num.natAbs a.den_pos
+  have hg_dvd_den : g ∣ a.den := Nat.gcd_dvd_right a.num.natAbs a.den
+  { num := a.num / Int.ofNat g
+    den := a.den / g
+    den_pos := Nat.div_pos (Nat.le_of_dvd a.den_pos hg_dvd_den) hg_pos }
+
+/-- Normalized addition `normalize (add a b)`. -/
+def addNorm (a b : ExactRat) : ExactRat :=
+  normalize (add a b)
+
+/-- Normalized subtraction `normalize (sub a b)`. -/
+def subNorm (a b : ExactRat) : ExactRat :=
+  normalize (sub a b)
+
+/-- Normalized multiplication `normalize (mul a b)`. -/
+def mulNorm (a b : ExactRat) : ExactRat :=
+  normalize (mul a b)
+
+/-- Normalized division by a natural number `normalize (divNat a n)`. -/
+def divNatNorm (a : ExactRat) (n : Nat) : ExactRat :=
+  normalize (divNat a n)
+
+theorem normalize_eqv (a : ExactRat) : eqv (normalize a) a = true := by
+  simp only [eqv, normalize]
+  apply decide_eq_true
+  let g := Nat.gcd a.num.natAbs a.den
+  have hg_pos : g > 0 := Nat.gcd_pos_of_pos_right a.num.natAbs a.den_pos
+  have hg_dvd_num : Int.ofNat g ∣ a.num :=
+    Int.ofNat_dvd_left.mpr (Nat.gcd_dvd_left a.num.natAbs a.den)
+  have hg_dvd_den : g ∣ a.den := Nat.gcd_dvd_right a.num.natAbs a.den
+  have h1 : (a.num / Int.ofNat g) * Int.ofNat g = a.num := Int.ediv_mul_cancel hg_dvd_num
+  have h2 : g * (a.den / g) = a.den := Nat.mul_div_cancel' hg_dvd_den
+  have h2z : Int.ofNat g * Int.ofNat (a.den / g) = Int.ofNat a.den := by
+    rw [Int.ofNat_eq_natCast, Int.ofNat_eq_natCast, Int.ofNat_eq_natCast, ← Int.natCast_mul, h2]
+  have h_mul : (a.num / Int.ofNat g) * Int.ofNat a.den * Int.ofNat g =
+      a.num * Int.ofNat (a.den / g) * Int.ofNat g := by
+    calc (a.num / Int.ofNat g) * Int.ofNat a.den * Int.ofNat g
+        = (a.num / Int.ofNat g) * Int.ofNat g * Int.ofNat a.den := by ac_rfl
+      _ = a.num * Int.ofNat a.den := by rw [h1]
+      _ = a.num * (Int.ofNat g * Int.ofNat (a.den / g)) := by rw [h2z]
+      _ = a.num * Int.ofNat (a.den / g) * Int.ofNat g := by ac_rfl
+  have hg_ne : Int.ofNat g ≠ 0 := Int.ne_of_gt (Int.ofNat_lt.mpr hg_pos)
+  exact Int.eq_of_mul_eq_mul_right hg_ne h_mul
+
+theorem normalize_coprime (a : ExactRat) :
+    Nat.Coprime (normalize a).num.natAbs (normalize a).den := by
+  simp only [normalize]
+  let g := Nat.gcd a.num.natAbs a.den
+  have hg_pos : g > 0 := Nat.gcd_pos_of_pos_right a.num.natAbs a.den_pos
+  have hg_dvd_num : Int.ofNat g ∣ a.num :=
+    Int.ofNat_dvd_left.mpr (Nat.gcd_dvd_left a.num.natAbs a.den)
+  have h_natAbs : (a.num / Int.ofNat g).natAbs = a.num.natAbs / g := by
+    rw [Int.natAbs_ediv]
+    have hg_cast : (Int.ofNat g : Int) ∣ a.num := hg_dvd_num
+    rw [Int.ofNat_eq_natCast] at hg_cast
+    simp [hg_cast]
+  rw [h_natAbs]
+  exact Nat.coprime_div_gcd_div_gcd hg_pos
+
+theorem normalize_idem (a : ExactRat) : normalize (normalize a) = normalize a := by
+  have hcop : Nat.Coprime (normalize a).num.natAbs (normalize a).den := normalize_coprime a
+  have hgcd : Nat.gcd (normalize a).num.natAbs (normalize a).den = 1 := hcop.gcd_eq_one
+  cases h : normalize a with
+  | mk num den den_pos =>
+    simp only [h] at hgcd
+    simp [normalize, hgcd]
+
+theorem eqv_of_eqv_left {a a' b : ExactRat} (ha : eqv a a' = true) :
+    eqv a b = eqv a' b := by
+  apply Bool.eq_iff_iff.mpr
+  constructor
+  · intro hab; exact eqv_trans (eqv_symm ha) hab
+  · intro ha'b; exact eqv_trans ha ha'b
+
+theorem eqv_of_eqv_right {a b b' : ExactRat} (hb : eqv b b' = true) :
+    eqv a b = eqv a b' := by
+  apply Bool.eq_iff_iff.mpr
+  constructor
+  · intro hab; exact eqv_trans hab hb
+  · intro hab'; exact eqv_trans hab' (eqv_symm hb)
+
+theorem le_of_eqv_left {a a' b : ExactRat} (ha : eqv a a' = true) :
+    le a b = le a' b := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [eqv, decide_eq_true_eq] at ha
+  simp only [le, decide_eq_true_eq]
+  have had : (0 : Int) < Int.ofNat a.den := Int.ofNat_lt.mpr a.den_pos
+  have ha'd : (0 : Int) < Int.ofNat a'.den := Int.ofNat_lt.mpr a'.den_pos
+  constructor
+  · intro hab
+    have h1 : a.num * Int.ofNat b.den * Int.ofNat a'.den ≤ b.num * Int.ofNat a.den * Int.ofNat a'.den :=
+      Int.mul_le_mul_of_nonneg_right hab (Int.le_of_lt ha'd)
+    have h_lhs : a.num * Int.ofNat b.den * Int.ofNat a'.den = a'.num * Int.ofNat b.den * Int.ofNat a.den := by
+      calc a.num * Int.ofNat b.den * Int.ofNat a'.den
+          = (a.num * Int.ofNat a'.den) * Int.ofNat b.den := by ac_rfl
+        _ = (a'.num * Int.ofNat a.den) * Int.ofNat b.den := by rw [ha]
+        _ = a'.num * Int.ofNat b.den * Int.ofNat a.den := by ac_rfl
+    have h_rhs : b.num * Int.ofNat a.den * Int.ofNat a'.den = b.num * Int.ofNat a'.den * Int.ofNat a.den := by
+      ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.le_of_mul_le_mul_right h1 had
+  · intro ha'b
+    have h1 : a'.num * Int.ofNat b.den * Int.ofNat a.den ≤ b.num * Int.ofNat a'.den * Int.ofNat a.den :=
+      Int.mul_le_mul_of_nonneg_right ha'b (Int.le_of_lt had)
+    have h_lhs : a'.num * Int.ofNat b.den * Int.ofNat a.den = a.num * Int.ofNat b.den * Int.ofNat a'.den := by
+      calc a'.num * Int.ofNat b.den * Int.ofNat a.den
+          = (a'.num * Int.ofNat a.den) * Int.ofNat b.den := by ac_rfl
+        _ = (a.num * Int.ofNat a'.den) * Int.ofNat b.den := by rw [ha]
+        _ = a.num * Int.ofNat b.den * Int.ofNat a'.den := by ac_rfl
+    have h_rhs : b.num * Int.ofNat a'.den * Int.ofNat a.den = b.num * Int.ofNat a.den * Int.ofNat a'.den := by
+      ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.le_of_mul_le_mul_right h1 ha'd
+
+theorem le_of_eqv_right {a b b' : ExactRat} (hb : eqv b b' = true) :
+    le a b = le a b' := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [eqv, decide_eq_true_eq] at hb
+  simp only [le, decide_eq_true_eq]
+  have hbd : (0 : Int) < Int.ofNat b.den := Int.ofNat_lt.mpr b.den_pos
+  have hb'd : (0 : Int) < Int.ofNat b'.den := Int.ofNat_lt.mpr b'.den_pos
+  constructor
+  · intro hab
+    have h1 : a.num * Int.ofNat b.den * Int.ofNat b'.den ≤ b.num * Int.ofNat a.den * Int.ofNat b'.den :=
+      Int.mul_le_mul_of_nonneg_right hab (Int.le_of_lt hb'd)
+    have h_lhs : a.num * Int.ofNat b.den * Int.ofNat b'.den = a.num * Int.ofNat b'.den * Int.ofNat b.den := by
+      ac_rfl
+    have h_rhs : b.num * Int.ofNat a.den * Int.ofNat b'.den = b'.num * Int.ofNat a.den * Int.ofNat b.den := by
+      calc b.num * Int.ofNat a.den * Int.ofNat b'.den
+          = (b.num * Int.ofNat b'.den) * Int.ofNat a.den := by ac_rfl
+        _ = (b'.num * Int.ofNat b.den) * Int.ofNat a.den := by rw [hb]
+        _ = b'.num * Int.ofNat a.den * Int.ofNat b.den := by ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.le_of_mul_le_mul_right h1 hbd
+  · intro hab'
+    have h1 : a.num * Int.ofNat b'.den * Int.ofNat b.den ≤ b'.num * Int.ofNat a.den * Int.ofNat b.den :=
+      Int.mul_le_mul_of_nonneg_right hab' (Int.le_of_lt hbd)
+    have h_lhs : a.num * Int.ofNat b'.den * Int.ofNat b.den = a.num * Int.ofNat b.den * Int.ofNat b'.den := by
+      ac_rfl
+    have h_rhs : b'.num * Int.ofNat a.den * Int.ofNat b.den = b.num * Int.ofNat a.den * Int.ofNat b'.den := by
+      calc b'.num * Int.ofNat a.den * Int.ofNat b.den
+          = (b'.num * Int.ofNat b.den) * Int.ofNat a.den := by ac_rfl
+        _ = (b.num * Int.ofNat b'.den) * Int.ofNat a.den := by rw [hb]
+        _ = b.num * Int.ofNat a.den * Int.ofNat b'.den := by ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.le_of_mul_le_mul_right h1 hb'd
+
+theorem lt_of_eqv_left {a a' b : ExactRat} (ha : eqv a a' = true) :
+    lt a b = lt a' b := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [eqv, decide_eq_true_eq] at ha
+  simp only [lt, decide_eq_true_eq]
+  have had : (0 : Int) < Int.ofNat a.den := Int.ofNat_lt.mpr a.den_pos
+  have ha'd : (0 : Int) < Int.ofNat a'.den := Int.ofNat_lt.mpr a'.den_pos
+  constructor
+  · intro hab
+    have h1 : a.num * Int.ofNat b.den * Int.ofNat a'.den < b.num * Int.ofNat a.den * Int.ofNat a'.den :=
+      Int.mul_lt_mul_of_pos_right hab ha'd
+    have h_lhs : a.num * Int.ofNat b.den * Int.ofNat a'.den = a'.num * Int.ofNat b.den * Int.ofNat a.den := by
+      calc a.num * Int.ofNat b.den * Int.ofNat a'.den
+          = (a.num * Int.ofNat a'.den) * Int.ofNat b.den := by ac_rfl
+        _ = (a'.num * Int.ofNat a.den) * Int.ofNat b.den := by rw [ha]
+        _ = a'.num * Int.ofNat b.den * Int.ofNat a.den := by ac_rfl
+    have h_rhs : b.num * Int.ofNat a.den * Int.ofNat a'.den = b.num * Int.ofNat a'.den * Int.ofNat a.den := by
+      ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.lt_of_mul_lt_mul_right h1 (Int.le_of_lt had)
+  · intro ha'b
+    have h1 : a'.num * Int.ofNat b.den * Int.ofNat a.den < b.num * Int.ofNat a'.den * Int.ofNat a.den :=
+      Int.mul_lt_mul_of_pos_right ha'b had
+    have h_lhs : a'.num * Int.ofNat b.den * Int.ofNat a.den = a.num * Int.ofNat b.den * Int.ofNat a'.den := by
+      calc a'.num * Int.ofNat b.den * Int.ofNat a.den
+          = (a'.num * Int.ofNat a.den) * Int.ofNat b.den := by ac_rfl
+        _ = (a.num * Int.ofNat a'.den) * Int.ofNat b.den := by rw [ha]
+        _ = a.num * Int.ofNat b.den * Int.ofNat a'.den := by ac_rfl
+    have h_rhs : b.num * Int.ofNat a'.den * Int.ofNat a.den = b.num * Int.ofNat a.den * Int.ofNat a'.den := by
+      ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.lt_of_mul_lt_mul_right h1 (Int.le_of_lt ha'd)
+
+theorem lt_of_eqv_right {a b b' : ExactRat} (hb : eqv b b' = true) :
+    lt a b = lt a b' := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [eqv, decide_eq_true_eq] at hb
+  simp only [lt, decide_eq_true_eq]
+  have hbd : (0 : Int) < Int.ofNat b.den := Int.ofNat_lt.mpr b.den_pos
+  have hb'd : (0 : Int) < Int.ofNat b'.den := Int.ofNat_lt.mpr b'.den_pos
+  constructor
+  · intro hab
+    have h1 : a.num * Int.ofNat b.den * Int.ofNat b'.den < b.num * Int.ofNat a.den * Int.ofNat b'.den :=
+      Int.mul_lt_mul_of_pos_right hab hb'd
+    have h_lhs : a.num * Int.ofNat b.den * Int.ofNat b'.den = a.num * Int.ofNat b'.den * Int.ofNat b.den := by
+      ac_rfl
+    have h_rhs : b.num * Int.ofNat a.den * Int.ofNat b'.den = b'.num * Int.ofNat a.den * Int.ofNat b.den := by
+      calc b.num * Int.ofNat a.den * Int.ofNat b'.den
+          = (b.num * Int.ofNat b'.den) * Int.ofNat a.den := by ac_rfl
+        _ = (b'.num * Int.ofNat b.den) * Int.ofNat a.den := by rw [hb]
+        _ = b'.num * Int.ofNat a.den * Int.ofNat b.den := by ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.lt_of_mul_lt_mul_right h1 (Int.le_of_lt hbd)
+  · intro hab'
+    have h1 : a.num * Int.ofNat b'.den * Int.ofNat b.den < b'.num * Int.ofNat a.den * Int.ofNat b.den :=
+      Int.mul_lt_mul_of_pos_right hab' hbd
+    have h_lhs : a.num * Int.ofNat b'.den * Int.ofNat b.den = a.num * Int.ofNat b.den * Int.ofNat b'.den := by
+      ac_rfl
+    have h_rhs : b'.num * Int.ofNat a.den * Int.ofNat b.den = b.num * Int.ofNat a.den * Int.ofNat b'.den := by
+      calc b'.num * Int.ofNat a.den * Int.ofNat b.den
+          = (b'.num * Int.ofNat b.den) * Int.ofNat a.den := by ac_rfl
+        _ = (b.num * Int.ofNat b'.den) * Int.ofNat a.den := by rw [hb]
+        _ = b.num * Int.ofNat a.den * Int.ofNat b'.den := by ac_rfl
+    rw [h_lhs, h_rhs] at h1
+    exact Int.lt_of_mul_lt_mul_right h1 (Int.le_of_lt hb'd)
+
+theorem eqv_normalize_left (a b : ExactRat) : eqv (normalize a) b = eqv a b :=
+  eqv_of_eqv_left (normalize_eqv a)
+
+theorem eqv_normalize_right (a b : ExactRat) : eqv a (normalize b) = eqv a b :=
+  eqv_of_eqv_right (normalize_eqv b)
+
+theorem le_normalize_left (a b : ExactRat) : le (normalize a) b = le a b :=
+  le_of_eqv_left (normalize_eqv a)
+
+theorem le_normalize_right (a b : ExactRat) : le a (normalize b) = le a b :=
+  le_of_eqv_right (normalize_eqv b)
+
+theorem lt_normalize_left (a b : ExactRat) : lt (normalize a) b = lt a b :=
+  lt_of_eqv_left (normalize_eqv a)
+
+theorem lt_normalize_right (a b : ExactRat) : lt a (normalize b) = lt a b :=
+  lt_of_eqv_right (normalize_eqv b)
+
+theorem addNorm_eqv (a b : ExactRat) : eqv (addNorm a b) (add a b) = true :=
+  normalize_eqv (add a b)
+
+theorem subNorm_eqv (a b : ExactRat) : eqv (subNorm a b) (sub a b) = true :=
+  normalize_eqv (sub a b)
+
+theorem mulNorm_eqv (a b : ExactRat) : eqv (mulNorm a b) (mul a b) = true :=
+  normalize_eqv (mul a b)
+
+theorem divNatNorm_eqv (a : ExactRat) (n : Nat) : eqv (divNatNorm a n) (divNat a n) = true :=
+  normalize_eqv (divNat a n)
+
 /-! ## Non-vacuity witnesses -/
 
 example : eqv (add { num := 1, den := 2, den_pos := by decide }
@@ -272,6 +520,30 @@ example : eqv (divNat { num := 3, den := 2, den_pos := by decide } 3)
 
 example : lt { num := 1, den := 3, den_pos := by decide }
              { num := 1, den := 2, den_pos := by decide } = true := by decide
+
+example : normalize { num := 6, den := 8, den_pos := by decide } =
+    { num := 3, den := 4, den_pos := by decide } := by decide
+
+example : normalize { num := -4, den := 6, den_pos := by decide } =
+    { num := -2, den := 3, den_pos := by decide } := by decide
+
+example : normalize { num := 0, den := 5, den_pos := by decide } =
+    { num := 0, den := 1, den_pos := by decide } := by decide
+
+example : addNorm { num := 1, den := 6, den_pos := by decide }
+                  { num := 1, den := 3, den_pos := by decide } =
+    { num := 1, den := 2, den_pos := by decide } := by decide
+
+example : subNorm { num := 5, den := 6, den_pos := by decide }
+                  { num := 1, den := 6, den_pos := by decide } =
+    { num := 2, den := 3, den_pos := by decide } := by decide
+
+example : mulNorm { num := 2, den := 3, den_pos := by decide }
+                  { num := 3, den := 4, den_pos := by decide } =
+    { num := 1, den := 2, den_pos := by decide } := by decide
+
+example : divNatNorm { num := 3, den := 2, den_pos := by decide } 3 =
+    { num := 1, den := 2, den_pos := by decide } := by decide
 
 end ProspectaSpec.ExactRat
 
