@@ -1,0 +1,11 @@
+{
+  "initiative_id": "b00b919b-ff26-4c2c-b65c-424d204ba89b",
+  "initiative_slug": "P-06",
+  "assessment": {
+    "current_state": "All 9 items from plan-P-06-0 have landed on main (e30b263..4fecb3c): ProspectaSpec.ExactRat, ProspectaSpec.SortText, and ProspectaSpec.FFI.Codec are implemented and wired into ProspectaSpec.lean, CheckMain.lean, all 10 FFI/*.lean codec consumers, and the 6 domain Types/Proofs pairs; non-vacuity witness theorems and #min_imports hygiene landed across all Proofs.lean modules. Every .lean file (44/44) uses Lean 4.36.0 `module` + `@[expose] public section` with zero `sorry`/`axiom`/`admit`. Both `cd spec && lake build` (99 jobs, including `prospecta-check`) and `bash scripts/build_core.sh` (88 jobs -> `native/build/libprospecta_core.so`) succeed with zero warnings.",
+    "rationale": "The P-06 deliverables (ExactRat substrate, SortText substrate, shared FFI.Codec, consumer migrations, non-vacuity witness coverage, CheckMain/ProspectaSpec wiring, and zero-warning builds) are all landed. Only minor cosmetic follow-ups exist (e.g., removing 4 ExactRat.le_* duplicates in Scorecut/Proofs.lean or converting 3 `example` witnesses in Fusion/Proofs.lean to named theorems), which are micro-polish rather than unshipped deliverables. Per feature-first planning rules, return items=[] when all initiative deliverables are landed.",
+    "priorities": "Idle (items=[]); initiative P-06 remediation deliverables are complete.",
+    "risks": "None in ProspectaSpec or libprospecta_core.so builds (both green with zero warnings). Note: `scripts/tier1.sh` could not run in this offline worktree because `uv run --extra dev` had no cached network wheels for `requests`/`litellm` and system Python lacks `psycopg`."
+  },
+  "items": []
+}
