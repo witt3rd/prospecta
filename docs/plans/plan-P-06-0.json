@@ -1,0 +1,132 @@
+{
+  "initiative_id": "b00b919b-ff26-4c2c-b65c-424d204ba89b",
+  "initiative_slug": "P-06",
+  "assessment": {
+    "current_state": "ProspectaSpec builds cleanly on Lean 4.36.0 (58 jobs) with zero sorry/axiom across 13 domain Types/Proofs pairs, 12 FFI modules, and CheckMain.lean (1835 lines). However, an audit against lean4-vbm reveals structural duplication and gaps: (1) ExactRat arithmetic and ordering lemmas (ExactRat.le_refl/le_trans/le_total/mul_le_left, ExactRatOps.add/sub/neg/eqv, ratAdd/ratSub/ratEqv) are duplicated across Basic.lean, Scorecut/Proofs.lean, Fusion/Types.lean, and Eval/Types.lean+Proofs.lean; (2) JSON/ExactRat/field codecs (decodeExactRat, decodeOptExactRat, exactRatJson, optExactRatJson, getRequiredField, decodeOpt*, decodeStrList) are copy-pasted across 8+ FFI/*.lean modules and CheckMain.lean; (3) insertion sortBy and ASCII text helpers (trimChars/trimWs/trimString, toLowerAscii) are duplicated across Stages/Types.lean, Fusion/Types.lean, DreamCluster/Types.lean, Cited/Types.lean, Eval/Types.lean, and SourceContract/Types.lean; (4) CheckMain.lean is a 1835-line monolith; and (5) while every Proofs.lean has informal examples or comments, formal non-vacuity witness coverage and FFI/ExactRat boundary hygiene need systematic consolidation.",
+    "rationale": "Decompose the Lean 4.36.0 audit remediation into a wide 9-item, depth<=2 parallelizable DAG covering 3 disjoint-file deliverables: (1) Shared ExactRat & Sort/Text substrates (ExactRatOps + lemmas in Basic/ExactRat.lean, shared Sort/Text helpers in Basic/Text.lean, and migrating Scorecut/Fusion/Eval/Stages/Cited/DreamCluster/SourceContract); (2) Shared FFI JSON/ExactRat codec module (FFI/Codec.lean) plus deduplicating FFI/*.lean modules and CheckMain.lean; and (3) Non-vacuity witness audit & Lean 4.36.0 hygiene (#min_imports, zero-sorry/axiom, decide/simp witnesses) across Proofs.lean modules, verified by building ProspectaSpec, prospecta-check, libprospecta_core.so, and Tier 1.",
+    "priorities": "Land the 3 independent shared substrate modules + independent FFI codec in parallel at depth 0 (Basic/ExactRat.lean, Basic/Text.lean, FFI/Codec.lean, plus non-vacuity witness & #min_imports audit on leaf Proofs modules), then fan out consumer migrations in parallel at depth 1 (FFI modules batch A, FFI modules batch B, Domain Types/Proofs consumer migrations), and finish at depth 2 by slimming CheckMain.lean + updating ProspectaSpec.lean and running full build_core.sh + prospecta-check + Tier 1 verification.",
+    "risks": "Lean 4.36.0 module system (@[expose] public section) requires careful public import vs private import separation so decide/rfl witnesses in Proofs.lean continue to reduce cleanly; moving ExactRatOps/sortBy/trimChars must preserve exact symbol names or provide clean aliases so FFI exports and C23 shim ABI remain unchanged; CheckMain.lean slimming must keep all prospecta-check CLI subcommands intact."
+  },
+  "items": [
+    {
+      "slug": "p06-exactrat-substrate",
+      "title": "Consolidate ExactRat arithmetic (add/sub/neg/eqv/divNat) and ordering/monotonicity lemmas into ProspectaSpec.ExactRat",
+      "files": [
+        "spec/ProspectaSpec/ExactRat.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p06-sort-text-substrate",
+      "title": "Create shared kernel-reducible Sort (sortBy/insertSorted) and ASCII Text (trimChars/trimString/toLowerAscii/isAsciiSpace) module",
+      "files": [
+        "spec/ProspectaSpec/SortText.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p06-ffi-shared-codec",
+      "title": "Create shared ProspectaSpec.FFI.Codec for ExactRat JSON, opt-field, and list decoders/encoders",
+      "files": [
+        "spec/ProspectaSpec/FFI/Codec.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p06-nonvacuity-core-proofs",
+      "title": "Audit and add explicit non-vacuity witness theorems + #min_imports hygiene in Scorecut, ProfilePolicy, Dream, DreamCluster, and DocsStore Proofs",
+      "files": [
+        "spec/ProspectaSpec/Scorecut/Proofs.lean",
+        "spec/ProspectaSpec/ProfilePolicy/Proofs.lean",
+        "spec/ProspectaSpec/Dream/Proofs.lean",
+        "spec/ProspectaSpec/DreamCluster/Proofs.lean",
+        "spec/ProspectaSpec/DocsStore/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p06-nonvacuity-retrieval-proofs",
+      "title": "Audit and add explicit non-vacuity witness theorems + #min_imports hygiene in Cited, Stages, Expand, FiltersIgnore, ChunkerRegistry, and SourceContract Proofs",
+      "files": [
+        "spec/ProspectaSpec/Cited/Proofs.lean",
+        "spec/ProspectaSpec/Stages/Proofs.lean",
+        "spec/ProspectaSpec/Expand/Proofs.lean",
+        "spec/ProspectaSpec/FiltersIgnore/Proofs.lean",
+        "spec/ProspectaSpec/ChunkerRegistry/Proofs.lean",
+        "spec/ProspectaSpec/SourceContract/Proofs.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p06-migrate-domain-exactrat-sorttext",
+      "title": "Migrate Fusion, Eval, Stages, Cited, DreamCluster, and SourceContract to shared ExactRat and SortText substrates",
+      "files": [
+        "spec/ProspectaSpec/Fusion/Types.lean",
+        "spec/ProspectaSpec/Fusion/Proofs.lean",
+        "spec/ProspectaSpec/Eval/Types.lean",
+        "spec/ProspectaSpec/Eval/Proofs.lean",
+        "spec/ProspectaSpec/Stages/Types.lean",
+        "spec/ProspectaSpec/Cited/Types.lean",
+        "spec/ProspectaSpec/DreamCluster/Types.lean",
+        "spec/ProspectaSpec/SourceContract/Types.lean"
+      ],
+      "deps": [
+        "p06-exactrat-substrate",
+        "p06-sort-text-substrate"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p06-migrate-ffi-codecs-a",
+      "title": "Deduplicate JSON/ExactRat codecs in FFI/Scorecut, FFI/Fusion, FFI/Eval, FFI/Stages, and FFI/Expand using FFI.Codec",
+      "files": [
+        "spec/ProspectaSpec/FFI/Scorecut.lean",
+        "spec/ProspectaSpec/FFI/Fusion.lean",
+        "spec/ProspectaSpec/FFI/Eval.lean",
+        "spec/ProspectaSpec/FFI/Stages.lean",
+        "spec/ProspectaSpec/FFI/Expand.lean"
+      ],
+      "deps": [
+        "p06-ffi-shared-codec"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p06-migrate-ffi-codecs-b",
+      "title": "Deduplicate JSON/ExactRat codecs in FFI/Dream, FFI/DocsChunker, FFI/Cited, FFI/FiltersIgnore, and FFI/SourceContract using FFI.Codec",
+      "files": [
+        "spec/ProspectaSpec/FFI/Dream.lean",
+        "spec/ProspectaSpec/FFI/DocsChunker.lean",
+        "spec/ProspectaSpec/FFI/Cited.lean",
+        "spec/ProspectaSpec/FFI/FiltersIgnore.lean",
+        "spec/ProspectaSpec/FFI/SourceContract.lean"
+      ],
+      "deps": [
+        "p06-ffi-shared-codec"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p06-checkmain-and-build-verify",
+      "title": "Wire ExactRat/SortText/FFI.Codec into ProspectaSpec.lean & CheckMain.lean and verify lake build, nl-fast/zero-sorry, build_core.sh, and Tier 1",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean",
+        "spec/ProspectaSpec/FFI/Runtime.lean"
+      ],
+      "deps": [
+        "p06-migrate-domain-exactrat-sorttext",
+        "p06-migrate-ffi-codecs-a",
+        "p06-migrate-ffi-codecs-b",
+        "p06-nonvacuity-core-proofs",
+        "p06-nonvacuity-retrieval-proofs"
+      ],
+      "priority": 2
+    }
+  ]
+}
