@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import ProspectaSpec.Cited.Types
+public import ProspectaSpec.FFI.Codec
 
 @[expose] public section
 
@@ -9,28 +10,7 @@ namespace ProspectaSpec.FFI.Cited
 
 open Lean (Json)
 open ProspectaSpec.Cited
-
-/-! ## JSON helpers -/
-
-def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
+open ProspectaSpec.FFI.Codec
 
 /-! ## Codecs for `RecalledItem` and `Citation` -/
 

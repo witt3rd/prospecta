@@ -2,38 +2,16 @@ module
 
 public import Lean.Data.Json
 public import ProspectaSpec.SourceContract.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.SourceContract
 
 open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.SourceContract
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON decoding & encoding helpers -/
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-private def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
 
 private def sourceConfigJson (cfg : SourceConfig) : Json :=
   Json.mkObj [

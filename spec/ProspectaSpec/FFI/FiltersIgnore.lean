@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import ProspectaSpec.FiltersIgnore.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.FiltersIgnore
 
@@ -9,25 +10,9 @@ open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.Expand
 open ProspectaSpec.FiltersIgnore
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON decoding helpers -/
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
 
 private def decodeTaggedDate? (j : Json) : Option SimpleDate :=
   match j.getObjVal? "__date__" with
@@ -70,10 +55,6 @@ private def decodeFilterSourceOptField (j : Json) (k : String) : Except String F
 
 /-! ## JSON encoding helpers -/
 
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
 private def scalarValueToJson : ScalarValue → Json
   | .null => Json.null
   | .bool b => Json.bool b
@@ -88,9 +69,6 @@ private def filterValueToJson : FilterValue → Json
 
 private def filterSourceToJson (src : FilterSource) : Json :=
   Json.mkObj (src.map fun (k, v) => (k, filterValueToJson v))
-
-private def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
 
 /-! ## Exported C23 ABI entry points -/
 

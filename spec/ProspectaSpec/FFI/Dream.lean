@@ -5,6 +5,7 @@ public import ProspectaSpec.Basic
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.DreamCluster.Types
+import ProspectaSpec.FFI.Codec
 
 section
 
@@ -15,75 +16,9 @@ open ProspectaSpec
 open ProspectaSpec.ProfilePolicy
 open ProspectaSpec.Dream
 open ProspectaSpec.DreamCluster
+open ProspectaSpec.FFI.Codec
 
 /-! ## JSON decoding helpers -/
-
-private def getRequiredField (j : Json) (k : String) : Except String Json :=
-  j.getObjVal? k
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeOptBool (j : Json) (k : String) : Except String (Option Bool) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getBool?.map some
-
-private def decodeOptInt (j : Json) (k : String) : Except String (Option Int) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getInt?.map some
-
-private def decodeOptNat (j : Json) (k : String) : Except String (Option Nat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getNat?.map some
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  match j with
-  | .obj _ =>
-    let num ← (← getRequiredField j "num").getInt?
-    let den ← (← getRequiredField j "den").getNat?
-    if h : den > 0 then
-      .ok { num := num, den := den, den_pos := h }
-    else
-      .error s!"ExactRat denominator must be > 0, got {den}"
-  | .num n =>
-    if n.exponent == 0 then
-      .ok (ExactRat.ofInt n.mantissa)
-    else
-      .ok {
-        num := n.mantissa
-        den := 10 ^ n.exponent
-        den_pos := Nat.pow_pos (by decide)
-      }
-  | _ => .error "expected ExactRat object or JSON number"
-
-private def decodeOptExactRat (j : Json) (k : String) : Except String (Option ExactRat) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => (decodeExactRat v).map some
-
-private def decodeIntList (j : Json) : Except String (List Int) := do
-  let arr ← j.getArr?
-  let mut out : List Int := []
-  for v in arr do
-    out := out ++ [← v.getInt?]
-  .ok out
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
 
 private def decodeBankProfile (s : String) : Except String BankProfile :=
   match BankProfile.ofString? s with
@@ -197,14 +132,6 @@ private def decodeDreamProposal (j : Json) : Except String DreamProposal := do
   }
 
 /-! ## JSON encoding helpers -/
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
-
-private def optIntJson : Option Int → Json
-  | none => Json.null
-  | some n => Json.num ⟨n, 0⟩
 
 private def retireReasonToString : RetireReason → String
   | .harmfulFeedback => "harmful_feedback"

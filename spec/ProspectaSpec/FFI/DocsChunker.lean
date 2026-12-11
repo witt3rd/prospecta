@@ -3,6 +3,7 @@ module
 public import Lean.Data.Json
 public import ProspectaSpec.DocsStore.Types
 public import ProspectaSpec.ChunkerRegistry.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.DocsChunker
 
@@ -10,43 +11,7 @@ open Lean (Json)
 open ProspectaSpec
 open ProspectaSpec.DocsStore
 open ProspectaSpec.ChunkerRegistry
-
-/-! ## JSON helpers (DocsStore + ChunkerRegistry) -/
-
-private def getOptField? (j : Json) (k : String) : Option Json :=
-  match j.getObjVal? k with
-  | .ok v => if v.isNull then none else some v
-  | .error _ => none
-
-private def decodeOptStr (j : Json) (k : String) : Except String (Option String) :=
-  match getOptField? j k with
-  | none => .ok none
-  | some v => v.getStr?.map some
-
-private def decodeStrList (j : Json) : Except String (List String) := do
-  let arr ← j.getArr?
-  let mut out : List String := []
-  for v in arr do
-    out := out ++ [← v.getStr?]
-  .ok out
-
-private def decodeExactRat (j : Json) : Except String ExactRat := do
-  let num ← (← j.getObjVal? "num").getInt?
-  let den ← (← j.getObjVal? "den").getNat?
-  if h : den > 0 then
-    .ok { num := num, den := den, den_pos := h }
-  else
-    .error s!"ExactRat denominator must be > 0, got {den}"
-
-private def exactRatJson (r : ExactRat) : Json :=
-  Json.mkObj [
-    ("num", Json.num ⟨r.num, 0⟩),
-    ("den", Json.num ⟨Int.ofNat r.den, 0⟩)
-  ]
-
-private def optStrJson : Option String → Json
-  | none => Json.null
-  | some s => Json.str s
+open ProspectaSpec.FFI.Codec
 
 /-! ## DocsStore Reverse-Delta JSON codecs & exports -/
 
@@ -108,9 +73,6 @@ private def decodeReverseDelta (j : Json) : Except String ReverseDelta := do
         ops := ops ++ [← decodeDeltaOp opJ]
       .ok { noop := noop, ops := ops }
   | _ => .error "Unsupported reverse_delta format"
-
-private def errJson (msg : String) : String :=
-  (Json.mkObj [("ok", Json.bool false), ("error", Json.str msg)]).compress
 
 /-- Compute a lossless JSON reverse delta transforming `newText` -> `oldText`.
     Returns compact JSON `{"v":1,"noop":true,"ops":[]}` or `{"v":1,"ops":[...]}`. -/
@@ -332,7 +294,7 @@ private def decodeChannelWeight (j : Json) : Except String ChannelWeight := do
     if n.exponent == 0 then .ok (.num (ExactRat.ofInt n.mantissa))
     else .ok (.num { num := n.mantissa, den := 10 ^ n.exponent, den_pos := Nat.pow_pos (by decide) })
   | .obj _ =>
-    match decodeExactRat j with
+    match decodeExactRatObj j with
     | .ok r => .ok (.num r)
     | .error _ => .ok .invalid
   | _ => .ok .invalid
