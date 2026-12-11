@@ -84,7 +84,7 @@ def lt (a b : BestKey) : Bool :=
   if ExactRat.lt a.negWeight b.negWeight then true
   else if ExactRatOps.eqv a.negWeight b.negWeight then
     if a.rank < b.rank then true
-    else if a.rank == b.rank then decide (a.channel < b.channel)
+    else if a.rank == b.rank then decide (a.channel.toList < b.channel.toList)
     else false
   else false
 
@@ -150,8 +150,8 @@ where
 def fusedDocLt (a b : FusedDoc) : Bool :=
   if ExactRat.lt b.score a.score then true
   else if ExactRatOps.eqv a.score b.score then
-    if a.source < b.source then true
-    else if a.source == b.source then decide (a.documentId < b.documentId)
+    if a.source.toList < b.source.toList then true
+    else if a.source == b.source then decide (a.documentId.toList < b.documentId.toList)
     else false
   else false
 
@@ -227,7 +227,7 @@ def stepChannel (channel : String) (w : ExactRat) (k : Nat) (acc : List DocAcc)
 /-- Canonical sorted channel list: sorts `(channel, cands)` by `channel` name ascending
     (`for channel in sorted(lists):` in `prospecta/channels/fusion.py`). -/
 def sortChannels (lists : List (String × List Candidate)) : List (String × List Candidate) :=
-  sortBy (fun a b => decide (a.1 < b.1)) lists
+  sortBy (fun a b => decide (a.1.toList < b.1.toList)) lists
 
 /-- Accumulate all channels in sorted channel-name order. -/
 def accumulate (lists : List (String × List Candidate)) (weights : List (String × ExactRat))

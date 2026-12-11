@@ -15,9 +15,9 @@ _BUILD_SERVE_SH = _REPO_ROOT / "scripts" / "build_serve.sh"
 _DOCKERFILE_BARE = _REPO_ROOT / "deploy" / "Dockerfile.bare"
 
 _LEAN_CANDIDATES = (
-    Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.35.0/bin",
-    Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"),
-    Path.home() / ".elan/toolchains/leanprover--lean4---4.35.0/bin",
+    Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.36.0/bin",
+    Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
+    Path.home() / ".elan/toolchains/leanprover--lean4---4.36.0/bin",
 )
 
 

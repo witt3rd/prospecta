@@ -24,7 +24,7 @@ _resolve_lean_bin() {
   fi
 
   local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.35.0/bin"; do
+  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.36.0/bin"; do
     if [ -x "${candidate}/lean" ] && [ -x "${candidate}/lake" ]; then
       export PATH="${candidate}:${PATH}"
       return 0
@@ -33,7 +33,7 @@ _resolve_lean_bin() {
 
   if command -v mise >/dev/null 2>&1; then
     local mise_dir
-    mise_dir="$(mise where github:leanprover/lean4@4.35.0 2>/dev/null || true)"
+    mise_dir="$(mise where github:leanprover/lean4@4.36.0 2>/dev/null || true)"
     if [ -n "${mise_dir}" ] && [ -x "${mise_dir}/bin/lean" ]; then
       export PATH="${mise_dir}/bin:${PATH}"
       return 0

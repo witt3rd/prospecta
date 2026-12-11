@@ -207,14 +207,14 @@ example :
 
 private theorem string_lt_asymm {a b : String} (h : a < b) : ¬ (b < a) := by
   intro hba
-  exact String.lt_irrefl a (String.lt_trans h hba)
+  exact Std.lt_irrefl (Std.lt_trans h hba)
 
 private theorem string_trichotomous (a b : String) : a < b ∨ a = b ∨ b < a := by
   by_cases hlt : a < b
   · exact Or.inl hlt
   · by_cases hgt : b < a
     · exact Or.inr (Or.inr hgt)
-    · exact Or.inr (Or.inl (String.le_antisymm (String.not_lt.mp hgt) (String.not_lt.mp hlt)))
+    · exact Or.inr (Or.inl (Std.le_antisymm (Std.not_lt.mp hgt) (Std.not_lt.mp hlt)))
 
 private theorem lex_nat_trans {a b c : Nat} {p1 p2 p3 : Bool}
     (h1 : (if a != b then decide (a < b) else p1) = true)
@@ -278,12 +278,12 @@ private theorem lex_str_trans {a b c : String} {p1 p2 p3 : Bool}
   · simp only [bne_iff_ne, ne_eq, hab, hbc, not_false_eq_true, ↓reduceIte, decide_eq_true_eq] at h1 h2 ⊢
     have hac : a ≠ c := by
       intro h; rw [h] at h1; exact string_lt_asymm h1 h2
-    simp [hac, String.lt_trans h1 h2]
+    simp [hac, Std.lt_trans h1 h2]
 
 /-- `CanonicalRankKey.lt` is irreflexive. -/
 theorem CanonicalRankKey.lt_irrefl (a : CanonicalRankKey) :
     CanonicalRankKey.lt a a = false := by
-  simp [CanonicalRankKey.lt, String.lt_irrefl]
+  simp [CanonicalRankKey.lt, Std.lt_irrefl]
 
 /-- `CanonicalRankKey.lt` is asymmetric: `a < b → ¬ (b < a)`. -/
 theorem CanonicalRankKey.lt_asymm {a b : CanonicalRankKey}
@@ -412,7 +412,7 @@ theorem CanonicalRankKey.lt_trans {a b c : CanonicalRankKey}
   refine lex_int_trans h1 h2 fun _ _ h1 h2 => ?_
   refine lex_str_trans h1 h2 fun _ _ h1 h2 => ?_
   simp only [decide_eq_true_eq] at h1 h2 ⊢
-  exact String.lt_trans h1 h2
+  exact Std.lt_trans h1 h2
 
 /-- `CanonicalRankKey.le` is reflexive. -/
 theorem CanonicalRankKey.le_refl (a : CanonicalRankKey) :

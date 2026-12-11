@@ -26,7 +26,7 @@ _resolve_lean_bin() {
   fi
 
   local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.35.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.35.0/bin"; do
+  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.36.0/bin"; do
     if [ -x "${candidate}/lean" ]; then
       export PATH="${candidate}:${PATH}"
       return 0

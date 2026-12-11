@@ -8,7 +8,7 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG LEAN_VERSION=v4.35.0
+ARG LEAN_VERSION=v4.36.0
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zstd \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Lean 4.35.0 release toolchain (used only at build time to compile ProspectaSpec C IR)
+# Install Lean 4.36.0 release toolchain (used only at build time to compile ProspectaSpec C IR)
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
       amd64) LEAN_ARCH="linux" ;; \

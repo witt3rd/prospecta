@@ -1,6 +1,6 @@
 # `vbm-*` Family Extraction Boundaries (Decision 0062)
 
-This document records the general-purpose Lean 4.35.0 theories inside `spec/ProspectaSpec/` that are incubating for extraction into standalone `vbm-*` packages per Decision 0062, along with the domain-specific boundary that stays in Prospecta.
+This document records the general-purpose Lean 4.36.0 theories inside `spec/ProspectaSpec/` that are incubating for extraction into standalone `vbm-*` packages per Decision 0062, along with the domain-specific boundary that stays in Prospecta.
 
 All candidate declarations are tagged in their Lean docstrings with `incubating: candidate vbm-*` so extraction tools and reviewers can locate them directly.
 

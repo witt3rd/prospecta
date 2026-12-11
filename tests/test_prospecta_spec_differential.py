@@ -140,12 +140,12 @@ def _resolve_lake_cmd() -> tuple[list[str], str | None] | None:
         Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4",
         Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4"),
     ):
-        candidate = base / "4.35.0" / "bin" / "lake"
+        candidate = base / "4.36.0" / "bin" / "lake"
         if candidate.is_file():
             return [str(candidate)], str(candidate.parent)
 
     if lake is not None and shutil.which("mise") is not None:
-        return ["mise", "x", "github:leanprover/lean4@4.35.0", "--", "lake"], None
+        return ["mise", "x", "github:leanprover/lean4@4.36.0", "--", "lake"], None
 
     return None
 
