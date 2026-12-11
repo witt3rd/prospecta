@@ -1,0 +1,11 @@
+{
+  "initiative_id": "71d6fbed-6ee2-4d7d-9d2c-db2b45448abc",
+  "initiative_slug": "P-07",
+  "assessment": {
+    "current_state": "All P-07 deliverables from plan-P-07-0.json have already landed cleanly on main (HEAD 74bb7d2): (1) ExactRat.normalize (Nat.gcd), eqv/ordering preservation lemmas, and normalized add/sub/mul/divNat in ExactRat.lean (5b7ba7e), plus Scorecut/Eval/SourceContract Proofs updates (4bcd575); (2) vbm-json LeanJson.Compat migration across FFI/Codec.lean, all 12 FFI/*.lean modules, CheckMain.lean, and scripts/build_core.sh with zero Lean.Data.Json imports remaining (9b646af, d449cd8); and (3) O(n log n) kernel-reducible mergeSortBy and sortBy alias in SortText.lean (42352fe). Verified on HEAD: `cd spec && lake build` succeeded (226 jobs, 0 warnings/errors), `bash scripts/build_core.sh` succeeded (99 jobs -> native/build/libprospecta_core.so), `python3 tests/test_docs_links.py` passed (276 files, 328 references, 0 broken), and zero sorry/admit/axiom exist in spec/.",
+    "rationale": "All three P-07 initiative deliverables (GCD-Normalized ExactRat, vbm-json FFI Codec, and O(n log n) MergeSort) are already landed and verified on main. Writing items=[] avoids duplicating completed work and keeps initiative P-07 cleanly idle/healthy.",
+    "priorities": "None: all P-07 deliverables are landed.",
+    "risks": "None in spec/ or native/libprospecta_core.so (`lake build` and `build_core.sh` both green on HEAD); note that `uv`/`pytest` are not installed in this sandbox environment so Python Tier 1 (`scripts/tier1.sh`) could not be executed locally."
+  },
+  "items": []
+}
