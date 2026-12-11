@@ -61,7 +61,7 @@ theorem filterClusterNotes_idempotent
 
 /-- Non-vacuity witness for `filterClusterNotes`: superseded note is excluded by default,
     harmful note is kept when `includeHarmful = true` and excluded when `includeHarmful = false`. -/
-example :
+theorem filterClusterNotes_witness :
     let nClean : ClusterNoteView := { note := { documentId := "d1" } }
     let nSup : ClusterNoteView := { note := { documentId := "d2", verificationStatus := .superseded } }
     let nHarm : ClusterNoteView := { note := { documentId := "d3", harmful := 1 } }
@@ -164,11 +164,16 @@ theorem cosineMeetsThreshold_self
     left
     exact Int.le_of_lt hpos
 
-/-- Non-vacuity witness for cosine threshold: `[10, 0]` vs `[9, 1]` has `cos^2 = 81 / 82 ≥ 0.81 = 0.90^2`,
-    so it meets `defaultCosineThreshold`, whereas `[10, 0]` vs `[0, 10]` does not. -/
-example :
+/-- Non-vacuity witness for cosine threshold (`cosineMeetsThreshold_self`, `cosineMeetsThreshold_zero_left`,
+    `cosineMeetsThreshold_len_mismatch`): `[10, 0]` vs `[9, 1]` has `cos^2 = 81 / 82 ≥ 0.81 = 0.90^2`,
+    so it meets `defaultCosineThreshold`, `[10, 0]` meets self-similarity, while `[10, 0]` vs `[0, 10]`,
+    zero vector `[0, 0]`, and length-mismatched `[10]` do not. -/
+theorem cosineMeetsThreshold_witness :
     cosineMeetsThreshold [10, 0] [9, 1] defaultCosineThreshold = true ∧
-      cosineMeetsThreshold [10, 0] [0, 10] defaultCosineThreshold = false := by
+      cosineMeetsThreshold [10, 0] [10, 0] defaultCosineThreshold = true ∧
+      cosineMeetsThreshold [10, 0] [0, 10] defaultCosineThreshold = false ∧
+      cosineMeetsThreshold [0, 0] [10, 0] defaultCosineThreshold = false ∧
+      cosineMeetsThreshold [10] [10, 0] defaultCosineThreshold = false := by
   decide
 
 /-- Empty token sets yield `exactJaccard = 0` and fail any positive threshold. -/
@@ -193,14 +198,15 @@ theorem jaccardMeetsThreshold_empty_left (b : List String) (t : ExactRat) (ht : 
 
 /-- Non-vacuity witness for Jaccard threshold:
     9 shared tokens out of 10 total (`9/10 = 0.90 ≥ 0.85`) meets `defaultJaccardThreshold`,
-    while 4 shared out of 5 (`4/5 = 0.80 < 0.85`) does not. -/
-example :
+    while 4 shared out of 5 (`4/5 = 0.80 < 0.85`) and empty token lists do not. -/
+theorem jaccardMeetsThreshold_witness :
     let t9 := ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]
     let t10 := t9 ++ ["t10"]
     let t4 := ["a1", "a2", "a3", "a4"]
     let t5 := t4 ++ ["a5"]
     jaccardMeetsThreshold t9 t10 defaultJaccardThreshold = true ∧
-      jaccardMeetsThreshold t4 t5 defaultJaccardThreshold = false := by
+      jaccardMeetsThreshold t4 t5 defaultJaccardThreshold = false ∧
+      jaccardMeetsThreshold [] t10 defaultJaccardThreshold = false := by
   decide
 
 /-! ## 3. Deterministic `_canonical_rank_key` Order & Canonical Selection -/
@@ -584,7 +590,7 @@ theorem canonicalRankKey_verified_lt_unverified
 
 /-- Non-vacuity witness for canonical rank selection:
     verified note outranks unverified even with fewer `used`, and higher `used` breaks ties. -/
-example :
+theorem rankClusterNotes_witness :
     let nVer : ClusterNoteView :=
       { note := { documentId := "d1", source := "s2", verificationStatus := .verified, used := 0 } }
     let nUnvHigh : ClusterNoteView :=
@@ -687,7 +693,7 @@ theorem clusterNearDuplicates_excludes_harmful
     two near-duplicate notes (one verified, one unverified) plus a superseded near-duplicate
     and an unrelated singleton produce 1 cluster of size 2 with the verified note as `canonical`,
     excluding both the superseded note and the singleton. -/
-example :
+theorem clusterNearDuplicates_witness :
     let n1 : ClusterNoteView :=
       { note := { documentId := "d1", source := "s1", verificationStatus := .verified }
         embedding? := some [10, 0]

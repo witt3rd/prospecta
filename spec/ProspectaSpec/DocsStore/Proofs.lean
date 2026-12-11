@@ -36,7 +36,7 @@ theorem docPut_absent_rejects_nonzero_expectedRev
   simp [hne]
 
 /-- Non-vacuity witness: `docPut` on an absent document with `expectedRev = some 1` returns `revisionConflict 1 0`. -/
-example :
+theorem docPut_absent_rejects_nonzero_witness :
     docPut DocState.empty "hello" { contentHash := "h1" } (some 1) true =
       .error (.revisionConflict 1 0) := rfl
 
@@ -52,7 +52,7 @@ theorem docPut_absent_creates_rev1
   · exact ⟨_, rfl, rfl, rfl, rfl⟩
 
 /-- Non-vacuity witness: `docPut` on empty state with `expectedRev = some 0` creates rev 1. -/
-example :
+theorem docPut_absent_creates_rev1_witness :
     match docPut DocState.empty "v1" { contentHash := "h1" } (some 0) true with
     | .ok out => out.rev = 1 ∧ out.status = .created ∧ out.state.headRev = 1
     | .error _ => False := by
@@ -71,7 +71,7 @@ theorem docPut_existing_rejects_mismatch
   simp [h0, hne]
 
 /-- Non-vacuity witness: updating a rev-1 document with `expectedRev = some 2` returns `revisionConflict 2 1`. -/
-example :
+theorem docPut_existing_rejects_mismatch_witness :
     let s1 : DocState :=
       { headRev := 1
         headText? := some "v1"
@@ -139,8 +139,19 @@ theorem docPut_headRev_monotone
               rcases hok with rfl
               dsimp; omega
 
+/-- Non-vacuity witness for `docPut_unchanged_preserves_state`: matching payload returns `.unchanged`. -/
+theorem docPut_unchanged_witness :
+    let s1 : DocState :=
+      { headRev := 1
+        headText? := some "v1"
+        headPayload? := some { contentHash := "h1" }
+        revisions := [{ rev := 1, content := "v1", contentHash := "h1" }] }
+    docPut s1 "v1" { contentHash := "h1" } (some 1) true =
+      .ok { rev := 1, status := .unchanged, state := s1 } := by
+  simp [docPut, checkCas]
+
 /-- Non-vacuity witness: `docPut` update bumps `headRev` from `1` to `2` with `status = .updated`. -/
-example :
+theorem docPut_update_witness :
     let s1 : DocState :=
       { headRev := 1
         headText? := some "v1"
@@ -353,14 +364,14 @@ theorem applyReverseDelta_computeReverseDelta (newText oldText : String) :
     exact join_splitLinesKeepEnds oldText
 
 /-- Non-vacuity witness: multi-line edit with replacement and insertion round-trips losslessly. -/
-example :
+theorem applyReverseDelta_multiline_witness :
     let oldText := "alpha\nbeta\ngamma"
     let newText := "alpha\ndelta\nepsilon\ngamma\nzeta"
     applyReverseDelta newText (computeReverseDelta newText oldText) = oldText :=
   applyReverseDelta_computeReverseDelta _ _
 
 /-- Non-vacuity witness: empty string to multi-line and back round-trips losslessly. -/
-example :
+theorem applyReverseDelta_empty_witness :
     applyReverseDelta "" (computeReverseDelta "" "hello\nworld\n") = "hello\nworld\n" ∧
     applyReverseDelta "hello\nworld\n" (computeReverseDelta "hello\nworld\n" "") = "" :=
   ⟨applyReverseDelta_computeReverseDelta _ _, applyReverseDelta_computeReverseDelta _ _⟩
@@ -404,6 +415,22 @@ theorem docPut_update_docGet_roundtrip
     simp [applyReverseDelta_computeReverseDelta]
   · unfold docGet
     simp
+
+/-- Non-vacuity witness for `docPut_update_docGet_roundtrip` and `docGet_head_returns_headText`:
+    updating `"v1"` to `"v2"` allows `docGet` at rev `1` to reconstruct `"v1"` and rev `2` to return `"v2"`. -/
+theorem docPut_update_docGet_roundtrip_witness :
+    let s1 : DocState :=
+      { headRev := 1
+        headText? := some "v1"
+        headPayload? := some { contentHash := "h1" }
+        revisions := [{ rev := 1, content := "v1", contentHash := "h1" }] }
+    match docPut s1 "v2" { contentHash := "h2" } (some 1) true with
+    | .ok out =>
+      out.rev = 2 ∧
+        docGet out.state (some 1) = .ok (1, "v1") ∧
+        docGet out.state (some 2) = .ok (2, "v2")
+    | .error _ => False := by
+  simp [docPut, checkCas, docGet, walkReverseDeltas, applyReverseDelta_computeReverseDelta]
 
 end ProspectaSpec.DocsStore
 

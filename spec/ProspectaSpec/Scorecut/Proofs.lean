@@ -1,6 +1,5 @@
 module
 
-public import ProspectaSpec.Basic
 public import ProspectaSpec.Scorecut.Types
 
 @[expose] public section
@@ -257,7 +256,22 @@ theorem relCut_keeps_best {α : Type} (score : α → ExactRat) (rel : ExactRat)
         exact ExactRat.mul_le_left hb_pos hrel_le_one
       simp [hb_false, hr_false, hw_mem, h_mul_le]
 
-/-! ## Non-vacuity witness for relCut -/
+/-! ## Non-vacuity witness theorems -/
+
+/-- Non-vacuity witness for `ExactRat.le_trans` and `ExactRat.mul_le_left`. -/
+theorem exactRat_le_mul_witness :
+    let a := ExactRat.ofNat 4
+    let b : ExactRat := { num := 1, den := 2, den_pos := by decide }
+    let c := ExactRat.ofNat 5
+    (0 < a.num) ∧ ExactRat.le b ExactRat.one = true ∧ ExactRat.le (ExactRat.mul b a) a = true ∧
+      ExactRat.le (ExactRat.mul b a) c = true := by
+  decide
+
+/-- Non-vacuity witness for `bestScore?_ge_all` and `bestScore?_witness`. -/
+theorem bestScore?_witness_example :
+    bestScore? ExactRat.ofNat [3, 10, 5] = some (ExactRat.ofNat 10) ∧
+      (∀ x ∈ [3, 10, 5], ExactRat.le (ExactRat.ofNat x) (ExactRat.ofNat 10) = true) := by
+  decide
 
 theorem relCut_witness_standard :
     relCut (fun n => ExactRat.ofNat n) poolMinRelStandard [10, 9, 5, 4, 3, 2, 1] = [10, 9, 5, 4, 3, 2] := by
@@ -265,6 +279,21 @@ theorem relCut_witness_standard :
 
 theorem relCut_witness_half :
     relCut (fun n => ExactRat.ofNat n) { num := 1, den := 2, den_pos := by decide } [10, 9, 5, 4, 3] = [10, 9, 5] := by
+  decide
+
+/-- Non-vacuity witness for `relCut_nonpositive_basis`: when `best ≤ 0` or `rel ≤ 0`, all items are kept. -/
+theorem relCut_nonpositive_basis_witness :
+    relCut ExactRat.ofInt poolMinRelStandard [-3, -1, 0] = [-3, -1, 0] ∧
+      relCut ExactRat.ofNat ExactRat.zero [10, 5, 1] = [10, 5, 1] := by
+  decide
+
+/-- Non-vacuity witness for `relCut_sound`, `relCut_complete`, and `relCut_keeps_best`. -/
+theorem relCut_keeps_best_witness :
+    let rel : ExactRat := { num := 1, den := 2, den_pos := by decide }
+    let items := [10, 5, 4]
+    ExactRat.le rel ExactRat.one = true ∧
+      relCut ExactRat.ofNat rel items = [10, 5] ∧
+      10 ∈ relCut ExactRat.ofNat rel items := by
   decide
 
 /-! ## Non-truncation batching theorems (splitBatches) -/

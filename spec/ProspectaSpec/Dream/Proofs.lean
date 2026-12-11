@@ -1,7 +1,7 @@
 module
 
 public import ProspectaSpec.Dream.Types
-public import ProspectaSpec.ProfilePolicy.Proofs
+import ProspectaSpec.ProfilePolicy.Proofs
 
 @[expose] public section
 
@@ -24,7 +24,7 @@ theorem mkRetireProposal_livedExperience_blocked
 
 /-- Non-vacuity witness: `livedExperience` with `stored.autoRetire := some true` and `dryRun := false`
     still produces a blocked retire proposal with `autoApplyAllowed = false`. -/
-example :
+theorem mkRetireProposal_livedExperience_witness :
     let p := mkRetireProposal "b1" .livedExperience { autoRetire := some true } .harmfulFeedback false
     p.autoApplyAllowed = false ∧ p.blockedReason? = some .livedExperienceProtected ∧ p.applied = false := by
   decide
@@ -65,7 +65,7 @@ theorem applyProposal_livedExperience_retire_never_applied
 
 /-- Non-vacuity witness: even with a forged `autoApplyAllowed := true` on a `livedExperience` retire
     proposal and `dryRun = false`, `applyProposal` blocks it and keeps `applied = false`. -/
-example :
+theorem applyProposal_livedExperience_forged_witness :
     let forged : DreamProposal :=
       { kind := .retire
         bankId := "b1"
@@ -105,9 +105,24 @@ theorem retireReason_livedExperience_no_retentionExpired
     · intro h; cases h
     · simp
 
+/-- Non-vacuity witness for `applyProposal_autoRetire_false_never_applied` on a `staging` bank
+    with `autoRetire := some false`. -/
+theorem applyProposal_autoRetire_false_staging_witness :
+    let p : DreamProposal :=
+      { kind := .retire
+        bankId := "b-stage"
+        dryRun := false
+        applied := false
+        autoApplyAllowed := true
+        retireReason? := some .harmfulFeedback }
+    let out := applyProposal false .staging { autoRetire := some false } p
+    out.applied = false ∧ out.autoApplyAllowed = false ∧
+      out.blockedReason? = some .autoRetireDisabled := by
+  decide
+
 /-- Non-vacuity witness: an old unverified, unharmful, unrecalled note in a `livedExperience` bank
     with `retentionDays := some 1` and `age = 100` produces `retireReason? = none`. -/
-example :
+theorem retireReason_livedExperience_no_retentionExpired_witness :
     retireReason? .livedExperience (some 1) 100
       { documentId := "d1", createdOnDays? := some 0 } = none := by
   decide
@@ -183,7 +198,7 @@ theorem plan_then_apply_dryRun_zero
 
 /-- Non-vacuity witness: a `taskDomain` bank with a harmful note plans a `retire` proposal,
     and `applyProposals true ...` keeps `appliedCount = 0`, whereas `applyProposals false ...` applies it. -/
-example :
+theorem plan_then_apply_dryRun_witness :
     let notes : List NoteView := [{ documentId := "d1", harmful := 1 }]
     let planned := planNoteProposals "b1" .taskDomain {} none true 1 10 notes
     planned.length = 1 ∧
@@ -273,16 +288,20 @@ theorem filterByWindow_idempotent (windowDays? : Option Int) (asOf : Int) (notes
     rw [List.mem_filter] at hn
     exact hn.2
 
-/-- Non-vacuity witness for trailing window filtering:
+/-- Non-vacuity witness for trailing window filtering (`inTrailingWindow_undated_false`,
+    `inTrailingWindow_future_false`, `inTrailingWindow_stale_false`, `inTrailingWindow_mono`):
     with `asOf = 100` and `window = 7`, notes at day 93 and 100 are kept,
-    while day 92 (stale), day 101 (future), and undated (`none`) are excluded. -/
-example :
+    while day 92 (stale), day 101 (future), and undated (`none`) are excluded;
+    widening `window` to `14` preserves `nInOld` and admits `nStale`. -/
+theorem filterByWindow_witness :
     let nInOld : NoteView := { documentId := "d93", createdOnDays? := some 93 }
     let nInToday : NoteView := { documentId := "d100", createdOnDays? := some 100 }
     let nStale : NoteView := { documentId := "d92", createdOnDays? := some 92 }
     let nFuture : NoteView := { documentId := "d101", createdOnDays? := some 101 }
     let nUndated : NoteView := { documentId := "dNone", createdOnDays? := none }
-    filterByWindow (some 7) 100 [nInOld, nInToday, nStale, nFuture, nUndated] = [nInOld, nInToday] := by
+    filterByWindow (some 7) 100 [nInOld, nInToday, nStale, nFuture, nUndated] = [nInOld, nInToday] ∧
+      inTrailingWindow (some 14) 100 nInOld = true ∧
+      inTrailingWindow (some 14) 100 nStale = true := by
   decide
 
 /-- Non-positive `window` values in `ProfileConfig` are ignored by `effectiveWindow`,
@@ -293,7 +312,8 @@ theorem effectiveWindow_nonpos_none (profile : BankProfile) (w : Int) (hw : w �
   cases profile <;> simp [effectiveWindow, effectiveProfileConfig, positiveIntPolicy, hnot]
 
 /-- Non-vacuity witness: `window := some 0` resolves to `effectiveWindow = none`. -/
-example : effectiveWindow (effectiveProfileConfig .taskDomain { window := some 0 }) = none := rfl
+theorem effectiveWindow_nonpos_none_witness :
+    effectiveWindow (effectiveProfileConfig .taskDomain { window := some 0 }) = none := rfl
 
 end ProspectaSpec.Dream
 

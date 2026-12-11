@@ -34,7 +34,8 @@ theorem effective_livedExperience_autoRetire_false (stored : ProfileConfig) :
     (effectiveProfileConfig .livedExperience stored).autoRetire = false := rfl
 
 /-- Non-vacuity witness: even with `stored.autoRetire = some true`, effective `autoRetire` is `false`. -/
-example : (effectiveProfileConfig .livedExperience { autoRetire := some true }).autoRetire = false := rfl
+theorem effective_livedExperience_autoRetire_witness :
+    (effectiveProfileConfig .livedExperience { autoRetire := some true }).autoRetire = false := rfl
 
 /-- Characterization of `autoRetire` for any profile and stored config. -/
 theorem effective_autoRetire_eq (profile : BankProfile) (stored : ProfileConfig) :
@@ -71,7 +72,7 @@ theorem retireBlockReason_livedExperience (stored : ProfileConfig) :
 
 /-- Non-vacuity witness: `livedExperience` with `autoRetire := some true` still blocks with
     `livedExperienceProtected`. -/
-example :
+theorem retireBlockReason_livedExperience_witness :
     retireBlockReason .livedExperience { autoRetire := some true } =
       some .livedExperienceProtected := rfl
 
@@ -85,10 +86,11 @@ theorem retireBlockReason_none_iff (profile : BankProfile) (stored : ProfileConf
   · simp [h]
 
 /-- Non-vacuity witness: `taskDomain` with default config allows auto-retire (`none`). -/
-example : retireBlockReason .taskDomain {} = none := rfl
+theorem retireBlockReason_taskDomain_none_witness :
+    retireBlockReason .taskDomain {} = none := rfl
 
 /-- Non-vacuity witness: `staging` with `autoRetire := some false` blocks with `autoRetireDisabled`. -/
-example :
+theorem retireBlockReason_staging_disabled_witness :
     retireBlockReason .staging { autoRetire := some false } = some .autoRetireDisabled := rfl
 
 /-! ## Validation Invariants (`validateProfileConfig`) -/
@@ -102,7 +104,7 @@ theorem validate_rejects_livedExperience_autoRetire
   simp [h, show (some BankProfile.livedExperience == some BankProfile.livedExperience) = true from rfl]
 
 /-- Non-vacuity witness for `validate_rejects_livedExperience_autoRetire`. -/
-example :
+theorem validate_rejects_livedExperience_autoRetire_witness :
     validateProfileConfig { autoRetire := some true } (some .livedExperience) =
       Except.error .livedExperienceAutoRetire := rfl
 
@@ -176,9 +178,11 @@ theorem validate_ok_promoteTo_nonBlank
     · rename_i hOk
       simpa [checkPromoteTo, hp] using hOk
 
-/-- Non-vacuity witness: a valid config with all fields set passes `validateProfileConfig`
-    for `livedExperience` when `autoRetire = some false`. -/
-example :
+/-- Non-vacuity witness for `validate_ok_livedExperience_no_autoRetire`, `validate_ok_eq_self`,
+    `validate_ok_retentionDays_pos`, `validate_ok_window_pos`, and `validate_ok_promoteTo_nonBlank`:
+    a valid config with all fields set passes `validateProfileConfig` for `livedExperience`
+    when `autoRetire = some false`. -/
+theorem validate_ok_all_fields_witness :
     validateProfileConfig
       { recallAllowed := some true
         autoRetire := some false
@@ -205,23 +209,23 @@ theorem validate_rejects_blank_promoteTo
   simp [hNotLE, checkPromoteTo, hp, hBlank]
 
 /-- Non-vacuity witness: blank `promoteTo := some "   "` is rejected. -/
-example :
+theorem validate_rejects_blank_promoteTo_witness :
     validateProfileConfig { promoteTo := some "   " } (some .taskDomain) =
       Except.error .emptyPromoteTo := by
   simp [validateProfileConfig, checkPromoteTo, isNonBlank]
 
 /-- Non-vacuity witness: `retentionDays := some 0` is rejected. -/
-example :
+theorem validate_rejects_nonpos_retentionDays_witness :
     validateProfileConfig { retentionDays := some 0 } (some .taskDomain) =
       Except.error (.nonPositiveInt "retention_days") := rfl
 
 /-- Non-vacuity witness: `window := some (-3)` is rejected. -/
-example :
+theorem validate_rejects_nonpos_window_witness :
     validateProfileConfig { window := some (-3) } (some .taskDomain) =
       Except.error (.nonPositiveInt "window") := rfl
 
 /-- Non-vacuity witness: `parseRawProfileConfig` rejects unknown keys. -/
-example :
+theorem parseRawProfileConfig_unknownKey_witness :
     parseRawProfileConfig [("unknown_flag", .boolVal true)] (some .taskDomain) =
       Except.error (.unknownKey "unknown_flag") := by
   simp [parseRawProfileConfig, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
