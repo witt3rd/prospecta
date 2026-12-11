@@ -1,0 +1,112 @@
+{
+  "initiative_id": "71d6fbed-6ee2-4d7d-9d2c-db2b45448abc",
+  "initiative_slug": "P-07",
+  "assessment": {
+    "current_state": "ProspectaSpec (44 .lean files, Lean 4.36.0, zero sorry/axiom) builds cleanly (`lake build`: 99 jobs; `build_core.sh`: 88 jobs -> `native/build/libprospecta_core.so` 4.3 MB), but three structural bottlenecks remain: (1) `ExactRat` (`Basic.lean`, `ExactRat.lean`) performs no GCD normalization (`add`/`sub`/`mul`/`divNat` grow denominators exponentially across RRF sums and `meanRat`, risking bignum overhead and unreduced JSON `{num, den}`); (2) all 12 `FFI/*.lean` modules, `FFI/Codec.lean`, and `CheckMain.lean` import `Lean.Data.Json` (pulling the 66.5 MB toolchain static lib into `prospecta-check` at 119 MB) despite `vendor/vbm-json` (`LeanJson.Compat` \u2014 Init-only drop-in `Json`/`JsonNumber`/`ToJson`/`FromJson`/`Json.parse`/`Json.compress`) already being pinned in `spec/lakefile.toml`; and (3) `SortText.sortBy` (`SortText.lean`) is O(n^2) insertion sort, used by `Fusion`, `Stages`, `Expand`, and `DreamCluster`.",
+    "rationale": "Decompose all three initiative deliverables into an 8-item, depth<=2 parallelizable DAG of disjoint-file slices (~150-250 LOC each): (1) GCD-Normalized ExactRat (`ExactRat.normalize` via `Nat.gcd` + `eqv`/ordering-preservation theorems in `ExactRat.lean`, normalized `add`/`sub`/`mul`/`divNat`, and consumer proof updates in `Scorecut/Proofs.lean`, `Eval/Proofs.lean`, `SourceContract/Proofs.lean`); (2) vbm-json `LeanJson.Compat` FFI Codec migration (switch `FFI/Codec.lean` from `Lean.Data.Json` to `LeanJson.Compat`, then fan out 2 disjoint batches of `FFI/*.lean` modules in parallel keeping external JSON wire schemas byte-identical); and (3) O(n log n) MergeSort in `SortText.lean` (`merge`/`mergeSortBy` with `Perm`, `mem_iff`, `length`, `Pairwise`, and `decide` witnesses, aliasing `sortBy := mergeSortBy` so `Fusion`/`Stages`/`Expand`/`DreamCluster` upgrade transparently and updating `DreamCluster/Proofs.lean` + `Fusion/Proofs.lean` where `sortBy` unfolds), finishing with `CheckMain.lean` + full build & differential verification.",
+    "priorities": "Depth 0 (3 parallel workers on disjoint substrates): `p07-exactrat-gcd-normalize` (`ExactRat.lean`), `p07-sorttext-mergesort` (`SortText.lean`), and `p07-ffi-codec-vbm-json` (`FFI/Codec.lean`). Depth 1 (4 parallel workers on disjoint consumer batches): `p07-exactrat-proofs-update` (`Scorecut/Proofs.lean`, `Eval/Proofs.lean`, `SourceContract/Proofs.lean`), `p07-sorttext-proofs-update` (`Fusion/Proofs.lean`, `DreamCluster/Proofs.lean`, `Stages/Proofs.lean`), `p07-ffi-vbm-json-batch-a` (`FFI/Scorecut.lean`, `FFI/Fusion.lean`, `FFI/Eval.lean`, `FFI/Stages.lean`, `FFI/Expand.lean`), and `p07-ffi-vbm-json-batch-b` (`FFI/Dream.lean`, `FFI/DocsChunker.lean`, `FFI/Cited.lean`, `FFI/FiltersIgnore.lean`, `FFI/ProfilePolicy.lean`, `FFI/SourceContract.lean`). Depth 2 (1 integration item): `p07-checkmain-vbm-json-and-verify` (`CheckMain.lean` + `ProspectaSpec.lean` + `lake build` + `build_core.sh` + `prospecta-check` differential & Tier 1 verification).",
+    "risks": "Lean 4.36.0 `LeanJson.Compat.Json` represents objects as `SMap Json` instead of `Std.TreeMap.Raw`, and `Json.parse` error strings omit the `offset N:` prefix; FFI/CheckMain callers using `obj.toList` work via `SMap.toList` and must not match on `offset N:` text. Normalizing `ExactRat` in `add`/`sub`/`mul`/`divNat` changes intermediate `den` while preserving `eqv`, so proofs unfolding `ExactRat.add`/`sub`/`mul`/`divNat` must rewrite via `ExactRat.normalize_eqv` or `decide`. Replacing `sortBy` with `mergeSortBy` requires kernel-reducible termination (fuel or `xs.length` split) so `decide` witnesses in `DreamCluster/Proofs.lean`, `Fusion/Proofs.lean`, and `Stages/Proofs.lean` continue to reduce cleanly."
+  },
+  "items": [
+    {
+      "slug": "p07-exactrat-gcd-normalize",
+      "title": "Add ExactRat.normalize (Nat.gcd), eqv/ordering preservation lemmas, and normalized add/sub/mul/divNat in ExactRat.lean",
+      "files": [
+        "spec/ProspectaSpec/ExactRat.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p07-sorttext-mergesort",
+      "title": "Implement O(n log n) kernel-reducible mergeSortBy (Perm, mem_iff, length, Pairwise, decide witnesses) and alias sortBy in SortText.lean",
+      "files": [
+        "spec/ProspectaSpec/SortText.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p07-ffi-codec-vbm-json",
+      "title": "Migrate ProspectaSpec.FFI.Codec from Lean.Data.Json to LeanJson.Compat (vbm-json) with normalized ExactRat JSON codecs",
+      "files": [
+        "spec/ProspectaSpec/FFI/Codec.lean"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p07-exactrat-proofs-update",
+      "title": "Update Scorecut, Eval, and SourceContract Proofs for GCD-normalized ExactRat arithmetic and remove duplicate le_* lemmas",
+      "files": [
+        "spec/ProspectaSpec/Scorecut/Proofs.lean",
+        "spec/ProspectaSpec/Eval/Proofs.lean",
+        "spec/ProspectaSpec/SourceContract/Proofs.lean"
+      ],
+      "deps": [
+        "p07-exactrat-gcd-normalize"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p07-sorttext-proofs-update",
+      "title": "Verify and update Fusion, DreamCluster, and Stages Proofs against O(n log n) mergeSortBy and normalized ExactRat",
+      "files": [
+        "spec/ProspectaSpec/Fusion/Proofs.lean",
+        "spec/ProspectaSpec/DreamCluster/Proofs.lean",
+        "spec/ProspectaSpec/Stages/Proofs.lean"
+      ],
+      "deps": [
+        "p07-exactrat-gcd-normalize",
+        "p07-sorttext-mergesort"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p07-ffi-vbm-json-batch-a",
+      "title": "Migrate FFI/Scorecut, FFI/Fusion, FFI/Eval, FFI/Stages, and FFI/Expand from Lean.Data.Json to LeanJson.Compat via FFI.Codec",
+      "files": [
+        "spec/ProspectaSpec/FFI/Scorecut.lean",
+        "spec/ProspectaSpec/FFI/Fusion.lean",
+        "spec/ProspectaSpec/FFI/Eval.lean",
+        "spec/ProspectaSpec/FFI/Stages.lean",
+        "spec/ProspectaSpec/FFI/Expand.lean"
+      ],
+      "deps": [
+        "p07-ffi-codec-vbm-json"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p07-ffi-vbm-json-batch-b",
+      "title": "Migrate FFI/Dream, FFI/DocsChunker, FFI/Cited, FFI/FiltersIgnore, FFI/ProfilePolicy, and FFI/SourceContract to LeanJson.Compat",
+      "files": [
+        "spec/ProspectaSpec/FFI/Dream.lean",
+        "spec/ProspectaSpec/FFI/DocsChunker.lean",
+        "spec/ProspectaSpec/FFI/Cited.lean",
+        "spec/ProspectaSpec/FFI/FiltersIgnore.lean",
+        "spec/ProspectaSpec/FFI/ProfilePolicy.lean",
+        "spec/ProspectaSpec/FFI/SourceContract.lean"
+      ],
+      "deps": [
+        "p07-ffi-codec-vbm-json"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p07-checkmain-vbm-json-and-verify",
+      "title": "Migrate CheckMain.lean to LeanJson.Compat and verify zero-warning lake build, build_core.sh, prospecta-check, and Tier 1",
+      "files": [
+        "spec/ProspectaSpec.lean",
+        "spec/ProspectaSpec/CheckMain.lean"
+      ],
+      "deps": [
+        "p07-exactrat-proofs-update",
+        "p07-sorttext-proofs-update",
+        "p07-ffi-vbm-json-batch-a",
+        "p07-ffi-vbm-json-batch-b"
+      ],
+      "priority": 2
+    }
+  ]
+}
