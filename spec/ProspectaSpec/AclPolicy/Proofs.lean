@@ -75,6 +75,17 @@ example :
     canRead f (strictScopeMeet (.confined ["alice"]) (.scoped "proj-1")) = false := by
   decide
 
+/-- Ghost probe channel enforces the exact same unified ACL gate as every other channel. -/
+theorem ghostProbe_uses_unified_gate (f : AclFilter) (sc : VisibilityScope) :
+    canReadOn .ghostProbe f sc = canRead f sc := rfl
+
+/-- Non-vacuity witness: confined epoch is blocked on `.ghostProbe` for unauthorized caller. -/
+example :
+    canReadOn .ghostProbe
+      { principal := "agent-b", authorizedScopes := [], allowShared := true }
+      (.confined ["agent-a"]) = false := by
+  decide
+
 end ProspectaSpec.AclPolicy
 
 end

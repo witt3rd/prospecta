@@ -446,6 +446,28 @@ char *prospecta_stages_deduplicate_near_copies(const char *req_json);
  */
 char *prospecta_epoch_skeletonize_json(const char *req_json);
 
+/* =========================================================================
+ * GhostProbe (ProspectaSpec.FFI.GhostProbe)
+ * ========================================================================= */
+
+/**
+ * GhostProbe: JSON-in/JSON-out `compileProbe`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_ghost_probe_compile_json(const char *req_json);
+
+/**
+ * GhostProbe: JSON-in/JSON-out `evaluateEscalation`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_ghost_probe_escalate_json(const char *req_json);
+
+/**
+ * GhostProbe: JSON-in/JSON-out `canGhostSeeEpoch` (ACL .ghostProbe + Provenance.isVisible).
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_ghost_can_see_epoch_json(const char *req_json);
+
 #ifdef __cplusplus
 }
 #endif

@@ -20,6 +20,7 @@ inductive AccessChannel where
   | dream
   | overlayPromotion
   | graphQuery
+  | ghostProbe
   deriving DecidableEq, Repr, Inhabited
 
 /-- Caller-supplied resolved ACL filter. -/

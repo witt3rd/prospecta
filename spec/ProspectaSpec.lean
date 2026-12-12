@@ -40,3 +40,5 @@ public import ProspectaSpec.OverlayDream.Proofs
 
 public import ProspectaSpec.EpochSkeletal.Types
 public import ProspectaSpec.EpochSkeletal.Proofs
+public import ProspectaSpec.GhostProbe.Types
+public import ProspectaSpec.GhostProbe.Proofs
