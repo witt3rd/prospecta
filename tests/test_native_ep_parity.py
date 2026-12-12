@@ -173,11 +173,11 @@ def test_native_ep_parity_routes_end_to_end() -> None:
                 st, _ = _http_req(port, "POST", route, {})
                 assert st == 400
 
-            # 4. v1.4.0 Queryable Memory: POST /epoch/put via Lean EpochSkeletal FFI (0 LLM calls)
+            # 4. Queryable Memory: POST /epochs/put via Lean EpochSkeletal FFI (0 LLM calls)
             st, ep = _http_req(
                 port,
                 "POST",
-                "/epoch/put",
+                "/epochs/put",
                 {
                     "agent_id": "agent-1",
                     "session_id": "sess-1",

@@ -244,7 +244,7 @@ static void handle_ask(
 }
 
 /* =========================================================================
- * v1.4.0 Queryable Memory: POST /epoch/put, POST /epoch/get, POST /ghost-probe
+ * Queryable Memory: POST /epochs/put, POST /epochs/get, POST /ghost-probe
  * ========================================================================= */
 
 static void append_pg_text_array_literal(jmin_sb_t *sb, const jmin_val_t *arr) {
@@ -840,11 +840,8 @@ int prospecta_ep_parity_register(
     if (prospecta_http_server_route(srv, "POST", "/search", handle_search, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/recall", handle_recall, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/ask", handle_ask, ctx) != 0) return -1;
-    if (prospecta_http_server_route(srv, "POST", "/epoch/put", handle_epoch_put, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/epochs/put", handle_epoch_put, ctx) != 0) return -1;
-    if (prospecta_http_server_route(srv, "POST", "/epoch/get", handle_epoch_get, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/epochs/get", handle_epoch_get, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/ghost-probe", handle_ghost_probe, ctx) != 0) return -1;
-    if (prospecta_http_server_route(srv, "POST", "/ghost_probe", handle_ghost_probe, ctx) != 0) return -1;
     return 0;
 }
