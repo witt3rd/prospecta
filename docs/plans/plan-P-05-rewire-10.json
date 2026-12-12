@@ -1,0 +1,68 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "On main, all four C23 substrates (native/json_min.*, native/pg_pool.*, native/embed_client.*, native/http_server.*), the Postgres migration runner + tests (native/pg_migrate.h, native/pg_migrate.c, native/pg_migrate_post.c, tests/test_native_migrations.py), native/ep_dream_feedback.* + tests, native/ep_lookup_lung.* + tests, native/ep_retain_banks.h, native/ep_banks.c, the initial prospecta-serve binary + deploy/Dockerfile.bare, and the full bare-metal prospecta-cli suite (native/cli_http.*, native/cli_migrate.*, native/prospecta_cli_main.c, scripts/build_cli.sh, tests/test_native_cli.py) are all landed and green. Remaining unshipped P-05 deliverables are only: (1) the core retain pipeline (chunking, embedding, exact_tsv/doc metadata, and Postgres upsert) + POST /retain & prospecta_ep_retain_for_lung handler + tests/test_native_ep_retain_banks.py; and (2) wiring ep_banks.c, the retain modules, ep_lookup_lung.c, pg_migrate.c, and pg_migrate_post.c into native/prospecta_serve_main.c, scripts/build_serve.sh, and tests/test_native_serve_binary.py to replace the remaining 501 stubs. In lung.item_deps, ready items are deadlocked on non-ready/non-in-flight upstream deps: p05-rewire9-ep-retain-handler -> p05-rewire9-ep-retain-core-retry, p05-rewire8-ep-retain-banks-tests -> p05-rewire8-ep-retain-handler-retry, p05-rewire8-serve-wire-endpoints -> p05-rewire8-ep-retain-handler-retry.",
+    "rationale": "Break the P-05 dependency deadlock and avoid repeating prior single-slice ep_retain_core stalls by decomposing the remaining retain pipeline into 2 small, focused, disjoint-file modules (~150-300 lines each) at depth 0, followed by the handler at depth 1 and tests + binary wiring in parallel at depth 2. At depth 0 (parallel): (1) native/ep_retain_crypto.{h,c} for SHA-256 content hashing, YAML frontmatter/metadata extraction via prospecta_lean_doc_metadata & prospecta_lean_body_and_offset, and created_on/person/source_kind filter fields; and (2) native/ep_retain_db.{h,c} for advisory-locked document check/insert/refresh, chunking via prospecta_chunk_paragraphs, batch embedding via prospecta_embed_client, and memory_items upsert. At depth 1: (3) native/ep_retain.c implementing prospecta_ep_handle_retain, prospecta_ep_retain_for_lung, and prospecta_ep_retain_banks_register against ep_retain_banks.h and ep_retain_db.h. At depth 2 (parallel): (4) tests/test_native_ep_retain_banks.py; and (5) wiring ep_banks.c, ep_retain_crypto.c, ep_retain_db.c, ep_retain.c, ep_lookup_lung.c, pg_migrate.c, and pg_migrate_post.c into prospecta-serve (native/prospecta_serve_main.c, scripts/build_serve.sh, tests/test_native_serve_binary.py).",
+    "priorities": "Depth 0 (priority 0): land native/ep_retain_crypto.{h,c} and native/ep_retain_db.{h,c} in parallel. Depth 1 (priority 1): land native/ep_retain.c. Depth 2 (priority 2): land tests/test_native_ep_retain_banks.py and wire all endpoints + pg_migrate into prospecta-serve in parallel.",
+    "risks": "Keep native/ep_retain.c strictly aligned with the landed native/ep_retain_banks.h ABI without modifying ep_retain_banks.h or ep_banks.c; ensure prospecta_ep_retain_for_lung matches prospecta_ep_lung_retain_fn in ep_lookup_lung.h; keep every C23 unit compiling cleanly under -std=c23 -Wall -Wextra -Werror -Wpedantic and passing Tier 1 without a live Postgres instance."
+  },
+  "items": [
+    {
+      "slug": "p05-rewire10-ep-retain-crypto",
+      "title": "C23 retain SHA-256 hashing, frontmatter/body_and_offset, and doc_metadata FFI helpers (native/ep_retain_crypto.{h,c})",
+      "files": [
+        "native/ep_retain_crypto.h",
+        "native/ep_retain_crypto.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire10-ep-retain-db",
+      "title": "C23 retain DB pipeline: advisory-locked document upsert, chunking, embedding, and memory_items insert (native/ep_retain_db.{h,c})",
+      "files": [
+        "native/ep_retain_db.h",
+        "native/ep_retain_db.c"
+      ],
+      "deps": [],
+      "priority": 0
+    },
+    {
+      "slug": "p05-rewire10-ep-retain-handler",
+      "title": "C23 handler for POST /retain, prospecta_ep_retain_for_lung, and prospecta_ep_retain_banks_register (native/ep_retain.c)",
+      "files": [
+        "native/ep_retain.c"
+      ],
+      "deps": [
+        "p05-rewire10-ep-retain-crypto",
+        "p05-rewire10-ep-retain-db"
+      ],
+      "priority": 1
+    },
+    {
+      "slug": "p05-rewire10-ep-retain-banks-tests",
+      "title": "Standalone C23 compile+ctypes Tier 1 tests for /banks, /banks/profile, and /retain",
+      "files": [
+        "tests/test_native_ep_retain_banks.py"
+      ],
+      "deps": [
+        "p05-rewire10-ep-retain-handler"
+      ],
+      "priority": 2
+    },
+    {
+      "slug": "p05-rewire10-serve-wire-endpoints",
+      "title": "Wire ep_banks, ep_retain_crypto, ep_retain_db, ep_retain, ep_lookup_lung, and pg_migrate into prospecta-serve and build_serve.sh",
+      "files": [
+        "native/prospecta_serve_main.c",
+        "scripts/build_serve.sh",
+        "tests/test_native_serve_binary.py"
+      ],
+      "deps": [
+        "p05-rewire10-ep-retain-handler"
+      ],
+      "priority": 2
+    }
+  ]
+}
