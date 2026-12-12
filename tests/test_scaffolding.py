@@ -9,7 +9,7 @@ def test_pyproject_toml_parses():
     from pathlib import Path
     data = tomllib.loads(Path("pyproject.toml").read_text())
     assert data["project"]["name"] == "prospecta"
-    assert data["project"]["version"] == "1.0.0"
+    assert data["project"]["version"] == Path("VERSION").read_text().strip()
     deps = data["project"]["dependencies"]
     assert any("psycopg" in d for d in deps)
     assert any("pgvector" in d for d in deps)
