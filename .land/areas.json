@@ -3,7 +3,18 @@
   "areas": [
     {
       "name": "docs",
-      "paths": ["docs/*", "README.md", "AGENTS.md", "PRINCIPLES.md", "CHANGELOG.md", "LICENSE", "skills/*"],
+      "paths": [
+        "docs/*",
+        "README.md",
+        "AGENTS.md",
+        "PRINCIPLES.md",
+        "CHANGELOG.md",
+        "LICENSE",
+        "skills/*",
+        ".agents/*",
+        ".env.example",
+        ".gitignore"
+      ],
       "exclude": ["docs/plans/*"],
       "steps": [
         { "run": "PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider tests/test_docs_links.py tests/test_skills.py" }
@@ -15,8 +26,24 @@
       "steps": []
     },
     {
+      "name": "spec",
+      "paths": ["spec/*", "vendor/*"],
+      "steps": [
+        { "run": "bash scripts/build_core.sh" },
+        { "run": "bash scripts/tier1.sh" }
+      ]
+    },
+    {
+      "name": "native",
+      "paths": ["native/*", "deploy/*", "Dockerfile", "docker-compose.yml", ".dockerignore"],
+      "steps": [
+        { "run": "bash scripts/build_serve.sh && bash scripts/build_cli.sh" },
+        { "run": "bash scripts/tier1.sh" }
+      ]
+    },
+    {
       "name": "python",
-      "paths": ["prospecta/*", "tests/*", "scripts/*", "pyproject.toml", "uv.lock"],
+      "paths": ["prospecta/*", "tests/*", "scripts/*", "pyproject.toml", "uv.lock", "VERSION"],
       "steps": [
         { "run": "bash scripts/tier1.sh" }
       ]
