@@ -432,6 +432,108 @@ theorem docPut_update_docGet_roundtrip_witness :
     | .error _ => False := by
   simp [docPut, checkCas, docGet, walkReverseDeltas, applyReverseDelta_computeReverseDelta]
 
+/-! ## Line-range slicing (`sliceDocLines`) proofs -/
+
+theorem sliceDocLines_rejects_zero_offset (text : String) (limit? : Option Nat) :
+    sliceDocLines text (some 0) limit? = .error "offset must be >= 1" := by
+  rfl
+
+theorem sliceDocLines_rejects_zero_limit (text : String) (offset? : Option Nat)
+    (hoff : offset? ≠ some 0) :
+    sliceDocLines text offset? (some 0) = .error "limit must be >= 1" := by
+  cases offset? with
+  | none => rfl
+  | some n =>
+    cases n with
+    | zero => exact absurd rfl hoff
+    | succ k => rfl
+
+/-- Omitting both `offset` and `limit` returns the exact original text with `truncated = false`. -/
+theorem sliceDocLines_full_roundtrip (text : String) :
+    sliceDocLines text none none =
+      .ok {
+        content := text
+        totalLines := (splitLinesKeepEnds text).length
+        lineOffset := 1
+        linesReturned := (splitLinesKeepEnds text).length
+        truncated := false
+      } := by
+  simp [sliceDocLines, join_splitLinesKeepEnds]
+
+/-- Returned line count never exceeds `limit`. -/
+theorem sliceDocLines_bounded_by_limit (text : String) (offset? : Option Nat) (lim : Nat)
+    (res : LineSliceResult)
+    (hok : sliceDocLines text offset? (some lim) = .ok res) :
+    res.linesReturned ≤ lim := by
+  cases offset? with
+  | none =>
+    cases lim with
+    | zero => simp [sliceDocLines] at hok
+    | succ k =>
+      simp only [sliceDocLines, Option.getD_none, Nat.sub_self, List.drop_zero,
+        Except.ok.injEq] at hok
+      subst hok
+      simp [List.length_take]
+      omega
+  | some off =>
+    cases off with
+    | zero => simp [sliceDocLines] at hok
+    | succ o =>
+      cases lim with
+      | zero => simp [sliceDocLines] at hok
+      | succ k =>
+        simp only [sliceDocLines, Option.getD_some, Nat.add_sub_cancel, Except.ok.injEq] at hok
+        subst hok
+        simp [List.length_take]
+        omega
+
+/-- Reading starting past EOF yields empty content, 0 lines returned, and `truncated = false`. -/
+theorem sliceDocLines_past_eof_empty (text : String) (off : Nat) (limit? : Option Nat)
+    (res : LineSliceResult)
+    (hgt : (splitLinesKeepEnds text).length < off)
+    (hok : sliceDocLines text (some off) limit? = .ok res) :
+    res.content = "" ∧ res.linesReturned = 0 ∧ res.truncated = false := by
+  cases off with
+  | zero => omega
+  | succ o =>
+    have hdrop : (splitLinesKeepEnds text).drop o = [] :=
+      List.drop_eq_nil_of_le (by omega)
+    cases limit? with
+    | none =>
+      simp only [sliceDocLines, Option.getD_some, Nat.add_sub_cancel, hdrop, List.length_nil,
+        String.join_nil, Except.ok.injEq] at hok
+      subst hok
+      refine ⟨rfl, rfl, ?_⟩
+      simp only [decide_eq_false_iff_not]
+      omega
+    | some lim =>
+      cases lim with
+      | zero => simp [sliceDocLines] at hok
+      | succ k =>
+        simp only [sliceDocLines, Option.getD_some, Nat.add_sub_cancel, hdrop, List.take_nil,
+          List.length_nil, String.join_nil, Except.ok.injEq] at hok
+        subst hok
+        refine ⟨rfl, rfl, ?_⟩
+        simp only [decide_eq_false_iff_not]
+        omega
+
+/-- Lossless pagination: reading lines `[1, k]` then `[k + 1, EOF]` concatenates to the exact original `text`. -/
+theorem sliceDocLines_concat_adjacent (text : String) (k : Nat) (hk : k > 0) :
+    match sliceDocLines text (some 1) (some k), sliceDocLines text (some (k + 1)) none with
+    | .ok a, .ok b => a.content ++ b.content = text
+    | _, _ => False := by
+  cases k with
+  | zero => omega
+  | succ m =>
+    simp only [sliceDocLines, Option.getD_some, Nat.sub_self, List.drop_zero, Nat.add_sub_cancel]
+    rw [← String.join_append, List.take_append_drop, join_splitLinesKeepEnds]
+
+/-- Non-vacuity witness for `sliceDocLines` on a 3-line document. -/
+theorem sliceDocLines_witness :
+    sliceDocLines "a\nb\nc\n" (some 2) (some 1) =
+      .ok { content := "b\n", totalLines := 3, lineOffset := 2, linesReturned := 1, truncated := true } := by
+  simp [sliceDocLines, splitLinesKeepEnds, splitLinesKeepEndsAux]
+
 end ProspectaSpec.DocsStore
 
 end

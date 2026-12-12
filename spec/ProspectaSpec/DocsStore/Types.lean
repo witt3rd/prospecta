@@ -286,6 +286,44 @@ def docGet (state : DocState) (rev? : Option Nat := none) : Except DocError (Nat
         | none => .error (.documentNotFound rev?)
         | some reconstructed => .ok (target, reconstructed)
 
+/-- Result of slicing a document by 1-indexed line `offset` and optional `limit`. -/
+structure LineSliceResult where
+  content : String
+  totalLines : Nat
+  lineOffset : Nat
+  linesReturned : Nat
+  truncated : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Slice `text` by 1-indexed line `offset?` (default `1`) and optional max line count `limit?`.
+    Rejects `offset? = some 0` or `limit? = some 0`. Preserves exact line endings via
+    `splitLinesKeepEnds`. -/
+def sliceDocLines (text : String) (offset? : Option Nat := none) (limit? : Option Nat := none) :
+    Except String LineSliceResult :=
+  match offset? with
+  | some 0 => .error "offset must be >= 1"
+  | _ =>
+    match limit? with
+    | some 0 => .error "limit must be >= 1"
+    | _ =>
+      let lines := splitLinesKeepEnds text
+      let total := lines.length
+      let effOffset := offset?.getD 1
+      let startIdx := effOffset - 1
+      let afterOffset := lines.drop startIdx
+      let selected := match limit? with
+        | none => afterOffset
+        | some lim => afterOffset.take lim
+      let returned := selected.length
+      let isTruncated := decide (startIdx + returned < total)
+      .ok {
+        content := String.join selected
+        totalLines := total
+        lineOffset := effOffset
+        linesReturned := returned
+        truncated := isTruncated
+      }
+
 end ProspectaSpec.DocsStore
 
 end

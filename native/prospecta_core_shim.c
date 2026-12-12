@@ -64,6 +64,7 @@ extern lean_object *prospecta_lean_doc_compute_reverse_delta(lean_object *new_te
 extern lean_object *prospecta_lean_doc_apply_reverse_delta(lean_object *current_text, lean_object *delta_json);
 extern lean_object *prospecta_lean_doc_put(lean_object *req_json);
 extern lean_object *prospecta_lean_doc_get(lean_object *req_json);
+extern lean_object *prospecta_lean_doc_slice_lines(lean_object *req_json);
 extern lean_object *prospecta_lean_chunk_paragraphs(lean_object *text, uint32_t max_chars, uint32_t overlap);
 extern lean_object *prospecta_lean_validate_channel_config(lean_object *config_json);
 extern lean_object *prospecta_lean_effective_channel_config(lean_object *stored_json);
@@ -314,6 +315,10 @@ char *prospecta_doc_put(const char *req_json) {
 
 char *prospecta_doc_get(const char *req_json) {
     return call_lean_str1(prospecta_lean_doc_get, req_json);
+}
+
+char *prospecta_doc_slice_lines(const char *req_json) {
+    return call_lean_str1(prospecta_lean_doc_slice_lines, req_json);
 }
 
 char *prospecta_chunk_paragraphs(const char *text, uint32_t max_chars, int32_t overlap) {

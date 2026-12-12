@@ -261,6 +261,42 @@ public def leanDocGet (reqJson : String) : String :=
     | .ok j => j.compress
     | .error err => errJson err
 
+/-- Slice document text by 1-indexed line `offset` (optional, default 1) and `limit` (optional).
+    `reqJson` contains `{"text": "...", "offset": nat?, "limit": nat?}`.
+    Returns `{"ok":true,"content":"...","total_lines":N,"line_offset":M,"lines_returned":K,"truncated":bool}`
+    or `{"ok":false,"error":"..."}`. -/
+@[export prospecta_lean_doc_slice_lines]
+public def leanDocSliceLines (reqJson : String) : String :=
+  match Json.parse reqJson with
+  | .error err => errJson s!"json parse error: {err}"
+  | .ok req =>
+    let res : Except String Json := do
+      let text ← (← req.getObjVal? "text").getStr?
+      let offset? ← match getOptField? req "offset" with
+        | none => .ok none
+        | some v => v.getNat?.map some
+      let limit? ← match getOptField? req "limit" with
+        | none => .ok none
+        | some v => v.getNat?.map some
+      match sliceDocLines text offset? limit? with
+      | .ok out =>
+        .ok (Json.mkObj [
+          ("ok", Json.bool true),
+          ("content", Json.str out.content),
+          ("total_lines", Json.num ⟨Int.ofNat out.totalLines, 0⟩),
+          ("line_offset", Json.num ⟨Int.ofNat out.lineOffset, 0⟩),
+          ("lines_returned", Json.num ⟨Int.ofNat out.linesReturned, 0⟩),
+          ("truncated", Json.bool out.truncated)
+        ])
+      | .error err =>
+        .ok (Json.mkObj [
+          ("ok", Json.bool false),
+          ("error", Json.str err)
+        ])
+    match res with
+    | .ok j => j.compress
+    | .error err => errJson err
+
 /-! ## ChunkerRegistry JSON codecs & exports -/
 
 private def paragraphChunkJson (c : ParagraphChunk) : Json :=

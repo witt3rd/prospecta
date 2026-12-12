@@ -143,6 +143,14 @@ char *prospecta_doc_put(const char *req_json);
 char *prospecta_doc_get(const char *req_json);
 
 /**
+ * DocsStore: JSON-in/JSON-out 1-indexed line-range slicing (`sliceDocLines`).
+ * Input: `{"text": "...", "offset"?: nat, "limit"?: nat}`.
+ * Output: `{"ok":true,"content":"...","total_lines":N,"line_offset":M,"lines_returned":K,"truncated":bool}`.
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_doc_slice_lines(const char *req_json);
+
+/**
  * ChunkerRegistry: chunk `text` into paragraphs of at most `max_chars` with `overlap`.
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */

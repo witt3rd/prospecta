@@ -809,16 +809,26 @@ class Memory:
         source: str,
         *,
         rev: int | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
         bank_id: str | None = None,
     ):
-        """Read a versioned context document (HEAD when `rev is None`, else reverse-delta)."""
+        """Read a versioned context document (HEAD when `rev is None`, else reverse-delta).
+        Optional 1-indexed line `offset` (>= 1) and `limit` (>= 1) return a line slice."""
         from prospecta.docs_store import doc_get as _doc_get
 
         target_bank_id = self._default_bank_id if bank_id is None else bank_id
         validate_bank_id(target_bank_id)
         with self._pool.connection() as conn:
             try:
-                record = _doc_get(conn, bank_id=target_bank_id, source=source, rev=rev)
+                record = _doc_get(
+                    conn,
+                    bank_id=target_bank_id,
+                    source=source,
+                    rev=rev,
+                    offset=offset,
+                    limit=limit,
+                )
             finally:
                 conn.rollback()
         return record

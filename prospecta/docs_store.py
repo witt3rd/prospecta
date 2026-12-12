@@ -122,6 +122,10 @@ class DocRecord:
     created_at: str | None
     updated_at: str | None
     versioned: bool = True
+    total_lines: int | None = None
+    line_offset: int = 1
+    lines_returned: int | None = None
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -452,22 +456,55 @@ def doc_put(
         )
 
 
+def slice_doc_lines(
+    text: str,
+    *,
+    offset: int | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Slice `text` by 1-indexed line `offset` (default 1) and optional `limit` via Lean FFI."""
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int) or offset < 1):
+        raise ValueError(f"offset must be >= 1 or None, got {offset!r}")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError(f"limit must be >= 1 or None, got {limit!r}")
+    req: dict[str, Any] = {"text": text}
+    if offset is not None:
+        req["offset"] = offset
+    if limit is not None:
+        req["limit"] = limit
+    lib = _docs_chunker_lib()
+    raw = _core_ffi.call_lean_str(lib, "prospecta_lean_doc_slice_lines", json.dumps(req))
+    resp = json.loads(raw)
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error", "slice_doc_lines failed"))
+    return resp
+
+
 def doc_get(
     conn,
     *,
     bank_id: str,
     source: str,
     rev: int | None = None,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> DocRecord:
-    """Read a versioned context document.
+    """Read a versioned context document (full text or 1-indexed line slice).
 
     * `rev is None` (or `rev == head_rev`): O(1) read directly from `doc_heads` + `documents`.
     * `1 <= rev < head_rev`: walks backwards from `head_rev - 1` down to `rev` applying
       reverse deltas and verifies `sha256_text(reconstructed) == content_sha256`.
+    * `offset` (1-indexed line number, >= 1) and `limit` (>= 1): optional line-range slicing
+      delegated to Lean `sliceDocLines` via `libprospecta_core` after full-document SHA-256
+      verification.
     """
     source = _validate_source(source)
     if rev is not None and (not isinstance(rev, int) or rev < 1):
         raise ValueError(f"rev must be >= 1 or None, got {rev!r}")
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int) or offset < 1):
+        raise ValueError(f"offset must be >= 1 or None, got {offset!r}")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError(f"limit must be >= 1 or None, got {limit!r}")
 
     with conn.cursor() as cur:
         cur.execute(
@@ -507,13 +544,14 @@ def doc_get(
                 raise RevisionIntegrityError(
                     bank_id, source, head_rev, expected_sha256=head_hash, actual_sha256=actual_sha
                 )
+            sliced = slice_doc_lines(head_text, offset=offset, limit=limit)
             return DocRecord(
                 bank_id=bank_id,
                 source=source,
                 document_id=doc_id,
                 rev=head_rev,
                 head_rev=head_rev,
-                content=head_text,
+                content=sliced["content"],
                 content_hash=head_hash,
                 size_bytes=head_size,
                 metadata=head_meta,
@@ -521,6 +559,10 @@ def doc_get(
                 created_at=_iso_ts(created_at),
                 updated_at=_iso_ts(updated_at),
                 versioned=bool(versioned),
+                total_lines=sliced["total_lines"],
+                line_offset=sliced["line_offset"],
+                lines_returned=sliced["lines_returned"],
+                truncated=bool(sliced["truncated"]),
             )
 
         if rev > head_rev:
@@ -562,13 +604,14 @@ def doc_get(
             bank_id, source, rev, expected_sha256=target_sha, actual_sha256=actual_sha
         )
 
+    sliced = slice_doc_lines(text, offset=offset, limit=limit)
     return DocRecord(
         bank_id=bank_id,
         source=source,
         document_id=doc_id,
         rev=rev,
         head_rev=head_rev,
-        content=text,
+        content=sliced["content"],
         content_hash=target_sha,
         size_bytes=target_size,
         metadata=target_meta,
@@ -576,6 +619,10 @@ def doc_get(
         created_at=_iso_ts(target_created_at),
         updated_at=_iso_ts(updated_at),
         versioned=bool(versioned),
+        total_lines=sliced["total_lines"],
+        line_offset=sliced["line_offset"],
+        lines_returned=sliced["lines_returned"],
+        truncated=bool(sliced["truncated"]),
     )
 
 

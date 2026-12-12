@@ -179,7 +179,10 @@ Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.b
 - `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`). Returns `403` if the bank's profile disallows recall.
 - `POST /lookup {"task": {"title", "ask", "done"?, "project"?}}` — Mode 1: the cited context block plus `searches`, `results`, `fallbacks` and `error`. No `limit`: the block is sized by relevance.
 - `POST /retain {"content", "source", "bank"?, "metadata"?, "tags"?, "create"?}` — save a standalone note, keyed by `source` (`created`, `replaced` or `unchanged`); `/lookup` returns it as `kind: "chunk"`.
-- `POST /lung-memory/1 {"op": ...}` — adapter for lung's `lung-memory/1` wire: `recall`, `search`, `retain`, `record_feedback`, `accounting`, `doc_get`, `doc_put` (with `expected_rev` CAS), `doc_list`, `doc_history`, and `delete_bank` (`lung-scratch-*` only). See `docs/source-contract.md`.
+- `POST /docs/get {"bank"?, "source", "rev"?, "offset"?, "limit"?}` — read a versioned context document (O(1) HEAD or SHA-256-verified historical revision), with optional 1-indexed line-range reading (`offset >= 1`, `limit >= 1`, returning `total_lines`, `line_offset`, `lines_returned`, `truncated`).
+- `POST /docs/put {"bank"?, "source", "content", "expected_rev"?, "metadata"?, "tags"?, "author"?, "message"?}` — create or update a versioned document with `expected_rev` CAS and reverse line-level deltas.
+- `POST /docs/list {"bank"?, "prefix"?, "limit"?, "offset"?}` and `POST /docs/history {"bank"?, "source", "limit"?, "offset"?}` — list versioned document heads and inspect revision history.
+- `POST /lung-memory/1 {"op": ...}` — compatibility adapter for `lung-memory/1` (`recall`, `search`, `retain`, `record_feedback`, `accounting`, `doc_get`, `doc_put`, `doc_list`, `doc_history`, `delete_bank`). See `docs/source-contract.md`.
 - `GET /banks`, `POST /banks`, `GET /banks/profile?bank=...`, `POST /banks/profile` — list/create banks and inspect or update bank profiles.
 - `POST /feedback`, `GET /accounting` — record per-note feedback signals and query recall accounting counters.
 - `POST /dream` — run an offline dreaming/consolidation pass (`dry_run` defaults to `true`).
@@ -192,7 +195,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 ### Native core & bare-metal service (`spec/`, `native/`)
 
 - **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
-- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a bare-metal C23 binary linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, `/lung-memory/1`, and Queryable Memory (`/epoch/put`, `/epoch/get`, `/ghost-probe`). `python -m prospecta.service` unconditionally execs `prospecta-serve` and fails loudly if missing.
+- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a bare-metal C23 binary linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/docs/get`, `/docs/put`, `/docs/list`, `/docs/history`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, `/lung-memory/1`, and Queryable Memory (`/epoch/put`, `/epoch/get`, `/ghost-probe`). `python -m prospecta.service` unconditionally execs `prospecta-serve` and fails loudly if missing.
 
 ### Queryable Memory (Time-of-Use Distillation)
 
