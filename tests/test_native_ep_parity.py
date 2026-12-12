@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     };
     prospecta_http_server_t *srv = prospecta_http_server_create(&cfg);
     if (!srv) return 1;
-    prospecta_ep_lookup_lung_ctx_t lctx = {.pool = NULL, .default_bank_id = "prospecta"};
+    prospecta_ep_lookup_ctx_t lctx = {.pool = NULL, .default_bank_id = "prospecta"};
     prospecta_ep_parity_ctx_t pctx = {.pool = NULL, .default_bank_id = "prospecta", .lookup_ctx = &lctx};
     if (prospecta_ep_parity_register(srv, &pctx) != 0) return 1;
     fprintf(stderr, "READY\n");
@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
         str(NATIVE / "pg_pool.c"),
         str(NATIVE / "embed_client.c"),
         str(NATIVE / "ep_retain_crypto.c"),
-        str(NATIVE / "ep_lookup_lung.c"),
+        str(NATIVE / "ep_lookup.c"),
         str(NATIVE / "ep_parity.c"),
         f"-L{CORE_SO.parent}",
         f"-Wl,-rpath,{CORE_SO.parent}",

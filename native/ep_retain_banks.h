@@ -14,7 +14,7 @@ extern "C" {
 
 /**
  * Configuration / shared dependencies for the /banks, /banks/profile,
- * /retain, and lung-memory/1 retain callback handlers.
+ * /retain, and programmatic note-retain callback handlers.
  */
 typedef struct prospecta_ep_retain_banks_ctx {
     prospecta_pg_pool_t *pool;              /* Required Postgres connection pool. */
@@ -82,8 +82,9 @@ void prospecta_ep_handle_retain(
 );
 
 /**
- * Lung-memory/1 retain callback matching `prospecta_ep_lung_retain_fn`
- * (see `ep_lookup_lung.h`).
+ * Programmatic retain callback (used e.g. by dream promote_from_staging).
+ *
+ * Retains `text` under `(bank_id, source)` (creating `bank_id` if missing).
  *
  * Retains `text` under `(bank_id, source)` (creating `bank_id` if it does not yet exist)
  * and returns a newly allocated NUL-terminated document UUID string (freed via free()).
@@ -91,7 +92,7 @@ void prospecta_ep_handle_retain(
  * (newly allocated, freed via free()).
  * `user_data` must point to a valid `prospecta_ep_retain_banks_ctx_t`.
  */
-char *prospecta_ep_retain_for_lung(
+char *prospecta_ep_retain_note(
     void *user_data,
     const char *bank_id,
     const char *text,

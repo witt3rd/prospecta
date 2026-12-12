@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "ep_lookup_lung.h"
+#include "ep_lookup.h"
 #include "json_min.h"
 #include "prospecta_core.h"
 
@@ -16,8 +16,6 @@
 #include <string.h>
 #include <time.h>
 
-#define LUNG_SCRATCH_PREFIX "lung-scratch-"
-#define LUNG_SEARCH_LIMIT 10
 #define LOOKUP_MAX_QUESTIONS 50
 #define LOOKUP_MAX_LIMIT 100
 
@@ -42,14 +40,14 @@ static bool is_blank_str(const char *s) {
     return true;
 }
 
-static const char *ctx_default_bank(const prospecta_ep_lookup_lung_ctx_t *ctx) {
+static const char *ctx_default_bank(const prospecta_ep_lookup_ctx_t *ctx) {
     if (ctx && ctx->default_bank_id && ctx->default_bank_id[0] != '\0') {
         return ctx->default_bank_id;
     }
     return "default";
 }
 
-static const char *ctx_retention(const prospecta_ep_lookup_lung_ctx_t *ctx) {
+static const char *ctx_retention(const prospecta_ep_lookup_ctx_t *ctx) {
     return (ctx && ctx->zdr_attested) ? "attested" : "unattested";
 }
 
@@ -71,45 +69,6 @@ static bool check_bank_id(const char *s) {
         return prospecta_source_is_valid_bank_id(s) == 1;
     }
     return is_valid_bank_id_fallback(s);
-}
-
-static bool parse_uuid_canonical(const char *in, char out[37]) {
-    if (!in) return false;
-    while (*in && isspace((unsigned char)*in)) in++;
-    size_t len = strlen(in);
-    while (len > 0 && isspace((unsigned char)in[len - 1])) len--;
-
-    char hex[32];
-    size_t h = 0;
-    if (len == 36) {
-        for (size_t i = 0; i < 36; i++) {
-            char c = in[i];
-            if (i == 8 || i == 13 || i == 18 || i == 23) {
-                if (c != '-') return false;
-            } else {
-                if (!isxdigit((unsigned char)c)) return false;
-                hex[h++] = (char)tolower((unsigned char)c);
-            }
-        }
-    } else if (len == 32) {
-        for (size_t i = 0; i < 32; i++) {
-            char c = in[i];
-            if (!isxdigit((unsigned char)c)) return false;
-            hex[h++] = (char)tolower((unsigned char)c);
-        }
-    } else {
-        return false;
-    }
-
-    size_t p = 0;
-    for (size_t i = 0; i < 32; i++) {
-        if (i == 8 || i == 12 || i == 16 || i == 20) {
-            out[p++] = '-';
-        }
-        out[p++] = hex[i];
-    }
-    out[36] = '\0';
-    return true;
 }
 
 static bool is_leap_year(int y) {
@@ -958,7 +917,7 @@ void prospecta_ep_handle_lookup(
     prospecta_http_response_t *res,
     void *user_data
 ) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
+    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
     if (!req || !res) return;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 503, "database pool not configured");
@@ -1467,12 +1426,12 @@ void prospecta_ep_handle_lookup(
 }
 
 /* =========================================================================
- * POST /lung-memory/1 helpers & ops
+ * Versioned Docs error & bank-check helpers & ops
  * ========================================================================= */
 
-static void send_lung_unavailable(
+static void send_doc_unavailable(
     prospecta_http_response_t *res,
-    const prospecta_ep_lookup_lung_ctx_t *ctx,
+    const prospecta_ep_lookup_ctx_t *ctx,
     int http_status,
     const char *reason,
     const char *detail
@@ -1498,7 +1457,7 @@ static void send_lung_unavailable(
     prospecta_http_res_set_json_owned(res, http_status, json, len);
 }
 
-static bool lung_need_banks(
+static bool docs_need_banks(
     PGconn *conn,
     const char *const *banks,
     size_t n_banks,
@@ -1542,909 +1501,13 @@ static bool lung_need_banks(
     return true;
 }
 
-static bool lung_signal_effects(
-    const char *signal,
-    int *d_cons,
-    int *d_rec,
-    int *d_used,
-    int *d_harm,
-    const char **next_status
-) {
-    if (!signal) return false;
-    if (strcmp(signal, "considered") == 0) { *d_cons = 1; *d_rec = 0; *d_used = 0; *d_harm = 0; *next_status = NULL; return true; }
-    if (strcmp(signal, "recalled") == 0) { *d_cons = 0; *d_rec = 1; *d_used = 0; *d_harm = 0; *next_status = NULL; return true; }
-    if (strcmp(signal, "used") == 0) { *d_cons = 0; *d_rec = 0; *d_used = 1; *d_harm = 0; *next_status = NULL; return true; }
-    if (strcmp(signal, "harmful") == 0) { *d_cons = 0; *d_rec = 0; *d_used = 0; *d_harm = 1; *next_status = "harmful"; return true; }
-    if (strcmp(signal, "verified") == 0 ||
-        strcmp(signal, "unverified") == 0 ||
-        strcmp(signal, "superseded") == 0) {
-        *d_cons = 0; *d_rec = 0; *d_used = 0; *d_harm = 0; *next_status = signal;
-        return true;
-    }
-    return false;
-}
-
-static void lung_record_best_effort_accounting(
-    PGconn *conn,
-    const char *op,
-    const char *const *cons_banks,
-    const char *const *cons_docs,
-    size_t n_cons,
-    const char *const *rec_banks,
-    const char *const *rec_docs,
-    size_t n_rec
-) {
-    if (n_cons == 0 && n_rec == 0) return;
-
-    jmin_sb_t ctx_sb;
-    jmin_sb_init(&ctx_sb);
-    jmin_sb_append(&ctx_sb, "{\"op\":");
-    jmin_sb_append_json_str(&ctx_sb, op);
-    jmin_sb_append(&ctx_sb, ",\"source\":\"lung-memory/1\"}");
-    char *ctx_json = jmin_sb_take(&ctx_sb);
-    if (!ctx_json) return;
-
-    PGresult *br = PQexec(conn, "BEGIN");
-    if (!br || PQresultStatus(br) != PGRES_COMMAND_OK) {
-        if (br) PQclear(br);
-        free(ctx_json);
-        return;
-    }
-    PQclear(br);
-
-    for (size_t pass = 0; pass < 2; pass++) {
-        const char *const *banks = (pass == 0) ? cons_banks : rec_banks;
-        const char *const *docs = (pass == 0) ? cons_docs : rec_docs;
-        size_t n = (pass == 0) ? n_cons : n_rec;
-        const char *sig = (pass == 0) ? "considered" : "recalled";
-        const char *dc = (pass == 0) ? "1" : "0";
-        const char *dr = (pass == 0) ? "0" : "1";
-
-        for (size_t i = 0; i < n; i++) {
-            char uuid_buf[37];
-            if (!parse_uuid_canonical(docs[i], uuid_buf)) continue;
-            const char *fb_p[4] = { banks[i], uuid_buf, sig, ctx_json };
-            PGresult *r1 = PQexecParams(
-                conn,
-                "INSERT INTO recall_feedback (bank_id, document_id, signal, context) "
-                "VALUES ($1, $2::uuid, $3, $4::jsonb)",
-                4, NULL, fb_p, NULL, NULL, 0
-            );
-            if (r1) PQclear(r1);
-
-            const char *na_p[4] = { banks[i], uuid_buf, dc, dr };
-            PGresult *r2 = PQexecParams(
-                conn,
-                "INSERT INTO note_accounting (bank_id, document_id, considered, recalled, used, harmful, verification_status, last_feedback_at) "
-                "VALUES ($1, $2::uuid, $3::int, $4::int, 0, 0, 'unverified', now()) "
-                "ON CONFLICT (bank_id, document_id) DO UPDATE SET "
-                "  considered = note_accounting.considered + EXCLUDED.considered, "
-                "  recalled = note_accounting.recalled + EXCLUDED.recalled, "
-                "  last_feedback_at = now()",
-                4, NULL, na_p, NULL, NULL, 0
-            );
-            if (r2) PQclear(r2);
-        }
-    }
-
-    PGresult *cm = PQexec(conn, "COMMIT");
-    if (cm) PQclear(cm);
-    free(ctx_json);
-}
-
-static void handle_lung_recall_or_search(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
-    const char *op,
-    const char *qtext,
-    const jmin_val_t *v_banks
-) {
-    size_t n_raw = jmin_arr_len(v_banks);
-    const char **banks = n_raw > 0 ? calloc(n_raw, sizeof(char *)) : NULL;
-    size_t n_banks = 0;
-    for (size_t i = 0; i < n_raw; i++) {
-        const char *b = jmin_as_str(jmin_arr_get(v_banks, i), NULL);
-        bool dup = false;
-        for (size_t j = 0; j < n_banks; j++) {
-            if (strcmp(banks[j], b) == 0) { dup = true; break; }
-        }
-        if (!dup) banks[n_banks++] = b;
-    }
-
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        free(banks);
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
-        return;
-    }
-
-    char *scope_detail = NULL;
-    bool check_recall = (strcmp(op, "recall") == 0);
-    if (!lung_need_banks(conn, banks, n_banks, check_recall, &scope_detail)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(banks);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
-        free(scope_detail);
-        return;
-    }
-
-    jmin_sb_t recs;
-    jmin_sb_init(&recs);
-    jmin_sb_append(&recs, "{\"status\":\"ok\",\"records\":[");
-
-    size_t seen_cap = 64, n_seen = 0;
-    char **seen_ids = calloc(seen_cap, sizeof(char *));
-    size_t cons_cap = 64, n_cons = 0;
-    char **cons_banks = calloc(cons_cap, sizeof(char *));
-    char **cons_docs = calloc(cons_cap, sizeof(char *));
-    size_t rec_cap = 64, n_rec = 0;
-    char **rec_banks = calloc(rec_cap, sizeof(char *));
-    char **rec_docs = calloc(rec_cap, sizeof(char *));
-    bool first_rec = true;
-    bool failed = false;
-
-    for (size_t bi = 0; bi < n_banks; bi++) {
-        bank_info_t binfo;
-        if (!pg_get_bank_info(conn, banks[bi], &binfo)) {
-            failed = true;
-            send_lung_unavailable(res, ctx, 200, "scope", "unknown bank");
-            break;
-        }
-        int emb_dim = binfo.embedding_dim;
-        free_bank_info(&binfo);
-
-        if (is_blank_str(qtext)) {
-            continue;
-        }
-
-        stage1_hit_t *hits = NULL;
-        size_t n_hits = 0;
-        char *serr = NULL;
-        if (!run_stage1_search(
-                conn, ctx->embed_client, banks[bi], emb_dim,
-                qtext, NULL, NULL, NULL, false, NULL,
-                LUNG_SEARCH_LIMIT * 3, &hits, &n_hits, &serr)) {
-            free(serr);
-            failed = true;
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
-            break;
-        }
-
-        /* Best chunk per document_id, up to LUNG_SEARCH_LIMIT */
-        lookup_ranked_item_t *best = NULL;
-        size_t n_best = 0;
-        /* Use document_id deduplication */
-        if (n_hits > 0) {
-            best = calloc(n_hits, sizeof(lookup_ranked_item_t));
-            for (size_t hi = 0; hi < n_hits; hi++) {
-                const stage1_hit_t *h = &hits[hi];
-                if (h->document_id && h->document_id[0]) {
-                    if (n_cons == cons_cap) {
-                        cons_cap *= 2u;
-                        cons_banks = realloc(cons_banks, cons_cap * sizeof(char *));
-                        cons_docs = realloc(cons_docs, cons_cap * sizeof(char *));
-                    }
-                    cons_banks[n_cons] = dup_str(banks[bi]);
-                    cons_docs[n_cons] = dup_str(h->document_id);
-                    n_cons++;
-                }
-                ssize_t found_ix = -1;
-                for (size_t k = 0; k < n_best; k++) {
-                    if (strcmp(best[k].document_id, h->document_id) == 0) {
-                        found_ix = (ssize_t)k;
-                        break;
-                    }
-                }
-                if (found_ix >= 0) {
-                    if (h->rrf_score > best[found_ix].score) {
-                        free(best[found_ix].content);
-                        free(best[found_ix].source);
-                        free(best[found_ix].created_on);
-                        best[found_ix].content = dup_str(h->original_chunk);
-                        best[found_ix].source = dup_str(h->source);
-                        best[found_ix].created_on = h->created_on ? dup_str(h->created_on) : NULL;
-                        best[found_ix].score = h->rrf_score;
-                    }
-                } else {
-                    best[n_best].document_id = dup_str(h->document_id);
-                    best[n_best].content = dup_str(h->original_chunk);
-                    best[n_best].source = dup_str(h->source);
-                    best[n_best].created_on = h->created_on ? dup_str(h->created_on) : NULL;
-                    best[n_best].score = h->rrf_score;
-                    n_best++;
-                }
-            }
-            qsort(best, n_best, sizeof(lookup_ranked_item_t), cmp_lookup_ranked_desc);
-            if (n_best > LUNG_SEARCH_LIMIT) n_best = LUNG_SEARCH_LIMIT;
-        }
-
-        for (size_t k = 0; k < n_best; k++) {
-            const char *doc_id = best[k].document_id;
-            const char *src = best[k].source;
-            const char *day = best[k].created_on;
-            if (!doc_id || !doc_id[0] || !src || !src[0] || !day || !day[0]) {
-                continue;
-            }
-            bool dup_id = false;
-            for (size_t s = 0; s < n_seen; s++) {
-                if (strcmp(seen_ids[s], doc_id) == 0) { dup_id = true; break; }
-            }
-            if (dup_id) continue;
-            if (n_seen == seen_cap) {
-                seen_cap *= 2u;
-                seen_ids = realloc(seen_ids, seen_cap * sizeof(char *));
-            }
-            seen_ids[n_seen++] = dup_str(doc_id);
-
-            if (n_rec == rec_cap) {
-                rec_cap *= 2u;
-                rec_banks = realloc(rec_banks, rec_cap * sizeof(char *));
-                rec_docs = realloc(rec_docs, rec_cap * sizeof(char *));
-            }
-            rec_banks[n_rec] = dup_str(banks[bi]);
-            rec_docs[n_rec] = dup_str(doc_id);
-            n_rec++;
-
-            if (!first_rec) jmin_sb_append_char(&recs, ',');
-            jmin_sb_append(&recs, "{\"bank\":");
-            jmin_sb_append_json_str(&recs, banks[bi]);
-            jmin_sb_append(&recs, ",\"id\":");
-            jmin_sb_append_json_str(&recs, doc_id);
-            jmin_sb_append(&recs, ",\"text\":");
-            jmin_sb_append_json_str(&recs, best[k].content ? best[k].content : "");
-            jmin_sb_append(&recs, ",\"source\":");
-            jmin_sb_append_json_str(&recs, src);
-            jmin_sb_append(&recs, ",\"date\":");
-            jmin_sb_append_json_str(&recs, day);
-            jmin_sb_append_char(&recs, '}');
-            first_rec = false;
-        }
-
-        if (best) {
-            for (size_t k = 0; k < n_hits; k++) {
-                free(best[k].document_id);
-                free(best[k].content);
-                free(best[k].source);
-                free(best[k].created_on);
-            }
-            free(best);
-        }
-        free_stage1_hits(hits, n_hits);
-    }
-
-    if (!failed) {
-        lung_record_best_effort_accounting(
-            conn, op,
-            (const char *const *)cons_banks, (const char *const *)cons_docs, n_cons,
-            (const char *const *)rec_banks, (const char *const *)rec_docs, n_rec
-        );
-        jmin_sb_append(&recs, "],\"retention\":");
-        jmin_sb_append_json_str(&recs, ctx_retention(ctx));
-        jmin_sb_append_char(&recs, '}');
-        if (recs.oom) {
-            jmin_sb_free(&recs);
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        } else {
-            size_t rlen = recs.len;
-            char *rjson = jmin_sb_take(&recs);
-            prospecta_http_res_set_json_owned(res, 200, rjson, rlen);
-        }
-    } else {
-        jmin_sb_free(&recs);
-    }
-
-    prospecta_pg_pool_release(ctx->pool, conn);
-    for (size_t i = 0; i < n_seen; i++) free(seen_ids[i]);
-    free(seen_ids);
-    for (size_t i = 0; i < n_cons; i++) { free(cons_banks[i]); free(cons_docs[i]); }
-    free(cons_banks); free(cons_docs);
-    for (size_t i = 0; i < n_rec; i++) { free(rec_banks[i]); free(rec_docs[i]); }
-    free(rec_banks); free(rec_docs);
-    free(banks);
-}
-
-static void handle_lung_retain(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
-    const char *bank,
-    const char *text,
-    const char *source
-) {
-    if (!check_bank_id(bank) || is_blank_str(text)) {
-        send_lung_unavailable(res, ctx, 200, "malformed", NULL);
-        return;
-    }
-    if (!ctx->retain_fn) {
-        send_lung_unavailable(res, ctx, 200, "provider", "retain callback not configured");
-        return;
-    }
-    int status_code = 0;
-    char *err_msg = NULL;
-    char *doc_id = ctx->retain_fn(ctx->retain_user_data, bank, text, source, &status_code, &err_msg);
-    if (!doc_id) {
-        const char *reason = (status_code == 400) ? "malformed" : "provider";
-        send_lung_unavailable(res, ctx, 200, reason, err_msg);
-        free(err_msg);
-        return;
-    }
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"retained\",\"id\":");
-    jmin_sb_append_json_str(&sb, doc_id);
-    jmin_sb_append(&sb, ",\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-    free(doc_id);
-    free(err_msg);
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-static void handle_lung_delete_bank(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
-    const char *bank
-) {
-    if (strncmp(bank, LUNG_SCRATCH_PREFIX, strlen(LUNG_SCRATCH_PREFIX)) != 0) {
-        send_lung_unavailable(
-            res, ctx, 200, "scope",
-            "delete_bank is only allowed for lung-scratch-* banks"
-        );
-        return;
-    }
-    if (!check_bank_id(bank)) {
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
-        free(d);
-        return;
-    }
-
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
-        return;
-    }
-
-    char *scope_detail = NULL;
-    const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
-        free(scope_detail);
-        return;
-    }
-
-    /* Drop partial indexes if present (outside transaction), then delete docs & bank in one tx */
-    char safe_bank[65];
-    size_t blen = strlen(bank);
-    for (size_t i = 0; i < blen && i < 64; i++) {
-        safe_bank[i] = (bank[i] == '-') ? '_' : bank[i];
-    }
-    safe_bank[blen < 64 ? blen : 64] = '\0';
-
-    static const char *const stems[3] = { "embedding", "body_tsv", "exact_tsv" };
-    static const char *const suffixes[3] = { "idx", "gin", "gin" };
-    for (int i = 0; i < 3; i++) {
-        char idx_name[128];
-        snprintf(idx_name, sizeof(idx_name), "memory_items_%s_%s_chunk_%s", stems[i], safe_bank, suffixes[i]);
-        if (strlen(idx_name) <= 63) {
-            char drop_sql[192];
-            snprintf(drop_sql, sizeof(drop_sql), "DROP INDEX CONCURRENTLY IF EXISTS \"%s\"", idx_name);
-            PGresult *dr = PQexec(conn, drop_sql);
-            if (dr) PQclear(dr);
-        }
-    }
-
-    PGresult *br = PQexec(conn, "BEGIN");
-    if (!br || PQresultStatus(br) != PGRES_COMMAND_OK) {
-        if (br) PQclear(br);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    PQclear(br);
-
-    const char *bp[1] = { bank };
-    PGresult *cnt_res = PQexecParams(conn, "SELECT count(*) FROM documents WHERE bank_id = $1", 1, NULL, bp, NULL, NULL, 0);
-    int64_t docs_count = 0;
-    if (cnt_res && PQresultStatus(cnt_res) == PGRES_TUPLES_OK && PQntuples(cnt_res) > 0) {
-        docs_count = strtoll(PQgetvalue(cnt_res, 0, 0), NULL, 10);
-    }
-    if (cnt_res) PQclear(cnt_res);
-
-    PGresult *dd = PQexecParams(conn, "DELETE FROM documents WHERE bank_id = $1", 1, NULL, bp, NULL, NULL, 0);
-    if (!dd || PQresultStatus(dd) != PGRES_COMMAND_OK) {
-        if (dd) PQclear(dd);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    PQclear(dd);
-
-    PGresult *db = PQexecParams(conn, "DELETE FROM banks WHERE bank_id = $1", 1, NULL, bp, NULL, NULL, 0);
-    if (!db || PQresultStatus(db) != PGRES_COMMAND_OK || strtol(PQcmdTuples(db), NULL, 10) == 0) {
-        if (db) PQclear(db);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
-        free(d);
-        return;
-    }
-    PQclear(db);
-
-    PGresult *cm = PQexec(conn, "COMMIT");
-    if (!cm || PQresultStatus(cm) != PGRES_COMMAND_OK) {
-        if (cm) PQclear(cm);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    PQclear(cm);
-    prospecta_pg_pool_release(ctx->pool, conn);
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"deleted\",\"bank\":");
-    jmin_sb_append_json_str(&sb, bank);
-    jmin_sb_append(&sb, ",\"documents\":");
-    jmin_sb_append_json_i64(&sb, docs_count);
-    jmin_sb_append(&sb, ",\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-static void handle_lung_record_feedback(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
-    const char *bank,
-    const char *raw_doc_id,
-    const char *signal,
-    const jmin_val_t *v_ctx
-) {
-    if (!check_bank_id(bank)) {
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
-        free(d);
-        return;
-    }
-
-    char doc_uuid[37];
-    if (!parse_uuid_canonical(raw_doc_id, doc_uuid)) {
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "invalid document_id: %s", raw_doc_id);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "malformed", d);
-        free(d);
-        return;
-    }
-
-    int d_cons = 0, d_rec = 0, d_used = 0, d_harm = 0;
-    const char *next_status = NULL;
-    if (!lung_signal_effects(signal, &d_cons, &d_rec, &d_used, &d_harm, &next_status)) {
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "invalid signal: %s", signal);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "malformed", d);
-        free(d);
-        return;
-    }
-
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
-        return;
-    }
-
-    char *scope_detail = NULL;
-    const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
-        free(scope_detail);
-        return;
-    }
-
-    char *ctx_json = v_ctx ? jmin_serialize(v_ctx) : dup_str("{}");
-    if (!ctx_json) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    PGresult *br = PQexec(conn, "BEGIN");
-    if (!br || PQresultStatus(br) != PGRES_COMMAND_OK) {
-        if (br) PQclear(br);
-        free(ctx_json);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    PQclear(br);
-
-    const char *chk_p[2] = { bank, doc_uuid };
-    PGresult *chk = PQexecParams(
-        conn,
-        "SELECT 1 FROM documents WHERE bank_id = $1 AND id = $2::uuid",
-        2, NULL, chk_p, NULL, NULL, 0
-    );
-    if (!chk || PQresultStatus(chk) != PGRES_TUPLES_OK || PQntuples(chk) == 0) {
-        if (chk) PQclear(chk);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(ctx_json);
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "unknown document: %s", doc_uuid);
-        char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
-        free(d);
-        return;
-    }
-    PQclear(chk);
-
-    const char *fb_p[4] = { bank, doc_uuid, signal, ctx_json };
-    PGresult *fb = PQexecParams(
-        conn,
-        "INSERT INTO recall_feedback (bank_id, document_id, signal, context) "
-        "VALUES ($1, $2::uuid, $3, $4::jsonb) "
-        "RETURNING id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')",
-        4, NULL, fb_p, NULL, NULL, 0
-    );
-    if (!fb || PQresultStatus(fb) != PGRES_TUPLES_OK || PQntuples(fb) == 0) {
-        if (fb) PQclear(fb);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(ctx_json);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    int64_t fb_id = strtoll(PQgetvalue(fb, 0, 0), NULL, 10);
-    char *fb_at = PQgetisnull(fb, 0, 1) ? NULL : dup_str(PQgetvalue(fb, 0, 1));
-    PQclear(fb);
-    free(ctx_json);
-
-    char b1[16], b2[16], b3[16], b4[16];
-    snprintf(b1, sizeof(b1), "%d", d_cons);
-    snprintf(b2, sizeof(b2), "%d", d_rec);
-    snprintf(b3, sizeof(b3), "%d", d_used);
-    snprintf(b4, sizeof(b4), "%d", d_harm);
-    const char *up_p[7] = { bank, doc_uuid, b1, b2, b3, b4, next_status };
-    PGresult *up = PQexecParams(
-        conn,
-        "INSERT INTO note_accounting (bank_id, document_id, considered, recalled, used, harmful, verification_status, last_feedback_at) "
-        "VALUES ($1, $2::uuid, $3::int, $4::int, $5::int, $6::int, COALESCE($7::text, 'unverified'), now()) "
-        "ON CONFLICT (bank_id, document_id) DO UPDATE SET "
-        "  considered = note_accounting.considered + EXCLUDED.considered, "
-        "  recalled = note_accounting.recalled + EXCLUDED.recalled, "
-        "  used = note_accounting.used + EXCLUDED.used, "
-        "  harmful = note_accounting.harmful + EXCLUDED.harmful, "
-        "  verification_status = CASE WHEN $7::text IS NOT NULL THEN $7::text ELSE note_accounting.verification_status END, "
-        "  last_feedback_at = now() "
-        "RETURNING bank_id, document_id::text, considered, recalled, used, harmful, verification_status, "
-        "  to_char(last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')",
-        7, NULL, up_p, NULL, NULL, 0
-    );
-    if (!up || PQresultStatus(up) != PGRES_TUPLES_OK || PQntuples(up) == 0) {
-        free(fb_at);
-        if (up) PQclear(up);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    PGresult *cm = PQexec(conn, "COMMIT");
-    if (!cm || PQresultStatus(cm) != PGRES_COMMAND_OK) {
-        if (cm) PQclear(cm);
-        free(fb_at);
-        PQclear(up);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    PQclear(cm);
-    prospecta_pg_pool_release(ctx->pool, conn);
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"accounting\":{\"feedback_id\":");
-    jmin_sb_append_json_i64(&sb, fb_id);
-    jmin_sb_append(&sb, ",\"feedback_at\":");
-    jmin_sb_append_json_str_or_null(&sb, fb_at);
-    jmin_sb_append(&sb, ",\"bank_id\":");
-    jmin_sb_append_json_str(&sb, PQgetvalue(up, 0, 0));
-    jmin_sb_append(&sb, ",\"document_id\":");
-    jmin_sb_append_json_str(&sb, PQgetvalue(up, 0, 1));
-    jmin_sb_append(&sb, ",\"considered\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(up, 0, 2), NULL, 10));
-    jmin_sb_append(&sb, ",\"recalled\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(up, 0, 3), NULL, 10));
-    jmin_sb_append(&sb, ",\"used\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(up, 0, 4), NULL, 10));
-    jmin_sb_append(&sb, ",\"harmful\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(up, 0, 5), NULL, 10));
-    jmin_sb_append(&sb, ",\"verification_status\":");
-    jmin_sb_append_json_str(&sb, PQgetvalue(up, 0, 6));
-    jmin_sb_append(&sb, ",\"last_feedback_at\":");
-    jmin_sb_append_json_str_or_null(&sb, PQgetisnull(up, 0, 7) ? NULL : PQgetvalue(up, 0, 7));
-    jmin_sb_append(&sb, "},\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-
-    free(fb_at);
-    PQclear(up);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-static void handle_lung_accounting(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
-    const jmin_val_t *v_banks_arr,
-    const char *single_bank,
-    int64_t limit
-) {
-    size_t n_banks = 0;
-    const char **banks = NULL;
-    if (v_banks_arr) {
-        n_banks = jmin_arr_len(v_banks_arr);
-        if (n_banks > 0) {
-            banks = calloc(n_banks, sizeof(char *));
-            for (size_t i = 0; i < n_banks; i++) {
-                banks[i] = jmin_as_str(jmin_arr_get(v_banks_arr, i), NULL);
-            }
-        }
-    } else if (single_bank) {
-        n_banks = 1;
-        banks = calloc(1, sizeof(char *));
-        banks[0] = single_bank;
-    }
-
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        free(banks);
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
-        return;
-    }
-
-    if (n_banks > 0) {
-        char *scope_detail = NULL;
-        if (!lung_need_banks(conn, banks, n_banks, false, &scope_detail)) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            free(banks);
-            send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
-            free(scope_detail);
-            return;
-        }
-    }
-
-    uint32_t harm_min = 1u, rec_min = 3u;
-    if (prospecta_core_init() == 0) {
-        uint32_t hm = prospecta_dream_review_harmful_min();
-        uint32_t rm = prospecta_dream_review_recalled_without_use_min();
-        if (hm > 0) harm_min = hm;
-        if (rm > 0) rec_min = rm;
-    }
-
-    jmin_sb_t bank_arr_sb;
-    jmin_sb_init(&bank_arr_sb);
-    bool has_bank_filter = (v_banks_arr != NULL || single_bank != NULL);
-    if (has_bank_filter) {
-        jmin_sb_append_char(&bank_arr_sb, '{');
-        for (size_t i = 0; i < n_banks; i++) {
-            if (i > 0) jmin_sb_append_char(&bank_arr_sb, ',');
-            jmin_sb_append_char(&bank_arr_sb, '"');
-            jmin_sb_append(&bank_arr_sb, banks[i]);
-            jmin_sb_append_char(&bank_arr_sb, '"');
-        }
-        jmin_sb_append_char(&bank_arr_sb, '}');
-    }
-
-    PGresult *agg = NULL;
-    if (has_bank_filter) {
-        const char *p[1] = { bank_arr_sb.data };
-        agg = PQexecParams(
-            conn,
-            "SELECT COUNT(*)::bigint, COALESCE(SUM(considered),0)::bigint, COALESCE(SUM(recalled),0)::bigint,"
-            "       COALESCE(SUM(used),0)::bigint, COALESCE(SUM(harmful),0)::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'unverified')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'verified')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'harmful')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'superseded')::bigint "
-            "FROM note_accounting WHERE bank_id = ANY($1::text[])",
-            1, NULL, p, NULL, NULL, 0
-        );
-    } else {
-        agg = PQexec(
-            conn,
-            "SELECT COUNT(*)::bigint, COALESCE(SUM(considered),0)::bigint, COALESCE(SUM(recalled),0)::bigint,"
-            "       COALESCE(SUM(used),0)::bigint, COALESCE(SUM(harmful),0)::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'unverified')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'verified')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'harmful')::bigint,"
-            "       COUNT(*) FILTER (WHERE verification_status = 'superseded')::bigint "
-            "FROM note_accounting"
-        );
-    }
-    if (!agg || PQresultStatus(agg) != PGRES_TUPLES_OK || PQntuples(agg) == 0) {
-        if (agg) PQclear(agg);
-        jmin_sb_free(&bank_arr_sb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(banks);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    char hm_buf[16], rm_buf[16], lim_buf[16];
-    snprintf(hm_buf, sizeof(hm_buf), "%u", harm_min);
-    snprintf(rm_buf, sizeof(rm_buf), "%u", rec_min);
-    snprintf(lim_buf, sizeof(lim_buf), "%lld", (long long)limit);
-
-    PGresult *cands = NULL;
-    if (has_bank_filter) {
-        const char *p[4] = { bank_arr_sb.data, hm_buf, rm_buf, lim_buf };
-        cands = PQexecParams(
-            conn,
-            "SELECT na.bank_id, na.document_id::text, COALESCE(d.source, ''), na.considered, na.recalled, na.used, na.harmful,"
-            "       na.verification_status, to_char(na.last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM note_accounting na JOIN documents d ON d.id = na.document_id "
-            "WHERE na.bank_id = ANY($1::text[]) "
-            "  AND (na.harmful >= $2::int OR na.verification_status = 'harmful' "
-            "       OR (na.recalled >= $3::int AND na.used = 0 AND na.verification_status = 'unverified')) "
-            "ORDER BY na.harmful DESC, na.recalled DESC, na.bank_id, na.document_id LIMIT $4::int",
-            4, NULL, p, NULL, NULL, 0
-        );
-    } else {
-        const char *p[3] = { hm_buf, rm_buf, lim_buf };
-        cands = PQexecParams(
-            conn,
-            "SELECT na.bank_id, na.document_id::text, COALESCE(d.source, ''), na.considered, na.recalled, na.used, na.harmful,"
-            "       na.verification_status, to_char(na.last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM note_accounting na JOIN documents d ON d.id = na.document_id "
-            "WHERE (na.harmful >= $1::int OR na.verification_status = 'harmful' "
-            "       OR (na.recalled >= $2::int AND na.used = 0 AND na.verification_status = 'unverified')) "
-            "ORDER BY na.harmful DESC, na.recalled DESC, na.bank_id, na.document_id LIMIT $3::int",
-            3, NULL, p, NULL, NULL, 0
-        );
-    }
-    jmin_sb_free(&bank_arr_sb);
-
-    if (!cands || PQresultStatus(cands) != PGRES_TUPLES_OK) {
-        if (cands) PQclear(cands);
-        PQclear(agg);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(banks);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"accounting\":{\"notes_tracked\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 0), NULL, 10));
-    jmin_sb_append(&sb, ",\"considered\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 1), NULL, 10));
-    jmin_sb_append(&sb, ",\"recalled\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 2), NULL, 10));
-    jmin_sb_append(&sb, ",\"used\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 3), NULL, 10));
-    jmin_sb_append(&sb, ",\"harmful\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 4), NULL, 10));
-    jmin_sb_append(&sb, ",\"by_status\":{\"unverified\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 5), NULL, 10));
-    jmin_sb_append(&sb, ",\"verified\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 6), NULL, 10));
-    jmin_sb_append(&sb, ",\"harmful\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 7), NULL, 10));
-    jmin_sb_append(&sb, ",\"superseded\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg, 0, 8), NULL, 10));
-    jmin_sb_append(&sb, "},\"review_candidates\":[");
-
-    int nrows = PQntuples(cands);
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        int64_t cons = strtoll(PQgetvalue(cands, i, 3), NULL, 10);
-        int64_t rec = strtoll(PQgetvalue(cands, i, 4), NULL, 10);
-        int64_t used = strtoll(PQgetvalue(cands, i, 5), NULL, 10);
-        int64_t harm = strtoll(PQgetvalue(cands, i, 6), NULL, 10);
-        const char *vst = PQgetvalue(cands, i, 7);
-
-        jmin_sb_append(&sb, "{\"bank_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(cands, i, 0));
-        jmin_sb_append(&sb, ",\"document_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(cands, i, 1));
-        jmin_sb_append(&sb, ",\"source\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(cands, i, 2));
-        jmin_sb_append(&sb, ",\"considered\":");
-        jmin_sb_append_json_i64(&sb, cons);
-        jmin_sb_append(&sb, ",\"recalled\":");
-        jmin_sb_append_json_i64(&sb, rec);
-        jmin_sb_append(&sb, ",\"used\":");
-        jmin_sb_append_json_i64(&sb, used);
-        jmin_sb_append(&sb, ",\"harmful\":");
-        jmin_sb_append_json_i64(&sb, harm);
-        jmin_sb_append(&sb, ",\"verification_status\":");
-        jmin_sb_append_json_str(&sb, vst);
-        jmin_sb_append(&sb, ",\"last_feedback_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(cands, i, 8) ? NULL : PQgetvalue(cands, i, 8));
-        jmin_sb_append(&sb, ",\"reasons\":[");
-        bool rfirst = true;
-        if (harm >= (int64_t)harm_min || strcmp(vst, "harmful") == 0) {
-            jmin_sb_append(&sb, "\"harmful_feedback\"");
-            rfirst = false;
-        }
-        if (rec >= (int64_t)rec_min && used == 0 && strcmp(vst, "unverified") == 0) {
-            if (!rfirst) jmin_sb_append_char(&sb, ',');
-            jmin_sb_append(&sb, "\"recalled_without_use\"");
-        }
-        jmin_sb_append(&sb, "]}");
-    }
-
-    jmin_sb_append(&sb, "]},\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-
-    PQclear(cands);
-    PQclear(agg);
-    prospecta_pg_pool_release(ctx->pool, conn);
-    free(banks);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
 /* =========================================================================
- * Versioned Docs ops on /lung-memory/1 (doc_get, doc_put, doc_list, doc_history)
+ * Versioned Docs core handlers (/docs/get, /docs/put, /docs/list, /docs/history)
  * ========================================================================= */
 
-static void handle_lung_doc_get(
+static void handle_doc_get(
     prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
+    prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
     const char *source,
     bool has_rev,
@@ -2453,33 +1516,33 @@ static void handle_lung_doc_get(
     int64_t offset,
     bool has_limit,
     int64_t limit,
-    bool lung_wire
+    bool compat_wire
 ) {
     if (!check_bank_id(bank)) {
         jmin_sb_t ds;
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
         char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
+        send_doc_unavailable(res, ctx, 200, "scope", d);
         free(d);
         return;
     }
     if (is_blank_str(source)) {
-        send_lung_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
+        send_doc_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
         return;
     }
 
     PGconn *conn = NULL;
     if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
+        send_doc_unavailable(res, ctx, 200, "timeout", NULL);
         return;
     }
 
     char *scope_detail = NULL;
     const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
+    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
+        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
         free(scope_detail);
         return;
     }
@@ -2499,13 +1562,13 @@ static void handle_lung_doc_get(
     if (!hr || PQresultStatus(hr) != PGRES_TUPLES_OK) {
         if (hr) PQclear(hr);
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     if (PQntuples(hr) == 0) {
         PQclear(hr);
         prospecta_pg_pool_release(ctx->pool, conn);
-        if (lung_wire) {
+        if (compat_wire) {
             jmin_sb_t sb;
             jmin_sb_init(&sb);
             jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
@@ -2515,7 +1578,7 @@ static void handle_lung_doc_get(
             char *json = jmin_sb_take(&sb);
             prospecta_http_res_set_json_owned(res, 200, json, len);
         } else {
-            send_lung_unavailable(res, ctx, 200, "scope", "document not found");
+            send_doc_unavailable(res, ctx, 200, "scope", "document not found");
         }
         return;
     }
@@ -2537,7 +1600,7 @@ static void handle_lung_doc_get(
         prospecta_pg_pool_release(ctx->pool, conn);
         free(doc_id); free(head_hash); free(head_meta); free(head_tags);
         free(created_at); free(updated_at); free(head_text);
-        if (lung_wire) {
+        if (compat_wire) {
             jmin_sb_t sb;
             jmin_sb_init(&sb);
             jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
@@ -2547,7 +1610,7 @@ static void handle_lung_doc_get(
             char *json = jmin_sb_take(&sb);
             prospecta_http_res_set_json_owned(res, 200, json, len);
         } else {
-            send_lung_unavailable(res, ctx, 200, "scope", "revision not found");
+            send_doc_unavailable(res, ctx, 200, "scope", "revision not found");
         }
         return;
     }
@@ -2565,7 +1628,7 @@ static void handle_lung_doc_get(
             prospecta_pg_pool_release(ctx->pool, conn);
             free(doc_id); free(head_hash); free(head_meta); free(head_tags);
             free(created_at); free(updated_at); free(head_text);
-            send_lung_unavailable(res, ctx, 200, "provider", "integrity check failed");
+            send_doc_unavailable(res, ctx, 200, "provider", "integrity check failed");
             return;
         }
         out_text = head_text;
@@ -2591,7 +1654,7 @@ static void handle_lung_doc_get(
             prospecta_pg_pool_release(ctx->pool, conn);
             free(doc_id); free(head_hash); free(head_meta); free(head_tags);
             free(created_at); free(updated_at); free(head_text);
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
+            send_doc_unavailable(res, ctx, 200, "provider", NULL);
             return;
         }
 
@@ -2601,7 +1664,7 @@ static void handle_lung_doc_get(
             prospecta_pg_pool_release(ctx->pool, conn);
             free(doc_id); free(head_hash); free(head_meta); free(head_tags);
             free(created_at); free(updated_at); free(head_text);
-            if (lung_wire) {
+            if (compat_wire) {
                 jmin_sb_t sb;
                 jmin_sb_init(&sb);
                 jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
@@ -2611,7 +1674,7 @@ static void handle_lung_doc_get(
                 char *json = jmin_sb_take(&sb);
                 prospecta_http_res_set_json_owned(res, 200, json, len);
             } else {
-                send_lung_unavailable(res, ctx, 200, "scope", "revision history incomplete");
+                send_doc_unavailable(res, ctx, 200, "scope", "revision history incomplete");
             }
             return;
         }
@@ -2625,7 +1688,7 @@ static void handle_lung_doc_get(
                 prospecta_pg_pool_release(ctx->pool, conn);
                 free(doc_id); free(head_hash); free(head_meta); free(head_tags);
                 free(created_at); free(updated_at);
-                send_lung_unavailable(res, ctx, 200, "provider", "core init failed");
+                send_doc_unavailable(res, ctx, 200, "provider", "core init failed");
                 return;
             }
             char *resp_json = prospecta_doc_apply_reverse_delta(cur_text, delta_json);
@@ -2635,7 +1698,7 @@ static void handle_lung_doc_get(
                 prospecta_pg_pool_release(ctx->pool, conn);
                 free(doc_id); free(head_hash); free(head_meta); free(head_tags);
                 free(created_at); free(updated_at);
-                send_lung_unavailable(res, ctx, 200, "provider", "reverse delta failed");
+                send_doc_unavailable(res, ctx, 200, "provider", "reverse delta failed");
                 return;
             }
             jmin_val_t *dom = jmin_parse_cstr(resp_json, NULL);
@@ -2649,7 +1712,7 @@ static void handle_lung_doc_get(
                 prospecta_pg_pool_release(ctx->pool, conn);
                 free(doc_id); free(head_hash); free(head_meta); free(head_tags);
                 free(created_at); free(updated_at);
-                send_lung_unavailable(res, ctx, 200, "provider", "reverse delta decode failed");
+                send_doc_unavailable(res, ctx, 200, "provider", "reverse delta decode failed");
                 return;
             }
             cur_text = dup_str(next_text);
@@ -2674,7 +1737,7 @@ static void handle_lung_doc_get(
             prospecta_pg_pool_release(ctx->pool, conn);
             free(doc_id); free(out_hash); free(out_meta); free(head_tags);
             free(out_created); free(updated_at); free(out_text);
-            send_lung_unavailable(res, ctx, 200, "provider", "integrity check failed");
+            send_doc_unavailable(res, ctx, 200, "provider", "integrity check failed");
             return;
         }
     }
@@ -2706,7 +1769,7 @@ static void handle_lung_doc_get(
             free(sreq_json);
             free(doc_id); free(out_hash); free(out_meta); free(head_tags);
             free(out_created); free(updated_at); free(out_text);
-            send_lung_unavailable(res, ctx, 200, "provider", "core init failed");
+            send_doc_unavailable(res, ctx, 200, "provider", "core init failed");
             return;
         }
         char *sresp_json = prospecta_doc_slice_lines(sreq_json);
@@ -2714,7 +1777,7 @@ static void handle_lung_doc_get(
         if (!sresp_json) {
             free(doc_id); free(out_hash); free(out_meta); free(head_tags);
             free(out_created); free(updated_at); free(out_text);
-            send_lung_unavailable(res, ctx, 200, "provider", "line slice failed");
+            send_doc_unavailable(res, ctx, 200, "provider", "line slice failed");
             return;
         }
         jmin_val_t *sdom = jmin_parse_cstr(sresp_json, NULL);
@@ -2728,7 +1791,7 @@ static void handle_lung_doc_get(
             jmin_free(sdom);
             free(doc_id); free(out_hash); free(out_meta); free(head_tags);
             free(out_created); free(updated_at); free(out_text);
-            send_lung_unavailable(res, ctx, 200, "malformed", err_dup);
+            send_doc_unavailable(res, ctx, 200, "malformed", err_dup);
             free(err_dup);
             return;
         }
@@ -2798,7 +1861,7 @@ static void handle_lung_doc_get(
 
     if (sb.oom) {
         jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     size_t len = sb.len;
@@ -2806,9 +1869,9 @@ static void handle_lung_doc_get(
     prospecta_http_res_set_json_owned(res, 200, json, len);
 }
 
-static void handle_lung_doc_put(
+static void handle_doc_put(
     prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
+    prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
     const char *source,
     const char *content,
@@ -2818,33 +1881,33 @@ static void handle_lung_doc_put(
     const jmin_val_t *v_tags,
     const char *author,
     const char *message,
-    bool lung_wire
+    bool compat_wire
 ) {
     if (!check_bank_id(bank)) {
         jmin_sb_t ds;
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
         char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
+        send_doc_unavailable(res, ctx, 200, "scope", d);
         free(d);
         return;
     }
     if (is_blank_str(source)) {
-        send_lung_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
+        send_doc_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
         return;
     }
 
     PGconn *conn = NULL;
     if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
+        send_doc_unavailable(res, ctx, 200, "timeout", NULL);
         return;
     }
 
     char *scope_detail = NULL;
     const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
+    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
+        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
         free(scope_detail);
         return;
     }
@@ -2871,7 +1934,7 @@ static void handle_lung_doc_put(
         free(meta_json);
         free(tags_pg);
         prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     PQclear(br);
@@ -2900,7 +1963,7 @@ static void handle_lung_doc_put(
         free(meta_json);
         free(tags_pg);
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
 
@@ -2919,7 +1982,7 @@ static void handle_lung_doc_put(
 
             jmin_sb_t csb;
             jmin_sb_init(&csb);
-            if (lung_wire) {
+            if (compat_wire) {
                 jmin_sb_append(&csb, "{\"status\":\"unavailable\",\"reason\":\"conflict\",\"detail\":\"revision conflict\",\"bank_id\":");
             } else {
                 jmin_sb_append(&csb, "{\"status\":\"conflict\",\"detail\":\"revision conflict\",\"bank_id\":");
@@ -2956,7 +2019,7 @@ static void handle_lung_doc_put(
             free(meta_json);
             free(tags_pg);
             prospecta_pg_pool_release(ctx->pool, conn);
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
+            send_doc_unavailable(res, ctx, 200, "provider", NULL);
             return;
         }
         doc_id = dup_str(PQgetvalue(dr, 0, 0));
@@ -2977,7 +2040,7 @@ static void handle_lung_doc_put(
             free(meta_json);
             free(tags_pg);
             prospecta_pg_pool_release(ctx->pool, conn);
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
+            send_doc_unavailable(res, ctx, 200, "provider", NULL);
             return;
         }
         PQclear(ih);
@@ -2997,7 +2060,7 @@ static void handle_lung_doc_put(
             free(meta_json);
             free(tags_pg);
             prospecta_pg_pool_release(ctx->pool, conn);
-            send_lung_unavailable(res, ctx, 200, "provider", NULL);
+            send_doc_unavailable(res, ctx, 200, "provider", NULL);
             return;
         }
         PQclear(ir);
@@ -3017,7 +2080,7 @@ static void handle_lung_doc_put(
 
             jmin_sb_t csb;
             jmin_sb_init(&csb);
-            if (lung_wire) {
+            if (compat_wire) {
                 jmin_sb_append(&csb, "{\"status\":\"unavailable\",\"reason\":\"conflict\",\"detail\":\"revision conflict\",\"bank_id\":");
             } else {
                 jmin_sb_append(&csb, "{\"status\":\"conflict\",\"detail\":\"revision conflict\",\"bank_id\":");
@@ -3057,7 +2120,7 @@ static void handle_lung_doc_put(
                 free(doc_id); free(prev_hash); free(prev_text);
                 free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", "core init failed");
+                send_doc_unavailable(res, ctx, 200, "provider", "core init failed");
                 return;
             }
             char *rev_delta = prospecta_doc_compute_reverse_delta(content, prev_text);
@@ -3069,7 +2132,7 @@ static void handle_lung_doc_put(
                 free(doc_id);
                 free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", "compute reverse delta failed");
+                send_doc_unavailable(res, ctx, 200, "provider", "compute reverse delta failed");
                 return;
             }
 
@@ -3090,7 +2153,7 @@ static void handle_lung_doc_put(
                 if (rb) PQclear(rb);
                 free(doc_id); free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", NULL);
+                send_doc_unavailable(res, ctx, 200, "provider", NULL);
                 return;
             }
             PQclear(ur);
@@ -3108,7 +2171,7 @@ static void handle_lung_doc_put(
                 if (rb) PQclear(rb);
                 free(doc_id); free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", NULL);
+                send_doc_unavailable(res, ctx, 200, "provider", NULL);
                 return;
             }
             PQclear(ud);
@@ -3126,7 +2189,7 @@ static void handle_lung_doc_put(
                 if (rb) PQclear(rb);
                 free(doc_id); free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", NULL);
+                send_doc_unavailable(res, ctx, 200, "provider", NULL);
                 return;
             }
             PQclear(uh);
@@ -3144,7 +2207,7 @@ static void handle_lung_doc_put(
                 if (rb) PQclear(rb);
                 free(doc_id); free(meta_json); free(tags_pg);
                 prospecta_pg_pool_release(ctx->pool, conn);
-                send_lung_unavailable(res, ctx, 200, "provider", NULL);
+                send_doc_unavailable(res, ctx, 200, "provider", NULL);
                 return;
             }
             PQclear(ir);
@@ -3156,7 +2219,7 @@ static void handle_lung_doc_put(
         if (cm) PQclear(cm);
         free(doc_id); free(meta_json); free(tags_pg);
         prospecta_pg_pool_discard(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     PQclear(cm);
@@ -3205,7 +2268,7 @@ static void handle_lung_doc_put(
     free(doc_id);
     if (sb.oom) {
         jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     size_t len = sb.len;
@@ -3213,9 +2276,9 @@ static void handle_lung_doc_put(
     prospecta_http_res_set_json_owned(res, 200, json, len);
 }
 
-static void handle_lung_doc_list(
+static void handle_doc_list(
     prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
+    prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
     const char *prefix,
     int64_t limit,
@@ -3226,22 +2289,22 @@ static void handle_lung_doc_list(
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
         char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
+        send_doc_unavailable(res, ctx, 200, "scope", d);
         free(d);
         return;
     }
 
     PGconn *conn = NULL;
     if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
+        send_doc_unavailable(res, ctx, 200, "timeout", NULL);
         return;
     }
 
     char *scope_detail = NULL;
     const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
+    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
+        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
         free(scope_detail);
         return;
     }
@@ -3291,7 +2354,7 @@ static void handle_lung_doc_list(
     if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
         if (pg) PQclear(pg);
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
 
@@ -3341,7 +2404,7 @@ static void handle_lung_doc_list(
 
     if (sb.oom) {
         jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     size_t len = sb.len;
@@ -3349,9 +2412,9 @@ static void handle_lung_doc_list(
     prospecta_http_res_set_json_owned(res, 200, json, len);
 }
 
-static void handle_lung_doc_history(
+static void handle_doc_history(
     prospecta_http_response_t *res,
-    prospecta_ep_lookup_lung_ctx_t *ctx,
+    prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
     const char *source,
     int64_t limit,
@@ -3362,26 +2425,26 @@ static void handle_lung_doc_history(
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
         char *d = jmin_sb_take(&ds);
-        send_lung_unavailable(res, ctx, 200, "scope", d);
+        send_doc_unavailable(res, ctx, 200, "scope", d);
         free(d);
         return;
     }
     if (is_blank_str(source)) {
-        send_lung_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
+        send_doc_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
         return;
     }
 
     PGconn *conn = NULL;
     if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_lung_unavailable(res, ctx, 200, "timeout", NULL);
+        send_doc_unavailable(res, ctx, 200, "timeout", NULL);
         return;
     }
 
     char *scope_detail = NULL;
     const char *banks[1] = { bank };
-    if (!lung_need_banks(conn, banks, 1u, false, &scope_detail)) {
+    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", scope_detail);
+        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
         free(scope_detail);
         return;
     }
@@ -3403,7 +2466,7 @@ static void handle_lung_doc_history(
     if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
         if (pg) PQclear(pg);
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
 
@@ -3411,7 +2474,7 @@ static void handle_lung_doc_history(
     if (nrows == 0 && offset == 0) {
         PQclear(pg);
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_lung_unavailable(res, ctx, 200, "scope", "document not found");
+        send_doc_unavailable(res, ctx, 200, "scope", "document not found");
         return;
     }
 
@@ -3469,291 +2532,12 @@ static void handle_lung_doc_history(
 
     if (sb.oom) {
         jmin_sb_free(&sb);
-        send_lung_unavailable(res, ctx, 200, "provider", NULL);
+        send_doc_unavailable(res, ctx, 200, "provider", NULL);
         return;
     }
     size_t len = sb.len;
     char *json = jmin_sb_take(&sb);
     prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-/* =========================================================================
- * POST /lung-memory/1 dispatcher
- * ========================================================================= */
-
-void prospecta_ep_handle_lung_memory(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
-    if (!req || !res) return;
-    if (!ctx || !ctx->pool) {
-        send_lung_unavailable(res, ctx, 503, "provider", "database pool not configured");
-        return;
-    }
-
-    jmin_err_t jerr;
-    jmin_val_t *body = jmin_parse(req->body ? req->body : "", req->body_len, &jerr);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-        return;
-    }
-
-    const char *op = jmin_as_str(jmin_obj_get(body, "op"), NULL);
-    if (!op) {
-        jmin_free(body);
-        send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-        return;
-    }
-
-    if (strcmp(op, "recall") == 0 || strcmp(op, "search") == 0) {
-        const char *key = (strcmp(op, "recall") == 0) ? "task" : "query";
-        const char *qtext = jmin_as_str(jmin_obj_get(body, key), NULL);
-        const jmin_val_t *v_banks = jmin_obj_get(body, "banks");
-        if (!qtext || !is_str_array(v_banks)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_recall_or_search(res, ctx, op, qtext, v_banks);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "delete_bank") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        if (!bank || bank[0] == '\0') {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_delete_bank(res, ctx, bank);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "retain") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const char *text = jmin_as_str(jmin_obj_get(body, "text"), NULL);
-        const char *source = jmin_as_str(jmin_obj_get(body, "source"), NULL);
-        if (!bank || !text || !source || bank[0] == '\0' || source[0] == '\0') {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_retain(res, ctx, bank, text, source);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "record_feedback") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const char *doc_id = jmin_as_str(jmin_obj_get(body, "document_id"), NULL);
-        const char *signal = jmin_as_str(jmin_obj_get(body, "signal"), NULL);
-        const jmin_val_t *v_ctx = jmin_obj_get(body, "context");
-        if (!bank || !doc_id || !signal || bank[0] == '\0' || doc_id[0] == '\0' || signal[0] == '\0' ||
-            (v_ctx && !jmin_is_null(v_ctx) && jmin_type(v_ctx) != JMIN_OBJ)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_record_feedback(res, ctx, bank, doc_id, signal, (v_ctx && !jmin_is_null(v_ctx)) ? v_ctx : NULL);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "accounting") == 0) {
-        const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
-        const jmin_val_t *v_banks = jmin_obj_get(body, "banks");
-        const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-        int64_t limit = 50;
-        if (v_lim) {
-            if (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > 500) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-        }
-        if (v_banks && !jmin_is_null(v_banks)) {
-            if (!is_str_array(v_banks)) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-            handle_lung_accounting(res, ctx, v_banks, NULL, limit);
-            jmin_free(body);
-            return;
-        }
-        const char *single_bank = NULL;
-        if (v_bank && !jmin_is_null(v_bank)) {
-            single_bank = jmin_as_str(v_bank, NULL);
-            if (!single_bank || single_bank[0] == '\0') {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-        }
-        handle_lung_accounting(res, ctx, NULL, single_bank, limit);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "doc_get") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const jmin_val_t *v_src = jmin_obj_get(body, "source");
-        const jmin_val_t *v_path = jmin_obj_get(body, "path");
-        bool lung_wire = (v_path != NULL && v_src == NULL);
-        const char *source = v_src ? jmin_as_str(v_src, NULL) : jmin_as_str(v_path, NULL);
-        const jmin_val_t *v_rev = jmin_obj_get(body, "rev");
-        if (!v_rev) v_rev = jmin_obj_get(body, "version");
-        bool has_rev = false;
-        int64_t rev = 0;
-        if (v_rev && !jmin_is_null(v_rev)) {
-            if (!is_strict_int_val(v_rev, &rev) || rev < 1) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-            has_rev = true;
-        }
-        bool has_offset = false;
-        int64_t offset = 1;
-        const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-        if (v_off && !jmin_is_null(v_off)) {
-            if (!is_strict_int_val(v_off, &offset) || offset < 1) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-            has_offset = true;
-        }
-        bool has_limit = false;
-        int64_t limit = 0;
-        const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-        if (v_lim && !jmin_is_null(v_lim)) {
-            if (!is_strict_int_val(v_lim, &limit) || limit < 1) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-            has_limit = true;
-        }
-        if (!bank || bank[0] == '\0' || !source || source[0] == '\0') {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit, lung_wire);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "doc_put") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const jmin_val_t *v_src = jmin_obj_get(body, "source");
-        const jmin_val_t *v_path = jmin_obj_get(body, "path");
-        bool lung_wire = (v_path != NULL && v_src == NULL);
-        const char *source = v_src ? jmin_as_str(v_src, NULL) : jmin_as_str(v_path, NULL);
-        const jmin_val_t *v_cont = jmin_obj_get(body, "content");
-        if (!v_cont) v_cont = jmin_obj_get(body, "text");
-        const char *content = jmin_as_str(v_cont, NULL);
-        const jmin_val_t *v_er = jmin_obj_get(body, "expected_rev");
-        if (!v_er) v_er = jmin_obj_get(body, "expected_version");
-        bool has_er = false;
-        int64_t expected_rev = 0;
-        if (v_er && !jmin_is_null(v_er)) {
-            if (!is_strict_int_val(v_er, &expected_rev) || expected_rev < 0) {
-                jmin_free(body);
-                send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-                return;
-            }
-            has_er = true;
-        }
-        const jmin_val_t *v_meta = jmin_obj_get(body, "metadata");
-        const jmin_val_t *v_tags = jmin_obj_get(body, "tags");
-        const jmin_val_t *v_auth = jmin_obj_get(body, "author");
-        const jmin_val_t *v_msg = jmin_obj_get(body, "message");
-        if (!v_msg) v_msg = jmin_obj_get(body, "reason");
-        const char *author = (v_auth && !jmin_is_null(v_auth)) ? jmin_as_str(v_auth, NULL) : NULL;
-        const char *message = (v_msg && !jmin_is_null(v_msg)) ? jmin_as_str(v_msg, NULL) : NULL;
-        if (!bank || bank[0] == '\0' || !source || source[0] == '\0' || !content ||
-            (v_meta && !jmin_is_null(v_meta) && jmin_type(v_meta) != JMIN_OBJ) ||
-            (v_tags && !jmin_is_null(v_tags) && !is_str_array(v_tags)) ||
-            (v_auth && !jmin_is_null(v_auth) && !author) ||
-            (v_msg && !jmin_is_null(v_msg) && !message)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_doc_put(
-            res, ctx, bank, source, content, has_er, expected_rev,
-            (v_meta && !jmin_is_null(v_meta)) ? v_meta : NULL,
-            (v_tags && !jmin_is_null(v_tags)) ? v_tags : NULL,
-            author, message, lung_wire
-        );
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "doc_list") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const jmin_val_t *v_pfx = jmin_obj_get(body, "prefix");
-        const char *prefix = (v_pfx && !jmin_is_null(v_pfx)) ? jmin_as_str(v_pfx, NULL) : NULL;
-        const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-        const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-        int64_t limit = 100, offset = 0;
-        if (v_lim && (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > 500)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        if (v_off && (!is_strict_int_val(v_off, &offset) || offset < 0)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        if (!bank || bank[0] == '\0' || (v_pfx && !jmin_is_null(v_pfx) && !prefix)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_doc_list(res, ctx, bank, prefix, limit, offset);
-        jmin_free(body);
-        return;
-    }
-
-    if (strcmp(op, "doc_history") == 0) {
-        const char *bank = jmin_as_str(jmin_obj_get(body, "bank"), NULL);
-        const jmin_val_t *v_src = jmin_obj_get(body, "source");
-        const jmin_val_t *v_path = jmin_obj_get(body, "path");
-        const char *source = v_src ? jmin_as_str(v_src, NULL) : jmin_as_str(v_path, NULL);
-        const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-        const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-        int64_t limit = 50, offset = 0;
-        if (v_lim && (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > 500)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        if (v_off && (!is_strict_int_val(v_off, &offset) || offset < 0)) {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        if (!bank || bank[0] == '\0' || !source || source[0] == '\0') {
-            jmin_free(body);
-            send_lung_unavailable(res, ctx, 400, "malformed", NULL);
-            return;
-        }
-        handle_lung_doc_history(res, ctx, bank, source, limit, offset);
-        jmin_free(body);
-        return;
-    }
-
-    jmin_free(body);
-    send_lung_unavailable(res, ctx, 400, "malformed", NULL);
 }
 
 /* =========================================================================
@@ -3764,7 +2548,7 @@ void prospecta_ep_handle_lung_memory(
  *   POST /docs/history {"bank"?, "source", "limit"?, "offset"?}
  * ========================================================================= */
 
-static const char *resolve_doc_bank(const jmin_val_t *body, prospecta_ep_lookup_lung_ctx_t *ctx) {
+static const char *resolve_doc_bank(const jmin_val_t *body, prospecta_ep_lookup_ctx_t *ctx) {
     const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
     if (!v_bank || jmin_is_null(v_bank)) {
         return (ctx->default_bank_id && ctx->default_bank_id[0]) ? ctx->default_bank_id : "prospecta";
@@ -3777,7 +2561,7 @@ static void handle_docs_get_route(
     prospecta_http_response_t *res,
     void *user_data
 ) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
+    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 500, "service misconfigured");
         return;
@@ -3833,7 +2617,7 @@ static void handle_docs_get_route(
         prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
         return;
     }
-    handle_lung_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit, false);
+    handle_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit, false);
     jmin_free(body);
 }
 
@@ -3842,7 +2626,7 @@ static void handle_docs_put_route(
     prospecta_http_response_t *res,
     void *user_data
 ) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
+    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 500, "service misconfigured");
         return;
@@ -3884,7 +2668,7 @@ static void handle_docs_put_route(
         prospecta_http_res_set_error(res, 400, "source and content are required");
         return;
     }
-    handle_lung_doc_put(
+    handle_doc_put(
         res, ctx, bank, source, content, has_er, expected_rev,
         (v_meta && !jmin_is_null(v_meta)) ? v_meta : NULL,
         (v_tags && !jmin_is_null(v_tags)) ? v_tags : NULL,
@@ -3900,7 +2684,7 @@ static void handle_docs_list_route(
     prospecta_http_response_t *res,
     void *user_data
 ) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
+    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 500, "service misconfigured");
         return;
@@ -3936,7 +2720,7 @@ static void handle_docs_list_route(
         prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
         return;
     }
-    handle_lung_doc_list(
+    handle_doc_list(
         res, ctx, bank,
         (v_pref && !jmin_is_null(v_pref)) ? jmin_as_str(v_pref, NULL) : NULL,
         limit, offset
@@ -3949,7 +2733,7 @@ static void handle_docs_history_route(
     prospecta_http_response_t *res,
     void *user_data
 ) {
-    prospecta_ep_lookup_lung_ctx_t *ctx = (prospecta_ep_lookup_lung_ctx_t *)user_data;
+    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 500, "service misconfigured");
         return;
@@ -3980,7 +2764,7 @@ static void handle_docs_history_route(
         prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
         return;
     }
-    handle_lung_doc_history(res, ctx, bank, source, limit, offset);
+    handle_doc_history(res, ctx, bank, source, limit, offset);
     jmin_free(body);
 }
 
@@ -3988,9 +2772,9 @@ static void handle_docs_history_route(
  * Route registration
  * ========================================================================= */
 
-int prospecta_ep_lookup_lung_register(
+int prospecta_ep_lookup_register(
     prospecta_http_server_t *srv,
-    prospecta_ep_lookup_lung_ctx_t *ctx
+    prospecta_ep_lookup_ctx_t *ctx
 ) {
     if (!srv || !ctx) return -1;
     if (prospecta_http_server_route(srv, "POST", "/lookup", prospecta_ep_handle_lookup, ctx) != 0) {
@@ -4007,10 +2791,6 @@ int prospecta_ep_lookup_lung_register(
         return -1;
     }
     if (prospecta_http_server_route(srv, "POST", "/docs/history", handle_docs_history_route, ctx) != 0) {
-        return -1;
-    }
-    if (prospecta_http_server_route_ex(
-            srv, "POST", "/lung-memory/1", prospecta_ep_handle_lung_memory, ctx, 0u, true) != 0) {
         return -1;
     }
     return 0;

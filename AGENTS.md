@@ -22,7 +22,7 @@ Logo: docs/assets/prospecta-logo.png
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `prospecta/` | Python library, CLI (`prospecta/cli/`), 28-line `service.py` exec shim into `prospecta-serve`, SQL migrations (`prospecta/db/migrations/0001`–`0026`), FFI bridge (`_core_ffi.py`) |
 | `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
-| `deploy/` | `Dockerfile.bare` (zero-Python `prospecta-serve` image) and `lung-memory/` deployment files |
+| `deploy/` | `Dockerfile.bare` (zero-Python `prospecta-serve` image) |
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
 

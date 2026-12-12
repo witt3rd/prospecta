@@ -166,7 +166,7 @@ bool prospecta_cli_append_tags_json(jmin_sb_t *sb, const char *csv_tags);
 char *prospecta_cli_redact_url(const char *url);
 
 /**
- * Pretty-print a `POST /lookup` or `POST /lung-memory/1` search response to `out`.
+ * Pretty-print a `POST /lookup` search response to `out`.
  */
 void prospecta_cli_print_search_results(FILE *out, const jmin_val_t *json_root);
 

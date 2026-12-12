@@ -110,7 +110,6 @@ Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.b
 | `POST /docs/put` | `{"bank"?,"source","content","expected_rev"?,"metadata"?,"tags"?,"author"?,"message"?}` | `{"status":"ok","result":{"bank_id","source","document_id","rev","content_hash","size_bytes","status","versioned"},...}` or `{"status":"conflict",...}` |
 | `POST /docs/list` | `{"bank"?,"prefix"?,"limit"?:100,"offset"?:0}` | `{"status":"ok","docs":[...],...}` |
 | `POST /docs/history` | `{"bank"?,"source","limit"?:50,"offset"?:0}` | `{"status":"ok","history":[...],...}` |
-| `POST /lung-memory/1` | lung's wire: `{"op":"recall"|"search"|"retain"|"delete_bank"|"record_feedback"|"accounting"|"doc_get"|"doc_put"|"doc_list"|"doc_history", ...}` (see "The `lung-memory/1` adapter") | `{"status":"ok","records"|"doc"|"result"|"docs"|"history"|"accounting":...}`, `{"status":"retained","id"}`, `{"status":"conflict",...}`, or `{"status":"unavailable","reason"}`, each with `"retention"` |
 | `GET /banks` | | `{"banks":[{"bank_id","embedding_dim","embedding_model_id","mission","retain_mission","profile","profile_config","created_at","updated_at"}]}` |
 | `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
 | `GET /banks/profile?bank=` | | `{"bank_id","profile","profile_config","effective_profile_config"}` |
@@ -230,118 +229,29 @@ body limit (the other routes keep 1 MiB), and it is stored whole, as chunks.
 `content` is its best-matching chunk. The task form already returned them (`kind` is the note's
 own kind, `record_id` null), and accepts `excluded_sources` as the questions form does.
 
-### The `lung-memory/1` adapter
+### Versioned Context Docs (`POST /docs/*`, `Memory.doc_*`)
 
-`POST /lung-memory/1` speaks the wire that lung (the Lean agent) specified and proved on its side
-(`lung/spec/LungSpec/MemoryWire.lean`, PART B), so lung can use the service as its memory provider.
-It sends the same `Authorization: Bearer <PROSPECTA_SERVICE_TOKEN>` as every other call (401
-without it), JSON in, JSON out (served by C23 `prospecta-serve`). Banks are named in the request; a retain makes its bank
-on first use (a recall or search of a bank that does not exist is an error, below). Like `/retain` it has no body limit.
-
-| request | what runs | reply |
-|---|---|---|
-| `{"op":"recall","task":"...","banks":["b1","b2"]}` | Mode 1 as the task form of `/lookup` (the query writer, Stage 1 + Stage 2, one merged set) over each bank, results concatenated in the request's bank order | `{"status":"ok","records":[...],"retention":"..."}` |
-| `{"op":"search","query":"...","banks":["b1"]}` | the questions form of `/lookup` (best chunk per note, best first, 10 per bank) over each bank | the same |
-| `{"op":"retain","bank":"b1","text":"...","source":"..."}` | `/retain` with `create`: `source` is the idempotency key (same key and text: unchanged; same key, new text: replaced) | `{"status":"retained","id":"<document id>","retention":"..."}` |
-| `{"op":"delete_bank","bank":"lung-scratch-x"}` | this service's own op (not in the Lean spec): removes a scratch bank. Only an exact name starting `lung-scratch-` is allowed. Its per-bank partial indexes (hnsw and the two lexical, per kind) are dropped, then in one transaction its documents and the bank row are deleted (the schema's `ON DELETE CASCADE` takes the items, links, entities, events and source refs) | `{"status":"deleted","bank":"...","documents":N,"retention":"..."}`, `N` counted before the delete |
-| `{"op":"record_feedback","bank":"b1","document_id":"<uuid>","signal":"used"|"harmful"|"verified"|"unverified"|"superseded"|"considered"|"recalled","context"?:{...}}` | appends a row to `recall_feedback` and updates `note_accounting` counters/status (`0022`) | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"},"retention":"..."}` |
-| `{"op":"accounting","bank"?:"b1","banks"?:["b1"],"limit"?:50}` | returns aggregate recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` (`harmful >= 1`, `verification_status = 'harmful'`, or `recalled >= 3` with `used = 0` and `unverified`). `limit` is 1..500 (default 50) | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]},"retention":"..."}` |
-| `{"op":"doc_get","bank":"b1","source":"...","rev"?:N,"offset"?:M,"limit"?:K}` | O(1) HEAD read from `doc_heads`+`documents`, or reverse-delta reconstruction for `rev >= 1` (`content_sha256` verified), with optional 1-indexed line-range slicing (`offset >= 1`, `limit >= 1`) | `{"status":"ok","doc":{"bank_id","source","document_id","rev","head_rev","content","content_hash","size_bytes","total_lines","line_offset","lines_returned","truncated","metadata","tags","created_at","updated_at","versioned"},"retention":"..."}` |
-| `{"op":"doc_put","bank":"b1","source":"...","content":"...","expected_rev"?:N,"metadata"?:{...},"tags"?:[...],"author"?:"...","message"?:"..."}` | creates or updates a versioned context document (`expected_rev >= 0` CAS; triggers configured `sync|async|none` chunk re-indexing via `Memory.doc_put`) | `{"status":"ok","result":{"bank_id","source","document_id","rev","content_hash","size_bytes","status","versioned"},"retention":"..."}` or `{"status":"conflict","bank_id","source","expected_rev","actual_rev","detail","retention":"..."}` |
-| `{"op":"doc_list","bank":"b1","prefix"?:"...","limit"?:100,"offset"?:0}` | lists versioned document heads in `bank` (`limit` 1..500, `offset >= 0`) | `{"status":"ok","docs":[{"bank_id","source","document_id","head_rev","content_hash","size_bytes","metadata","tags","created_at","updated_at"},...],"retention":"..."}` |
-| `{"op":"doc_history","bank":"b1","source":"...","limit"?:50,"offset"?:0}` | lists revision entries for `(bank, source)` newest-first (`limit` 1..500, `offset >= 0`) | `{"status":"ok","history":[{"bank_id","source","rev","document_id","content_sha256","size_bytes","author","message","metadata","created_at"},...],"retention":"..."}` |
-
-On `recall` and `search`, `/lung-memory/1` also emits best-effort `considered` and `recalled`
-accounting signals (`source: "lung-memory/1"`) via `Memory.record_feedback` without failing the
-request on accounting errors. Likewise, `/lung-memory/1` `record_feedback` delegates to
-`Memory.record_feedback`, and `/lung-memory/1` `accounting` delegates to `Memory.recall_accounting`
-(merging per-bank summaries when multiple `banks` are requested).
-For `recall`, every named bank must also permit recall under
-`effective_profile_config(profile, profile_config)['recall_allowed']` (e.g. `staging` banks are
-refused with `unavailable` / `scope`), and any `PermissionError` raised by `Memory` during
-`recall` or `search` is likewise mapped to `{"status":"unavailable","reason":"scope","detail":...}`.
-
-**Timing.** A `recall` takes about 5 s (the query-writer model call); a `search` has no model call and
-is faster. Callers should use a 30 s timeout.
-
-**Unknown bank.** Every bank a `recall` or `search` names, and the bank of a `delete_bank`, must
-exist; otherwise the reply is `{"status":"unavailable","reason":"scope","detail":"unknown bank: <name>",
-"retention":"..."}` (HTTP 200). All banks of a request are checked before anything runs, so one
-unknown bank fails the whole request (the detail names the first, in request order). A mistyped bank
-in a profile therefore fails loudly instead of reading as "nothing found". `retain` is unchanged: it
-is the one op that creates a bank, on first use, so it has no unknown-bank case. `detail` is an extra
-field for humans: lung's decoder (`decodeOutcome`, `decodeRetain`) reads `status`, `reason`, `id` and
-`records` and `retention` by name and ignores any other field. `delete_bank` of a name that does not
-start with `lung-scratch-` is refused with `{"status":"unavailable","reason":"scope","detail":
-"delete_bank is only allowed for lung-scratch-* banks","retention":"..."}`, and the bank is untouched.
-
-A record is `{"bank","id","text","source","date"}`: `bank` is the name the request used (never a
-bank the request did not name), `id` the document id, `text` the best-matching chunk, verbatim,
-`source` the note's stored source, `date` the note's date as `YYYY-MM-DD`. Ids are distinct in a
-reply (a note of many chunks is one record). Nothing found is `{"status":"ok","records":[],...}`
-(a bank that exists and has no matching note). Lung's decoder takes all of a
-reply or none of it, so a hit that has no source or no date is **left out** (never defaulted).
-Every note stored through `/retain` or `/lung-memory/1` has a source and a date, so this can only
-happen to a document written another way with a NULL or empty `source` (a direct database write);
-a date cannot be missing (the note's date, else its creation day). The service logs how many it left
-out.
-
-A failure is `{"status":"unavailable","reason":"<word>","retention":"..."}` (plus `detail` for
-`scope`) with HTTP **200**. The
-reasons this service gives: `provider` (a bank of another embedding dimension, the same text already
-stored under another source, no embedder, a recall that failed or any unexpected error), `timeout`
-(the database pool timed out, or the recall deadline was hit: a partial recall is never returned),
-`malformed` (a retain with a bank name that is not valid, or with blank text), `scope` (an unknown bank,
-a `PermissionError` from `Memory` such as `recall_allowed: false`, or a `delete_bank` of a non-scratch name). `transport`, `cost` and `retention` are the caller's to say;
-the service never gives them. If one of several banks
-cannot be read, the whole reply is `unavailable`: lung would otherwise believe it consulted them all.
-**400** is only for a body that parses as none of the supported ops (not JSON, not an object, an unknown
-`op`, a missing or wrongly typed field, an empty `bank` or `source` on a retain, an empty `bank` on a delete_bank, or invalid `rev`/`expected_rev`/`limit`/`offset`); its body is still
-`{"status":"unavailable","reason":"malformed","retention":"..."}`.
-
-`retention` is `"attested"` only when the operator sets `PROSPECTA_ZDR_ATTESTED=1` (exactly `1`: the
-operator asserts that the deployment's OpenRouter key or workspace is zero-data-retention);
-otherwise `"unattested"`. Prospecta does not enforce zero data retention; the flag is a claim, said on every reply
-(including a 400).
-
-```
-POST /lung-memory/1  {"op":"retain","bank":"lung-class-work","text":"Deploys go out on Tuesdays.","source":"lung/session-7"}
--> {"status":"retained","id":"6e664361-a6f0-40ad-b032-681928cfc6f4","retention":"unattested"}
-
-POST /lung-memory/1  {"op":"search","query":"when do deploys go out","banks":["lung-class-work"]}
--> {"status":"ok","records":[{"bank":"lung-class-work","id":"6e664361-a6f0-40ad-b032-681928cfc6f4",
-    "text":"Deploys go out on Tuesdays.","source":"lung/session-7","date":"2026-11-23"}],"retention":"unattested"}
-
-POST /lung-memory/1  {"op":"recall","task":"plan this week's release","banks":["lung-class-work","lung-domain-shop"]}
--> {"status":"ok","records":[],"retention":"attested"}                       (PROSPECTA_ZDR_ATTESTED=1)
-
-POST /lung-memory/1  {"op":"delete_bank","bank":"lung-scratch-run1"}
--> {"status":"deleted","bank":"lung-scratch-run1","documents":3,"retention":"unattested"}
-
-POST /lung-memory/1  {"op":"search","query":"x","banks":["lung-class-wrk"]}          (a mistyped bank)
--> {"status":"unavailable","reason":"scope","detail":"unknown bank: lung-class-wrk","retention":"unattested"}
-
-POST /lung-memory/1  {"op":"search","query":"x","banks":["narrow"]}          (a bank of another embedding dimension)
--> {"status":"unavailable","reason":"provider","retention":"unattested"}
-```
-
-**Versioned DB context and re-indexing modes (`Memory.doc_*`, `prospecta/docs_store.py`, `prospecta/docs_reindex.py`).**
 Versioned context documents (`doc_heads` and `document_revisions` from migration `0023`) are
-exposed on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, and
-`flush_docs_reindex(timeout=None)`. `doc_put` supports optimistic concurrency control via
-`expected_rev` (raising `RevisionConflictError` on mismatch, mapped by `/lung-memory/1` to
-`{"status":"conflict","expected_rev","actual_rev",...}` with HTTP 200). On `/lung-memory/1`,
-`DocumentNotFoundError` maps to `unavailable` / `scope`, `RevisionIntegrityError` (a failed
-`content_sha256` check during reverse-delta reconstruction) maps to `unavailable` / `provider`,
-and `ValueError`/`TypeError` (such as a blank `source`) maps to `unavailable` / `malformed`.
-Chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
-`PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`), `Memory(..., docs_reindex_mode=...)`, or
-per-call `Memory.doc_put(..., reindex="sync"|"async"|"none")`:
-- `"sync"`: chunks, embeds, and replaces `memory_items` inline in the same transaction (zero LLM calls).
-- `"async"`: commits the revision first, then schedules chunk re-indexing on a bounded background
-  executor (`DocsReindexer`), coalescing superseded revisions; callers can await completion with
-  `Memory.flush_docs_reindex()`.
-- `"none"`: writes only the versioned document and revision without touching `memory_items`.
+exposed over HTTP via `POST /docs/get`, `POST /docs/put`, `POST /docs/list`, and `POST /docs/history`,
+and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, and
+`flush_docs_reindex(timeout=None)`.
+
+- `POST /docs/get` (`{"bank"?, "source", "rev"?, "offset"?, "limit"?}`) performs an O(1) HEAD read
+  (or SHA-256-verified reverse-delta reconstruction for `rev >= 1`) and optionally slices by
+  1-indexed line `offset` (`>= 1`) and `limit` (`>= 1`), returning `content`, `total_lines`,
+  `line_offset`, `lines_returned`, and `truncated`.
+- `POST /docs/put` supports optimistic concurrency control via `expected_rev` (raising
+  `RevisionConflictError` in Python and returning `{"status":"conflict","expected_rev","actual_rev",...}`
+  over HTTP). Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
+  `content_sha256` checks return `{"status":"unavailable","reason":"provider",...}`.
+- Chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
+  `PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`), `Memory(..., docs_reindex_mode=...)`, or
+  per-call `Memory.doc_put(..., reindex="sync"|"async"|"none")`:
+  - `"sync"`: chunks, embeds, and replaces `memory_items` inline in the same transaction (zero LLM calls).
+  - `"async"`: commits the revision first, then schedules chunk re-indexing on a bounded background
+    executor (`DocsReindexer`), coalescing superseded revisions; callers can await completion with
+    `Memory.flush_docs_reindex()`.
+  - `"none"`: writes only the versioned document and revision without touching `memory_items`.
 
 **Recall feedback and accounting (`POST /feedback`, `GET /accounting`, `Memory`).** `POST /feedback`
 appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verified"`, `"unverified"`,

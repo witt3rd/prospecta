@@ -1,6 +1,6 @@
 """Bank profiles (migration 0021): task_domain | lived_experience | staging + profile_config,
 exposed via `prospecta create-bank --profile`, `GET/POST /banks`, and refused on
-`POST /lung-memory/1` recall when a staging bank is attached. Invented examples only."""
+`POST /lookup` recall when a staging bank is attached. Invented examples only."""
 from __future__ import annotations
 
 import argparse

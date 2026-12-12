@@ -69,8 +69,8 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
         self.assertNotIn("handle_not_implemented", serve_src)
         self.assertIn("prospecta_ep_dream_feedback_register", serve_src)
         self.assertIn("prospecta_ep_retain_banks_register", serve_src)
-        self.assertIn("prospecta_ep_lookup_lung_register", serve_src)
-        self.assertIn("prospecta_ep_retain_for_lung", serve_src)
+        self.assertIn("prospecta_ep_lookup_register", serve_src)
+        self.assertIn("prospecta_ep_retain_note", serve_src)
         self.assertIn("prospecta_pg_migrate_run", serve_src)
 
         for unit in (
@@ -81,7 +81,7 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
             "ep_retain_db.c",
             "ep_banks.c",
             "ep_retain.c",
-            "ep_lookup_lung.c",
+            "ep_lookup.c",
         ):
             self.assertIn(unit, build_sh, f"missing {unit} in scripts/build_serve.sh")
 

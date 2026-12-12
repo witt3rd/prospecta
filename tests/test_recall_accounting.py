@@ -1,5 +1,5 @@
 """Recall accounting (migration 0022): append-only recall_feedback, per-note note_accounting
-counters, POST /lung-memory/1 op=record_feedback and op=accounting, `prospecta stats --accounting`,
+counters, POST /feedback and GET /accounting, `prospecta stats --accounting`,
 and evidence-gated review candidates (never calendar-based). Invented examples only."""
 from __future__ import annotations
 

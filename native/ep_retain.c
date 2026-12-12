@@ -588,7 +588,7 @@ static bool metadata_matches_json(const char *have_meta_json, const jmin_val_t *
 }
 
 /* =========================================================================
- * Core retain execution shared by POST /retain and prospecta_ep_retain_for_lung
+ * Core retain execution shared by POST /retain and prospecta_ep_retain_note
  * ========================================================================= */
 
 typedef struct {
@@ -966,10 +966,10 @@ void prospecta_ep_handle_retain(
 }
 
 /* =========================================================================
- * Lung-memory/1 retain callback
+ * Programmatic note-retain callback
  * ========================================================================= */
 
-char *prospecta_ep_retain_for_lung(
+char *prospecta_ep_retain_note(
     void *user_data,
     const char *bank_id,
     const char *text,

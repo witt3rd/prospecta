@@ -97,8 +97,7 @@ is one more model call on every ask. *Evidence:* `docs/recall-stages.md`, "Stage
 
 `POST /lookup` (both questions and task forms) enforces `effective_profile_config(profile,
 profile_config)['recall_allowed']`: when `false` (`staging` banks by default, or any bank configured with
-`recall_allowed: false`), `/lookup` returns `403` (`POST /lung-memory/1` `recall` returns
-`unavailable` / `scope`).
+`recall_allowed: false`), `/lookup` returns `403`.
 
 ## Pitfalls
 

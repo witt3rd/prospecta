@@ -1,7 +1,7 @@
 #ifndef PROSPECTA_EP_PARITY_H
 #define PROSPECTA_EP_PARITY_H
 
-#include "ep_lookup_lung.h"
+#include "ep_lookup.h"
 #include "http_server.h"
 #include "pg_pool.h"
 
@@ -12,7 +12,7 @@ extern "C" {
 typedef struct prospecta_ep_parity_ctx {
     prospecta_pg_pool_t *pool;
     const char *default_bank_id;
-    prospecta_ep_lookup_lung_ctx_t *lookup_ctx;
+    prospecta_ep_lookup_ctx_t *lookup_ctx;
 } prospecta_ep_parity_ctx_t;
 
 /**

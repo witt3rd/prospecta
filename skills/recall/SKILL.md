@@ -75,8 +75,7 @@ already in the agent's context is excluded in SQL; every item is cited.
   automatic context unless an audit or replay asks for them.
 - **Banks with `recall_allowed=False` cannot be recalled.** `effective_profile_config(profile,
   profile_config)['recall_allowed']` defaults to `false` on `staging` banks (and `true` on `task_domain`
-  and `lived_experience`). `POST /lookup` refuses with `403` and `POST /lung-memory/1` `recall` refuses
-  with `unavailable` / `scope` unless `recall_allowed` is overridden to `true`. *Why:* unpromoted staging
+  and `lived_experience`). `POST /lookup` refuses with `403` unless `recall_allowed` is overridden to `true`. *Why:* unpromoted staging
   notes are isolated from live agent context.
 
 ## Related

@@ -2,7 +2,7 @@
 
 #include "embed_client.h"
 #include "ep_dream_feedback.h"
-#include "ep_lookup_lung.h"
+#include "ep_lookup.h"
 #include "ep_parity.h"
 #include "ep_retain_banks.h"
 #include "http_server.h"
@@ -131,7 +131,7 @@ static char *promote_note_cb(
     (void)tags_json;
     (void)metadata_json;
     int status = 0;
-    return prospecta_ep_retain_for_lung(
+    return prospecta_ep_retain_note(
         user_data,
         target_bank_id,
         content,
@@ -147,7 +147,7 @@ typedef struct serve_state {
     const char *default_bank_id;
     bool zdr_attested;
     prospecta_ep_retain_banks_ctx_t retain_banks_ctx;
-    prospecta_ep_lookup_lung_ctx_t lookup_lung_ctx;
+    prospecta_ep_lookup_ctx_t lookup_ctx;
     prospecta_ep_dream_feedback_ctx_t dream_feedback_ctx;
     prospecta_ep_parity_ctx_t parity_ctx;
 } serve_state_t;
@@ -330,13 +330,11 @@ int main(int argc, char **argv) {
             .default_bank_id = default_bank,
             .default_embedding_dim = embedding_dim,
         },
-        .lookup_lung_ctx = {
+        .lookup_ctx = {
             .pool = pool,
             .embed_client = embed_client,
             .default_bank_id = default_bank,
             .zdr_attested = (zdr != NULL && strcmp(zdr, "1") == 0),
-            .retain_fn = prospecta_ep_retain_for_lung,
-            .retain_user_data = NULL, /* set to &state.retain_banks_ctx below */
         },
         .dream_feedback_ctx = {
             .pool = pool,
@@ -345,11 +343,10 @@ int main(int argc, char **argv) {
             .promote_user_data = NULL, /* set to &state.retain_banks_ctx below */
         },
     };
-    state.lookup_lung_ctx.retain_user_data = &state.retain_banks_ctx;
     state.dream_feedback_ctx.promote_user_data = &state.retain_banks_ctx;
     state.parity_ctx.pool = pool;
     state.parity_ctx.default_bank_id = default_bank;
-    state.parity_ctx.lookup_ctx = &state.lookup_lung_ctx;
+    state.parity_ctx.lookup_ctx = &state.lookup_ctx;
 
     prospecta_http_server_config_t srv_cfg = {
         .host = host,
@@ -374,7 +371,7 @@ int main(int argc, char **argv) {
 
     if (prospecta_ep_dream_feedback_register(srv, &state.dream_feedback_ctx) != 0 ||
         prospecta_ep_retain_banks_register(srv, &state.retain_banks_ctx) != 0 ||
-        prospecta_ep_lookup_lung_register(srv, &state.lookup_lung_ctx) != 0 ||
+        prospecta_ep_lookup_register(srv, &state.lookup_ctx) != 0 ||
         prospecta_ep_parity_register(srv, &state.parity_ctx) != 0) {
         fprintf(stderr, "failed to register HTTP routes\n");
         prospecta_http_server_destroy(srv);

@@ -1,4 +1,4 @@
-"""Standalone C23 compile + ctypes Tier 1 tests for /lookup and /lung-memory/1."""
+"""Standalone C23 compile + ctypes Tier 1 tests for /lookup and /docs/*."""
 from __future__ import annotations
 
 import ctypes
@@ -19,8 +19,8 @@ from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _NATIVE_DIR = _REPO_ROOT / "native"
-_EP_C = _NATIVE_DIR / "ep_lookup_lung.c"
-_EP_H = _NATIVE_DIR / "ep_lookup_lung.h"
+_EP_C = _NATIVE_DIR / "ep_lookup.c"
+_EP_H = _NATIVE_DIR / "ep_lookup.h"
 _BUILD_CORE_SH = _REPO_ROOT / "scripts" / "build_core.sh"
 
 _LEAN_CANDIDATES = (
@@ -187,14 +187,12 @@ _RETAIN_CB = ctypes.CFUNCTYPE(
 )
 
 
-class _EpLookupLungCtx(ctypes.Structure):
+class _EpLookupCtx(ctypes.Structure):
     _fields_ = [
         ("pool", ctypes.c_void_p),
         ("embed_client", ctypes.c_void_p),
         ("default_bank_id", ctypes.c_char_p),
         ("zdr_attested", ctypes.c_bool),
-        ("retain_fn", ctypes.c_void_p),
-        ("retain_user_data", ctypes.c_void_p),
     ]
 
 
@@ -488,14 +486,14 @@ class _MockEmbedServer:
         self._thread.join(timeout=2.0)
 
 
-class TestNativeEpLookupLungArtifacts(unittest.TestCase):
+class TestNativeEpLookupArtifacts(unittest.TestCase):
     def test_required_sources_exist(self) -> None:
         self.assertTrue(_EP_H.is_file(), f"missing {_EP_H}")
         self.assertTrue(_EP_C.is_file(), f"missing {_EP_C}")
 
 
 @unittest.skipUnless(_has_native_deps(), "C23 compiler, libpq/libcurl headers, and Lean 4.35 / libprospecta_core.so required")
-class TestNativeEpLookupLung(unittest.TestCase):
+class TestNativeEpLookup(unittest.TestCase):
     _tmpdir: tempfile.TemporaryDirectory[str]
     _lib: ctypes.CDLL
     _core_lib: ctypes.CDLL
@@ -528,7 +526,7 @@ class TestNativeEpLookupLung(unittest.TestCase):
 
         cls._core_lib = ctypes.CDLL(str(core_so), mode=ctypes.RTLD_GLOBAL)
 
-        so_path = tmp_dir / "libprospecta_ep_lookup_lung_test.so"
+        so_path = tmp_dir / "libprospecta_ep_lookup_test.so"
         core_dir = str(core_so.parent)
         core_name = core_so.name.removeprefix("lib").removesuffix(".so")
         inc_flags = _find_libpq_include_flags()
@@ -596,18 +594,12 @@ class TestNativeEpLookupLung(unittest.TestCase):
             ctypes.c_void_p,
         ]
         lib.prospecta_ep_handle_lookup.restype = None
-        lib.prospecta_ep_handle_lung_memory.argtypes = [
-            ctypes.POINTER(_HttpRequest),
-            ctypes.POINTER(_HttpResponse),
-            ctypes.c_void_p,
-        ]
-        lib.prospecta_ep_handle_lung_memory.restype = None
 
-        lib.prospecta_ep_lookup_lung_register.argtypes = [
+        lib.prospecta_ep_lookup_register.argtypes = [
             ctypes.c_void_p,
-            ctypes.POINTER(_EpLookupLungCtx),
+            ctypes.POINTER(_EpLookupCtx),
         ]
-        lib.prospecta_ep_lookup_lung_register.restype = ctypes.c_int
+        lib.prospecta_ep_lookup_register.restype = ctypes.c_int
 
         cls._lib = lib
 
@@ -655,15 +647,13 @@ class TestNativeEpLookupLung(unittest.TestCase):
         srv = self._lib.prospecta_http_server_create(ctypes.byref(srv_cfg))
         self.assertTrue(srv)
 
-        ctx = _EpLookupLungCtx(
+        ctx = _EpLookupCtx(
             pool=pool,
             embed_client=embed_client,
             default_bank_id=default_bank_id,
             zdr_attested=zdr_attested,
-            retain_fn=ctypes.cast(retain_fn, ctypes.c_void_p) if retain_fn is not None else None,
-            retain_user_data=None,
         )
-        self.assertEqual(self._lib.prospecta_ep_lookup_lung_register(srv, ctypes.byref(ctx)), 0)
+        self.assertEqual(self._lib.prospecta_ep_lookup_register(srv, ctypes.byref(ctx)), 0)
         self.assertEqual(self._lib.prospecta_http_server_start(srv), 0)
         port = self._lib.prospecta_http_server_port(srv)
         return pg, pool, embed_client, srv, ctx, port
@@ -695,22 +685,20 @@ class TestNativeEpLookupLung(unittest.TestCase):
 
     def test_register_guards_and_unconfigured_pool(self) -> None:
         lib = self._lib
-        ctx = _EpLookupLungCtx(
+        ctx = _EpLookupCtx(
             pool=None,
             embed_client=None,
             default_bank_id=None,
             zdr_attested=False,
-            retain_fn=None,
-            retain_user_data=None,
         )
-        self.assertEqual(lib.prospecta_ep_lookup_lung_register(None, ctypes.byref(ctx)), -1)
+        self.assertEqual(lib.prospecta_ep_lookup_register(None, ctypes.byref(ctx)), -1)
 
         srv_cfg = _HttpServerConfig(host=b"127.0.0.1", port=0, num_workers=1)
         srv = lib.prospecta_http_server_create(ctypes.byref(srv_cfg))
         self.assertTrue(srv)
         try:
-            self.assertEqual(lib.prospecta_ep_lookup_lung_register(srv, None), -1)
-            self.assertEqual(lib.prospecta_ep_lookup_lung_register(srv, ctypes.byref(ctx)), 0)
+            self.assertEqual(lib.prospecta_ep_lookup_register(srv, None), -1)
+            self.assertEqual(lib.prospecta_ep_lookup_register(srv, ctypes.byref(ctx)), 0)
             self.assertEqual(lib.prospecta_http_server_start(srv), 0)
             port = lib.prospecta_http_server_port(srv)
 
@@ -718,11 +706,9 @@ class TestNativeEpLookupLung(unittest.TestCase):
             self.assertEqual(st_l, 503)
             self.assertEqual(data_l["error"], "database pool not configured")
 
-            st_m, data_m = self._http_post(port, "/lung-memory/1", {"op": "search", "query": "x", "banks": ["b"]})
-            self.assertEqual(st_m, 503)
-            self.assertEqual(data_m["status"], "unavailable")
-            self.assertEqual(data_m["reason"], "provider")
-            self.assertEqual(data_m["retention"], "unattested")
+            st_m, data_m = self._http_post(port, "/docs/get", {"source": "x.md"})
+            self.assertEqual(st_m, 500)
+            self.assertEqual(data_m["error"], "service misconfigured")
         finally:
             lib.prospecta_http_server_destroy(srv)
 
@@ -781,7 +767,7 @@ class TestNativeEpLookupLung(unittest.TestCase):
                 ({"questions": ["q"], "bank": ""}, 400),
                 ({"questions": ["q"], "bank": "bad bank!"}, 400),
                 ({"questions": ["q"], "bank": "no-such-bank"}, 404),
-                # Note: ep_lookup_lung.c check_bank_recall_allowed reads top-level "recall_allowed"
+                # Note: ep_lookup.c check_bank_recall_allowed reads top-level "recall_allowed"
                 # instead of "effective.recall_allowed" from prospecta_effective_profile_config.
                 ({"task": {"title": "", "ask": "do x"}}, 400),
                 ({"task": {"title": "t", "ask": "a"}, "limit": 5}, 400),
@@ -835,142 +821,7 @@ class TestNativeEpLookupLung(unittest.TestCase):
             self._stop_stack(pg, pool, embed_client, srv)
             embed_srv.close()
 
-    def test_lung_memory_recall_search_retain_delete_feedback_accounting(self) -> None:
-        doc1 = "20000000-0000-0000-0000-000000000001"
-        retained_uuid = "30000000-0000-0000-0000-000000000009"
-        retain_calls: list[tuple[str, str, str]] = []
-
-        @_RETAIN_CB
-        def retain_cb(_ud, bank, text, source, out_status, out_err):
-            retain_calls.append((bank.decode("utf-8"), text.decode("utf-8"), source.decode("utf-8")))
-            if text == b"fail-me":
-                out_status[0] = 400
-                out_err[0] = _c_strdup("bad text")
-                return 0
-            return _c_strdup(retained_uuid)
-
-        def pg_handler(sql: str, params: list[str | None]) -> dict[str, Any]:
-            if "DELETE FROM banks" in sql:
-                return {"cols": [], "rows": [], "tag": "DELETE 1"}
-            if "FROM banks WHERE bank_id" in sql:
-                if params[0] in ("work-bank", "lung-scratch-1"):
-                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [[params[0], "3", "task_domain", "{}"]]}
-                if params[0] == "stage-bank":
-                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [["stage-bank", "3", "staging", "{}"]]}
-                return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": []}
-            if "numnode(websearch_to_tsquery" in sql:
-                return {"cols": ["no_stem", "no_simple"], "rows": [["f", "f"]]}
-            if "FROM fused f JOIN memory_items" in sql:
-                return {
-                    "cols": [
-                        "id", "document_id", "source", "content", "original_chunk",
-                        "metadata", "created_on", "sem_rank", "stem_rank", "exact_rank",
-                        "rrf_score", "exact_snippet", "date_rank",
-                    ],
-                    "rows": [
-                        ["c1", doc1, "runbook.md", "deploy Tuesday", "Deploys go out on Tuesdays.", "{}", "2026-04-12", None, "1", "1", "0.045", "Deploys go out on <<Tuesdays>>.", None],
-                    ],
-                }
-            if "SELECT 1 FROM documents" in sql:
-                return {"cols": ["one"], "rows": [["1"]]} if params[1] == doc1 else {"cols": ["one"], "rows": []}
-            if "INSERT INTO recall_feedback" in sql:
-                return {"cols": ["id", "created_at"], "rows": [["77", "2026-04-15T12:00:00.000000+00:00"]]}
-            if "INSERT INTO note_accounting" in sql:
-                if len(params) == 4:
-                    return {"cols": [], "rows": [], "tag": "INSERT 0 1"}
-                return {
-                    "cols": [
-                        "bank_id", "document_id", "considered", "recalled",
-                        "used", "harmful", "verification_status", "last_feedback_at",
-                    ],
-                    "rows": [[
-                        params[0], params[1], params[2], params[3], params[4], params[5],
-                        params[6] or "unverified", "2026-04-15T12:00:00.000000+00:00",
-                    ]],
-                }
-            if "SELECT count(*) FROM documents" in sql:
-                return {"cols": ["count"], "rows": [["3"]]}
-            if "DELETE FROM documents" in sql:
-                return {"cols": [], "rows": [], "tag": "DELETE 3"}
-            if "DELETE FROM banks" in sql:
-                return {"cols": [], "rows": [], "tag": "DELETE 1"}
-            if "COUNT(*) FILTER" in sql:
-                return {"cols": ["n", "c", "r", "u", "h", "uv", "vf", "hm", "sp"], "rows": [["1", "2", "1", "1", "0", "0", "1", "0", "0"]]}
-            if "FROM note_accounting na JOIN documents" in sql:
-                return {
-                    "cols": ["bank_id", "document_id", "source", "considered", "recalled", "used", "harmful", "verification_status", "last_feedback_at"],
-                    "rows": [["work-bank", doc1, "runbook.md", "2", "1", "0", "1", "harmful", "2026-04-15T12:00:00.000000+00:00"]],
-                }
-            return {"cols": [], "rows": []}
-
-        pg, pool, embed_client, srv, _ctx, port = self._start_stack(
-            pg_handler, zdr_attested=True, retain_fn=retain_cb
-        )
-        try:
-            # Malformed / unknown op
-            st, bad = self._http_post(port, "/lung-memory/1", {"op": "nope"})
-            self.assertEqual(st, 400)
-            self.assertEqual(bad["reason"], "malformed")
-            self.assertEqual(bad["retention"], "attested")
-
-            # recall on valid bank -> ok + best-effort considered/recalled accounting
-            st, rec_ok = self._http_post(port, "/lung-memory/1", {"op": "recall", "task": "Tuesday", "banks": ["work-bank"]})
-            self.assertEqual(st, 200, rec_ok)
-            self.assertEqual(rec_ok["status"], "ok")
-            self.assertEqual(len(rec_ok["records"]), 1)
-
-            # search on unknown bank -> unavailable scope
-            st, unk = self._http_post(port, "/lung-memory/1", {"op": "search", "query": "x", "banks": ["missing"]})
-            self.assertEqual(st, 200)
-            self.assertEqual(unk["reason"], "scope")
-
-            # search on valid bank -> ok + best-effort considered/recalled accounting
-            st, ok = self._http_post(port, "/lung-memory/1", {"op": "search", "query": "Tuesday", "banks": ["work-bank"]})
-            self.assertEqual(st, 200, ok)
-            self.assertEqual(ok["status"], "ok")
-            self.assertEqual(ok["retention"], "attested")
-            self.assertEqual(len(ok["records"]), 1)
-            self.assertEqual(ok["records"][0]["id"], doc1)
-            self.assertTrue(any("INSERT INTO recall_feedback" in q for q, _ in pg.extended_queries))
-
-            # retain -> retained + callback failure -> malformed
-            st, ret = self._http_post(port, "/lung-memory/1", {"op": "retain", "bank": "work-bank", "text": "hello", "source": "s.md"})
-            self.assertEqual(st, 200, ret)
-            self.assertEqual(ret["status"], "retained")
-            self.assertEqual(ret["id"], retained_uuid)
-            self.assertEqual(retain_calls[0], ("work-bank", "hello", "s.md"))
-
-            st, ret_err = self._http_post(port, "/lung-memory/1", {"op": "retain", "bank": "work-bank", "text": "fail-me", "source": "s.md"})
-            self.assertEqual(st, 200)
-            self.assertEqual(ret_err["reason"], "malformed")
-
-            # delete_bank: non-scratch refused, scratch deleted
-            st, del_ref = self._http_post(port, "/lung-memory/1", {"op": "delete_bank", "bank": "work-bank"})
-            self.assertEqual(st, 200)
-            self.assertEqual(del_ref["reason"], "scope")
-
-            st, del_ok = self._http_post(port, "/lung-memory/1", {"op": "delete_bank", "bank": "lung-scratch-1"})
-            self.assertEqual(st, 200, del_ok)
-            self.assertEqual(del_ok["status"], "deleted", del_ok)
-            self.assertEqual(del_ok["documents"], 3)
-
-            # record_feedback + accounting
-            st, fb = self._http_post(
-                port,
-                "/lung-memory/1",
-                {"op": "record_feedback", "bank": "work-bank", "document_id": doc1, "signal": "used"},
-            )
-            self.assertEqual(st, 200, fb)
-            self.assertEqual(fb["accounting"]["used"], 1)
-
-            st, acc = self._http_post(port, "/lung-memory/1", {"op": "accounting", "bank": "work-bank"})
-            self.assertEqual(st, 200, acc)
-            self.assertEqual(acc["accounting"]["notes_tracked"], 1)
-            self.assertEqual(acc["accounting"]["review_candidates"][0]["reasons"], ["harmful_feedback"])
-        finally:
-            self._stop_stack(pg, pool, embed_client, srv)
-
-    def test_lung_memory_versioned_docs_ops(self) -> None:
+    def test_docs_routes_and_line_slice(self) -> None:
         v1_text = "alpha\nbeta\ngamma\n"
         v2_text = "alpha\nbeta-2\ngamma\ndelta\n"
         v1_sha = hashlib.sha256(v1_text.encode("utf-8")).hexdigest()
@@ -1042,57 +893,77 @@ class TestNativeEpLookupLung(unittest.TestCase):
 
         pg, pool, embed_client, srv, _ctx, port = self._start_stack(pg_handler)
         try:
-            # doc_get missing on lung_wire (path) -> not_found
-            st, nf = self._http_post(port, "/lung-memory/1", {"op": "doc_get", "bank": "docs-bank", "path": "guide.md"})
-            self.assertEqual(st, 200)
-            self.assertEqual(nf["status"], "not_found")
-
-            # doc_put v1 (created)
+            # POST /docs/put v1 (created)
             st, p1 = self._http_post(
                 port,
-                "/lung-memory/1",
-                {"op": "doc_put", "bank": "docs-bank", "source": "guide.md", "content": v1_text, "expected_rev": 0, "author": "alice", "message": "init"},
+                "/docs/put",
+                {"bank": "docs-bank", "source": "guide.md", "content": v1_text, "expected_rev": 0, "author": "alice", "message": "init"},
             )
             self.assertEqual(st, 200, p1)
             self.assertEqual(p1["result"]["status"], "created")
             self.assertEqual(p1["result"]["rev"], 1)
 
-            # doc_put conflict on wrong expected_rev
+            # POST /docs/put conflict on wrong expected_rev
             st, conf = self._http_post(
                 port,
-                "/lung-memory/1",
-                {"op": "doc_put", "bank": "docs-bank", "source": "guide.md", "content": v2_text, "expected_rev": 9},
+                "/docs/put",
+                {"bank": "docs-bank", "source": "guide.md", "content": v2_text, "expected_rev": 9},
             )
             self.assertEqual(st, 200, conf)
             self.assertEqual(conf["status"], "conflict")
+            self.assertEqual(conf["expected_rev"], 9)
             self.assertEqual(conf["actual_rev"], 1)
 
-            # doc_put v2 (updated via libprospecta_core reverse delta)
+            # POST /docs/put v2 (updated)
             st, p2 = self._http_post(
                 port,
-                "/lung-memory/1",
-                {"op": "doc_put", "bank": "docs-bank", "source": "guide.md", "content": v2_text, "expected_rev": 1, "author": "alice", "message": "update"},
+                "/docs/put",
+                {"bank": "docs-bank", "source": "guide.md", "content": v2_text, "expected_rev": 1, "author": "alice", "message": "update"},
             )
             self.assertEqual(st, 200, p2)
             self.assertEqual(p2["result"]["status"], "updated")
             self.assertEqual(p2["result"]["rev"], 2)
 
-            # doc_get rev=1 reconstructs v1_text via prospecta_doc_apply_reverse_delta and verifies sha256
-            st, g1 = self._http_post(port, "/lung-memory/1", {"op": "doc_get", "bank": "docs-bank", "source": "guide.md", "rev": 1})
-            self.assertEqual(st, 200, g1)
-            self.assertEqual(g1["doc"]["rev"], 1)
-            self.assertEqual(g1["doc"]["head_rev"], 2)
-            self.assertEqual(g1["doc"]["content"], v1_text)
+            # POST /docs/get HEAD full
+            st, g_head = self._http_post(port, "/docs/get", {"bank": "docs-bank", "source": "guide.md"})
+            self.assertEqual(st, 200, g_head)
+            self.assertEqual(g_head["doc"]["content"], v2_text)
+            self.assertEqual(g_head["doc"]["total_lines"], 4)
+            self.assertEqual(g_head["doc"]["line_offset"], 1)
+            self.assertEqual(g_head["doc"]["lines_returned"], 4)
+            self.assertFalse(g_head["doc"]["truncated"])
 
-            # doc_list + doc_history
-            st, lst = self._http_post(port, "/lung-memory/1", {"op": "doc_list", "bank": "docs-bank", "prefix": "guide"})
-            self.assertEqual(st, 200, lst)
-            self.assertEqual(len(lst["docs"]), 1)
-            self.assertEqual(lst["docs"][0]["head_rev"], 2)
+            # POST /docs/get HEAD with line-range offset=2, limit=2
+            st, g_slice = self._http_post(
+                port, "/docs/get", {"bank": "docs-bank", "source": "guide.md", "offset": 2, "limit": 2}
+            )
+            self.assertEqual(st, 200, g_slice)
+            self.assertEqual(g_slice["doc"]["content"], "beta-2\ngamma\n")
+            self.assertEqual(g_slice["doc"]["total_lines"], 4)
+            self.assertEqual(g_slice["doc"]["line_offset"], 2)
+            self.assertEqual(g_slice["doc"]["lines_returned"], 2)
+            self.assertTrue(g_slice["doc"]["truncated"])
 
-            st, hist = self._http_post(port, "/lung-memory/1", {"op": "doc_history", "bank": "docs-bank", "source": "guide.md"})
-            self.assertEqual(st, 200, hist)
-            self.assertEqual(len(hist["history"]), 2)
-            self.assertEqual(hist["versions"][0]["version"], 2)
+            # POST /docs/get rev=1 (reverse-delta reconstruction)
+            st, g_v1 = self._http_post(port, "/docs/get", {"bank": "docs-bank", "source": "guide.md", "rev": 1})
+            self.assertEqual(st, 200, g_v1)
+            self.assertEqual(g_v1["doc"]["content"], v1_text)
+            self.assertEqual(g_v1["doc"]["rev"], 1)
+            self.assertEqual(g_v1["doc"]["total_lines"], 3)
+
+            # POST /docs/list and POST /docs/history
+            st, dl = self._http_post(port, "/docs/list", {"bank": "docs-bank"})
+            self.assertEqual(st, 200, dl)
+            self.assertEqual(len(dl["docs"]), 1)
+            self.assertEqual(dl["docs"][0]["source"], "guide.md")
+
+            st, dh = self._http_post(port, "/docs/history", {"bank": "docs-bank", "source": "guide.md"})
+            self.assertEqual(st, 200, dh)
+            self.assertEqual(len(dh["history"]), 2)
+            self.assertEqual(dh["history"][0]["rev"], 2)
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
+
+
+if __name__ == "__main__":
+    unittest.main()

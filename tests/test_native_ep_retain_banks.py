@@ -550,7 +550,7 @@ class TestNativeEpRetainBanks(unittest.TestCase):
         ]
         lib.prospecta_ep_retain_banks_register.restype = ctypes.c_int
 
-        lib.prospecta_ep_retain_for_lung.argtypes = [
+        lib.prospecta_ep_retain_note.argtypes = [
             ctypes.c_void_p,
             ctypes.c_char_p,
             ctypes.c_char_p,
@@ -558,7 +558,7 @@ class TestNativeEpRetainBanks(unittest.TestCase):
             ctypes.POINTER(ctypes.c_int),
             ctypes.POINTER(ctypes.c_void_p),
         ]
-        lib.prospecta_ep_retain_for_lung.restype = ctypes.c_void_p
+        lib.prospecta_ep_retain_note.restype = ctypes.c_void_p
 
         cls._lib = lib
 
@@ -883,7 +883,7 @@ class TestNativeEpRetainBanks(unittest.TestCase):
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
 
-    def test_post_retain_and_retain_for_lung(self) -> None:
+    def test_post_retain_and_retain_note(self) -> None:
         banks: dict[str, int] = {"work-bank": 3, "mismatch-bank": 768}
         docs: dict[tuple[str, str], dict[str, Any]] = {}
         next_doc_num = {"n": 1}
@@ -1026,10 +1026,10 @@ class TestNativeEpRetainBanks(unittest.TestCase):
             self.assertEqual(r3["status"], "replaced")
             self.assertNotEqual(r3["document_id"], doc_id_1)
 
-            # 5. Direct C callback: prospecta_ep_retain_for_lung
+            # 5. Direct C callback: prospecta_ep_retain_note
             out_status = ctypes.c_int(0)
             out_err = ctypes.c_void_p(0)
-            bad_ptr = self._lib.prospecta_ep_retain_for_lung(
+            bad_ptr = self._lib.prospecta_ep_retain_note(
                 ctypes.byref(ctx), b"bad bank!", b"text", b"s.md", ctypes.byref(out_status), ctypes.byref(out_err)
             )
             self.assertFalse(bad_ptr)
@@ -1039,14 +1039,14 @@ class TestNativeEpRetainBanks(unittest.TestCase):
 
             out_status.value = 0
             out_err.value = 0
-            ok_ptr = self._lib.prospecta_ep_retain_for_lung(
-                ctypes.byref(ctx), b"lung-auto", b"Lung retained text.", b"lung.md", ctypes.byref(out_status), ctypes.byref(out_err)
+            ok_ptr = self._lib.prospecta_ep_retain_note(
+                ctypes.byref(ctx), b"auto-bank", b"Programmatic retained text.", b"auto.md", ctypes.byref(out_status), ctypes.byref(out_err)
             )
             self.assertTrue(ok_ptr)
-            lung_doc_id = ctypes.cast(ok_ptr, ctypes.c_char_p).value.decode("utf-8")
+            auto_doc_id = ctypes.cast(ok_ptr, ctypes.c_char_p).value.decode("utf-8")
             _LIBC.free(ok_ptr)
-            self.assertTrue(lung_doc_id.startswith("50000000-"))
-            self.assertIn("lung-auto", banks)
+            self.assertTrue(auto_doc_id.startswith("50000000-"))
+            self.assertIn("auto-bank", banks)
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
             embed_srv.close()
