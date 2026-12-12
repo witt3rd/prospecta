@@ -15,6 +15,40 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence
 
+from prospecta import _core_ffi
+
+
+def _ext_call(symbol: str, payload: dict[str, Any]) -> dict[str, Any]:
+    lib = _core_ffi.load_core_library()
+    resp = _core_ffi.call_lean_json(lib, symbol, payload)
+    if resp.get("status") != "ok":
+        raise ValueError(f"{symbol} failed: {resp.get('error', resp)}")
+    return resp
+
+
+def _acl_dict(acl: "AclFilter") -> dict[str, Any]:
+    return {
+        "principal": acl.principal,
+        "authorized_scopes": list(acl.authorized_scopes),
+        "allow_shared": bool(acl.allow_shared),
+    }
+
+
+def _scope_dict(scope: "VisibilityScope") -> dict[str, Any]:
+    return {
+        "kind": scope.kind,
+        "principals": list(scope.principals),
+        "scope_id": scope.scope_id,
+    }
+
+
+def _scope_from_dict(d: dict[str, Any]) -> "VisibilityScope":
+    return VisibilityScope(
+        kind=d["kind"],
+        principals=tuple(d.get("principals") or ()),
+        scope_id=d.get("scope_id"),
+    )
+
 VisibilityKind = Literal["confined", "scoped", "shared"]
 StandingKind = Literal["active", "disputed", "retracted"]
 
@@ -50,12 +84,7 @@ class PromotionAttestation:
     grant_recorded: bool
 
     def is_valid(self) -> bool:
-        return (
-            self.sanitized
-            and self.floor_preserved
-            and self.eval_certified
-            and self.grant_recorded
-        )
+        return bool(_ext_call("prospecta_lean_ext_can_promote_overlay_json", self.to_dict())["allowed"])
 
     def to_dict(self) -> dict[str, bool]:
         return {
@@ -67,36 +96,22 @@ class PromotionAttestation:
 
 
 def can_read(acl: AclFilter, scope: VisibilityScope) -> bool:
-    """Unified read gate across recall, dream, overlay promotion, and graph query."""
-    if scope.kind == "confined":
-        return acl.principal in scope.principals
-    if scope.kind == "scoped":
-        return scope.scope_id is not None and scope.scope_id in acl.authorized_scopes
-    return acl.allow_shared
+    """Unified read gate across recall, dream, overlay promotion, and graph query (Lean->C23 FFI)."""
+    return bool(
+        _ext_call(
+            "prospecta_lean_ext_can_read_json",
+            {"acl": _acl_dict(acl), "scope": _scope_dict(scope)},
+        )["allowed"]
+    )
 
 
 def strict_scope_meet(s1: VisibilityScope, s2: VisibilityScope) -> VisibilityScope:
-    """Most restrictive visibility scope of two scopes (never escalates visibility)."""
-    if s1.kind == "confined" and s2.kind == "confined":
-        p2 = set(s2.principals)
-        return VisibilityScope("confined", principals=tuple(p for p in s1.principals if p in p2))
-    if (s1.kind == "confined" and s2.kind == "scoped") or (
-        s1.kind == "scoped" and s2.kind == "confined"
-    ):
-        return VisibilityScope("confined", principals=())
-    if s1.kind == "confined" and s2.kind == "shared":
-        return s1
-    if s1.kind == "shared" and s2.kind == "confined":
-        return s2
-    if s1.kind == "scoped" and s2.kind == "scoped":
-        if s1.scope_id is not None and s1.scope_id == s2.scope_id:
-            return s1
-        return VisibilityScope("confined", principals=())
-    if s1.kind == "scoped" and s2.kind == "shared":
-        return s1
-    if s1.kind == "shared" and s2.kind == "scoped":
-        return s2
-    return VisibilityScope("shared")
+    """Most restrictive visibility scope of two scopes (never escalates visibility; Lean->C23 FFI)."""
+    resp = _ext_call(
+        "prospecta_lean_ext_strict_scope_meet_json",
+        {"s1": _scope_dict(s1), "s2": _scope_dict(s2)},
+    )
+    return _scope_from_dict(resp["scope"])
 
 
 def is_visible(
@@ -104,10 +119,17 @@ def is_visible(
     provenance: Sequence[dict[str, Any]],
     retracted_keys: set[str],
 ) -> bool:
-    """Active standing and no provenance ref in retracted_keys."""
-    if standing != "active":
-        return False
-    return not any(ref.get("source_key") in retracted_keys for ref in provenance)
+    """Active standing and no provenance ref in retracted_keys (Lean->C23 FFI)."""
+    prov_norm = [
+        {"source_key": str(ref.get("source_key", "")), "content_hash": str(ref.get("content_hash", ""))}
+        for ref in provenance
+    ]
+    return bool(
+        _ext_call(
+            "prospecta_lean_ext_is_visible_json",
+            {"standing": standing, "provenance": prov_norm, "retracted": sorted(retracted_keys)},
+        )["visible"]
+    )
 
 
 def soft_retract_source(

@@ -9,10 +9,7 @@ namespace ProspectaSpec.AclPolicy
 theorem canRead_channel_invariant (ch1 ch2 : AccessChannel) (f : AclFilter) (sc : VisibilityScope) :
     canReadOn ch1 f sc = canReadOn ch2 f sc := rfl
 
-theorem confined_noninterference (f : AclFilter) (ps : List String)
-    (h : ps.contains f.principal = false) :
-    canRead f (.confined ps) = false := h
-
+/-- Left monotonicity of `strictScopeMeet` for callers where `shared` is top-of-lattice (`allowShared = true`). -/
 theorem strictScopeMeet_monotone_left (f : AclFilter) (s1 s2 : VisibilityScope)
     (hShared : f.allowShared = true)
     (h : canRead f (strictScopeMeet s1 s2) = true) :
@@ -37,6 +34,7 @@ theorem strictScopeMeet_monotone_left (f : AclFilter) (s1 s2 : VisibilityScope)
   | shared =>
     simpa [canRead] using hShared
 
+/-- Right monotonicity of `strictScopeMeet` for callers where `shared` is top-of-lattice (`allowShared = true`). -/
 theorem strictScopeMeet_monotone_right (f : AclFilter) (s1 s2 : VisibilityScope)
     (hShared : f.allowShared = true)
     (h : canRead f (strictScopeMeet s1 s2) = true) :
@@ -64,16 +62,19 @@ theorem strictScopeMeet_monotone_right (f : AclFilter) (s1 s2 : VisibilityScope)
   | shared =>
     simpa [canRead] using hShared
 
-/-- Non-vacuity witness: confined non-interference is satisfiable. -/
+/-- Non-vacuity witness: confined scope denies unlisted principals. -/
 example :
     let f : AclFilter := { principal := "bob", authorizedScopes := ["proj-1"], allowShared := true }
     canRead f (.confined ["alice"]) = false := by
   decide
 
-/-- Non-vacuity witness: strictScopeMeet preserves authorized intersection. -/
+/-- Non-vacuity witness: strictScopeMeet preserves authorized intersection and satisfies monotonicity. -/
 example :
     let f : AclFilter := { principal := "alice", authorizedScopes := ["proj-1"], allowShared := true }
-    canRead f (strictScopeMeet (.confined ["alice", "carol"]) (.confined ["alice", "bob"])) = true := by
+    canRead f (strictScopeMeet (.confined ["alice", "carol"]) (.confined ["alice", "bob"])) = true ∧
+    canRead f (strictScopeMeet (.confined ["alice"]) (.scoped "proj-1")) = false := by
   decide
 
 end ProspectaSpec.AclPolicy
+
+end

@@ -38,7 +38,7 @@ Logo: docs/assets/prospecta-logo.png
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- Pure decision/policy/scoring/fusion/chunking/dream/docs-store logic lives in Lean (`spec/ProspectaSpec/`) and is invoked via `libprospecta_core.so` (`prospecta/_core_ffi.py`). Keep zero `sorry`/`admit`/`axiom` in `spec/`, and keep Lean specs, `ProspectaSpec.FFI.*`, and Python/C callers in sync.
+- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay logic MUST live in Lean 4.36.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from Python (`prospecta/_core_ffi.py`) and/or C23 `prospecta-serve` with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
 - An applied migration (`0001`–`0023`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.
@@ -60,4 +60,4 @@ these skills via `.land/land-direct`; every recall change states the skill it fo
 
 ## Landing (`vbm-land`)
 
-Land directly to `main` with `.land/land-direct` (never open a PR, never push `main` by hand). `.land/` is protected (`LAND_PROTECTED=.land/* scripts/tier1.sh`). Area-scoped Tier 1 rules live in `.land/areas.json` (`docs/plans/*` is inert for steward planning waves).
+**Strict `vbm-land` direct landing (zero PRs):** Every change MUST land directly to `main` via `.land/land-direct` from a worktree under `*.wt/` on a build host. **Never open or merge a GitHub PR** and never push `main` by hand — `protect-main` enforces fast-forward-only history, and `.land/land-direct` is the sole gatekeeper. `.land/` is protected (`LAND_PROTECTED=.land/* scripts/tier1.sh`). Area-scoped Tier 1 rules live in `.land/areas.json` (`docs/plans/*` is inert for steward planning waves).

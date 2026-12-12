@@ -17,7 +17,7 @@ structure PromotionAttestation where
   floorPreserved : Bool
   evalCertified : Bool
   grantRecorded : Bool
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Promotion is permitted iff all four gates pass. -/
 def canPromoteOverlay (att : PromotionAttestation) : Bool :=
@@ -30,7 +30,7 @@ structure RollupItem where
   scope : VisibilityScope
   standing : Standing
   provenance : List ProvenanceRef
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Filter items strictly past `watermark` that pass both ACL and provenance visibility. -/
 def eligibleRollupItems (f : AclFilter) (retracted : List String)
@@ -55,3 +55,5 @@ def nextWatermark (watermark : Nat) (items : List RollupItem) : Nat :=
   items.foldl (fun acc x => max acc x.seq) watermark
 
 end ProspectaSpec.OverlayDream
+
+end

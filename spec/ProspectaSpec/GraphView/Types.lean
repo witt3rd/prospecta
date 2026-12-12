@@ -17,7 +17,7 @@ structure GraphNode where
   scope : VisibilityScope
   standing : Standing
   provenance : List ProvenanceRef
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- A directed typed relationship edge between two entity nodes. -/
 structure GraphEdge where
@@ -28,13 +28,13 @@ structure GraphEdge where
   scope : VisibilityScope
   standing : Standing
   provenance : List ProvenanceRef
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Knowledge graph container. -/
 structure Graph where
   nodes : List GraphNode
   edges : List GraphEdge
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 def nodeVisible (f : AclFilter) (retracted : List String) (n : GraphNode) : Bool :=
   canRead f n.scope &&
@@ -54,13 +54,16 @@ def closedSubgraph (f : AclFilter) (retracted : List String) (g : Graph) : Graph
     edgeVisible f retracted e && visIds.contains e.srcId && visIds.contains e.dstId
   { nodes := visNodes, edges := visEdges }
 
-/-- Merge two entity nodes: takes `strictScopeMeet` (never escalating visibility)
+/-- Merge two entity nodes: takes `strictScopeMeet` (never escalating visibility),
+monotone `meetStanding` (`.retracted` is absorbing, never downgraded to `.disputed`),
 and unions provenance chains. -/
 def mergeNodes (a b : GraphNode) : GraphNode :=
   { id := a.id
     entityType := a.entityType
     scope := strictScopeMeet a.scope b.scope
-    standing := if a.standing == .active && b.standing == .active then .active else .disputed
+    standing := meetStanding a.standing b.standing
     provenance := a.provenance ++ b.provenance }
 
 end ProspectaSpec.GraphView
+
+end

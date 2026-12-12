@@ -12,7 +12,7 @@ inductive VisibilityScope where
   | confined (principals : List String)
   | scoped (scopeId : String)
   | shared
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The four memory access channels governed by the unified ACL gate. -/
 inductive AccessChannel where
@@ -20,14 +20,14 @@ inductive AccessChannel where
   | dream
   | overlayPromotion
   | graphQuery
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Caller-supplied resolved ACL filter. -/
 structure AclFilter where
   principal : String
   authorizedScopes : List String
   allowShared : Bool := true
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Unified read authorization predicate across all memory channels. -/
 def canRead (f : AclFilter) : VisibilityScope → Bool
@@ -40,7 +40,7 @@ def canReadOn (_ch : AccessChannel) (f : AclFilter) (sc : VisibilityScope) : Boo
   canRead f sc
 
 /-- Strict meet (most restrictive) visibility scope of two scopes.
-Never widens visibility beyond either operand. -/
+For callers where `shared` is top-of-lattice (`allowShared = true`), never widens visibility beyond either operand. -/
 def strictScopeMeet (s1 s2 : VisibilityScope) : VisibilityScope :=
   match s1, s2 with
   | .confined ps1, .confined ps2 =>
@@ -56,3 +56,5 @@ def strictScopeMeet (s1 s2 : VisibilityScope) : VisibilityScope :=
   | .shared, .shared => .shared
 
 end ProspectaSpec.AclPolicy
+
+end

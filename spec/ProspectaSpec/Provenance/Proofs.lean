@@ -6,6 +6,18 @@ public import ProspectaSpec.Provenance.Types
 
 namespace ProspectaSpec.Provenance
 
+theorem Standing.ofString?_toString (s : Standing) : Standing.ofString? s.toString = some s := by
+  cases s <;> rfl
+
+theorem meetStanding_retracted_sticky (a b : Standing)
+    (h : a = .retracted ∨ b = .retracted) :
+    meetStanding a b = .retracted := by
+  cases a <;> cases b <;> simp [meetStanding] at h ⊢
+
+theorem meetStanding_active_iff (a b : Standing) :
+    meetStanding a b = .active ↔ a = .active ∧ b = .active := by
+  cases a <;> cases b <;> simp [meetStanding]
+
 theorem non_active_hidden (retracted : List String) (item : DerivedItem)
     (h : item.standing ≠ .active) :
     isVisible retracted item = false := by
@@ -33,11 +45,16 @@ theorem soft_retract_monotone (retracted : List String) (k : String) (item : Der
   · simp [isVisible, hs]
   · simp [isVisible, hs]
 
-/-- Non-vacuity witness: soft-retracting a source key hides the dependent item. -/
+/-- Non-vacuity witness: soft-retracting a source key hides the dependent item in `filterVisible`. -/
 example :
-    let item : DerivedItem :=
+    let item1 : DerivedItem :=
       { id := "note-1", standing := .active, provenance := [{ sourceKey := "src-1", contentHash := "h1" }] }
-    isVisible [] item = true ∧ isVisible (softRetract [] "src-1") item = false := by
+    let item2 : DerivedItem :=
+      { id := "note-2", standing := .active, provenance := [{ sourceKey := "src-2", contentHash := "h2" }] }
+    (filterVisible [] [item1, item2]).length = 2 ∧
+    (filterVisible (softRetract [] "src-1") [item1, item2]).map (·.id) = ["note-2"] := by
   decide
 
 end ProspectaSpec.Provenance
+
+end
