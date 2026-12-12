@@ -37,3 +37,6 @@ public import ProspectaSpec.GraphView.Types
 public import ProspectaSpec.GraphView.Proofs
 public import ProspectaSpec.OverlayDream.Types
 public import ProspectaSpec.OverlayDream.Proofs
+
+public import ProspectaSpec.EpochSkeletal.Types
+public import ProspectaSpec.EpochSkeletal.Proofs

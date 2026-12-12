@@ -26,6 +26,7 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_ProfilePolicy(uin
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Stages(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Extensions(uint8_t builtin);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_EpochSkeletal(uint8_t builtin);
 
 /* @[export] symbols in ProspectaSpec.FFI.Extensions */
 extern lean_object *prospecta_lean_ext_can_read_json(lean_object *req_json);
@@ -35,6 +36,7 @@ extern lean_object *prospecta_lean_ext_closed_subgraph_json(lean_object *req_jso
 extern lean_object *prospecta_lean_ext_merge_nodes_json(lean_object *req_json);
 extern lean_object *prospecta_lean_ext_can_promote_overlay_json(lean_object *req_json);
 extern lean_object *prospecta_lean_ext_eligible_rollup_json(lean_object *req_json);
+extern lean_object *prospecta_lean_epoch_skeletonize_json(lean_object *req_json);
 
 /* @[export] symbols in ProspectaSpec.FFI.Runtime */
 extern uint32_t prospecta_lean_ping(uint32_t x);
@@ -151,6 +153,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_SourceContract,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Stages,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Extensions,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_EpochSkeletal,
     };
 
     const size_t n_mods = sizeof(initializers) / sizeof(initializers[0]);
@@ -586,4 +589,12 @@ char *prospecta_ext_can_promote_overlay_json(const char *req_json) {
 
 char *prospecta_ext_eligible_rollup_json(const char *req_json) {
     return call_lean_str1(prospecta_lean_ext_eligible_rollup_json, req_json);
+}
+
+/* =========================================================================
+ * EpochSkeletal
+ * ========================================================================= */
+
+char *prospecta_epoch_skeletonize_json(const char *req_json) {
+    return call_lean_str1(prospecta_lean_epoch_skeletonize_json, req_json);
 }

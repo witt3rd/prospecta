@@ -436,6 +436,16 @@ char *prospecta_stages_validate_recall_config(const char *req_json);
  */
 char *prospecta_stages_deduplicate_near_copies(const char *req_json);
 
+/* =========================================================================
+ * EpochSkeletal (ProspectaSpec.FFI.EpochSkeletal)
+ * ========================================================================= */
+
+/**
+ * EpochSkeletal: JSON-in/JSON-out `skeletonizeEpoch` (0 LLM calls).
+ * Caller must free non-NULL return value with `prospecta_core_free()`.
+ */
+char *prospecta_epoch_skeletonize_json(const char *req_json);
+
 #ifdef __cplusplus
 }
 #endif
