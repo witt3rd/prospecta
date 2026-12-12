@@ -62,6 +62,29 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
         self.assertTrue(_BUILD_SERVE_SH.is_file(), f"missing {_BUILD_SERVE_SH}")
         self.assertTrue(_DOCKERFILE_BARE.is_file(), f"missing {_DOCKERFILE_BARE}")
 
+    def test_serve_main_and_build_script_wire_all_endpoints(self) -> None:
+        serve_src = _SERVE_MAIN_C.read_text(encoding="utf-8")
+        build_sh = _BUILD_SERVE_SH.read_text(encoding="utf-8")
+
+        self.assertNotIn("handle_not_implemented", serve_src)
+        self.assertIn("prospecta_ep_dream_feedback_register", serve_src)
+        self.assertIn("prospecta_ep_retain_banks_register", serve_src)
+        self.assertIn("prospecta_ep_lookup_lung_register", serve_src)
+        self.assertIn("prospecta_ep_retain_for_lung", serve_src)
+        self.assertIn("prospecta_pg_migrate_run", serve_src)
+
+        for unit in (
+            "pg_migrate.c",
+            "pg_migrate_post.c",
+            "ep_dream_feedback.c",
+            "ep_retain_crypto.c",
+            "ep_retain_db.c",
+            "ep_banks.c",
+            "ep_retain.c",
+            "ep_lookup_lung.c",
+        ):
+            self.assertIn(unit, build_sh, f"missing {unit} in scripts/build_serve.sh")
+
     def test_dockerfile_bare_has_zero_python_and_valid_structure(self) -> None:
         text = _DOCKERFILE_BARE.read_text(encoding="utf-8")
         non_comment = "\n".join(
@@ -168,3 +191,21 @@ class TestNativeServeBinaryBuild(unittest.TestCase):
         no_tok = subprocess.run([str(self._bin_path)], env=non_loop_env, capture_output=True, text=True, check=False)
         self.assertEqual(no_tok.returncode, 2)
         self.assertIn("PROSPECTA_SERVICE_TOKEN", no_tok.stderr)
+
+        # Invalid PROSPECTA_EMBEDDING_DIM exits with status 2
+        bad_dim_env = {
+            **clean_env,
+            "DATABASE_URL": "postgresql://postgres@127.0.0.1:5432/postgres",
+            "PROSPECTA_EMBEDDING_DIM": "not-a-number",
+        }
+        bad_dim = subprocess.run([str(self._bin_path)], env=bad_dim_env, capture_output=True, text=True, check=False)
+        self.assertEqual(bad_dim.returncode, 2)
+        self.assertIn("PROSPECTA_EMBEDDING_DIM", bad_dim.stderr)
+
+        # Verify all expected symbols from wired C23 modules are linked into the binary
+        nm = shutil.which("nm")
+        if nm is not None:
+            nm_proc = subprocess.run([nm, "-u", str(self._bin_path)], capture_output=True, text=True, check=True)
+            self.assertNotIn("prospecta_ep_handle_retain", nm_proc.stdout)
+            self.assertNotIn("prospecta_ep_handle_lookup", nm_proc.stdout)
+            self.assertNotIn("prospecta_pg_migrate_run", nm_proc.stdout)

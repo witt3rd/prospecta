@@ -2,8 +2,9 @@
 
 #include "embed_client.h"
 #include "ep_dream_feedback.h"
+#include "ep_lookup_lung.h"
+#include "ep_retain_banks.h"
 #include "http_server.h"
-#include "json_min.h"
 #include "pg_migrate.h"
 #include "pg_pool.h"
 #include "prospecta_core.h"
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define DEFAULT_BANK_ID "prospecta"
 #define DEFAULT_HOST "127.0.0.1"
@@ -24,6 +26,7 @@
 #define DEFAULT_POOL_MAX 10u
 #define DEFAULT_POOL_IDLE_SEC 60u
 #define DEFAULT_REQ_TIMEOUT_SEC 30u
+#define DEFAULT_MIGRATIONS_DIR "prospecta/db/migrations"
 
 static volatile sig_atomic_t g_stop_requested = 0;
 static prospecta_http_server_t *g_server = NULL;
@@ -63,93 +66,89 @@ static const char *env_or_default(const char *name, const char *def_val) {
     return raw;
 }
 
+static bool dir_exists(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return false;
+    }
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static const char *resolve_migrations_dir(void) {
+    const char *env_dir = getenv("PROSPECTA_MIGRATIONS_DIR");
+    if (env_dir != NULL && env_dir[0] != '\0') {
+        return env_dir;
+    }
+    if (dir_exists(DEFAULT_MIGRATIONS_DIR)) {
+        return DEFAULT_MIGRATIONS_DIR;
+    }
+    if (dir_exists("/usr/local/share/prospecta/migrations")) {
+        return "/usr/local/share/prospecta/migrations";
+    }
+    return NULL;
+}
+
+static bool run_startup_migrations(const char *database_url, const char *schema, const char *migrations_dir) {
+    prospecta_pg_migrate_config_t cfg = {
+        .conninfo = database_url,
+        .schema = schema,
+        .migrations_dir = migrations_dir,
+        .entries = NULL,
+        .entry_count = 0u,
+        .connect_timeout_ms = 10000u,
+        .backfill_batch_size = 0u,
+        .skip_post_commit = false,
+    };
+    prospecta_pg_migrate_result_t res = {0};
+    prospecta_pg_migrate_status_t st = prospecta_pg_migrate_run(&cfg, &res);
+    if (st != PROSPECTA_PG_MIGRATE_OK) {
+        const char *detail = (res.error_message != NULL && res.error_message[0] != '\0')
+            ? res.error_message
+            : prospecta_pg_migrate_status_str(st);
+        fprintf(stderr, "prospecta-serve: migrations failed (%s): %s\n",
+                prospecta_pg_migrate_status_str(st), detail);
+        prospecta_pg_migrate_result_free(&res);
+        return false;
+    }
+    prospecta_pg_migrate_result_free(&res);
+    return true;
+}
+
+static char *promote_note_cb(
+    void *user_data,
+    const char *target_bank_id,
+    const char *source_bank_id,
+    const char *document_id,
+    const char *source,
+    const char *content,
+    const char *tags_json,
+    const char *metadata_json,
+    char **out_err
+) {
+    (void)source_bank_id;
+    (void)document_id;
+    (void)tags_json;
+    (void)metadata_json;
+    int status = 0;
+    return prospecta_ep_retain_for_lung(
+        user_data,
+        target_bank_id,
+        content,
+        source,
+        &status,
+        out_err
+    );
+}
+
 typedef struct serve_state {
     prospecta_pg_pool_t *pool;
     prospecta_embed_client_t *embed_client;
     const char *default_bank_id;
     bool zdr_attested;
+    prospecta_ep_retain_banks_ctx_t retain_banks_ctx;
+    prospecta_ep_lookup_lung_ctx_t lookup_lung_ctx;
     prospecta_ep_dream_feedback_ctx_t dream_feedback_ctx;
 } serve_state_t;
-
-static void handle_banks_list(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    (void)req;
-    serve_state_t *st = (serve_state_t *)user_data;
-    if (st == NULL || st->pool == NULL) {
-        prospecta_http_res_set_error(res, 503, "database pool not configured");
-        return;
-    }
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(st->pool, &conn) != PROSPECTA_PG_POOL_OK || conn == NULL) {
-        prospecta_http_res_set_error(res, 503, "database busy, try again");
-        return;
-    }
-    PGresult *pg = PQexec(
-        conn,
-        "SELECT bank_id, embedding_dim, embedding_model_id, mission, retain_mission, "
-        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
-        "to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
-        "COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') "
-        "FROM banks ORDER BY bank_id"
-    );
-    if (pg == NULL || PQresultStatus(pg) != PGRES_TUPLES_OK) {
-        if (pg != NULL) PQclear(pg);
-        prospecta_pg_pool_release(st->pool, conn);
-        prospecta_http_res_set_error(res, 500, "failed to list banks");
-        return;
-    }
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"banks\":[");
-    int nrows = PQntuples(pg);
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        jmin_sb_append(&sb, "{\"bank_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 0));
-        jmin_sb_append(&sb, ",\"embedding_dim\":");
-        jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(pg, i, 1), NULL, 10));
-        jmin_sb_append(&sb, ",\"embedding_model_id\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 2) ? NULL : PQgetvalue(pg, i, 2));
-        jmin_sb_append(&sb, ",\"mission\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 3) ? NULL : PQgetvalue(pg, i, 3));
-        jmin_sb_append(&sb, ",\"retain_mission\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 4) ? NULL : PQgetvalue(pg, i, 4));
-        jmin_sb_append(&sb, ",\"profile\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 7));
-        jmin_sb_append(&sb, ",\"profile_config\":");
-        jmin_sb_append(&sb, PQgetvalue(pg, i, 8));
-        jmin_sb_append(&sb, ",\"created_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 5) ? NULL : PQgetvalue(pg, i, 5));
-        jmin_sb_append(&sb, ",\"updated_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 6) ? NULL : PQgetvalue(pg, i, 6));
-        jmin_sb_append_char(&sb, '}');
-    }
-    jmin_sb_append(&sb, "]}");
-    PQclear(pg);
-    prospecta_pg_pool_release(st->pool, conn);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-static void handle_not_implemented(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    (void)req;
-    (void)user_data;
-    prospecta_http_res_set_error(res, 501, "endpoint not yet linked in bare-metal prospecta-serve");
-}
 
 static void print_usage(FILE *out) {
     fprintf(
@@ -158,12 +157,14 @@ static void print_usage(FILE *out) {
         "Options:\n"
         "  --help, -h       Show this help message and exit\n"
         "  --version, -V    Print version and ABI info and exit\n"
-        "  --check-core     Initialize Lean 4.35 core and print ping status\n"
+        "  --check-core     Initialize Lean 4.36 core and print ping status\n"
         "\n"
         "Environment:\n"
         "  DATABASE_URL               Required Postgres connection URI\n"
         "  PROSPECTA_SCHEMA           Optional shared-database Postgres schema\n"
         "  PROSPECTA_BANK             Default bank id (default: prospecta)\n"
+        "  PROSPECTA_MIGRATIONS_DIR   Optional path to NNNN_*.sql migrations\n"
+        "  PROSPECTA_SKIP_MIGRATE     Set to 1 to skip startup migrations\n"
         "  PROSPECTA_SERVICE_HOST     Bind address (default: 127.0.0.1)\n"
         "  PROSPECTA_SERVICE_PORT     Bind port (default: 8080)\n"
         "  PROSPECTA_SERVICE_TOKEN    Bearer token (required for non-loopback bind)\n"
@@ -172,6 +173,7 @@ static void print_usage(FILE *out) {
         "  PROSPECTA_REQUEST_TIMEOUT  Pool acquire timeout in seconds (default: 30)\n"
         "  PROSPECTA_EMBED_BASE_URL   Optional OpenAI-compatible embeddings base URL\n"
         "  PROSPECTA_EMBED_MODEL      Embedding model name (when embedder configured)\n"
+        "  PROSPECTA_EMBEDDING_DIM    Optional default embedding dimension override\n"
         "  OPENROUTER_API_KEY         Optional Bearer key for embeddings client\n"
         "  PROSPECTA_ZDR_ATTESTED     Set to 1 to attest zero-data-retention\n"
     );
@@ -241,8 +243,14 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    uint32_t embedding_dim = 0u;
+    if (!parse_u32_env("PROSPECTA_EMBEDDING_DIM", 0u, 0u, 65536u, &embedding_dim)) {
+        fprintf(stderr, "invalid PROSPECTA_EMBEDDING_DIM\n");
+        return 2;
+    }
+
     if (prospecta_core_init() != 0) {
-        fprintf(stderr, "failed to initialize Lean 4.35 core\n");
+        fprintf(stderr, "failed to initialize Lean 4.36 core\n");
         return 1;
     }
 
@@ -259,6 +267,16 @@ int main(int argc, char **argv) {
     if (schema != NULL && !prospecta_pg_pool_validate_schema_name(schema)) {
         fprintf(stderr, "invalid PROSPECTA_SCHEMA: %s\n", schema);
         return 2;
+    }
+
+    const char *skip_migrate = getenv("PROSPECTA_SKIP_MIGRATE");
+    if (skip_migrate == NULL || strcmp(skip_migrate, "1") != 0) {
+        const char *migrations_dir = resolve_migrations_dir();
+        if (migrations_dir != NULL) {
+            if (!run_startup_migrations(database_url, schema, migrations_dir)) {
+                return 1;
+            }
+        }
     }
 
     prospecta_pg_pool_config_t pool_cfg = {
@@ -304,13 +322,29 @@ int main(int argc, char **argv) {
         .embed_client = embed_client,
         .default_bank_id = default_bank,
         .zdr_attested = (zdr != NULL && strcmp(zdr, "1") == 0),
+        .retain_banks_ctx = {
+            .pool = pool,
+            .embed_client = embed_client,
+            .default_bank_id = default_bank,
+            .default_embedding_dim = embedding_dim,
+        },
+        .lookup_lung_ctx = {
+            .pool = pool,
+            .embed_client = embed_client,
+            .default_bank_id = default_bank,
+            .zdr_attested = (zdr != NULL && strcmp(zdr, "1") == 0),
+            .retain_fn = prospecta_ep_retain_for_lung,
+            .retain_user_data = NULL, /* set to &state.retain_banks_ctx below */
+        },
         .dream_feedback_ctx = {
             .pool = pool,
             .default_bank_id = default_bank,
-            .promote_fn = NULL,
-            .promote_user_data = NULL,
+            .promote_fn = promote_note_cb,
+            .promote_user_data = NULL, /* set to &state.retain_banks_ctx below */
         },
     };
+    state.lookup_lung_ctx.retain_user_data = &state.retain_banks_ctx;
+    state.dream_feedback_ctx.promote_user_data = &state.retain_banks_ctx;
 
     prospecta_http_server_config_t srv_cfg = {
         .host = host,
@@ -334,10 +368,8 @@ int main(int argc, char **argv) {
     }
 
     if (prospecta_ep_dream_feedback_register(srv, &state.dream_feedback_ctx) != 0 ||
-        prospecta_http_server_route(srv, "GET", "/banks", handle_banks_list, &state) != 0 ||
-        prospecta_http_server_route_ex(srv, "POST", "/retain", handle_not_implemented, &state, 0u, true) != 0 ||
-        prospecta_http_server_route(srv, "POST", "/lookup", handle_not_implemented, &state) != 0 ||
-        prospecta_http_server_route_ex(srv, "POST", "/lung-memory/1", handle_not_implemented, &state, 0u, true) != 0) {
+        prospecta_ep_retain_banks_register(srv, &state.retain_banks_ctx) != 0 ||
+        prospecta_ep_lookup_lung_register(srv, &state.lookup_lung_ctx) != 0) {
         fprintf(stderr, "failed to register HTTP routes\n");
         prospecta_http_server_destroy(srv);
         prospecta_embed_client_destroy(embed_client);
