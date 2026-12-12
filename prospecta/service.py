@@ -1737,7 +1737,27 @@ def build_service() -> tuple[Service, str | None]:
     return Service(memory, indexer, zdr_attested=zdr_attested_from_env()), os.environ.get("PROSPECTA_SERVICE_TOKEN") or None
 
 
+def _find_native_serve_bin() -> str | None:
+    import shutil
+    env_bin = os.environ.get("PROSPECTA_SERVE_BIN")
+    if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
+        return env_bin
+    found = shutil.which("prospecta-serve")
+    if found:
+        return found
+    local_bin = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "native", "build", "prospecta-serve")
+    )
+    if os.path.isfile(local_bin) and os.access(local_bin, os.X_OK):
+        return local_bin
+    return None
+
+
 def main() -> int:
+    if os.environ.get("PROSPECTA_LEGACY_PYTHON_SERVER", "0") != "1":
+        native_bin = _find_native_serve_bin()
+        if native_bin:
+            os.execv(native_bin, [native_bin, *sys.argv[1:]])
     logging.basicConfig(level=logging.INFO)
     host = os.environ.get("PROSPECTA_SERVICE_HOST", "127.0.0.1")
     port = int(os.environ.get("PROSPECTA_SERVICE_PORT", "8080"))

@@ -106,6 +106,7 @@ SRCS=(
   "${NATIVE_DIR}/ep_banks.c"
   "${NATIVE_DIR}/ep_retain.c"
   "${NATIVE_DIR}/ep_lookup_lung.c"
+  "${NATIVE_DIR}/ep_parity.c"
   "${NATIVE_DIR}/prospecta_serve_main.c"
 )
 

@@ -187,7 +187,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 ### Native core & bare-metal service (`spec/`, `native/`)
 
 - **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
-- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): an in-progress zero-Python C23 HTTP service linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`. Core server, libpq pool, embed client, migration runner, and C23 endpoint modules live in `native/`; full route parity with `prospecta/service.py` is still in progress.
+- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): the primary zero-Python C23 HTTP service linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, with full HTTP route parity (`/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, `/lung-memory/1`, and v1.4.0 Queryable Memory `/epoch/put`, `/epoch/get`, `/ghost-probe`). `python -m prospecta.service` automatically execs `prospecta-serve` when installed.
 
 ## Observability
 
@@ -221,7 +221,6 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 Honest about what is not there:
 
 - **Sync only (Python library).** All `retain` / `search` / `ask` calls block; Mode 1 runs its searches on threads inside one call.
-- **Bare-metal `prospecta-serve` is in progress.** The C23 server (`native/`, `deploy/Dockerfile.bare`) compiles and links against `libprospecta_core.so`, but final route wiring is still underway; `python -m prospecta.service` remains the complete HTTP surface until parity finishes.
 - **English-only stemming.** The stemmed retriever uses `to_tsvector('english', ...)`; the exact retriever (unstemmed `simple`) and the semantic retriever are language-neutral.
 - **pgvector 0.8 or newer.** Stage 1 uses iterative index scans; there is no fallback for an older pgvector.
 - **Embedding-dim change requires a new bank** (`prospecta migrate-bank`).
