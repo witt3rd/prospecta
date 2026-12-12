@@ -29,3 +29,11 @@ public import ProspectaSpec.FiltersIgnore.Types
 public import ProspectaSpec.FiltersIgnore.Proofs
 public import ProspectaSpec.SourceContract.Types
 public import ProspectaSpec.SourceContract.Proofs
+public import ProspectaSpec.AclPolicy.Types
+public import ProspectaSpec.AclPolicy.Proofs
+public import ProspectaSpec.Provenance.Types
+public import ProspectaSpec.Provenance.Proofs
+public import ProspectaSpec.GraphView.Types
+public import ProspectaSpec.GraphView.Proofs
+public import ProspectaSpec.OverlayDream.Types
+public import ProspectaSpec.OverlayDream.Proofs
