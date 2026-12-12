@@ -1,0 +1,11 @@
+{
+  "initiative_id": "445c9392-7dad-4575-8977-83e5a12cd700",
+  "initiative_slug": "P-05",
+  "assessment": {
+    "current_state": "On main (1ebeb30), all core P-05 bare-metal deliverables are landed: C23 substrates (json_min, pg_pool, embed_client, http_server), Postgres migration runner (pg_migrate, pg_migrate_post), endpoint modules (ep_dream_feedback, ep_retain_crypto, ep_retain_db, ep_banks, ep_retain, ep_lookup_lung), prospecta-serve (wired with all core routes and startup migrations, zero 501 stubs), prospecta-cli (scripts/build_cli.sh, native/prospecta_cli_main.c, cli_http, cli_migrate), deploy/Dockerfile.bare, and the native test suites (tests/test_native_*.py).",
+    "rationale": "All P-05 bare-metal server, CLI, migration, and container deliverables are landed on main, and both plan-P-05-rewire-11 and plan-P-05-17 already emitted items=[]. Emitting items=[] keeps the initiative cleanly idle without duplicating prior waves or scattering micro-refactors.",
+    "priorities": "Keep P-05 idle (items=[]) until/unless optional secondary endpoints are explicitly requested.",
+    "risks": "None; optional secondary endpoints (/index, /remove, /reconcile, /coverage) are outside the core bare-metal LAN/Spire/Cloudflare runtime."
+  },
+  "items": []
+}
