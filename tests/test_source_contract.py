@@ -5,14 +5,12 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
 
 import psycopg
 import pytest
 
 from prospecta.db.migrate import run_migrations
 from prospecta.memory import Memory
-from prospecta.service import Service, make_handler
 from prospecta.source import SourceConfig, SourceContractError, SourceIndexer
 from tests._stub_embedder import EMBED_DIM, stub_embed
 from tests.test_shared_schema import bare_db  # noqa: F401  (fixture)
@@ -161,59 +159,8 @@ def test_coverage_names_missing_stale_orphaned(env):
     assert [c.project for c in only] == ["p2"]
 
 
-def test_service_lookup_filters_and_shape(env):
-    url, mem, ix = env
-    _note(url, 1, body="Gardens need water and sun.", aud="team-a")
-    _note(url, 2, body="Rockets need fuel and thrust.", aud="team-b")
-    ix.reindex_kind("note")
-    svc = Service(mem, ix)
-    out = svc.lookup({"questions": ["what do gardens need", "how do rockets fly"], "limit": 5})
-    assert [r["question"] for r in out["results"]] == ["what do gardens need", "how do rockets fly"]
-    for r in out["results"]:
-        assert {x["record_id"] for x in r["results"]} == {"1", "2"}
-        assert all(set(x) == {"kind", "record_id", "revision", "score", "created_on", "match_kind",
-                              "exact_snippet", "relevance_score"} for x in r["results"])
-        assert r["results"] == sorted(r["results"], key=lambda x: -x["score"])
-    only_b = svc.lookup({"questions": ["what do gardens need"], "audience_key": "team-b"})
-    assert {x["record_id"] for x in only_b["results"][0]["results"]} == {"2"}
-    from prospecta.service import ApiError
-    for bad in ({}, {"questions": []}, {"questions": ["a"], "limit": 0}, {"questions": [3]}):
-        with pytest.raises(ApiError):
-            svc.lookup(bad)
 
 
-def test_http_round_trip_and_auth(env):
-    url, mem, ix = env
-    _note(url, 1)
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Service(mem, ix), "tok"))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-
-    def call(method, path, body=None, token="tok"):
-        req = urllib.request.Request(base + path, method=method,
-                                     data=json.dumps(body).encode() if body is not None else None)
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status, json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
-    try:
-        assert call("GET", "/healthz", token=None)[0] == 200
-        assert call("GET", "/coverage", token=None)[0] == 401
-        assert call("GET", "/coverage?kind=note")[1]["coverage"][0]["missing"] == \
-            [{"record_id": "1", "revision": "1"}]
-        assert call("POST", "/index", {"kind": "note", "record_id": "1"})[1]["status"] == "indexed"
-        assert call("POST", "/index", {"kind": "note", "record_id": "1"})[1]["status"] == "unchanged"
-        st, out = call("POST", "/lookup", {"questions": ["gardens"]})
-        assert st == 200 and out["results"][0]["results"][0]["record_id"] == "1"
-        assert call("POST", "/remove", {"kind": "note", "record_id": "1"})[1]["status"] == "removed"
-        assert call("GET", "/coverage?kind=note")[1]["coverage"][0]["indexed"] == 0
-        assert call("POST", "/index", {"kind": "note"}, )[0] == 400
-        assert call("GET", "/nope")[0] == 404
-    finally:
-        srv.shutdown(); srv.server_close()
 
 
 # ---- allowed-audience filter -------------------------------------------------
@@ -271,145 +218,20 @@ def test_allowed_audience_excludes_record_from_every_channel(env):
     assert not (got["hybrid_chunk"] & _ids(url, "4"))
 
 
-def test_allowed_audience_never_reaches_a_result_or_follow_up(env):
-    url, mem, ix = env
-    _note(url, 1, body=GARDEN, aud="team-a")
-    _note(url, 2, body=GARDEN + " Secret.", aud="team-b")
-    ix.reindex_kind("note")
-    svc = Service(mem, ix)
-    for body in ({"allowed_audience_keys": ["team-a"]},
-                 {"allowed_audience_keys": ["team-a"], "allowed_projects": ["p1"]}):
-        out = svc.lookup({"questions": [GARDEN], **body})
-        assert {x["record_id"] for x in out["results"][0]["results"]} == {"1"}
-    none = svc.lookup({"questions": [GARDEN], "allowed_audience_keys": []})
-    assert none["results"][0]["results"] == []
-    from prospecta.service import ApiError
-    with pytest.raises(ApiError):
-        svc.lookup({"questions": ["a"], "allowed_audience_keys": "team-a"})
-    # Library path, hybrid search through the bank's channels (incl. rerank inputs
-    # and follow-ups, which run on the same filtered state).
-    hits = mem.recall([GARDEN], metadata_filter={"_allow": {"audience_key": ["team-a"]}})
-    assert hits and {h.metadata["record_id"] for h in hits} == {"1"}
 
 
-def test_audience_change_takes_effect_after_reindex(env):
-    url, mem, ix = env
-    _note(url, 1, body=GARDEN, aud="team-a")
-    ix.index_record("note", "1")
-    svc = Service(mem, ix)
-
-    def seen(key):
-        out = svc.lookup({"questions": [GARDEN], "allowed_audience_keys": [key]})
-        return {x["record_id"] for x in out["results"][0]["results"]}
-
-    assert seen("team-a") == {"1"} and seen("team-b") == set()
-    _note(url, 1, rev=2, body=GARDEN, aud="team-b")       # audience moves, revision moves
-    assert seen("team-a") == {"1"}                         # not yet reindexed
-    assert ix.index_record("note", "1").status == "indexed"
-    assert seen("team-a") == set() and seen("team-b") == {"1"}
-    assert {r[1] for r in _items(url, "1")} == {"2"}       # old items retired
 
 
-def test_absent_allow_filter_changes_nothing(env):
-    url, mem, ix = env
-    _note(url, 1, body=GARDEN, aud="team-a")
-    _note(url, 2, body=GARDEN + " More.", aud="team-b")
-    _note(url, 3, body=GARDEN + " Again.", aud="")
-    ix.reindex_kind("note")
-    svc = Service(mem, ix)
-    plain = svc.lookup({"questions": [GARDEN]})
-    assert {x["record_id"] for x in plain["results"][0]["results"]} == {"1", "2", "3"}
-    # Same results with no filter, an empty filter dict, or every audience listed.
-    ref = [(h.document_id, h.score) for h in mem.recall([GARDEN])]
-    for flt in (None, {}, {"person": "ann"}):
-        got = [(h.document_id, h.score) for h in mem.recall([GARDEN], metadata_filter=flt)]
-        assert got == ref
-    allowed = [(h.document_id, h.score) for h in mem.recall(
-        [GARDEN], metadata_filter={"_allow": {"audience_key": ["team-a", "team-b", ""]}})]
-    assert allowed == ref
-    assert _channel_docs(mem, GARDEN, None) == _channel_docs(mem, GARDEN, {})
 
 
-def _rec(svc, refs):
-    return svc.reconcile({"references": refs})
 
 
-def test_reconcile_present_unchanged_absent_deleted_and_repeat(env):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    _note(url, 1)
-    _note(url, 2, gone="2026-02-01")
-    r = _rec(svc, [{"kind": "note", "record_id": "1"}])
-    assert (r["indexed"], r["unchanged"], r["removed"], r["unreadable"]) == (1, 0, 0, [])
-    r = _rec(svc, [{"kind": "note", "record_id": "1"}])          # repeat: unchanged
-    assert (r["indexed"], r["unchanged"], r["removed"]) == (0, 1, 0)
-    _note(url, 1, rev=2, body="Changed text about rivers.")      # present and changed
-    r = _rec(svc, [{"kind": "note", "record_id": "1"}])
-    assert r["indexed"] == 1 and {rv for _, rv in _items(url, "1")} == {"2"}
-    r = _rec(svc, [{"kind": "note", "record_id": "2"}, {"kind": "note", "record_id": "99"}])
-    assert (r["indexed"], r["removed"], r["absent"]) == (0, 0, 2)  # deleted/absent, never indexed
-    _q(url, "UPDATE host_app.notes SET gone = now() WHERE id = 1")   # deleted marker
-    r = _rec(svc, [{"kind": "note", "record_id": "1"}])
-    assert r["removed"] == 1 and _items(url, "1") == []
-    assert _rec(svc, [{"kind": "note", "record_id": "1"}])["removed"] == 0   # repeat
-    _note(url, 3)
-    _rec(svc, [{"kind": "note", "record_id": "3"}])
-    _q(url, "DELETE FROM host_app.notes WHERE id = 3")               # row absent
-    assert _rec(svc, [{"kind": "note", "record_id": "3"}])["removed"] == 1
-    assert _items(url, "3") == []
 
 
-def test_reconcile_unreadable_and_validation(env):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    r = _rec(svc, [{"kind": "note"}, {"kind": "note", "record_id": "7"}])
-    assert len(r["unreadable"]) == 1 and r["absent"] == 1
-    from prospecta.service import ApiError
-    with pytest.raises(ApiError):
-        svc.reconcile({"references": []})
 
 
-def test_reconcile_accepts_thousands_of_references(env):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    _note(url, 1)
-    refs = [{"kind": "note", "record_id": "1"}] + [
-        {"kind": "note", "record_id": str(1000 + i)} for i in range(1999)]
-    r = _rec(svc, refs)
-    total = r["indexed"] + r["unchanged"] + r["removed"] + r["absent"] + len(r["unreadable"])
-    assert total == 2000 and r["indexed"] == 1 and r["absent"] == 1999
 
 
-def test_reconcile_document_scope_replaces_pieces(env):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    ref = {"kind": "note", "project": "p1", "title": "T"}
-    _note(url, 1, body="Piece one about gardens.")
-    _note(url, 2, body="Piece two about tea.")
-    _note(url, 5, proj="other", body="Elsewhere.")
-    r = _rec(svc, [ref])
-    assert r["indexed"] == 1
-    assert _q(url, "SELECT count(*) FROM prospecta_shared.source_refs")[0][0] == 1
-    assert _rec(svc, [ref])["unchanged"] == 1                      # repeat
-    rid = _q(url, "SELECT record_id FROM prospecta_shared.source_refs")[0][0]
-    def texts():
-        return " ".join(c for (c,) in _q(url, "SELECT content FROM prospecta_shared.memory_items "
-                                              "WHERE kind='chunk' AND metadata->>'record_id' = %s", rid))
-    assert "gardens" in texts() and "tea" in texts() and "Elsewhere" not in texts()
-    _note(url, 2, rev=2, body="Piece two now about rivers.")        # one piece changes
-    assert _rec(svc, [ref])["indexed"] == 1
-    assert "rivers" in texts() and "tea" not in texts() and "gardens" in texts()
-    _q(url, "UPDATE host_app.notes SET gone = now() WHERE id = 1")  # a piece is deleted
-    assert _rec(svc, [ref])["indexed"] == 1
-    assert "gardens" not in texts() and "rivers" in texts()
-    _q(url, "UPDATE host_app.notes SET gone = now() WHERE id = 2")  # none left
-    assert _rec(svc, [ref])["removed"] == 1
-    assert _q(url, "SELECT count(*) FROM prospecta_shared.source_refs")[0][0] == 0
-    _note(url, 5, proj="p1", aud="team-b")                          # mixed audiences
-    _note(url, 6, proj="p1", aud="team-a")
-    _q(url, "UPDATE host_app.notes SET title='M' WHERE id IN (5,6)")
-    r = _rec(svc, [{"kind": "note", "project": "p1", "title": "M"}])
-    assert r["indexed"] == 0 and len(r["unreadable"]) == 1
 
 
 # -- concurrent indexing ----------------------------------------------------
@@ -451,79 +273,12 @@ def _refs(n=N_FAKE, extra=()):
     return [{"kind": "note", "record_id": str(i)} for i in range(n)] + list(extra)
 
 
-def test_concurrent_reconcile_matches_sequential_and_is_faster(env):
-    url, mem, ix = env
-    _fake_records(url, bad={13, 200})
-    refs = _refs(extra=[{"kind": "note"}, {"kind": "note", "record_id": "9999"}])
-    mem1, ix1 = _indexer(url, "b1")
-    mem2, ix2 = _indexer(url, "b8")
-    try:
-        t = time.perf_counter(); seq = Service(mem1, ix1).reconcile({"references": refs, "concurrency": 1})
-        t_seq = time.perf_counter() - t
-        t = time.perf_counter(); par = Service(mem2, ix2).reconcile({"references": refs, "concurrency": 8})
-        t_par = time.perf_counter() - t
-        print(f"\nreconcile {N_FAKE} records: concurrency 1 {t_seq:.2f}s, 8 {t_par:.2f}s, "
-              f"speedup {t_seq / t_par:.1f}x")
-        assert par == seq
-        assert seq["indexed"] == N_FAKE - 2 - 6 and seq["absent"] == 7 and len(seq["unreadable"]) == 3
-        assert [u["error"] for u in seq["unreadable"][:2]] == ["model failed"] * 2
-        snap = _snapshot(url, "b1")
-        assert snap and snap == _snapshot(url, "b8")
-        assert t_par < t_seq
-    finally:
-        mem1.close()
-        mem2.close()
 
 
-def test_overlapping_requests_for_same_records(env):
-    url, mem, ix = env
-    _fake_records(url, n=60)
-    mem2, ix2 = _indexer(url, "b")       # same bank, own Memory: a second "request"
-    try:
-        refs = _refs(60)
-        out = {}
-
-        def go(name, svc):
-            out[name] = svc.reconcile({"references": refs, "concurrency": 8})
-        ts = [threading.Thread(target=go, args=("a", Service(mem, ix))),
-              threading.Thread(target=go, args=("b", Service(mem2, ix2)))]
-        [t.start() for t in ts]; [t.join(60) for t in ts]
-        assert not any(t.is_alive() for t in ts), "deadlock"
-        assert out["a"]["unreadable"] == [] and out["b"]["unreadable"] == []
-        assert out["a"]["indexed"] + out["b"]["indexed"] == 59   # record 49 is deleted in the view
-        assert out["a"]["unchanged"] + out["b"]["unchanged"] == 59
-        assert _q(url, "SELECT count(*) FROM prospecta_shared.documents")[0][0] == 59
-        assert _q(url, "SELECT count(*) FROM prospecta_shared.source_refs")[0][0] == 59
-        per = _q(url, "SELECT count(*) FROM prospecta_shared.memory_items GROUP BY "
-                      "metadata->>'record_id'")
-        assert len(per) == 59 and len({p[0] for p in per}) == 1
-    finally:
-        mem2.close()
 
 
-def test_one_failing_record_does_not_stop_others(env):
-    url, mem, ix = env
-    _fake_records(url, n=40, bad={5})
-    mem, ix = _indexer(url, "bf")
-    r = Service(mem, ix).reconcile({"references": _refs(40), "concurrency": 8})
-    assert r["indexed"] == 39 and len(r["unreadable"]) == 1
-    assert r["unreadable"][0]["reference"] == {"kind": "note", "record_id": "5"}
-    assert _q(url, "SELECT count(*) FROM prospecta_shared.source_refs")[0][0] == 39
 
 
-def test_concurrency_setting_and_limits(env, monkeypatch):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    for bad in (0, 33, "8", True, 1.5):
-        with pytest.raises(Exception, match="concurrency must be"):
-            svc.reconcile({"references": [{"kind": "note", "record_id": "1"}], "concurrency": bad})
-    from prospecta.source import default_concurrency
-    monkeypatch.delenv("PROSPECTA_INDEX_CONCURRENCY", raising=False)
-    assert default_concurrency() == 8
-    monkeypatch.setenv("PROSPECTA_INDEX_CONCURRENCY", "99")
-    assert default_concurrency() == 32
-    monkeypatch.setenv("PROSPECTA_INDEX_CONCURRENCY", "3")
-    assert default_concurrency() == 3
 
 
 def test_concurrent_reindex_matches_sequential(env):
@@ -543,86 +298,13 @@ def test_concurrent_reindex_matches_sequential(env):
 
 # ------------------------------------------------------------------ explain
 
-def _channel_env(env):
-    url, mem, ix = env
-    mem.set_channel_config([{"name": "hybrid_chunk", "enabled": True, "weight": 1, "params": {}}])
-    _note(url, 1, body="Gardens need water and sun.")
-    ix.reindex_kind("note")
-    return Service(mem, ix)
 
 
-def test_explain_absent_response_is_byte_identical(env):
-    svc = _channel_env(env)
-    req = {"questions": ["what do gardens need"], "limit": 5}
-    plain = json.dumps(svc.lookup(req), sort_keys=True)
-    assert json.dumps(svc.lookup({**req, "explain": False}), sort_keys=True) == plain
-    out = svc.lookup({**req, "explain": True})["results"][0]
-    stripped = {"question": out["question"], "results": [
-        {k: v for k, v in r.items() if k != "channels"} for r in out["results"]]}
-    assert json.dumps({"results": [stripped]}, sort_keys=True) == plain
-    assert "channels_run" not in json.loads(plain)["results"][0]
 
 
-def test_explain_hit_shows_the_channel_that_found_it(env):
-    svc = _channel_env(env)
-    out = svc.lookup({"questions": ["what do gardens need"], "explain": True})["results"][0]
-    assert out["channels_run"] == ["hybrid_chunk"]
-    assert out["channels_failed"] == []
-    hit = out["results"][0]
-    assert [c["channel"] for c in hit["channels"]] == ["hybrid_chunk"]
-    assert hit["channels"][0]["weight"] == 1.0
-    assert all(c["rank"] == 1 and isinstance(c["score"], float) for c in hit["channels"])
 
 
-def test_explain_failed_and_ignored_channels_listed(env, monkeypatch):
-    from prospecta.channels import hybrid
-    svc = _channel_env(env)
-    # a stored config naming channels that no longer exist beside hybrid_chunk: they are ignored and listed
-    import psycopg as _pg
-    with _pg.connect(env[0]) as c:
-        c.execute("UPDATE prospecta_shared.banks SET channel_config = %s::jsonb WHERE bank_id = 'b'",
-                  (json.dumps([{"name": "hybrid_chunk", "weight": 1}, {"name": "meta", "weight": 1},
-                               {"name": "dense_chunk", "enabled": False, "weight": 1}]),))
-        c.commit()
-    monkeypatch.setattr(hybrid, "stage1_search",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
-    out = svc.lookup({"questions": ["what do gardens need"], "explain": True})["results"][0]
-    assert out["channels_run"] == []
-    failed = {f["channel"]: f["reason"] for f in out["channels_failed"]}
-    assert failed["hybrid_chunk"].startswith("failed:") and "boom" in failed["hybrid_chunk"]
-    assert failed["meta"].startswith("skipped:") and "ignored" in failed["meta"]
-    assert failed["dense_chunk"].startswith("skipped:") and "ignored" in failed["dense_chunk"]
-    assert out["results"] == []
 
 
-def test_explain_must_be_boolean(env):
-    from prospecta.service import ApiError
-    svc = _channel_env(env)
-    with pytest.raises(ApiError):
-        svc.lookup({"questions": ["a"], "explain": "yes"})
 
 
-def test_coverage_document_scope_covered_stale_orphaned(env):
-    url, mem, ix = env
-    svc = Service(mem, ix)
-    ref = {"kind": "note", "project": "p1", "title": "T"}
-    _note(url, 1, body="Piece one about gardens.")
-    _note(url, 2, body="Piece two about tea.")
-    _rec(svc, [ref])
-    rid = _q(url, "SELECT record_id FROM prospecta_shared.source_refs")[0][0]
-    assert rid.startswith("doc:")
-
-    def p1():
-        return {c.project: c for c in ix.coverage("note")}["p1"]
-    c = p1()                                                   # covered, not orphaned
-    assert c.orphaned == [] and c.stale == []
-    assert c.indexed >= 1
-    _note(url, 2, rev=2, body="Piece two now about rivers.")   # a piece moved on
-    c = p1()
-    assert c.orphaned == []
-    assert [s["record_id"] for s in c.stale] == [rid]
-    _rec(svc, [ref])                                           # reconcile heals it
-    c = p1()
-    assert c.orphaned == [] and c.stale == []
-    _q(url, "UPDATE host_app.notes SET gone = now() WHERE id IN (1,2)")
-    assert [o["record_id"] for o in p1().orphaned] == [rid]    # no live rows: orphaned

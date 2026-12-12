@@ -182,18 +182,6 @@ def test_init_creates_the_default_bank_with_the_new_defaults(fresh_db):
     assert config_of(fresh_db, "default") == (HYBRID, CROSS_ENCODER, {})
 
 
-def test_the_service_creates_its_bank_with_the_new_defaults(fresh_db, monkeypatch):
-    from prospecta import service
-    monkeypatch.setenv("DATABASE_URL", fresh_db)
-    monkeypatch.setenv("PROSPECTA_BANK", "svc")
-    monkeypatch.setenv("PROSPECTA_EMBEDDING_DIM", str(EMBED_DIM))
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setattr(_common, "_resolve_embedder", lambda dim=None: stub_embed)
-    svc, _ = service.build_service()
-    try:
-        assert config_of(fresh_db, "svc") == (HYBRID, CROSS_ENCODER, {})
-    finally:
-        svc.memory.close()
 
 
 def test_the_migrate_bank_target_is_a_new_bank(fresh_db):

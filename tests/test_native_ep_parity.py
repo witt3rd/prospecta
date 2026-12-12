@@ -230,3 +230,15 @@ def test_service_exec_shim_finds_native_serve_binary() -> None:
     serve_bin = NATIVE / "build" / "prospecta-serve"
     if serve_bin.exists():
         assert _find_native_serve_bin() is not None
+
+
+def test_service_py_is_exec_only_shim_with_zero_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import prospecta.service as svc
+
+    src = (ROOT / "prospecta" / "service.py").read_text(encoding="utf-8")
+    assert len(src.splitlines()) <= 30
+    for forbidden in ("Server", "make_handler", "build_service", "PROSPECTA_LEGACY_PYTHON_SERVER", "BaseHTTPRequestHandler"):
+        assert forbidden not in src
+    monkeypatch.setattr(svc, "_find_native_serve_bin", lambda: None)
+    with pytest.raises(SystemExit, match="prospecta-serve not found"):
+        svc.main()

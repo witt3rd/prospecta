@@ -26,7 +26,6 @@ from prospecta.db.queries import (
     record_recall_feedback,
     review_reasons_for_note,
 )
-from prospecta.service import ApiError, Server, Service, make_handler
 
 MIGRATION_0022 = (
     Path(__file__).resolve().parent.parent
@@ -259,130 +258,12 @@ class _FakeMemory:
         return doc_id
 
 
-def _http_call(base: str, method: str, path: str, body: dict | None = None):
-    data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(base + path, data=data, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
 
 
 # ------------------------------------------------------------------ service & CLI unit tests
 
-def test_lung_parse_record_feedback_and_accounting():
-    doc_id = str(uuid.uuid4())
-    assert Service.lung_parse({
-        "op": "record_feedback",
-        "bank": "main",
-        "document_id": doc_id,
-        "signal": "used",
-        "context": {"task": "t1"},
-    }) == ("record_feedback", "main", doc_id, "used", {"task": "t1"})
-
-    assert Service.lung_parse({"op": "accounting"}) == ("accounting", None, 50)
-    assert Service.lung_parse({"op": "accounting", "bank": "main", "limit": 10}) == (
-        "accounting", ["main"], 10
-    )
-    assert Service.lung_parse({"op": "accounting", "banks": ["main", "ops"]}) == (
-        "accounting", ["main", "ops"], 50
-    )
-
-    for bad in (
-        {"op": "record_feedback", "bank": "", "document_id": doc_id, "signal": "used"},
-        {"op": "record_feedback", "bank": "main", "document_id": doc_id, "signal": "used", "context": []},
-        {"op": "accounting", "limit": 0},
-        {"op": "accounting", "limit": True},
-        {"op": "accounting", "banks": [123]},
-    ):
-        with pytest.raises(ApiError) as exc:
-            Service.lung_parse(bad)
-        assert exc.value.status == 400
 
 
-def test_http_lung_memory_record_feedback_and_accounting():
-    mem = _FakeMemory()
-    doc_harm = mem.add_doc("main", "harbor/crane-1")
-    doc_stale = mem.add_doc("main", "harbor/tide-2")
-    doc_good = mem.add_doc("ops", "ops/lamp-3")
-
-    svc = Service(mem, None)
-    srv = Server(("127.0.0.1", 0), make_handler(svc, None))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-    try:
-        # Unknown bank / unknown document / invalid signal
-        st, r = _http_call(base, "POST", "/lung-memory/1", {
-            "op": "record_feedback", "bank": "missing", "document_id": doc_harm, "signal": "used",
-        })
-        assert st == 200 and r["status"] == "unavailable" and r["reason"] == "scope"
-
-        st, r = _http_call(base, "POST", "/lung-memory/1", {
-            "op": "record_feedback", "bank": "main", "document_id": str(uuid.uuid4()), "signal": "used",
-        })
-        assert st == 200 and r["status"] == "unavailable" and r["reason"] == "scope"
-
-        st, r = _http_call(base, "POST", "/lung-memory/1", {
-            "op": "record_feedback", "bank": "main", "document_id": doc_harm, "signal": "bogus",
-        })
-        assert st == 200 and r["status"] == "unavailable" and r["reason"] == "malformed"
-
-        # Record feedback sequence
-        for sig in ("considered", "recalled", "harmful"):
-            st, r = _http_call(base, "POST", "/lung-memory/1", {
-                "op": "record_feedback",
-                "bank": "main",
-                "document_id": doc_harm,
-                "signal": sig,
-                "context": {"source": "unit-test"},
-            })
-            assert st == 200 and r["status"] == "ok"
-
-        assert r["accounting"]["considered"] == 1
-        assert r["accounting"]["recalled"] == 1
-        assert r["accounting"]["harmful"] == 1
-        assert r["accounting"]["verification_status"] == "harmful"
-
-        for _ in range(3):
-            st, _ = _http_call(base, "POST", "/lung-memory/1", {
-                "op": "record_feedback", "bank": "main", "document_id": doc_stale, "signal": "recalled",
-            })
-            assert st == 200
-
-        for sig in ("recalled", "used", "verified"):
-            st, _ = _http_call(base, "POST", "/lung-memory/1", {
-                "op": "record_feedback", "bank": "ops", "document_id": doc_good, "signal": sig,
-            })
-            assert st == 200
-
-        # Append-only ledger kept every event
-        assert len(mem.state["feedback"]) == 9
-
-        # Accounting across all banks
-        st, acc = _http_call(base, "POST", "/lung-memory/1", {"op": "accounting"})
-        assert st == 200 and acc["status"] == "ok"
-        a = acc["accounting"]
-        assert a["notes_tracked"] == 3
-        assert a["considered"] == 1
-        assert a["recalled"] == 5
-        assert a["used"] == 1
-        assert a["harmful"] == 1
-        assert a["by_status"] == {"unverified": 1, "verified": 1, "harmful": 1, "superseded": 0}
-        cands = {c["document_id"]: c for c in a["review_candidates"]}
-        assert set(cands) == {doc_harm, doc_stale}
-        assert cands[doc_harm]["reasons"] == ["harmful_feedback"]
-        assert cands[doc_stale]["reasons"] == ["recalled_without_use"]
-        assert doc_good not in cands
-
-        # Scoped to ops -> 0 review candidates
-        st, acc_ops = _http_call(base, "POST", "/lung-memory/1", {
-            "op": "accounting", "banks": ["ops"],
-        })
-        assert st == 200 and acc_ops["accounting"]["review_candidates"] == []
-    finally:
-        srv.shutdown()
-        srv.server_close()
 
 
 def test_cli_stats_accounting_flag_and_output(monkeypatch, capsys):
@@ -412,69 +293,3 @@ def test_cli_stats_accounting_flag_and_output(monkeypatch, capsys):
 
 # ------------------------------------------------------------------ Postgres-backed tests
 
-def test_db_migration_0022_and_accounting_roundtrip(fresh_db):
-    import psycopg
-    from prospecta.memory import Memory
-    from tests._stub_embedder import EMBED_DIM, stub_embed
-
-    m = Memory(database_url=fresh_db, bank_id="acct-bank", embed=stub_embed)
-    try:
-        m.create_bank("acct-bank", embedding_dim=EMBED_DIM)
-        doc_harm = m.retain("Old harbor procedure.", source="notes/old-harbor")
-        doc_stale = m.retain("Unused beacon note.", source="notes/unused-beacon")
-        doc_good = m.retain("Verified tide chart.", source="notes/tide-chart")
-
-        svc = Service(m, None)
-        for sig in ("considered", "recalled", "harmful"):
-            out = svc.lung_memory({
-                "op": "record_feedback",
-                "bank": "acct-bank",
-                "document_id": doc_harm,
-                "signal": sig,
-            })
-            assert out["status"] == "ok"
-
-        for _ in range(3):
-            out = svc.lung_memory({
-                "op": "record_feedback",
-                "bank": "acct-bank",
-                "document_id": doc_stale,
-                "signal": "recalled",
-            })
-            assert out["status"] == "ok"
-
-        for sig in ("considered", "recalled", "used", "verified"):
-            out = svc.lung_memory({
-                "op": "record_feedback",
-                "bank": "acct-bank",
-                "document_id": doc_good,
-                "signal": sig,
-            })
-            assert out["status"] == "ok"
-
-        acc = svc.lung_memory({"op": "accounting", "banks": ["acct-bank"]})
-        assert acc["status"] == "ok"
-        summary = acc["accounting"]
-        assert summary["notes_tracked"] == 3
-        assert summary["considered"] == 2
-        assert summary["recalled"] == 5
-        assert summary["used"] == 1
-        assert summary["harmful"] == 1
-        assert summary["by_status"] == {
-            "unverified": 1,
-            "verified": 1,
-            "harmful": 1,
-            "superseded": 0,
-        }
-        by_doc = {c["document_id"]: c for c in summary["review_candidates"]}
-        assert set(by_doc) == {doc_harm, doc_stale}
-        assert by_doc[doc_harm]["reasons"] == ["harmful_feedback"]
-        assert by_doc[doc_stale]["reasons"] == ["recalled_without_use"]
-
-        with psycopg.connect(fresh_db) as c:
-            fb_count = c.execute(
-                "SELECT COUNT(*) FROM recall_feedback WHERE bank_id = 'acct-bank'"
-            ).fetchone()[0]
-        assert fb_count == 10
-    finally:
-        m.close()

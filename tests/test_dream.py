@@ -32,7 +32,6 @@ from prospecta.dream import (
     plan_dream,
     run_dream,
 )
-from prospecta.service import ApiError, Server, Service, make_handler
 
 
 class _FakeDreamCursor:
@@ -458,58 +457,6 @@ class TestDreamEngine(unittest.TestCase):
         self.assertEqual(mem._pool.last_conn.rollbacks, 1)
         self.assertEqual(mem._pool.last_conn.commits, 0)
 
-    def test_http_post_dream_dry_run_default_and_apply(self):
-        state = _sample_state()
-        mem = _FakeMemory(state, bank_id="harbour-notes")
-        svc = Service(mem, None)
-        srv = Server(("127.0.0.1", 0), make_handler(svc, None))
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        try:
-            url = f"http://127.0.0.1:{srv.server_address[1]}/dream"
-
-            # Dry-run default
-            req = urllib.request.Request(
-                url,
-                data=json.dumps({"bank": "harbour-notes"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as resp:
-                self.assertEqual(resp.status, 200)
-                body = json.loads(resp.read().decode("utf-8"))
-            self.assertTrue(body["dry_run"])
-            self.assertEqual(body["summary"]["applied_total"], 0)
-
-            # Apply on lived_experience -> retire blocked
-            req2 = urllib.request.Request(
-                url,
-                data=json.dumps({"bank": "diary-bank", "dry_run": False}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req2) as resp2:
-                self.assertEqual(resp2.status, 200)
-                body2 = json.loads(resp2.read().decode("utf-8"))
-            self.assertFalse(body2["dry_run"])
-            self.assertEqual(body2["summary"]["blocked"], 1)
-            self.assertEqual(body2["summary"]["applied_retire"], 0)
-            self.assertEqual(body2["proposals"][0]["blocked_reason"], "lived_experience_protected")
-
-            # Invalid dry_run -> 400
-            req3 = urllib.request.Request(
-                url,
-                data=json.dumps({"bank": "harbour-notes", "dry_run": "nope"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(req3)
-            self.assertEqual(ctx.exception.code, 400)
-            ctx.exception.close()
-        finally:
-            srv.shutdown()
-            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -24,7 +24,6 @@ from prospecta.cited import (
     build_citations, format_cited_rag_block, match_kind, render_answer, supporting_snippet,
 )
 from prospecta.memory import Memory
-from prospecta.service import ApiError, Service
 from prospecta.stages import JEV_MODEL, JevScore, RERANKER_MODEL, validate_recall_config
 from tests._stub_embedder import EMBED_DIM, stub_embed
 
@@ -233,37 +232,10 @@ def test_the_reranker_model_is_per_call_then_memory_then_bank_then_environment(f
 # POST /lookup
 # --------------------------------------------------------------------------
 
-@pytest.fixture
-def svc(mem):
-    return Service(mem, None)
 
 
-def test_lookup_hits_carry_the_citation_fields(mem):
-    # a bank of source records: lookup returns record references
-    with psycopg.connect(mem.database_url) as conn:
-        conn.execute("UPDATE memory_items SET metadata = metadata || "
-                     "'{\"kind\": \"note\", \"record_id\": \"7\", \"revision\": \"1\"}' "
-                     "WHERE document_id = (SELECT id FROM documents WHERE source = 'phrase.md')")
-        conn.commit()
-    out = Service(mem, None).lookup({"questions": ['"electric dreams"'], "limit": 3})
-    # the other (standalone) notes of the bank come back too, as kind "chunk"
-    [hit_] = [r for r in out["results"][0]["results"] if r["record_id"] is not None]
-    assert (hit_["kind"], hit_["record_id"], hit_["created_on"]) == ("note", "7", "2024-04-01")
-    assert hit_["match_kind"] == "exact+semantic" and "<<electric>>" in hit_["exact_snippet"]
-    assert 0 < hit_["relevance_score"] <= 1
 
 
-def test_lookup_passes_filters_and_models_and_refuses_bad_ones(svc, mem):
-    svc.lookup({"questions": ["crew"], "date_from": "2024-01-01", "excluded_sources": ["phrase.md"],
-                "reranker_model": "call/rr"})
-    assert mem.rerank.requests[-1]["model"] == "call/rr"
-    for bad in ({"date_from": "last week"}, {"date_to": 5}, {"excluded_sources": "phrase.md"},
-                {"reranker_model": ""}, {"decision_model": 3}):
-        with pytest.raises(ApiError) as e:
-            svc.lookup({"questions": ["crew"], **bad})
-        assert e.value.status == 400
-    mem.set_channel_config([])         # the default channel: the filters still apply
-    assert svc.lookup({"questions": ["crew"], "date_from": "2024-01-01"})["results"][0]["results"] is not None
 
 
 # --------------------------------------------------------------------------
@@ -312,29 +284,6 @@ def test_recall_for_task_without_a_query_writer_searches_the_brief_itself(fresh_
         m.close()
 
 
-def test_lookup_task_form_returns_the_context_block_and_cited_results(fresh_db):
-    searches = [{"query": 'tree view "electric dreams"', "terms": ['"electric dreams"']},
-                {"query": "append-only archive"}]
-    m = build(fresh_db, llm=FakeLLM(searches=searches))
-    try:
-        out = Service(m, None).lookup({"task": BRIEF, "max_tokens": 0})["task"]
-        assert out["queries"] == [s["query"] for s in searches]
-        assert out["searches"][0] == {"query": 'tree view "electric dreams"', "terms": ['"electric dreams"'],
-                                      "date_from": None, "date_to": None}
-        assert out["context"].startswith("## Recalled Project Context") and out["error"] is None
-        first = out["results"][0]
-        assert {"source", "created_on", "kind", "project", "match_kind", "relevance_score", "found_by"} <= set(first)
-        for bad in ({"title": 3}, {"ask": ""}, {"done": 1}):
-            with pytest.raises(ApiError) as e:
-                Service(m, None).lookup({"task": {**BRIEF, **bad}})
-            assert e.value.status == 400
-        with pytest.raises(ApiError, match="sized by relevance") as e:      # no count cap on a task
-            Service(m, None).lookup({"task": BRIEF, "limit": 3})
-        assert e.value.status == 400
-        with pytest.raises(ApiError):
-            Service(m, None).lookup({"task": BRIEF, "max_tokens": -1})
-    finally:
-        m.close()
 
 
 # --------------------------------------------------------------------------

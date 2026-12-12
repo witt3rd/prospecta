@@ -14,7 +14,6 @@ import pytest
 from prospecta.db.migrate import run_migrations
 from prospecta.db.pool import ConnectionPool, PoolTimeout
 from prospecta.memory import Memory
-from prospecta.service import Server, Service, make_handler
 from prospecta.source import SourceConfig, SourceIndexer
 from tests._stub_embedder import EMBED_DIM, stub_embed
 from tests.test_shared_schema import bare_db  # noqa: F401  (fixture)
@@ -59,100 +58,18 @@ class Counter:
         self._c.close()
 
 
-@pytest.fixture
-def served(bare_db, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("PROSPECTA_DB_POOL_MAX", str(POOL_MAX))
-    with psycopg.connect(bare_db, autocommit=True) as c:
-        c.execute(HOST_DDL)
-    run_migrations(bare_db, schema="prospecta_shared")
-    state = {"boom": False}
-
-    def embed(texts):
-        if state["boom"]:
-            raise RuntimeError("embedder failed")
-        return stub_embed(texts)
-
-    mem = Memory(database_url=bare_db, bank_id="b", embed=embed, schema="prospecta_shared")
-    mem.create_bank("b", embedding_dim=EMBED_DIM)
-    ix = SourceIndexer(mem, SourceConfig("host_app", ("records",)))
-    srv = Server(("127.0.0.1", 0), make_handler(Service(mem, ix), None))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-    yield bare_db, mem, base, state
-    srv.shutdown()
-    srv.server_close()
-    mem.close()
 
 
-def _post(base, path, body):
-    req = urllib.request.Request(base + path, json.dumps(body).encode(), method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status
-    except urllib.error.HTTPError as e:
-        return e.code
 
 
-def test_pool_size_comes_from_environment(served, monkeypatch):
-    _, mem, _, _ = served
-    assert mem._pool.max_size == POOL_MAX
-    monkeypatch.delenv("PROSPECTA_DB_POOL_MAX")
-    assert ConnectionPool("postgresql://x/y").max_size == 10          # default
-    assert ConnectionPool("postgresql://x/y").idle_seconds == 60      # default
 
 
-def test_500_sequential_requests_stay_within_pool_max(served):
-    url, mem, base, _ = served
-    for i in range(3):
-        _note(url, i)
-    with Counter(url) as cnt:
-        codes = [_post(base, "/index", {"kind": "note", "record_id": str(i % 3)}) for i in range(500)]
-    assert set(codes) == {200}
-    assert cnt.peak <= POOL_MAX, cnt.peak
-    assert mem._pool.in_use == 0
 
 
-def test_189_parallel_index_calls_no_errors_bounded_connections(served):
-    url, mem, base, _ = served
-    for i in range(189):
-        _note(url, i)
-    codes = []
-    lock = threading.Lock()
-
-    def go(i):
-        c = _post(base, "/index", {"kind": "note", "record_id": str(i)})
-        with lock:
-            codes.append(c)
-    with Counter(url) as cnt:
-        ts = [threading.Thread(target=go, args=(i,)) for i in range(189)]
-        [t.start() for t in ts]
-        [t.join(120) for t in ts]
-    assert len(codes) == 189 and set(codes) == {200}, sorted(set(codes))
-    assert cnt.peak <= POOL_MAX, cnt.peak
-    assert mem._pool.in_use == 0
 
 
-def test_erroring_request_returns_its_connection(served):
-    url, mem, base, state = served
-    _note(url, 1)
-    state["boom"] = True
-    for _ in range(3 * POOL_MAX):          # would exhaust the pool if any error kept one
-        assert _post(base, "/index", {"kind": "note", "record_id": "1"}) == 500
-    assert mem._pool.in_use == 0
-    state["boom"] = False
-    assert _post(base, "/index", {"kind": "note", "record_id": "1"}) == 200
 
 
-def test_worker_pool_uses_the_shared_pool(served):
-    url, mem, base, _ = served
-    for i in range(60):
-        _note(url, i)
-    with Counter(url) as cnt:
-        refs = [{"kind": "note", "record_id": str(i)} for i in range(60)]
-        assert _post(base, "/reconcile", {"references": refs, "concurrency": 32}) == 200
-        assert _post(base, "/index", {"kind": "note", "reindex": True, "concurrency": 32}) == 200
-    assert cnt.peak <= POOL_MAX, cnt.peak
-    assert mem._pool.in_use == 0
 
 
 # -- the pool itself -------------------------------------------------------
@@ -223,3 +140,10 @@ def test_connection_returns_after_error_and_uncommitted_work_is_rolled_back(bare
         assert c.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     assert pool.in_use == 0
     pool.close()
+
+def test_pool_size_comes_from_environment(monkeypatch):
+    monkeypatch.setenv("PROSPECTA_DB_POOL_MAX", str(POOL_MAX))
+    assert ConnectionPool("postgresql://x/y").max_size == POOL_MAX
+    monkeypatch.delenv("PROSPECTA_DB_POOL_MAX")
+    assert ConnectionPool("postgresql://x/y").max_size == 10          # default
+    assert ConnectionPool("postgresql://x/y").idle_seconds == 60      # default

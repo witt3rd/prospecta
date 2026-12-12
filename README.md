@@ -169,7 +169,7 @@ The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else
 
 ## The HTTP service
 
-`python -m prospecta.service` (or the `Dockerfile`): stdlib HTTP, JSON, optional Bearer token (`PROSPECTA_SERVICE_TOKEN`).
+Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`) is **the sole HTTP server** (zero Python fallback); `python -m prospecta.service` is a tiny exec shim that unconditionally `os.execv`s `prospecta-serve` (JSON over HTTP, optional Bearer token via `PROSPECTA_SERVICE_TOKEN`).
 
 - `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`). Returns `403` if the bank's profile disallows recall.
 - `POST /lookup {"task": {"title", "ask", "done"?, "project"?}}` — Mode 1: the cited context block plus `searches`, `results`, `fallbacks` and `error`. No `limit`: the block is sized by relevance.
@@ -187,7 +187,14 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 ### Native core & bare-metal service (`spec/`, `native/`)
 
 - **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
-- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): the primary zero-Python C23 HTTP service linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, with full HTTP route parity (`/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, `/lung-memory/1`, and v1.4.0 Queryable Memory `/epoch/put`, `/epoch/get`, `/ghost-probe`). `python -m prospecta.service` automatically execs `prospecta-serve` when installed.
+- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a bare-metal C23 binary linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, `/lung-memory/1`, and Queryable Memory (`/epoch/put`, `/epoch/get`, `/ghost-probe`). `python -m prospecta.service` unconditionally execs `prospecta-serve` and fails loudly if missing.
+
+### Queryable Memory (Time-of-Use Distillation)
+
+Instead of lossy upfront summarization, Prospecta stores deterministic **Skeletal Epochs** (`POST /epoch/put`, `GET /epoch/get`) — compact indexed turns with a lossless `EscapePointer` referencing raw wire archives outside Postgres.
+At recall time, **Ghost Probe** (`POST /ghost-probe`) runs targeted queries over visible epochs with hard Lean 4 + SQL ACL and provenance non-leak enforcement so unauthorized or retracted sources never enter the prompt.
+**Approach C (Single-Pass Grammar-Gated Hybrid Escalation)** answers structured probes in one grammar-constrained pass and escalates only on uncertainty, while **Approach A (Unstructured Funnel)** provides a free-form fallback when grammar-gated decoding is unavailable.
+An opt-in per-bank **Ambient Pre-Turn Trigger Gate** (default **OFF**) can invoke Ghost Probe automatically before a turn, and any probe timeout degrades gracefully (`degraded: true`) without blocking the caller.
 
 ## Observability
 
