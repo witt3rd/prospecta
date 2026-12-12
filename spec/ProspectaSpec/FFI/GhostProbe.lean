@@ -31,7 +31,8 @@ def decodeExactRat (j : Json) (k : String) (default : ExactRat) : Except String 
         | .ok jn, .ok jd =>
           let n ← jn.getInt?
           let d ← jd.getNat?
-          .ok (mkRat n (if d == 0 then 1 else d))
+          if d == 0 then .error s!"invalid exact_rat field {k}: denominator must be positive"
+          else .ok (mkRat n d)
         | _, _ => .error s!"invalid exact_rat field: {k}"
 
 def decodeMcqQuestion (j : Json) : Except String McqQuestion := do
