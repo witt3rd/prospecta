@@ -1,6 +1,6 @@
 # Prospecta — Principles
 
-Load-bearing principles for the **prospecta** library. Each names a failure mode it prevents. At most 15 entries by design — the anchor, not the manual. The numbers are stable identifiers (code and docs cite them: `P4`, `P5`, `P14`, `P19`); a retired principle's number is not reused, so the list has gaps. The architecture these principles serve is `docs/postgres-hybrid.md`.
+Load-bearing principles for **prospecta**. Each names a failure mode it prevents. The numbers are stable identifiers (code and docs cite them: `P4`, `P5`, `P14`, `P19`); a retired principle's number is not reused, so the list has gaps. The retrieval architecture is `docs/postgres-hybrid.md`; the formal source of truth for pure policy, security, and lifecycle invariants is `spec/ProspectaSpec.lean` (Lean 4.36).
 
 ---
 
@@ -40,9 +40,9 @@ The substrate is Postgres with pgvector 0.8 or newer. It buys HNSW, full-text se
 
 **Prevents:** drifting back toward embedded-store "convenience" that would forfeit the substrate; and the opposite failure, a powerful library nobody can stand up in five minutes.
 
-## P11 — Tests over prose specifications
+## P11 — Proofs and tests over prose specifications
 
-The library API is locked by tests, not docstrings. The public surface — `retain`, `search`, `recall`, `ask`, `expand_and_recall`, `recall_for_task`, `index_directory`, the sweeper, the service — has end-to-end tests against a real Postgres with pgvector (a testcontainer, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`). The docs are checked the same way where they can be: a test verifies every relative link and every doc path a source file cites.
+Pure policy, security, and lifecycle invariants are proved in Lean 4 (`spec/ProspectaSpec/`, zero `sorry`/`axiom`) and checked by `prospecta-check`. The runtime surface — `retain`, `search`, `recall`, `ask`, `expand_and_recall`, `recall_for_task`, `index_directory`, the sweeper, `prospecta-serve`, and the C23 FFI — is locked by end-to-end tests against a real Postgres with pgvector (a testcontainer, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`) and standalone C23 test suites. Docs are checked the same way where they can be: a test verifies every relative link and every doc path a source file cites.
 
 **Prevents:** API drift, "we changed the return shape and forgot three callers", confident-sounding docs that do not match code.
 
@@ -66,7 +66,7 @@ Provider code lives in `prospecta.defaults` (`pip install 'prospecta[defaults]'`
 
 ## P19 — Observability is durable, not ephemeral
 
-Every event a user might want to inspect after the fact is persisted in Postgres, not flushed to stderr: `retain_events`, `recall_events` with `recall_event_candidates`, `llm_calls` (every model call with its purpose, model, tokens, cost, and the verbatim prompt and response), `sweep_passes` and `sweeper_state`. The tables are append-only except `sweeper_state`, and they carry the payload, not summaries: the notes that surfaced with each channel's rank and score, the stage records (the rerank's cuts and fallback reason), the accounting.
+Every event a user might want to inspect after the fact is persisted in Postgres, not flushed to stderr: `retain_events`, `recall_events` with `recall_event_candidates`, `llm_calls` (every model call with its purpose, model, tokens, cost, and the verbatim prompt and response), `recall_feedback` / `note_accounting`, `ghost_probe_runs`, `sweep_passes`, and `sweeper_state`. The tables are append-only except `sweeper_state` and `note_accounting`, and they carry the payload, not summaries: the notes that surfaced with each channel's rank and score, the stage records (the rerank's cuts and fallback reason), the accounting.
 
 The tracer fan-out (`Tracer` is an injected Protocol, `PostgresSink` the default; callers can supply `NoOpTracer`, `RecordingTracer`, `CompositeTracer` or their own) means persistence is one consumer of the event stream, not the only one, but the *default* must be durable. When a feature produces a load-bearing event, the default action is to **add a column** to the event table (or a new table), not to log a line. Logs are for transient breadcrumbs.
 
@@ -89,3 +89,27 @@ Neither search nor automatic recall nor an answer returns unattributed prose: ea
 A reranker that times out, a gate that fails, a writer that returns garbage, a search that runs late: each degrades (the Stage 1 order stands, the message goes through, one search with the prompt itself, the late search is dropped) and says so in the result (`fallbacks`, `fallback_reason`, the event). A provider failure in `expand_and_recall` comes back as an error field, not an exception (a call with invalid arguments still raises `ValueError`); a failed Stage 3 gate never blocks the answer. The cost of one unremembered turn is larger than the cost of one degraded recall.
 
 **Prevents:** an optional stage taking down the agent's turn; failures that leave no record of why the result was worse.
+
+## P23 — Pure policy lives in Lean 4, proved once and shared via C23 FFI
+
+All pure decision, policy, scoring, fusion, chunking, citation, ACL, provenance, graph, dreaming, overlay, versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) in Lean 4.36 (`spec/ProspectaSpec/`), exported through `ProspectaSpec.FFI.*` into `libprospecta_core.so`, and called by both `prospecta-serve` (C23) and Python (`prospecta/_core_ffi.py`). There is no duplicate pure-Python policy implementation.
+
+**Prevents:** Python/C/spec drift; security or ranking bugs that slip past unit tests because the invariant was only written in prose.
+
+## P24 — One proven ACL and provenance gate across every channel
+
+Visibility scopes (`confined`, `scoped`, `shared`) are evaluated by a single proven gate (`AclPolicy.canReadOn`) across all five access channels (`recall`, `dream`, `overlayPromotion`, `graphQuery`, `ghostProbe`). Derived items carry immutable provenance chains and monotone standing (`active` / `disputed` / `retracted`, where `retracted` is absorbing): soft-retracting a source immediately hides every derived item that references it. Scope merges use `strictScopeMeet` (never widening visibility), graph views return closed subgraphs (no dangling edges), and copy-on-write overlay promotion requires all four attestation gates (`sanitized`, `floorPreserved`, `evalCertified`, `grantRecorded`).
+
+**Prevents:** cross-principal or cross-scope memory leaks through secondary channels (dreaming, graph queries, ghost probes); retracted facts lingering in derived views.
+
+## P25 — Bare-metal HTTP service, zero Python on the hot serving path
+
+`prospecta-serve` (C23 + `libprospecta_core.so` + `libpq` + `libcurl` + `pthread`) is the sole HTTP server. `python -m prospecta.service` is a thin `os.execv` shim that unconditionally launches `prospecta-serve` and fails loudly if the binary is absent.
+
+**Prevents:** Python GIL/memory overhead on the always-on memory server; maintaining two diverging HTTP server implementations.
+
+## P26 — Time-of-use distillation over lossy upfront summarization
+
+Agent session transcripts are archived deterministically as rumor-free **Skeletal Epochs** (`EpochSkeletal`, zero LLM calls) that strip inherited compaction summaries while preserving lossless byte-range `EscapePointer`s back to external raw wire archives. On-demand **Ghost Probing** (`GhostProbe`) distills answers at recall time with sentinel-augmented MCQs (`UNMENTIONED`, `NEEDS_ANALYSIS`), an orthogonal `unlisted_clue` escape hatch, exact-rational escalation thresholds, and hard ACL/provenance non-leak enforcement.
+
+**Prevents:** compaction-summary rumor echoes; irreversible information loss from eager write-time summarization.

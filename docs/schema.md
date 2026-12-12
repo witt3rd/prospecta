@@ -1,17 +1,21 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0023` build it
+The Postgres schema as the migrations `0001` to `0026` build it
 (`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
-database; the design that uses it is `docs/postgres-hybrid.md`. Everything below was
-read from a database migrated from nothing to 0023 (pgvector 0.8.7), not from the design
-notes.
+database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
+`spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
+(pgvector 0.8+).
 
 ## Layout in one screen
 
 ```
-banks ──< documents ──< memory_items            kind = 'chunk' (the retrieval unit)
+banks ──< documents ──< memory_items            kind = 'chunk' (the retrieval unit; ACL + provenance)
   │            ├──< source_refs                  (records indexed in place from host views)
-  ├──< doc_heads ──< document_revisions          (versioned context docs, reverse deltas)
+  │            └──< recall_feedback, note_accounting (signal ledger & per-note counters)
+  ├──< doc_heads ──< document_revisions          (versioned context docs, reverse deltas, CoW overlays)
+  ├──< retracted_sources, dream_watermarks       (soft-retraction ledger & cross-bank rollup watermarks)
+  ├──< entity_links                              (typed closed-subgraph KG edges with ACL + provenance)
+  ├──< skeletal_epochs, ghost_probe_runs         (Queryable Memory: deterministic epochs & probe traces)
   ├──< retain_events, recall_events ──< recall_event_candidates, llm_calls
   └──< sweep_passes, sweeper_state
 
@@ -299,3 +303,6 @@ entity and link rows (if the bank has any) and its `source_refs` row by cascade.
 | 0021 | `banks.profile` (`task_domain`, `lived_experience`, `staging`) and `banks.profile_config` (additive) |
 | 0022 | `recall_feedback` and `note_accounting` tables + indexes (additive) |
 | 0023 | `documents.versioned` + partial unique indexes (`versioned = FALSE` on `(bank_id, content_hash)`, `versioned = TRUE` on `(bank_id, source)`), `doc_heads`, and `document_revisions` (additive) |
+| 0024 | ACL visibility scopes, provenance chains, and standing on `documents`, `memory_items`, `memory_entities`, `memory_links`, and `doc_heads`; `retracted_sources`, `dream_watermarks`, and `entity_links` tables (additive) |
+| 0025 | `skeletal_epochs` table (deterministic session epochs + lossless byte-range `EscapePointer`s) and epoch linkage on `memory_items` (additive) |
+| 0026 | `ghost_probe_runs` table (durable trace of ACL/provenance-gated Ghost Probe runs, escalations, and timings) (additive) |

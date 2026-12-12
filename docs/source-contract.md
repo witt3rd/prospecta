@@ -96,7 +96,9 @@ All idempotent; they take the record's reference, never its text.
 
 ## Service
 
-`python -m prospecta.service` (or the `Dockerfile`). Stdlib HTTP, JSON.
+Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`, or the
+`Dockerfile`) is the sole HTTP server (`python -m prospecta.service` unconditionally execs
+`prospecta-serve`). JSON over HTTP.
 
 | call | body / query | answer |
 |---|---|---|
@@ -229,7 +231,7 @@ own kind, `record_id` null), and accepts `excluded_sources` as the questions for
 `POST /lung-memory/1` speaks the wire that lung (the Lean agent) specified and proved on its side
 (`lung/spec/LungSpec/MemoryWire.lean`, PART B), so lung can use the service as its memory provider.
 It sends the same `Authorization: Bearer <PROSPECTA_SERVICE_TOKEN>` as every other call (401
-without it), JSON in, JSON out, stdlib only. Banks are named in the request; a retain makes its bank
+without it), JSON in, JSON out (served by C23 `prospecta-serve`). Banks are named in the request; a retain makes its bank
 on first use (a recall or search of a bank that does not exist is an error, below). Like `/retain` it has no body limit.
 
 | request | what runs | reply |

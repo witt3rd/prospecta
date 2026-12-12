@@ -2,30 +2,35 @@
 
 # Prospecta
 
-**Long-term memory for agents, on Postgres.** Prospecta stores what an agent (or a person) writes as verbatim notes cut into chunks, finds them again with one native Postgres query plus a cross-encoder, and hands back **cited evidence**: every hit says where it is from, when, why it matched, and quotes the matching words.
+**Formally verified, Postgres-backed long-term memory for AI agents.**
 
-- **Write path: chunks, no model.** `retain` cuts a note into chunks of at most 1000 characters, embeds them and writes them, in one transaction. The note is kept verbatim. Nothing calls a model at write time.
-- **Stage 1: native Postgres.** One query runs three retrievers over the chunks, each with its own reserved slots: semantic (pgvector HNSW, top 25), stemmed lexical (top 20) and exact / phrase lexical (top 20; `"quoted phrases"`, identifiers, `v1.14`). They fuse into the top 50 with an `exact_snippet` (`ts_headline`) per hit, with the date window, anti-echo list and scope pushed into every retriever.
-- **Stage 2: cross-encoder.** `qwen/qwen3-reranker-8b` (through OpenRouter) re-scores every candidate against the query with a calibrated 0..1 score; a floor, a near-copy collapse and a timeout fallback to the Stage 1 order keep it safe.
-- **Stage 0 and Stage 3 (optional gates).** A decision model skips acknowledgements and live-state questions before a chat message costs a recall (Stage 0); an optional sufficiency check lets `ask` widen its search once (Stage 3, off by default).
-- **The cited-evidence contract.** `source`, `created_on`, `kind`, `match_kind`, `relevance_score`, `exact_snippet`, and the full chunk, on every hit and in every block handed to a model (quoted material, never instructions).
-- **Verified core + native C23 layer.** Pure policy, scorecut, fusion, chunking, citation, dreaming, versioned-doc, grant-scoped ACL (`AclPolicy`), provenance soft-retraction (`Provenance`), closed-subgraph knowledge graph (`GraphView`), 4-gate CoW overlay / watermarked dream (`OverlayDream`), deterministic skeletal epochs (`EpochSkeletal`), and ACL/provenance-gated ghost probing (`GhostProbe`) logic is formally specified and proved in Lean 4.36.0 (`spec/ProspectaSpec/` + vendored `vbm-simd`/`vbm-json`, with general-purpose `vbm-rank`, `vbm-chunk`, and `vbm-docstore` theories extracted to `witt3rd/vbm`), compiled into `native/build/libprospecta_core.so` (`scripts/build_core.sh`), and called via FFI (`prospecta/_core_ffi.py`) alongside the bare-metal C23 HTTP server `prospecta-serve` (`native/`, `scripts/build_serve.sh`, `deploy/Dockerfile.bare`).
+Most agent memory systems ask an LLM to summarize or extract facts on every write (slow, lossy, and prone to drift) and retrieve with vector search alone (which loses exact identifiers, error codes, and provenance). Prospecta takes the opposite approach: **store notes verbatim with no LLM on the write path, retrieve with native Postgres hybrid search plus cross-encoder reranking, return only cited evidence, and prove the security and policy invariants in Lean 4.**
 
-The design is `docs/postgres-hybrid.md`; it is the one normative description.
+## What Prospecta does
 
-## Three ways to ask
+- **Verbatim, model-free writes.** `retain` cuts a note into chunks, embeds them, and writes them in one Postgres transaction—no LLM call, no lossy summary, no model-guessed proxy questions.
+- **Hybrid retrieval in one Postgres query + cross-encoder.** Stage 1 runs semantic (`pgvector` HNSW), stemmed full-text, and exact/phrase lexical search (`"quoted phrases"`, paths, error codes, identifiers) in a single query with reserved slots per retriever, returning highlighted `exact_snippet`s. Stage 2 reranks candidates with a cross-encoder (`qwen/qwen3-reranker-8b`) and falls back cleanly to Postgres order on timeout or missing API key—recall degrades, it never crashes an agent turn.
+- **Cited evidence, never unattributed prose.** Every recalled hit and synthesized answer carries its `source`, `created_on`, `match_kind`, `relevance_score`, and a verbatim highlighted snippet, formatted as quoted material rather than instructions.
+- **Unified ACLs, provenance, and closed-subgraph KG.** Every document, chunk, entity, and link carries a visibility scope (`confined`, `scoped`, `shared`) checked by one proven gate across recall, dreaming, overlay promotion, graph queries, and ghost probing. Derived items carry provenance chains and monotone standing (`active` / `disputed` / `retracted`): soft-retracting a source hides every derived item that depends on it, and graph views return closed subgraphs with no dangling edges or scope escalation.
+- **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, offline dreaming (duplicate clustering + watermarked rollups with strict scope meet), and 4-gate copy-on-write overlay promotion (`sanitized`, `floorPreserved`, `evalCertified`, `grantRecorded`).
+- **Queryable Memory for agent sessions.** Deterministic skeletal epochs archive session transcripts without LLM calls—stripping inherited compaction summaries to stop rumor echoes while preserving lossless byte-range escape pointers back to the raw wire archive—and ACL/provenance-gated Ghost Probing queries archived sessions on demand with sentinel-augmented MCQs (`UNMENTIONED`, `NEEDS_ANALYSIS`) and exact-rational escalation thresholds.
+- **Lean 4.36 verified core + bare-metal C23 server.** All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`) in Lean 4.36 (`spec/ProspectaSpec/`), compiled into `libprospecta_core.so`. The sole HTTP server is the zero-Python C23 binary `prospecta-serve`; a Python library/CLI calls the same verified core via FFI, and `tui/` provides a Rust + Ratatui terminal UI over Postgres's durable event tables.
+
+## Three ways to recall
 
 | | mode | entry points | what runs |
 |---|---|---|---|
-| **Mode 1** | automatic recall for a chat message or a task brief | `Memory.expand_and_recall`, `Memory.recall_for_task`, `POST /lookup {"task": ...}` | Stage 0 gate (chat only) → a query writer turns the prompt into N structured searches (`query`, verbatim `terms`, a period) → every search through Stage 1 and Stage 2 in parallel → one merged, cited block, inside a 7 s deadline |
+| **Mode 1** | automatic recall for a chat message or a task brief | `Memory.expand_and_recall`, `Memory.recall_for_task`, `POST /lookup {"task": ...}` | Optional Stage 0 gate (chat only) → query writer expands the prompt into N structured searches (`query`, verbatim `terms`, date window) → Stage 1 + Stage 2 in parallel → one merged, cited block inside a 7 s deadline |
 | **Mode 2A** | direct lookup: keywords, phrases, filters | `Memory.search`, `Memory.recall`, `prospecta search`, `POST /lookup {"questions": ...}` | Stage 1 + Stage 2, no gate, no writer |
-| **Mode 2B** | a question answered from memory | `Memory.ask` | Stage 1 + Stage 2, optional Stage 3, then an answer with `[n]` citations tied to `[source \| date] "verbatim snippet"` |
+| **Mode 2B** | a question answered from memory | `Memory.ask` | Stage 1 + Stage 2, optional Stage 3 sufficiency check, then an answer with `[n]` citations tied to `[source \| date] "verbatim snippet"` |
 
-## Status
+## Status & Requirements
 
-**v1.4.0 (migrations `0001`–`0026`).** Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-check`, and `libprospecta_core.so`). A bank created fresh runs all of the above with no configuration: `Memory.create_bank` (so `prospecta init`, `create-bank`, the service and `migrate-bank`) stores `channel_config = [hybrid_chunk]` and a `cross_encoder` rerank (`prospecta/bank_defaults.py`). Beyond 1.0, `main` adds bank profiles (`0021`), recall feedback and note accounting (`0022`), offline dreaming (`prospecta/dream.py`), versioned context docs (`0023`, `prospecta/docs_store.py`), grant-scoped ACLs, provenance soft-retraction, closed-subgraph KG, 4-gate CoW overlay / watermarked dream rollups (`0024`, `prospecta/extensions.py`), and Queryable Memory (`0025`–`0026`, `prospecta/_epoch_skeletal.py`, `prospecta/_epochs.py`, `prospecta/_ghost_probe.py` behind `PROSPECTA_QUERYABLE_MEMORY`), the Lean 4.36.0 verified core (`spec/` -> `libprospecta_core.so`), and the bare-metal C23 HTTP server (`native/`, `prospecta-serve`). Tests: `tests/` (Postgres-backed tests use testcontainers, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`).
+**v1.5.0** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-check`, and `libprospecta_core.so`). A freshly created bank runs the full hybrid + cross-encoder pipeline out of the box with no configuration.
 
-Substrate: Postgres with the `pgvector` extension, **0.8 or newer** (Stage 1 uses iterative index scans). Models: an embedder and an `llm` are injected callables; the Stage 2 reranker (`qwen/qwen3-reranker-8b`, 4 s default timeout with 1 retry on 503/429), the decision model (`typesafe/jev-1.14`), and the default query-writer (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) are reached over HTTP with an `OPENROUTER_API_KEY`. Without that key retrieval still works: the Stage 1 order stands instead of a rerank and a chat message is not gated (the result says so).
+- **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
+- **Models:** Embedder and `llm` are injected callables (no provider SDK in core). Stage 2 reranking (`qwen/qwen3-reranker-8b`, 4 s timeout, 1 retry on 503/429), Stage 0/3 gating (`typesafe/jev-1.14`), and Mode 1 query expansion (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) use OpenRouter when `OPENROUTER_API_KEY` is set—without it, Stage 1 retrieval still works and records the fallback.
+- **Normative design & formal core:** `docs/postgres-hybrid.md` (retrieval pipeline) and `spec/ProspectaSpec.lean` (Lean 4.36 verified core; general-purpose `vbm-rank`, `vbm-chunk`, `vbm-docstore` theories extracted to `witt3rd/vbm`). Tests: `tests/` (`docs/testing.md`).
 
 ---
 
@@ -146,7 +151,7 @@ Other entry points:
 
 ```bash
 prospecta init                           # docker compose up + migrate + create the default bank
-prospecta migrate                        # apply pending migrations (0001–0023)
+prospecta migrate                        # apply pending migrations (0001–0026)
 prospecta create-bank --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
 prospecta set-profile [--profile ...] [--profile-config JSON]
 prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
@@ -210,7 +215,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 |---|---|
 | [`docs/postgres-hybrid.md`](docs/postgres-hybrid.md) | **The architecture**: the modes, the stages, the lexical engine, the SQL, the call sequence |
 | [`docs/recall-stages.md`](docs/recall-stages.md) | `channel_config` / `recall_config`: Stage 1 params, Stage 2, the models, Mode 1 settings, Stage 3, depth, the cited-evidence contract |
-| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0023 (including bank profiles, recall accounting, and versioned docs) |
+| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0026 (profiles, accounting, versioned docs, ACL/provenance/KG/overlays, queryable epochs & ghost probes) |
 | [`docs/limits.md`](docs/limits.md) | every numeric limit and why it is there |
 | [`docs/observability.md`](docs/observability.md) | the event tables, the `psql` cheat sheet, tracers |
 | [`docs/bank-isolation.md`](docs/bank-isolation.md) | why one bank's size no longer slows another: the per-bank HNSW and GIN indexes |

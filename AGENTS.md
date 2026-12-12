@@ -1,14 +1,16 @@
 # AGENTS.md: prospecta
 
-Long-term memory for agents on Postgres + pgvector: verbatim notes written as chunks (no model at write
-time), found by one SQL query (semantic + stemmed + exact) plus a cross-encoder, returned as cited evidence.
-Pure policy, scoring, fusion, chunking, dreaming, and versioned-doc logic is formally specified in Lean 4
-(`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and called from Python via FFI
-(`prospecta/_core_ffi.py`), alongside an in-progress zero-Python C23 HTTP server (`native/`) and a Rust TUI
-(`tui/`).
+Formally verified, Postgres + pgvector long-term memory for AI agents: verbatim notes written as chunks (no
+LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus a cross-encoder, returned as
+cited evidence. All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
+versioned-doc, skeletal-epoch, and ghost-probe logic is formally specified and proved in Lean 4.36.0
+(`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared by the sole HTTP
+server — bare-metal C23 `prospecta-serve` (`native/`) — and the Python library/CLI (`prospecta/_core_ffi.py`),
+with a Rust TUI (`tui/`) over Postgres's durable event tables.
 
-`README.md` is the overview; `docs/postgres-hybrid.md` is the one normative design; `PRINCIPLES.md` holds
-the principles; `CHANGELOG.md` the release notes.
+`README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
+`docs/postgres-hybrid.md` is the normative retrieval design; `PRINCIPLES.md` holds the principles;
+`CHANGELOG.md` the release notes.
 
 Logo: docs/assets/prospecta-logo.png
 
@@ -16,9 +18,9 @@ Logo: docs/assets/prospecta-logo.png
 
 | path | role |
 |---|---|
-| `prospecta/` | Python library, CLI (`prospecta/cli/`), reference HTTP service (`prospecta/service.py`), SQL migrations (`prospecta/db/migrations/0001`–`0023`), FFI bridge (`_core_ffi.py`) |
-| `spec/` | Lean 4 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
-| `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and in-progress zero-Python `prospecta-serve` HTTP/libpq/migration server |
+| `spec/` | Lean 4.36.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
+| `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
+| `prospecta/` | Python library, CLI (`prospecta/cli/`), 28-line `service.py` exec shim into `prospecta-serve`, SQL migrations (`prospecta/db/migrations/0001`–`0026`), FFI bridge (`_core_ffi.py`) |
 | `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
 | `deploy/` | `Dockerfile.bare` (zero-Python `prospecta-serve` image) and `lung-memory/` deployment files |
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
@@ -38,12 +40,14 @@ Logo: docs/assets/prospecta-logo.png
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay logic MUST live in Lean 4.36.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from Python (`prospecta/_core_ffi.py`) and/or C23 `prospecta-serve` with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
-- An applied migration (`0001`–`0023`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
+- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay/epoch/ghost-probe logic MUST live in Lean 4.36.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from C23 `prospecta-serve` and/or Python (`prospecta/_core_ffi.py`) with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
+- An applied migration (`0001`–`0026`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.
 - Versioned docs (`0023`): `doc_heads` / `document_revisions` reverse-delta writes enforce SHA-256 verification and `expected_rev` CAS.
-- No real names or private note text in tests, panels, docs, issues or PRs: invented examples, counts only.
+- ACL, provenance, KG, and overlays (`0024`): one unified ACL gate across all 5 channels (`recall`, `dream`, `overlayPromotion`, `graphQuery`, `ghostProbe`), absorbing `retracted` standing, closed-subgraph KG (no dangling edges), strict scope meet on merges/rollups, and 4-gate CoW overlay promotion.
+- Queryable Memory (`0025`–`0026`): deterministic skeletal epochs strip inherited compaction summaries and keep lossless byte-range `EscapePointer`s; Ghost Probe enforces hard ACL + provenance non-leak and degrades gracefully on timeout.
+- No real names or private note text in tests, panels, docs, issues or landings: invented examples, counts only.
 
 ## Skills (`skills/`)
 
