@@ -1,0 +1,79 @@
+module
+
+public import ProspectaSpec.AclPolicy.Types
+
+@[expose] public section
+
+namespace ProspectaSpec.AclPolicy
+
+theorem canRead_channel_invariant (ch1 ch2 : AccessChannel) (f : AclFilter) (sc : VisibilityScope) :
+    canReadOn ch1 f sc = canReadOn ch2 f sc := rfl
+
+theorem confined_noninterference (f : AclFilter) (ps : List String)
+    (h : ps.contains f.principal = false) :
+    canRead f (.confined ps) = false := h
+
+theorem strictScopeMeet_monotone_left (f : AclFilter) (s1 s2 : VisibilityScope)
+    (hShared : f.allowShared = true)
+    (h : canRead f (strictScopeMeet s1 s2) = true) :
+    canRead f s1 = true := by
+  cases s1 with
+  | confined ps1 =>
+    cases s2 with
+    | confined ps2 =>
+      simp only [strictScopeMeet, canRead, List.contains_eq_mem, decide_eq_true_eq, List.mem_filter] at h ⊢
+      exact h.1
+    | «scoped» sid2 => simp [strictScopeMeet, canRead] at h
+    | shared => simpa [strictScopeMeet, canRead] using h
+  | «scoped» sid1 =>
+    cases s2 with
+    | confined ps2 => simp [strictScopeMeet, canRead] at h
+    | «scoped» sid2 =>
+      unfold strictScopeMeet at h
+      by_cases heq : sid1 == sid2
+      · simp [heq] at h; exact h
+      · simp [heq, canRead] at h
+    | shared => simpa [strictScopeMeet, canRead] using h
+  | shared =>
+    simpa [canRead] using hShared
+
+theorem strictScopeMeet_monotone_right (f : AclFilter) (s1 s2 : VisibilityScope)
+    (hShared : f.allowShared = true)
+    (h : canRead f (strictScopeMeet s1 s2) = true) :
+    canRead f s2 = true := by
+  cases s2 with
+  | confined ps2 =>
+    cases s1 with
+    | confined ps1 =>
+      simp only [strictScopeMeet, canRead, List.contains_eq_mem, decide_eq_true_eq, List.mem_filter] at h ⊢
+      exact h.2
+    | «scoped» sid1 => simp [strictScopeMeet, canRead] at h
+    | shared => simpa [strictScopeMeet, canRead] using h
+  | «scoped» sid2 =>
+    cases s1 with
+    | confined ps1 => simp [strictScopeMeet, canRead] at h
+    | «scoped» sid1 =>
+      unfold strictScopeMeet at h
+      by_cases heq : sid1 == sid2
+      · have h' : sid1 = sid2 := eq_of_beq heq
+        subst h'
+        simp at h
+        exact h
+      · simp [heq, canRead] at h
+    | shared => simpa [strictScopeMeet, canRead] using h
+  | shared =>
+    simpa [canRead] using hShared
+
+/-- Non-vacuity witness: confined non-interference is satisfiable. -/
+example :
+    let f : AclFilter := { principal := "bob", authorizedScopes := ["proj-1"], allowShared := true }
+    canRead f (.confined ["alice"]) = false := by
+  decide
+
+/-- Non-vacuity witness: strictScopeMeet preserves authorized intersection. -/
+example :
+    let f : AclFilter := { principal := "alice", authorizedScopes := ["proj-1"], allowShared := true }
+    canRead f (strictScopeMeet (.confined ["alice", "carol"]) (.confined ["alice", "bob"])) = true := by
+  decide
+
+end ProspectaSpec.AclPolicy
