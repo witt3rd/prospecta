@@ -9,7 +9,7 @@
 - **Stage 2: cross-encoder.** `qwen/qwen3-reranker-8b` (through OpenRouter) re-scores every candidate against the query with a calibrated 0..1 score; a floor, a near-copy collapse and a timeout fallback to the Stage 1 order keep it safe.
 - **Stage 0 and Stage 3 (optional gates).** A decision model skips acknowledgements and live-state questions before a chat message costs a recall (Stage 0); an optional sufficiency check lets `ask` widen its search once (Stage 3, off by default).
 - **The cited-evidence contract.** `source`, `created_on`, `kind`, `match_kind`, `relevance_score`, `exact_snippet`, and the full chunk, on every hit and in every block handed to a model (quoted material, never instructions).
-- **Verified core + native C23 layer.** Pure policy, scorecut, fusion, chunking, citation, dreaming, versioned-doc, grant-scoped ACL (`AclPolicy`), provenance soft-retraction (`Provenance`), closed-subgraph knowledge graph (`GraphView`), 4-gate CoW overlay / watermarked dream (`OverlayDream`), deterministic skeletal epochs (`EpochSkeletal`), and ACL/provenance-gated ghost probing (`GhostProbe`) logic is formally specified and proved in Lean 4.36.0 (`spec/ProspectaSpec/` + vendored `vbm-simd`/`vbm-json`), compiled into `native/build/libprospecta_core.so` (`scripts/build_core.sh`), and called via FFI (`prospecta/_core_ffi.py`) alongside the bare-metal C23 HTTP server `prospecta-serve` (`native/`, `scripts/build_serve.sh`, `deploy/Dockerfile.bare`).
+- **Verified core + native C23 layer.** Pure policy, scorecut, fusion, chunking, citation, dreaming, versioned-doc, grant-scoped ACL (`AclPolicy`), provenance soft-retraction (`Provenance`), closed-subgraph knowledge graph (`GraphView`), 4-gate CoW overlay / watermarked dream (`OverlayDream`), deterministic skeletal epochs (`EpochSkeletal`), and ACL/provenance-gated ghost probing (`GhostProbe`) logic is formally specified and proved in Lean 4.36.0 (`spec/ProspectaSpec/` + vendored `vbm-simd`/`vbm-json`, with general-purpose `vbm-rank`, `vbm-chunk`, and `vbm-docstore` theories extracted to `witt3rd/vbm`), compiled into `native/build/libprospecta_core.so` (`scripts/build_core.sh`), and called via FFI (`prospecta/_core_ffi.py`) alongside the bare-metal C23 HTTP server `prospecta-serve` (`native/`, `scripts/build_serve.sh`, `deploy/Dockerfile.bare`).
 
 The design is `docs/postgres-hybrid.md`; it is the one normative description.
 
@@ -59,7 +59,7 @@ prospecta retain "Kelly was born March 4th 1990" --source kelly.md
 prospecta search "Kelly birthday"
 ```
 
-`prospecta init` is idempotent — re-runs detect already-up containers, already-applied migrations, and the already-created default bank. For a database you already have, `prospecta init --no-substrate` with its `DATABASE_URL`. `docs/deployment.md` covers Docker, a local Postgres, Neon and Azure.
+`prospecta init` is idempotent — re-runs detect already-up containers, already-applied migrations, and the already-created default bank. For a database you already have, `prospecta init --no-substrate` with its `DATABASE_URL`; when sharing a Postgres database, set `PROSPECTA_SCHEMA` (e.g. `PROSPECTA_SCHEMA=prospecta`) to scope Prospecta tables to their own schema. `docs/deployment.md` covers Docker, a local Postgres, Neon and Azure.
 
 ### Offline / keyless retain
 
@@ -182,7 +182,7 @@ The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else
 
 Every call may name its `bank` (`?bank=` on a GET); absent means `PROSPECTA_BANK`.
 
-Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo list), `include_superseded`, `kind`, `project`, `person`, `allowed_audience_keys`, `allowed_projects`; per-call `reranker_model` and `decision_model`. The contract, shared-database mode and every environment variable are in `docs/source-contract.md`.
+Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo list), `include_superseded`, `kind`, `project`, `person`, `allowed_audience_keys`, `allowed_projects`; per-call `reranker_model` and `decision_model`. The contract, shared-database mode (`PROSPECTA_SCHEMA`, e.g. `PROSPECTA_SCHEMA=prospecta`), and every environment variable are in `docs/source-contract.md`.
 
 ### Native core & bare-metal service (`spec/`, `native/`)
 
@@ -212,7 +212,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 | [`docs/source-contract.md`](docs/source-contract.md) | shared-database mode, source views, the HTTP service |
 | [`docs/backup-restore.md`](docs/backup-restore.md), [`docs/embedding-migration.md`](docs/embedding-migration.md), [`docs/import-hindsight.md`](docs/import-hindsight.md), [`docs/testing.md`](docs/testing.md), [`docs/eval.md`](docs/eval.md), [`docs/decisions/0001-land-direct.md`](docs/decisions/0001-land-direct.md) | operations |
 | [`docs/hybrid-implementation-plan.md`](docs/hybrid-implementation-plan.md) | the plan that built this and the status of its slices (removed when slices 5 and 6 finish) |
-| [`docs/vbm-family-extractions.md`](docs/vbm-family-extractions.md) | incubating `vbm-*` formal-theory extraction boundaries (Decision 0062) |
+| [`docs/vbm-family-extractions.md`](docs/vbm-family-extractions.md) | `witt3rd/vbm` formal-theory extraction boundaries (`vbm-rank`, `vbm-chunk`, `vbm-docstore`; Decision 0062) |
 | [`PRINCIPLES.md`](PRINCIPLES.md) | the load-bearing principles |
 | [`AGENTS.md`](AGENTS.md) and the skills | the practice, with its reasons and evidence: [recall](skills/recall/SKILL.md), [retain](skills/retain/SKILL.md), [search-and-ask](skills/search-and-ask/SKILL.md), [tuning-and-testing](skills/tuning-and-testing/SKILL.md), [operating](skills/operating/SKILL.md); other projects adopt them, and lessons come back as PRs |
 
