@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-12
+
+### Fixed
+- **Thread-safe concurrent `libcurl` embeddings (`native/embed_client.c`):** Allocate a per-call `CURL *` easy handle inside `prospecta_embed_texts` (with one-time `pthread_once` `curl_global_init`) instead of sharing a single `CURL *` handle across concurrent HTTP worker threads, preventing `libcurl` crashes and response corruption under parallel `/retain` and `/lookup` load. Added a 16-thread concurrent regression test in `tests/test_native_embed_client.py`.
+
 ## [2.0.0] - 2026-12-12
 
 ### Breaking changes

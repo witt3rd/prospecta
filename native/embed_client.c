@@ -23,7 +23,6 @@ struct prospecta_embed_client {
     uint32_t batch_size;
     uint32_t timeout_ms;
     uint32_t connect_timeout_ms;
-    CURL *curl;
     struct curl_slist *headers;
 };
 
@@ -815,12 +814,6 @@ prospecta_embed_client_t *prospecta_embed_client_create(const prospecta_embed_co
         ? config->connect_timeout_ms
         : PROSPECTA_EMBED_DEFAULT_CONNECT_TIMEOUT_MS;
 
-    client->curl = curl_easy_init();
-    if (client->curl == NULL) {
-        prospecta_embed_client_destroy(client);
-        return NULL;
-    }
-
     struct curl_slist *headers = NULL;
     struct curl_slist *tmp = curl_slist_append(headers, "Content-Type: application/json");
     if (tmp == NULL) {
@@ -857,9 +850,6 @@ void prospecta_embed_client_destroy(prospecta_embed_client_t *client) {
     }
     if (client->headers != NULL) {
         curl_slist_free_all(client->headers);
-    }
-    if (client->curl != NULL) {
-        curl_easy_cleanup(client->curl);
     }
     free(client->endpoint_url);
     free(client->auth_header);
@@ -944,6 +934,13 @@ prospecta_embed_status_t prospecta_embed_texts(
         }
     }
 
+    CURL *curl = curl_easy_init();
+    if (curl == NULL) {
+        out_result->status = PROSPECTA_EMBED_ERR_CURL_INIT;
+        out_result->error_message = dup_cstr("curl_easy_init failed");
+        return out_result->status;
+    }
+
     float *all_vectors = NULL;
     size_t dims = 0u;
     size_t offset = 0u;
@@ -961,25 +958,26 @@ prospecta_embed_status_t prospecta_embed_texts(
             free(all_vectors);
             out_result->status = PROSPECTA_EMBED_ERR_OOM;
             out_result->error_message = dup_cstr("out of memory building JSON request");
+            curl_easy_cleanup(curl);
             return out_result->status;
         }
 
-        curl_easy_reset(client->curl);
-        curl_easy_setopt(client->curl, CURLOPT_URL, client->endpoint_url);
-        curl_easy_setopt(client->curl, CURLOPT_HTTPHEADER, client->headers);
-        curl_easy_setopt(client->curl, CURLOPT_POST, 1L);
-        curl_easy_setopt(client->curl, CURLOPT_POSTFIELDS, req.data);
-        curl_easy_setopt(client->curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)req.len);
-        curl_easy_setopt(client->curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-        curl_easy_setopt(client->curl, CURLOPT_WRITEDATA, &resp);
-        curl_easy_setopt(client->curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(client->curl, CURLOPT_TIMEOUT_MS, (long)client->timeout_ms);
-        curl_easy_setopt(client->curl, CURLOPT_CONNECTTIMEOUT_MS, (long)client->connect_timeout_ms);
+        curl_easy_reset(curl);
+        curl_easy_setopt(curl, CURLOPT_URL, client->endpoint_url);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, client->headers);
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.data);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)req.len);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)client->timeout_ms);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)client->connect_timeout_ms);
 
-        CURLcode rc = curl_easy_perform(client->curl);
+        CURLcode rc = curl_easy_perform(curl);
         long http_status = 0L;
         if (rc == CURLE_OK) {
-            curl_easy_getinfo(client->curl, CURLINFO_RESPONSE_CODE, &http_status);
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
         }
         strbuf_free(&req);
         out_result->batches_sent++;
@@ -992,6 +990,7 @@ prospecta_embed_status_t prospecta_embed_texts(
                 ? PROSPECTA_EMBED_ERR_TIMEOUT
                 : PROSPECTA_EMBED_ERR_TRANSPORT;
             out_result->error_message = dup_cstr(curl_easy_strerror(rc));
+            curl_easy_cleanup(curl);
             return out_result->status;
         }
 
@@ -1011,6 +1010,7 @@ prospecta_embed_status_t prospecta_embed_texts(
             }
             strbuf_free(&resp);
             free(all_vectors);
+            curl_easy_cleanup(curl);
             return out_result->status;
         }
 
@@ -1034,6 +1034,7 @@ prospecta_embed_status_t prospecta_embed_texts(
             out_result->http_status = http_status;
             out_result->status = p_status;
             out_result->error_message = parse_err;
+            curl_easy_cleanup(curl);
             return out_result->status;
         }
 
@@ -1045,6 +1046,7 @@ prospecta_embed_status_t prospecta_embed_texts(
                     free(batch_alloc);
                     out_result->status = PROSPECTA_EMBED_ERR_OOM;
                     out_result->error_message = dup_cstr("total embedding buffer size overflow");
+                    curl_easy_cleanup(curl);
                     return out_result->status;
                 }
                 all_vectors = malloc(count * dims * sizeof(float));
@@ -1052,6 +1054,7 @@ prospecta_embed_status_t prospecta_embed_texts(
                     free(batch_alloc);
                     out_result->status = PROSPECTA_EMBED_ERR_OOM;
                     out_result->error_message = dup_cstr("out of memory allocating total vectors");
+                    curl_easy_cleanup(curl);
                     return out_result->status;
                 }
                 memcpy(all_vectors, batch_alloc, batch_count * dims * sizeof(float));
@@ -1067,5 +1070,6 @@ prospecta_embed_status_t prospecta_embed_texts(
     out_result->count = count;
     out_result->dims = dims;
     out_result->vectors = all_vectors;
+    curl_easy_cleanup(curl);
     return PROSPECTA_EMBED_OK;
 }

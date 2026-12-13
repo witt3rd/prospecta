@@ -349,3 +349,63 @@ class TestNativeEmbedClient(unittest.TestCase):
         finally:
             self._lib.prospecta_embed_client_destroy(client)
             srv.close()
+
+    def test_concurrent_embed_texts_thread_safety(self) -> None:
+        """Regression test: concurrent calls sharing one prospecta_embed_client_t* must be thread-safe."""
+        def concurrent_handler(req: dict, _seq: int):
+            time.sleep(0.005)
+            inputs = req["body"]["input"]
+            data = []
+            for idx, text in enumerate(inputs):
+                # Deterministic per-text 2-dim vector derived from text hash
+                parts = text.split("-")
+                tid = float(parts[0][1:])
+                it = float(parts[1][1:])
+                sub = float(parts[2])
+                data.append({"index": idx, "embedding": [tid * 100.0 + it, sub + 0.5]})
+            return 200, {"data": data}
+
+        srv = _MockEmbedServer(concurrent_handler)
+        client = self._make_client(srv.base_url, batch_size=2, timeout_ms=5000, connect_timeout_ms=2000)
+        num_threads = 16
+        iters_per_thread = 6
+        barrier = threading.Barrier(num_threads)
+        errors: list[str] = []
+        err_lock = threading.Lock()
+
+        def worker(tid: int) -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                for it in range(iters_per_thread):
+                    texts = [f"t{tid}-i{it}-0", f"t{tid}-i{it}-1"]
+                    res, vecs = self._embed(client, texts)
+                    try:
+                        if res.status != STATUS_OK:
+                            with err_lock:
+                                errors.append(f"t{tid} i{it}: status={res.status} err={res.error_message}")
+                            return
+                        expected = [
+                            [tid * 100.0 + it, 0.5],
+                            [tid * 100.0 + it, 1.5],
+                        ]
+                        if vecs != expected:
+                            with err_lock:
+                                errors.append(f"t{tid} i{it}: got {vecs} != {expected}")
+                            return
+                    finally:
+                        self._lib.prospecta_embed_result_free(ctypes.byref(res))
+            except Exception as exc:  # pragma: no cover
+                with err_lock:
+                    errors.append(f"t{tid}: exception {exc!r}")
+
+        try:
+            threads = [threading.Thread(target=worker, args=(tid,)) for tid in range(num_threads)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=30.0)
+            self.assertEqual(errors, [])
+            self.assertEqual(len(srv.requests), num_threads * iters_per_thread)
+        finally:
+            self._lib.prospecta_embed_client_destroy(client)
+            srv.close()

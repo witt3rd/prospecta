@@ -26,7 +26,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 
 ## Status & Requirements
 
-**v2.0.0** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). A freshly created bank runs the full hybrid + cross-encoder pipeline out of the box with no configuration.
+**v2.0.1** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). A freshly created bank runs the full hybrid + cross-encoder pipeline out of the box with no configuration.
 
 - **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
 - **Models:** Embedder and `llm` are injected callables (no provider SDK in core). Stage 2 reranking (`qwen/qwen3-reranker-8b`, 4 s timeout, 1 retry on 503/429), Stage 0/3 gating (`typesafe/jev-1.14`), and Mode 1 query expansion (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) use OpenRouter when `OPENROUTER_API_KEY` is set—without it, Stage 1 retrieval still works and records the fallback.
