@@ -138,10 +138,10 @@ def main (args : List String) : IO UInt32 := do
     -- the constants checked are the constants of our modules: the module-data enumeration above equals the old filter over every imported constant (the printed count is the same; the
     -- filter scans about 170,000 constants in the interpreter, about 4 CPU s, so it runs with the full differential)
     if all then
-      let mut oldNames : NameSet := {}
-      for (n, _) in env.constants.map₁.toList do
-        let some idx := env.getModuleIdxFor? n | continue
-        if ours roots (env.header.moduleNames[idx.toNat]!).getRoot then oldNames := oldNames.insert n
+      let oldNames : NameSet := env.constants.map₁.fold (fun acc n _ =>
+        match env.getModuleIdxFor? n with
+        | some idx => if ours roots (env.header.moduleNames[idx.toNat]!).getRoot then acc.insert n else acc
+        | none => acc) {}
       -- a module's data can hold a name another module's data holds too (the equation lemma `foo.eq_1`, generated in each module that unfolds `foo`): the oracle is a set, so compare the distinct names
       let distinct : NameSet := names.foldl (fun s n => s.insert n) {}
       unless oldNames.toList.length == distinct.toList.length && names.all oldNames.contains do
