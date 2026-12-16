@@ -1,10 +1,14 @@
-import LeanJsonProofs.Parse
+module
+
+public import LeanJsonProofs.Parse
 /-! # The fast leaves against the reference leaves
 
 `L a` is the array as a list. Each leaf of `LeanJson/Parse.lean` (`...A`, an index into the array) is shown equal to its reference leaf of `Reference.lean` on the list that starts at the
 index: `ref (drop i (L a)) = (fast a i).map (fun (x, j) => (x, drop j (L a)))`: the same verdict, the same value, and the rest the reference leaves is the list that starts where the fast leaf stops. -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 def L (a : ByteArray) : Bytes := a.data.toList
 
@@ -548,5 +552,7 @@ theorem litA_ge (a : ByteArray) (l : Bytes) (i j : Nat) (h : litA a i l = some j
     · have := ih (i + 1) h
       exact ⟨by omega, fun _ => by omega⟩
     · simp at h
+
+end
 
 end LeanJson

@@ -1,8 +1,12 @@
-import LeanJsonProofs.Str
+module
+
+public import LeanJsonProofs.Str
 /-! # The reference against the grammar: values, arrays, objects, and the whole text
 
 `parse_sound`: an accepted input is derivable and within `maxDepth`. The completeness half and unambiguity are in `LeanJsonProofs/ReferenceComplete.lean`. -/
 namespace LeanJson
+
+@[expose] public section
 
 theorem lit_sound {l bs : Bytes} {r : Bytes} (h : lit l bs = some r) : bs = l ++ r := by
   induction l generalizing bs with
@@ -241,5 +245,7 @@ theorem parse_sound {bs : Bytes} {v : Value} (h : parse bs = .ok v) : Json bs v 
       rw [hnil] at hw2
       exact ⟨by rw [hw1, hpre, hw2]; simpa using Json.mk hW1 hV hW2, hdep⟩
     · simp [hr] at h
+
+end
 
 end LeanJson

@@ -1,10 +1,14 @@
-import VbmSimd.Inset
+module
+
+public import VbmSimd.Inset
 import VbmSimdProofs.Bits
 /-! # Proof: the membership mask is the byte-at-a-time machine (`[VS-12]`)
 
 `insetSpec` is the machine itself (`maskFrom` of the per-byte predicate); what is proved here is what a consumer uses: bit `p` of the mask of the block at `i` is "byte `i + p` exists and is in the set", for every `p < 64`. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 theorem bit_one_shl (n p : Nat) (hn : n < 64) : bit ((1 : UInt64) <<< n.toUInt64) p = decide (p = n) := by
   have h1 : (n.toUInt64.toBitVec % 64).toNat = n := by
@@ -54,5 +58,7 @@ theorem bit_insetSpec (a : ByteArray) (i : Nat) (s : UInt32) (p : Nat) (hp : p <
 
 /-- `[VS-12]` the AVX2 call is the machine (by its model: the C body is tested against it, `tests/ShimTest.lean`). -/
 theorem inset64_spec (a : ByteArray) (i : USize) (s : UInt32) : inset64 a i s = insetSpec a i.toNat s := rfl
+
+end
 
 end VbmSimdProofs

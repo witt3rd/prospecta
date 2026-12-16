@@ -1,4 +1,6 @@
-import VbmSimd.Inset
+module
+
+public import VbmSimd.Inset
 /-! # `VbmSimd.Classify`: the class masks of 64 bytes by nibble tables (the AVX2 classifier, `[VS-14]`)
 
 `classify64 a i t ms out` computes, for the block of 64 bytes at `i`, four masks at once and stores them as the words 0 to 3 of `out`. A byte `v` has the class bits `classByte t v`: the byte `v & 15` of the table `t` (its first 16
@@ -7,6 +9,8 @@ bits meet that mask byte. One call replaces a call of `inset64` per mask (each r
 tests bits (`include/vbm_simd.h`, trust ledger T14). The Lean body is the model: the per-byte machine `classSpec` for each mask, stored with `stFull` (a word is stored only where all eight of its bytes lie inside `out`). A consumer
 calls it only where `hasAvx2 () || hasNeon ()` (the shim's body is the AVX2 one or, on aarch64, the NEON one of T15 there; the scalar loop elsewhere is correct but slow) and runs its own proved portable kernel otherwise. -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- The class bits of byte `v` under the nibble tables `t` (bytes 0 to 15: by low nibble; 16 to 31: by high nibble; zero past the end of `t`). -/
 def classByte (t : ByteArray) (v : UInt8) : UInt8 := byteAt0 t (v &&& 15).toNat &&& byteAt0 t (16 + (v >>> 4).toNat)
@@ -24,5 +28,7 @@ def classifyModel (a : ByteArray) (i : Nat) (t : ByteArray) (ms : UInt32) (out :
 
 /-- The four class masks of the 64 bytes at `i` (the mask bytes are the four bytes of `ms`) as words 0 to 3 of `out`, in place when `out` is not shared (model: `classifyModel`). `a` and `t` are borrowed. -/
 @[extern "vbm_simd_classify64"] def classify64 (a : @& ByteArray) (i : USize) (t : @& ByteArray) (ms : UInt32) (out : ByteArray) : ByteArray := classifyModel a i.toNat t ms out
+
+end
 
 end VbmSimd

@@ -13,7 +13,7 @@ OUT_DIR="$(dirname "${OUT_BIN}")"
 CORE_SO="${PROSPECTA_CORE_SO:-${OUT_DIR}/libprospecta_core.so}"
 OBJ_DIR="${OUT_DIR}/.cli_obj"
 
-# Resolve Lean 4.36 toolchain so rpath includes Lean runtime libs when invoked outside mise shell.
+# Resolve pinned Lean toolchain so rpath includes Lean runtime libs when invoked outside mise shell.
 _resolve_lean_bin() {
   local lean_cmd
   lean_cmd="$(command -v lean 2>/dev/null || true)"
@@ -25,11 +25,13 @@ _resolve_lean_bin() {
     fi
   fi
 
+  local lean_ver
+  lean_ver="$(sed -n 's#^leanprover/lean4:v\?##p' "${ROOT_DIR}/spec/lean-toolchain" | tr -d '[:space:]')"
   local candidate
   for candidate in \
-    "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin" \
-    "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin" \
-    "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.36.0/bin"; do
+    "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin" \
+    "/home/dt/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin" \
+    "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---${lean_ver}/bin"; do
     if [ -x "${candidate}/lean" ]; then
       export PATH="${candidate}:${PATH}"
       return 0

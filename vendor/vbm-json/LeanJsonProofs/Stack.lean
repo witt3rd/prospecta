@@ -1,4 +1,6 @@
-import LeanJsonProofs.ParseU
+module
+
+public import LeanJsonProofs.ParseU
 /-! # Proof: the container stack in an array is the container stack of `runU` (`SInv`)
 
 `LeanJsonSimd/ParseSimd.lean`, `runC`. `runU` keeps the open containers in an `FStack`, one heap cell each; `runC` keeps them in a byte array `stk` and a count `sp`, two words per container: word `2k` is `2 * at_ + kind` (the tape word index
@@ -6,6 +8,9 @@ of the container's header, kind 0 for an array and 1 for an object) and word `2k
 is their number and that the array stays small (so that every index and size fits a `USize` on any platform). The frame is pushed by `putNodeU` (the tape's own two-word store, which makes room first), read back by two loads, and its
 count is bumped by one store: each is a lemma here, and none touches the frames below. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-- The array holds the frames of `fst` (innermost last): the header index (below `2^32`) with its kind, and the count. -/
@@ -283,5 +288,7 @@ theorem closeU_eq (tape : ByteArray) (tw : USize) (at_ : Nat) (hat : at_ + 2 < 2
     have : tw.toNat - at_ = 0 := by omega
     rw [this]
     rfl
+
+end
 
 end LeanJsonProofs

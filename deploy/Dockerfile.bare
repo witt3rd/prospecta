@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Bare-metal Prospecta HTTP service: C23 + Lean 4.35 core only, zero Python runtime.
+# Bare-metal Prospecta HTTP service: C23 + Lean core only, zero Python runtime.
 #
 # Build:
 #   docker build -f deploy/Dockerfile.bare -t prospecta-serve:bare .
@@ -8,7 +8,6 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG LEAN_VERSION=v4.36.0
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -22,8 +21,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zstd \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Lean 4.36.0 release toolchain (used only at build time to compile ProspectaSpec C IR)
+# Install pinned Lean release toolchain (version read from spec/lean-toolchain)
+COPY spec/lean-toolchain /tmp/lean-toolchain
 RUN set -eux; \
+    LEAN_VERSION="$(cat /tmp/lean-toolchain | sed -n 's#^leanprover/lean4:##p' | tr -d '[:space:]')"; \
+    test -n "${LEAN_VERSION}"; \
     case "${TARGETARCH:-amd64}" in \
       amd64) LEAN_ARCH="linux" ;; \
       arm64) LEAN_ARCH="linux_aarch64" ;; \
@@ -32,7 +34,7 @@ RUN set -eux; \
     curl -fsSL "https://releases.lean-lang.org/lean4/${LEAN_VERSION}/lean-${LEAN_VERSION#v}-${LEAN_ARCH}.tar.zst" -o /tmp/lean.tar.zst; \
     mkdir -p /opt/lean; \
     tar --zstd -xf /tmp/lean.tar.zst -C /opt/lean --strip-components=1; \
-    rm -f /tmp/lean.tar.zst
+    rm -f /tmp/lean.tar.zst /tmp/lean-toolchain
 
 ENV PATH="/opt/lean/bin:${PATH}"
 

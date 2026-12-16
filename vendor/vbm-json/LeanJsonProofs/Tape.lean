@@ -1,10 +1,14 @@
-import LeanJson.Tape
-import LeanJsonProofs.Print
+module
+
+public import LeanJson.Tape
+public import LeanJsonProofs.Print
 /-! # The tape builder against its definitions
 
 The code builds the tape with `pushWordFast` and `pushNumber`; the layout is defined by `pushWord` and `printNumber`. Here the fast forms are equal to the definitions
 (`pushWordFast_eq`, `pushNumber_eq`, `TapeBuf.num_eq`), so any statement about the layout (the layout theorem is a later slice) is about what the exports run. -/
 namespace LeanJson
+
+@[expose] public section
 
 theorem set_push (arr : Array UInt8) (i : Nat) (x v : UInt8) :
     (arr.push x).setIfInBounds i v = if i < arr.size then (arr.setIfInBounds i v).push x else if i = arr.size then arr.push v else arr.push x := by
@@ -52,5 +56,7 @@ theorem TapeBuf.num_eq (s : TapeBuf) (n : Number) : s.num n = s.leaf kindNum ⟨
   obtain ⟨tape, text⟩ := s
   have hs : (ByteArray.mk (printNumber n).toArray).size = (printNumber n).length := by simp [ByteArray.size]
   simp only [TapeBuf.num, TapeBuf.leaf, TapeBuf.node, pushNumber_eq, ByteArray.size_append, hs, Nat.add_sub_cancel_left]
+
+end
 
 end LeanJson

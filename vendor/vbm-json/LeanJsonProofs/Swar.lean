@@ -1,5 +1,7 @@
-import LeanJsonSimd.ParseSimd
-import LeanJsonProofs.Stage1
+module
+
+public import LeanJsonSimd.ParseSimd
+public import LeanJsonProofs.Stage1
 /-! # Proof: the byte-lane tests of the word-parallel leaves (`ndFlags`, `plainBad`) and the first flagged lane
 
 A word holds eight bytes, lane `k` being `u8 w k` (`LeanJsonProofs/Stage1.lean`). The tests of `LeanJsonSimd/ParseSimd.lean` are built from `&&&`, `|||`, `^^^`, `~~~` and `+` with byte-lane constants. Everything but `+` acts on each lane on its own
@@ -7,6 +9,9 @@ A word holds eight bytes, lane `k` being `u8 w k` (`LeanJsonProofs/Stage1.lean`)
 whose lanes add without carry has the sums as its lanes, `ln_add`). Every addition in the leaves has a masked operand (`&&& 0x7f..`) and a constant below `0x80`, so none carries. A lane's value is then a function of the lane's byte alone, and the
 statements about it are 256 cases each (`u8_forall`). `first_flag`: when every lane of a flag word is `0` or `0x80`, the lowest set bit (`ctz`) is in the first flagged lane. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-! ## Bytes -/
@@ -551,5 +556,7 @@ theorem lexOk_iff (a : ByteArray) (hs : a.size < 2 ^ 31) (e : Nat) (he : e ≤ a
 theorem lexOk_eq (a : ByteArray) (hs : a.size < 2 ^ 31) (e : Nat) (he : e ≤ a.size) (p : Nat) : lexOk a p e = lexRun a p e := by
   rw [Bool.eq_iff_iff]
   exact lexOk_iff a hs e he _ p rfl
+
+end
 
 end LeanJsonProofs

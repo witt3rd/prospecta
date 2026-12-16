@@ -1,12 +1,17 @@
-import LeanJsonSimd.ParseSimd
-import LeanJsonProofs.ParseSimd
-import LeanJsonProofs.Swar
+module
+
+public import LeanJsonSimd.ParseSimd
+public import LeanJsonProofs.ParseSimd
+public import LeanJsonProofs.Swar
 /-! # Proof: `runW` (the tape written in place) answers only what `runI` answers (`runW_sound`)
 
 `LeanJsonSimd/ParseSimd.lean`, `runW`. `runI` carries the tape and the text region in a `TapeBuf`; `runW` carries `tape` (a byte array at least `8 * tw` long: the first `8 * tw` bytes are the tape, the rest is zero-filled room),
 `tw` (the words written) and `text`. The relation `Rel` says they are the `TapeBuf`. Each way `runW` writes is shown to keep the relation: a node (`Rel_put`), the patch of a closed container (`Rel_patch`), the text of a
 string or a number (`strW_sound`, `numText_eq`), the end (`finishW_eq`); the skip is `skipI` (`skipF_eq`). The induction is the one of `runI_sound`, over the same branches. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-! ## Bytes -/
@@ -263,9 +268,10 @@ theorem skipF_eq (m : ByteArray) (size j : Nat) : skipF m size j = skipI m size 
     by_cases hz : (wordAt m (j / 64) &&& ((~~~(0 : UInt64)) <<< (j % 64).toUInt64)) != 0
     · simp only [hz, ↓reduceIte]
       have hlt : j / 64 < wordCount m := by
-        refine Classical.byContradiction fun hn => ?_
-        rw [wordAt_ge m _ hn (by omega)] at hz
-        simp at hz
+        by_cases hn : j / 64 < wordCount m
+        · exact hn
+        · rw [wordAt_ge m _ hn (by omega)] at hz
+          simp at hz
       unfold skipI nextSet
       simp only [hlt, ↓reduceIte]
       obtain ⟨f, hf⟩ : ∃ f, wordCount m - j / 64 = f + 1 := ⟨wordCount m - j / 64 - 1, by omega⟩
@@ -961,5 +967,7 @@ theorem runW_sound (a : ByteArray) (hsz : a.size < 2 ^ 31) : ∀ f i ret tape tw
           · simp only [hclose, ↓reduceIte] at h ⊢
             exact ih _ true _ _ _ _ _ _ t (by omega) (Rel_close hr at_ (by have := hf.1; omega) (by omega) kindObj 6 rfl (n + 1)) hf.2 h
           · simp [hclose] at h
+
+end
 
 end LeanJsonProofs

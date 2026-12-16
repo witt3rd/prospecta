@@ -1,5 +1,7 @@
-import VbmSimd.Lanes
-import VbmSimd.Shims
+module
+
+public import VbmSimd.Lanes
+public import VbmSimd.Shims
 /-! # `VbmSimd.Find`: the first byte of an array that is in a small set (portable, eight bytes per step)
 
 `findSwar a s i` is the index of the first byte at or after `i` that is one of the (at most four) bytes of `s`, or the size of `a` when there is none: the question a line splitter asks (the first LF or CR),
@@ -7,6 +9,8 @@ a delimiter scanner (the first of `,` `"` `\n`) or a tokenizer. The machine is `
 (`eqLanes`, four of them, or-ed) and takes the first flagged lane with `ctz`. The padding zeros of a last partial word can flag a lane past the end; the result is clamped to the size, which is exact
 because a real match comes first. Proved: `VbmSimdProofs.Find` (`findSwar_spec`): standard axioms only, no `bv_decide`. Everything here is plain Lean (no C beyond the `ld64` and `ctz` shims). -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- A byte repeated in all eight lanes (computed once per search, before the loop: a closed term is not folded, see `Lanes`). -/
 @[inline] def rep8 (b : UInt8) : UInt64 := let x := b.toUInt64; let x := x ||| (x <<< 8); let x := x ||| (x <<< 16); x ||| (x <<< 32)
@@ -69,5 +73,7 @@ def findNeonN (a : ByteArray) (s : UInt32) (i : Nat) : Nat :=
 /-- `[VS-11]` The first byte at or after `i` that is a member of `s` (`a.size` when there is none): the AVX2 search on a CPU that has it, the NEON search on aarch64, the proved portable search otherwise. -/
 def findFirstOf (a : ByteArray) (s : UInt32) (i : Nat) : Nat :=
   if hasAvx2 () then findAvx a s i else if hasNeon () then findNeonN a s i else findSwar a s i
+
+end
 
 end VbmSimd

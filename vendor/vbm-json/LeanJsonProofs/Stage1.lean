@@ -1,11 +1,16 @@
-import LeanJsonSimd.Stage1
-import VbmSimdProofs
+module
+
+public import LeanJsonSimd.Stage1
+public import VbmSimdProofs
 /-! # Proof: stage 1 computes the structural machine, block by block (`LeanJson.Stage1`, `LeanJson.Struct`)
 
 Slice S2 of `docs/perf/simd-plan.md`. For one block of 64 bytes `g` (as eight words) and the machine's state `s0` before it, `blockOut` returns the structural mask whose bit `p` is the machine's output at byte `p`, and the
 three bits of the state after the block (`blockOut_spec`). The proof composes the proved kernels of `VbmSimd` (the compare and pack of byte lanes, the escape carry, the prefix xor) with three small inductions over the byte
 index relating the machine's `esc`, `str`, `scal` to those kernels' outputs. The next slice threads the carries through consecutive blocks. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-! ## Bytes -/
@@ -426,5 +431,7 @@ theorem stage1_stream (a : ByteArray) (h : a.size < 2 ^ 31) :
     rw [hl, hbit (k / 64) (by omega) (k % 64) (by omega), show 64 * (k / 64) + k % 64 = k by omega]
   rw [e, filter_range_lt (isStruct a) a.size _ (by omega)]
   rfl
+
+end
 
 end LeanJsonProofs

@@ -1,3 +1,5 @@
+module
+
 /-! # `VbmSimd.Spec`: the specifications, as one-bit-at-a-time machines
 
 A word-parallel kernel is *correct* when it computes, for all 64 bit positions at once, what a tiny sequential machine computes one position at a time. The machines are
@@ -6,6 +8,8 @@ and Tier 1 checks that the two lists agree).
 
 Bit `i` of a word is bit `i` counting from the least significant bit; a block of 64 bytes is read little-endian, so byte `k` of the block is bits `8k .. 8k+7`. -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- Bit `i` of `x` (`false` past the top). -/
 @[inline] def bit (x : UInt64) (i : Nat) : Bool := x.toBitVec.getLsbD i
@@ -57,5 +61,7 @@ def inSet (s : UInt32) (b : UInt8) : Bool := b == s.toUInt8 || b == (s >>> 8).to
 def findSpec (a : ByteArray) (s : UInt32) (i : Nat) : Nat :=
   if h : i < a.size then (if inSet s a[i] then i else findSpec a s (i + 1)) else a.size
 termination_by a.size - i
+
+end
 
 end VbmSimd

@@ -1,10 +1,14 @@
-import LeanJsonProofs.ReferenceComplete
+module
+
+public import LeanJsonProofs.ReferenceComplete
 /-! # The reference parser: the verdict, in full
 
 `parse_ok_iff`: the reference accepts exactly what the grammar derives within `maxDepth`, and returns the derivation's value. From it: `parse_sound`, `parse_complete`,
 `json_unique` (the grammar determines the value: unambiguity at the level of values), and the verdict on everything else. About the specification (the grammar and the
 reference); nothing here is the code the exports run. -/
 namespace LeanJson
+
+@[expose] public section
 
 /-- With whitespace skipped, any depth budget that fits the value and the fuel `2 * length + 2` read a derivable text whole. -/
 theorem json_parseVal {bs : Bytes} {v : Value} (h : Json bs v) {d : Nat} (hd : v.depth ≤ d) :
@@ -54,5 +58,7 @@ theorem parse_too_deep {bs : Bytes} {v : Value} (h : Json bs v) (hd : maxDepth <
   cases hp : parse bs with
   | ok w => have := parse_sound hp; have := json_unique h this.1; subst this; omega
   | error e => exact ⟨e, rfl⟩
+
+end
 
 end LeanJson

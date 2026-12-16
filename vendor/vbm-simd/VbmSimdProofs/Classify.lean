@@ -1,4 +1,6 @@
-import VbmSimd.Classify
+module
+
+public import VbmSimd.Classify
 import VbmSimdProofs.Inset
 import VbmSimdProofs.Shims
 /-! # Proof: the class masks are the byte-at-a-time machine, and where they are stored (`[VS-14]`)
@@ -7,6 +9,8 @@ import VbmSimdProofs.Shims
 result of `classify64` is the mask `r`, for an `out` with room for four words. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-- `[VS-14]` bit `p` of the class mask of the block at `i`: the byte exists and its class bits meet `m`. -/
 theorem bit_classSpec (a : ByteArray) (i : Nat) (t : ByteArray) (m : UInt8) (p : Nat) (hp : p < 64) :
@@ -62,5 +66,7 @@ theorem classify_word3 (a : ByteArray) (i : Nat) (t : ByteArray) (ms : UInt32) (
     ld64Model (classifyModel a i t ms out) 24 = classSpec a i t (ms >>> 24).toUInt8 := by
   unfold classifyModel
   rw [show (24 : Nat) = 8 * 3 by rfl, ld64Model_stFull_self _ 3 _ (by first | omega | (simp only [stFull_size]; omega))]
+
+end
 
 end VbmSimdProofs

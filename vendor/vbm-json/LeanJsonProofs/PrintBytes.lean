@@ -1,4 +1,6 @@
-import LeanJsonProofs.Layout
+module
+
+public import LeanJsonProofs.Layout
 /-! # The byte printer against the reference printer
 
 `printBytes_eq`: the bytes of `printBytes v` are `print v`, for every value. `escapeString_eq`: `escapeString` of the UTF-8 of a string is `printString` of it. The string case is the one with work in it: the reference
@@ -6,6 +8,8 @@ escapes the characters of the string, the code escapes the bytes of its UTF-8, a
 core's `String.utf8EncodeChar` and is the printer's `encodeUtf8` (`enc_eq`). The number case is `pushNumber_eq` (`LeanJsonProofs/Tape.lean`). -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 theorem L1' : ∀ n : Fin 256, (UInt8.ofNat n.val) &&& 0x3f ||| 0x80 = 0x80 + (UInt8.ofNat n.val) % 64 := by decide +kernel
 theorem L1 (y : UInt8) : y &&& 0x3f ||| 0x80 = 0x80 + y % 64 := by
@@ -257,5 +261,7 @@ theorem wordsum (u : UInt64) :
   have h := u.toNat_lt
   simp [UInt64.toNat_add, UInt64.toNat_shiftLeft, UInt64.toNat_shiftRight, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
   omega
+
+end
 
 end LeanJson

@@ -1,6 +1,11 @@
-import Lean.Data.Json
-import LeanJson.Compat.Parse
-import LeanJson.Compat.Print
+module
+
+public import Lean.Data.Json
+public import LeanJson.Compat.Parse
+public import LeanJson.Compat.Print
+public meta import Lean.Data.Json
+public meta import LeanJson.Compat.Parse
+public meta import LeanJson.Compat.Print
 /-! # `LeanJsonProofs.CompatDiff`: the printing half of the differential suite, `LeanJson.Compat` against the toolchain's `Lean.Json`
 
 A corpus of at least 500 values (hand-written edge cases, then values from a seeded generator whose seed is data: `seed`) and, for each, `Json.compress` and `Json.pretty` (default width and two narrow ones)
@@ -8,16 +13,29 @@ are byte-equal to the toolchain's. The check is a `#guard` (evaluated when this 
 exponent signs and long zero runs, string escapes (controls, `\u` of non-BMP characters, the solidus, DEL, U+0000, U+FFFF), key order and nesting. A negative self-test shows the check can fail. The parsing half (slice c) follows below.
 Not a theorem: byte equality with the toolchain is a differential run on this corpus. -/
 namespace LeanJsonProofs.CompatDiff
+
+@[expose] public section
+
 open LeanJson.Compat
 
+mutual
 /-- The corpus value as the toolchain's: the same members, in order, through the toolchain's `mkObj`. -/
-partial def toLean : Json → Lean.Json
+def toLean : Json → Lean.Json
   | .null => .null
   | .bool b => .bool b
   | .num ⟨m, e⟩ => .num ⟨m, e⟩
   | .str s => .str s
-  | .arr a => .arr (a.map toLean)
-  | .obj m => Lean.Json.mkObj (m.entries.map fun p => (p.1, toLean p.2))
+  | .arr ⟨xs⟩ => .arr (toLeanList xs).toArray
+  | .obj ⟨es⟩ => Lean.Json.mkObj (toLeanEntries es)
+
+def toLeanList : List Json → List Lean.Json
+  | [] => []
+  | x :: xs => toLean x :: toLeanList xs
+
+def toLeanEntries : List (String × Json) → List (String × Lean.Json)
+  | [] => []
+  | (k, v) :: es => (k, toLean v) :: toLeanEntries es
+end
 
 /-- Same bytes from `compress` and from `pretty` at three widths. -/
 def agree (j : Json) : Bool :=
@@ -182,5 +200,7 @@ def textCorpus : List String := handTexts ++ printedTexts ++ mutated
 /- Negative self-test: `textAgree` fails when the verdicts differ or the values differ. -/
 #guard !(match Json.parse "[1]", Lean.Json.parse "[2]" with | .ok a, .ok b => toLean a == b | _, _ => false)
 #guard !(match Json.parse "1.0", Lean.Json.parse "1" with | .ok a, .ok b => toLean a == b | _, _ => false)
+
+end
 
 end LeanJsonProofs.CompatDiff

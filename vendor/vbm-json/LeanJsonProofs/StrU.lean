@@ -1,10 +1,15 @@
-import LeanJsonProofs.ParseU
+module
+
+public import LeanJsonProofs.ParseU
 /-! # Proof: the string leaf on `USize` is the string leaf on `Nat` (`strBytesV_eq`)
 
 `LeanJsonSimd/ParseSimd.lean`, `mbRunU`, `runEndU`, `strBytesV`. The `Bool` tests of the continuation bytes are the `Prop` predicates (`tailB_iff`, `second3B_iff`, `second4B_iff`); a byte past the end reads as `0`, which is no continuation
 byte, so `mbLenU`, the length of the well-formed multi-byte character at a position, is the length `decodeUtf8K` consumes (`decodeUtf8K_mb`), and `mbRunU` is `mbRun` (`mbRunU_eq`, an induction on the bytes left); `runEndU` is `runEnd`
 (`runEndU_eq`) and `strBytesV` is `strBytesW` (`strBytesV_eq`: the same loop, with the run end computed on `USize`). -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 theorem tailB_iff (b : UInt8) : tailB b = true ↔ Tail b := by
@@ -599,5 +604,7 @@ theorem strBytesV_eq (a : ByteArray) (hs : a.size < 2 ^ 26) : ∀ d i b, a.size 
               exact ih (a.size - j) (by omega) j _ rfl
             · simp only [hpj, ↓reduceIte]
     · simp only [hpa, ↓reduceDIte]
+
+end
 
 end LeanJsonProofs

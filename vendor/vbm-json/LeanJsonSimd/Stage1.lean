@@ -1,12 +1,13 @@
-import LeanJson.Struct
-import VbmSimd.Lanes
-import VbmSimd.Escape
-import VbmSimd.PrefixXor
-import VbmSimd.Shims
-import VbmSimd.Bytes
-import VbmSimd.Find
-import VbmSimd.Inset
-import VbmSimd.Classify
+module
+
+public import LeanJson.Struct
+public import VbmSimd.Lanes
+public import VbmSimd.Escape
+public import VbmSimd.PrefixXor
+public import VbmSimd.Shims
+public import VbmSimd.Bytes
+public import VbmSimd.Find
+public import VbmSimd.Classify
 /-! # `LeanJsonSimd.Stage1`: the bit-parallel structural stage (64 bytes at a time)
 
 `docs/perf/simd-plan.md`. For each block of 64 bytes the kernel loads eight words, classifies them with `VbmSimd.eqLanes` and `pack8` into four masks (quotes, backslashes, operators, whitespace), finds the unescaped quotes (the
@@ -15,6 +16,8 @@ add-with-carry trick, `VbmSimd.escaped`), the inside-a-string mask (`VbmSimd.pre
 Byte-lane constants are named `@[inline]` literals (a computed constant is initialised at start-up and read from memory by the emitted C, not folded to an immediate). -/
 namespace LeanJson
 open VbmSimd
+
+@[expose] public section
 
 @[inline] def cQuote : UInt64 := 0x2222222222222222
 @[inline] def cBslash : UInt64 := 0x5c5c5c5c5c5c5c5c
@@ -118,5 +121,7 @@ def stage1A (a : ByteArray) : ByteArray :=
 
 /-- The structural mask the parser uses: the vector classifier on a CPU that has AVX2 (and the OS support: `hasAvx2`) or on aarch64 (NEON: `hasNeon`, a compile-time fact), the portable `stage1` otherwise. -/
 def stage1Fast (a : ByteArray) : ByteArray := if hasAvx2 () || hasNeon () then stage1A a else stage1 a
+
+end
 
 end LeanJson

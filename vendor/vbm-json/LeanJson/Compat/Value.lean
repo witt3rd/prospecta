@@ -160,16 +160,27 @@ inductive Json where
 
 namespace Json
 
+mutual
 /-- Equality: objects are sorted and unique, so equal maps are equal member lists. -/
-partial def beq' : Json → Json → Bool
+def beq' : Json → Json → Bool
   | null, null => true
   | bool a, bool b => a == b
   | num a, num b => a == b
   | str a, str b => a == b
-  | arr a, arr b => a.size == b.size && (a.toList.zipWith beq' b.toList).all id
-  | obj a, obj b =>
-    a.size == b.size && (a.entries.zipWith (fun p q => p.1 == q.1 && beq' p.2 q.2) b.entries).all id
+  | arr ⟨a⟩, arr ⟨b⟩ => beqList a b
+  | obj ⟨a⟩, obj ⟨b⟩ => beqEntries a b
   | _, _ => false
+
+def beqList : List Json → List Json → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => beq' x y && beqList xs ys
+  | _, _ => false
+
+def beqEntries : List (String × Json) → List (String × Json) → Bool
+  | [], [] => true
+  | (k₁, v₁) :: xs, (k₂, v₂) :: ys => k₁ == k₂ && beq' v₁ v₂ && beqEntries xs ys
+  | _, _ => false
+end
 
 instance : BEq Json := ⟨beq'⟩
 
@@ -317,6 +328,63 @@ theorem getNat?_nat (n : Nat) : ((n : Nat) : Json).getNat? = .ok n := rfl
 theorem getInt?_int (i : Int) : ((i : Int) : Json).getInt? = .ok i := rfl
 theorem isNull_null : null.isNull = true := rfl
 
+mutual
+theorem beq'_refl : ∀ x : Json, beq' x x = true
+  | .null => rfl
+  | .bool b => by simp [beq']
+  | .num n => by simp [beq']
+  | .str s => by simp [beq']
+  | .arr ⟨a⟩ => beqList_refl a
+  | .obj ⟨a⟩ => beqEntries_refl a
+
+theorem beqList_refl : ∀ xs : List Json, beqList xs xs = true
+  | [] => rfl
+  | x :: xs => by simp [beqList, beq'_refl x, beqList_refl xs]
+
+theorem beqEntries_refl : ∀ xs : List (String × Json), beqEntries xs xs = true
+  | [] => rfl
+  | (k, v) :: xs => by simp [beqEntries, beq'_refl v, beqEntries_refl xs]
+end
+
+mutual
+theorem eq_of_beq' : ∀ {x y : Json}, beq' x y = true → x = y
+  | .null, .null, _ => rfl
+  | .bool a, .bool b, h => by simp [beq'] at h; rw [h]
+  | .num a, .num b, h => by simp [beq'] at h; rw [h]
+  | .str a, .str b, h => by simp [beq'] at h; rw [h]
+  | .arr ⟨a⟩, .arr ⟨b⟩, h => by
+    simp only [beq'] at h
+    rw [eq_of_beqList h]
+  | .obj ⟨a⟩, .obj ⟨b⟩, h => by
+    simp only [beq'] at h
+    rw [eq_of_beqEntries h]
+  | .null, .bool _, h | .null, .num _, h | .null, .str _, h | .null, .arr _, h | .null, .obj _, h
+  | .bool _, .null, h | .bool _, .num _, h | .bool _, .str _, h | .bool _, .arr _, h | .bool _, .obj _, h
+  | .num _, .null, h | .num _, .bool _, h | .num _, .str _, h | .num _, .arr _, h | .num _, .obj _, h
+  | .str _, .null, h | .str _, .bool _, h | .str _, .num _, h | .str _, .arr _, h | .str _, .obj _, h
+  | .arr _, .null, h | .arr _, .bool _, h | .arr _, .num _, h | .arr _, .str _, h | .arr _, .obj _, h
+  | .obj _, .null, h | .obj _, .bool _, h | .obj _, .num _, h | .obj _, .str _, h | .obj _, .arr _, h => by
+    simp [beq'] at h
+
+theorem eq_of_beqList : ∀ {xs ys : List Json}, beqList xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, h => by
+    simp only [beqList, Bool.and_eq_true] at h
+    rw [eq_of_beq' h.1, eq_of_beqList h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [beqList] at h
+
+theorem eq_of_beqEntries : ∀ {xs ys : List (String × Json)}, beqEntries xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | (k₁, v₁) :: xs, (k₂, v₂) :: ys, h => by
+    simp only [beqEntries, Bool.and_eq_true, beq_iff_eq] at h
+    rw [h.1.1, eq_of_beq' h.1.2, eq_of_beqEntries h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [beqEntries] at h
+end
+
+instance : LawfulBEq Json where
+  rfl := beq'_refl _
+  eq_of_beq := eq_of_beq'
+
 /-! Witnesses: `mkObj` sorts, replaces a repeated key (the later member wins), and reads back. -/
 
 example : (SMap.ofList [("b", (1 : Json)), ("a", 2)]).keys = ["a", "b"] := by decide
@@ -327,6 +395,9 @@ example : (Json.arr #[null, (7 : Json)]).getArrVal? 1 = .ok 7 := by rfl
 example : ∃ e, (Json.arr #[null]).getArrVal? 1 = .error e := ⟨_, rfl⟩
 example : (Json.num ⟨-3, 0⟩).getNat? = .error "Natural number expected" := by rfl
 example : (Json.num ⟨-3, 0⟩).getInt? = .ok (-3) := by rfl
+example : ((arr #[null, bool true]) == (arr #[null, bool true])) = true := by rfl
+example : ((mkObj [("b", 1), ("a", 2)]) == (mkObj [("a", 2), ("b", 1)])) = true := by rfl
+example : ((arr #[null]) == (arr #[bool false])) = false := by rfl
 
 end Json
 end

@@ -1,4 +1,6 @@
-import VbmSimd.Spec
+module
+
+public import VbmSimd.Spec
 /-! # `VbmSimd.Shims`: the four trusted primitives, and their Lean models
 
 Lean's C emitter turns eight byte loads and shifts into eight loads and shifts (clang does not combine them into one 8-byte load), and re-checks that an array is exclusive before every byte store. Four
@@ -11,6 +13,8 @@ model says, so no call can touch memory outside the array and no precondition is
 
 A consumer compiles its generated C with `-include include/vbm_simd.h` (the header is included first, before the `extern` declarations Lean emits). -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- Byte `n` of `a`, `0` past the end (the model of an out-of-range read). -/
 def byteAt0 (a : ByteArray) (n : Nat) : UInt8 := a.data.getD n 0
@@ -49,5 +53,7 @@ def ctzModel (x : UInt64) : UInt64 := UInt64.ofNat (ctzFrom x 64 0)
 
 /-- The count of trailing zero bits (model: `ctzModel`); `tzcnt`/`ctz` on hardware. -/
 @[extern "vbm_simd_ctz"] def ctz (x : UInt64) : UInt64 := ctzModel x
+
+end
 
 end VbmSimd

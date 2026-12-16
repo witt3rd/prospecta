@@ -1,7 +1,9 @@
-import LeanJson.Tape
-import LeanJsonSimd.Stage1
-import VbmSimd.Cursor
-import VbmSimd.Append
+module
+
+public import LeanJson.Tape
+public import LeanJsonSimd.Stage1
+public import VbmSimd.Cursor
+public import VbmSimd.Append
 /-! # `LeanJsonSimd.ParseSimd`: the index-driven parser (stage 2 of the bit-parallel parser), with a verified-sound fallback
 
 `docs/perf/simd-plan.md`. `runI` is `runT` (`LeanJson/Tape.lean`) with one change: the whitespace between tokens is not scanned byte by byte but skipped by asking the structural mask of stage 1 (`LeanJson.Stage1.stage1`) for the next
@@ -11,6 +13,8 @@ declines: `parseTapeSimd` then runs the scalar parser, so an invalid document ge
 only soundness of the fast path is proved (when it answers, the answer is the scalar parser's), never completeness (a declined document is merely slower). -/
 namespace LeanJson
 open VbmSimd
+
+@[expose] public section
 
 /-- The first structural position at or after `j`, or the end of the input (`size`) when there is none. -/
 @[inline] def skipI (m : ByteArray) (size j : Nat) : Nat := let r := nextSet m j; if r < size then r else size
@@ -964,5 +968,7 @@ def parseTapeI (a : ByteArray) : ByteArray :=
     | some t => t
     | none => parseTapeFast a
   else parseTapeFast a
+
+end
 
 end LeanJson

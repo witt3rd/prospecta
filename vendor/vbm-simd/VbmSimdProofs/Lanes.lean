@@ -1,4 +1,7 @@
-import VbmSimd.Lanes
+module
+
+public import VbmSimd.Lanes
+public import VbmSimd.Spec
 import VbmSimdProofs.Bits
 /-! # Proof: `eqLanes` flags equal lanes (`[VS-3]`), `pack8` packs the flags (`[VS-4]`)
 
@@ -10,6 +13,8 @@ The induction over the bit index (`carry_orRun`) has a step about three Booleans
 (`pack8_flags`), and `pack8_spec` reduces to it (`flags_eq`). The constants are named definitions, so no large literal sits next to `decide` (`scripts/lint-proof-eval.sh`). -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-! ## `zeroLanes` -/
 
@@ -127,5 +132,7 @@ theorem eqLanes_spec (c w : UInt64) (k : Nat) (hk : k < 8) : bit (eqLanes c w) (
 theorem eqLanes_low (c w : UInt64) (i : Nat) (hi : i < 64) (h : i % 8 ≠ 7) : bit (eqLanes c w) i = false := by
   have := zl_low (w.toBitVec ^^^ c.toBitVec) i hi h
   simpa only [bit, eqLanes, zeroLanes_toBitVec, UInt64.toBitVec_xor] using this
+
+end
 
 end VbmSimdProofs

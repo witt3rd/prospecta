@@ -1,10 +1,14 @@
-import LeanJson.Tape
-import LeanJsonProofs.Layout
+module
+
+public import LeanJson.Tape
+public import LeanJsonProofs.Layout
 /-! # The fused parser refines the tape of the value (slice by slice)
 
 `docs/perf/fuse-plan.md`. F3: closing a container by patching its two header words is the closed node of the layout (`closeNode_arr`, `closeNode_obj`, `node_empty_arr`, `node_empty_obj`). -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 theorem TapeBuf.ext_list {s t : TapeBuf} (h1 : s.tape.data.toList = t.tape.data.toList) (h2 : s.text.data.toList = t.text.data.toList) : s = t := by
   obtain ⟨⟨a⟩, ⟨b⟩⟩ := s
@@ -88,5 +92,7 @@ theorem node_empty_obj (s : TapeBuf) (hs : s.WF) : s.node kindObj 0 2 = encValue
     rw [closeNode_list s (s.node kindObj 0 0) kindObj 0 [] hs (by simp) (by rw [node_tape]; simp), node_tape]
     simp [hdrBytes]
   · rw [closeNode_text]; simp [encMembers, node_text]
+
+end
 
 end LeanJson

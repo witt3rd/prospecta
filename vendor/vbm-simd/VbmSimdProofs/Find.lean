@@ -1,9 +1,14 @@
-import VbmSimd.Find
+module
+
+public import VbmSimd.Find
+import VbmSimdProofs.Bits
 import VbmSimdProofs.Lanes
 import VbmSimdProofs.Shims
 /-! # Proof: the word-at-a-time search is the byte-at-a-time machine (`[VS-11]`) -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 theorem bit_rep8 (b : UInt8) (k j : Nat) (hk : k < 8) (hj : j < 8) : bit (rep8 b) (8 * k + j) = b.toBitVec.getLsbD j := by
   have hk8 : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
@@ -39,9 +44,10 @@ theorem first_lane (m : UInt64) (low : ∀ p, p < 64 → p % 8 ≠ 7 → bit m p
   obtain ⟨h1, h2, h3⟩ := ctzModel_spec m hm
   have hc : (ctz m).toNat = (ctzModel m).toNat := rfl
   have h7 : (ctzModel m).toNat % 8 = 7 := by
-    refine Classical.byContradiction fun hne => ?_
-    have := low _ h1 hne
-    rw [h2] at this; exact absurd this (by simp)
+    by_cases h7 : (ctzModel m).toNat % 8 = 7
+    · exact h7
+    · have := low _ h1 h7
+      rw [h2] at this; exact absurd this (by simp)
   refine ⟨(ctzModel m).toNat / 8, by omega, ?_, by rw [show 8 * ((ctzModel m).toNat / 8) + 7 = (ctzModel m).toNat by omega]; exact h2, fun k hk => h3 _ (by omega)⟩
   rw [UInt64.toNat_shiftRight, hc]
   simp [Nat.shiftRight_eq_div_pow]
@@ -184,5 +190,7 @@ theorem findFirstOf_spec (a : ByteArray) (s : UInt32) (i : Nat) : findFirstOf a 
   · split
     · exact findNeonN_spec a s i
     · exact findSwar_spec a s i
+
+end
 
 end VbmSimdProofs
