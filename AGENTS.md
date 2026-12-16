@@ -3,7 +3,7 @@
 Formally verified, Postgres + pgvector long-term memory for AI agents: verbatim notes written as chunks (no
 LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus a cross-encoder, returned as
 cited evidence. All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
-versioned-doc, skeletal-epoch, and ghost-probe logic is formally specified and proved in Lean 4.36.0
+versioned-doc, skeletal-epoch, and ghost-probe logic is formally specified and proved in Lean 4.37.0
 (`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared by the sole HTTP
 server — bare-metal C23 `prospecta-serve` (`native/`) — and the Python library/CLI (`prospecta/_core_ffi.py`),
 with a Rust TUI (`tui/`) over Postgres's durable event tables.
@@ -18,7 +18,7 @@ Logo: docs/assets/prospecta-logo.png
 
 | path | role |
 |---|---|
-| `spec/` | Lean 4.36.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
+| `spec/` | Lean 4.37.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `prospecta/` | Python library, CLI (`prospecta/cli/`), 28-line `service.py` exec shim into `prospecta-serve`, SQL migrations (`prospecta/db/migrations/0001`–`0026`), FFI bridge (`_core_ffi.py`) |
 | `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
@@ -40,7 +40,7 @@ Logo: docs/assets/prospecta-logo.png
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay/epoch/ghost-probe logic MUST live in Lean 4.36.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from C23 `prospecta-serve` and/or Python (`prospecta/_core_ffi.py`) with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
+- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay/epoch/ghost-probe logic MUST live in Lean 4.37.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from C23 `prospecta-serve` and/or Python (`prospecta/_core_ffi.py`) with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
 - An applied migration (`0001`–`0026`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.

@@ -1,9 +1,13 @@
-import LeanJsonProofs.Parse
+module
+
+public import LeanJsonProofs.Parse
 /-! # The pinned policies as checked examples (PROPOSED: docs/decisions/0001-vbm-json.md section 5)
 
 Each is a closed statement about the reference, checked by evaluation in the kernel (`rfl`, no `native_decide`), so it is a theorem that the specification says this, and the
 same inputs are in the shared vectors. About the specification, not the code the exports run. -/
 namespace LeanJson
+
+@[expose] public section
 
 set_option maxRecDepth 100000
 
@@ -21,7 +25,10 @@ theorem utf8_surrogate_rejected : parse [0x22, 0xED, 0xA0, 0x80, 0x22] = .error 
 
 /-- `"\uD83D\uDE00"`: a surrogate pair is one scalar (U+1F600). -/
 theorem surrogate_pair_is_one_scalar :
-    parse [0x22, 0x5C, 0x75, 0x44, 0x38, 0x33, 0x44, 0x5C, 0x75, 0x44, 0x45, 0x30, 0x30, 0x22] = .ok (.str (String.singleton (Char.ofNat 0x1F600))) := rfl
+    parse [0x22, 0x5C, 0x75, 0x44, 0x38, 0x33, 0x44, 0x5C, 0x75, 0x44, 0x45, 0x30, 0x30, 0x22] = .ok (.str (String.singleton (Char.ofNat 0x1F600))) := by
+  rw [show String.singleton (Char.ofNat 0x1F600) = String.ofList [Char.ofNat 0x1F600] by
+    rw [String.ofList_cons, String.ofList_nil, String.append_empty]]
+  rfl
 
 /-- `1.50E+2` is the lexeme: sign, `1`, fraction `5 0`, exponent `+ 2` (the trailing zero is kept). -/
 theorem number_is_a_lexeme :
@@ -82,5 +89,7 @@ theorem parse_open_brackets_is_depth (k : Nat) (rest : Bytes) (hk : maxDepth < k
 /-- 100000 deep is the same error code (the budget runs out after `maxDepth` levels, whatever follows). -/
 theorem depth_100000_is_error_code : parse (List.replicate 100000 0x5B ++ List.replicate 100000 0x5D) = .error .depth :=
   parse_open_brackets_is_depth 100000 _ (by unfold maxDepth; omega)
+
+end
 
 end LeanJson

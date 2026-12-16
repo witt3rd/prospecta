@@ -1,9 +1,13 @@
-import LeanJson
+module
+
+public import LeanJson
 /-! # Facts about the grammar relation (about the specification: nothing here is run)
 
 The strict-text policy as theorems: every scalar value a derivation produces is a Unicode scalar value (no surrogate, nothing past U+10FFFF), so reading it with
 `Char.ofNat` is faithful and a `String` cannot hold a lone surrogate. -/
 namespace LeanJson
+
+@[expose] public section
 
 /-- A Unicode scalar value: not a surrogate, not past U+10FFFF. -/
 def Scalar (n : Nat) : Prop := n < 0xD800 ∨ (0xE000 ≤ n ∧ n < 0x110000)
@@ -60,5 +64,7 @@ theorem chars_scalar {bs : Bytes} {ns : List Nat} (h : Chars bs ns) : ∀ n ∈ 
     rcases List.mem_cons.mp hn with rfl | hn
     · exact ⟨strChar_scalar hc, ofNat_toNat_of_scalar (strChar_scalar hc)⟩
     · exact ih n hn
+
+end
 
 end LeanJson

@@ -1,4 +1,7 @@
-import VbmSimd.Lanes
+module
+
+public import VbmSimd.Lanes
+public import VbmSimd.Spec
 import VbmSimdProofs.Bits
 /-! # Proof: `pack8` packs the eight lane flags (`[VS-4]`)
 
@@ -7,6 +10,8 @@ The input has only lane flags (every bit that is not the top bit of its lane is 
 positions, so there are no carries; `decide` checks exactly that, for every flag pattern, without any argument about carries. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-- the flag of lane `s / 8` set or clear: bit `s` of the word, for `s < 64`. -/
 def fl (b : Bool) (s : Nat) : UInt64 := if b then (1 : UInt64) <<< UInt64.ofNat s else 0
@@ -70,5 +75,7 @@ theorem pack8_high (m : UInt64) (hm : ∀ i, i < 64 → i % 8 ≠ 7 → bit m i 
   have : i ≠ 0 ∧ i ≠ 1 ∧ i ≠ 2 ∧ i ≠ 3 ∧ i ≠ 4 ∧ i ≠ 5 ∧ i ≠ 6 ∧ i ≠ 7 := by omega
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := this
   simp [a1, a2, a3, a4, a5, a6, a7, a8]
+
+end
 
 end VbmSimdProofs

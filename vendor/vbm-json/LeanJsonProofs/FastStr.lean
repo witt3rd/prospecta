@@ -1,11 +1,15 @@
-import LeanJsonProofs.FastTape
-import LeanJsonProofs.FastLeaf
+module
+
+public import LeanJsonProofs.FastTape
+public import LeanJsonProofs.FastLeaf
 /-! # F2: the string scan writes the UTF-8 of the string `strLoop` builds
 
 `strBytes_eq`: reading the same characters, `strBytes` ends at the same index as `strLoop` and the text it has written is the text it started with plus the UTF-8 of the string `strLoop` returns.
 `strNode_eq`: the node written for a string is `TapeBuf.leaf kindStr` of the string `parseStrA` reads (and there is no node exactly when there is no string). -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 theorem ofNat_val {n : Nat} (h : n < 0xD800) : (Char.ofNat n).val.toNat = n := by
   have : n.isValidChar := Or.inl h
@@ -75,5 +79,7 @@ theorem strNode_eq (kind : Nat) (a : ByteArray) (i : Nat) (s : TapeBuf) :
         subst ht h2
         simp only [Option.map_some, TapeBuf.leaf, TapeBuf.node, ByteArray.size_append, Nat.add_sub_cancel_left]
   · simp [hq]
+
+end
 
 end LeanJson

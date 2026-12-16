@@ -10,7 +10,7 @@ lean_sources() { find VbmSimd VbmSimdProofs -name '*.lean'; ls VbmSimd.lean VbmS
 bad=$(grep -HnE '\b(sorry|admit|axiom|unsafe|implemented_by|csimp)\b' $(lean_sources) | grep -v 'tier1-allow' || true)
 if [ -n "$bad" ]; then echo "tier1: forbidden construct(s):" >&2; echo "$bad" >&2; exit 1; fi
 # 2. VbmSimd imports Init (implicit) and its own modules only.
-bad=$(grep -HnE '^[[:space:]]*((public|meta|private)[[:space:]]+)*(import|prelude)\b' $(find VbmSimd -name '*.lean') VbmSimd.lean | grep -vE ':[0-9]+:import VbmSimd(\.[A-Za-z0-9_]+)*[[:space:]]*$' || true)
+bad=$(grep -HnE '^[[:space:]]*((public|meta|private)[[:space:]]+)*(import|prelude)\b' $(find VbmSimd -name '*.lean') VbmSimd.lean | grep -vE ':[0-9]+:(public[[:space:]]+)?import VbmSimd(\.[A-Za-z0-9_]+)*[[:space:]]*$' || true)
 if [ -n "$bad" ]; then echo "tier1: VbmSimd may import only VbmSimd modules:" >&2; echo "$bad" >&2; exit 1; fi
 # 3. Build both libraries (warningAsError is set in lakefile.lean).
 lake build VbmSimd VbmSimdProofs

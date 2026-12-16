@@ -1,4 +1,6 @@
-import VbmSimd.Shims
+module
+
+public import VbmSimd.Shims
 import VbmSimdProofs.Bits
 /-! # Proofs about the shim models: what a load reads (`[VS-5]`) and what `ctz` counts (`[VS-6]`)
 
@@ -6,6 +8,8 @@ The C shims are tested against these models (`tests/ShimTest.lean`); these theor
 meaning (byte `j` of the loaded word is byte `i + j` of the array; `ctz x` is the position of the lowest set bit) without looking at the model's body. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-- `[VS-5]` bit `b` of byte `j` of the word `ld64Model a i` is bit `b` of byte `i + j` of `a` (zero past the end). -/
 theorem ld64Model_bit (a : ByteArray) (i j b : Nat) (hj : j < 8) (hb : b < 8) :
@@ -45,13 +49,15 @@ theorem ctzModel_spec (x : UInt64) (hx : x ≠ 0) :
     (ctzModel x).toNat < 64 ∧ bit x (ctzModel x).toNat = true ∧ ∀ j, j < (ctzModel x).toNat → bit x j = false := by
   obtain ⟨h1, h1', h2, h3⟩ := ctzFrom_spec x 64 0 rfl
   have hlt : ctzFrom x 64 0 < 64 := by
-    refine Classical.byContradiction fun hge => ?_
-    have h64 : ctzFrom x 64 0 = 64 := by omega
-    apply hx
-    apply ext_bits
-    intro i hi
-    have := h3 h64 i (by omega) hi
-    rw [this]; simp [bit]
+    rcases Nat.lt_or_ge (ctzFrom x 64 0) 64 with hlt | hge
+    · exact hlt
+    · exfalso
+      have h64 : ctzFrom x 64 0 = 64 := by omega
+      apply hx
+      apply ext_bits
+      intro i hi
+      have := h3 h64 i (by omega) hi
+      rw [this]; simp [bit]
   have e : (ctzModel x).toNat = ctzFrom x 64 0 := by
     simp only [ctzModel, UInt64.toNat_ofNat']; omega
   rw [e]
@@ -62,10 +68,10 @@ theorem ctzModel_spec (x : UInt64) (hx : x ≠ 0) :
 theorem ctzModel_zero : ctzModel 0 = 64 := by
   have h : ctzFrom 0 64 0 = 64 := by
     obtain ⟨h1, h1', h2, h3⟩ := ctzFrom_spec 0 64 0 rfl
-    refine Classical.byContradiction fun hne => ?_
-    have hlt : ctzFrom 0 64 0 < 64 := by omega
-    have := (h2 hlt).1
-    simp [bit] at this
+    rcases Nat.lt_or_ge (ctzFrom 0 64 0) 64 with hlt | hge
+    · have := (h2 hlt).1
+      simp [bit] at this
+    · omega
   simp [ctzModel, h]
 
 /-! ## What the stores do -/
@@ -141,5 +147,7 @@ theorem ld64Model_st64Model_other (a : ByteArray) (k : Nat) (w : UInt64) (j : Na
   have hi' : i = 8 * (i / 8) + i % 8 := by omega
   rw [hi', ld64Model_bit _ _ _ _ (by omega) (by omega), ld64Model_bit _ _ _ _ (by omega) (by omega),
     byteAt0_st64Model_out a k w (8 * j + i / 8) (by omega)]
+
+end
 
 end VbmSimdProofs

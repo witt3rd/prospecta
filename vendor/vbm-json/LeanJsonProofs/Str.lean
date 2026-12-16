@@ -1,8 +1,12 @@
-import LeanJsonProofs.Leaf
+module
+
+public import LeanJsonProofs.Leaf
 /-! # The reference against the grammar: UTF-8, escapes, strings
 
 A character is a prefix-free code (the first byte fixes its length and kind), so `*_complete` holds whatever follows: no follow condition is needed here. -/
 namespace LeanJson
+
+@[expose] public section
 
 theorem utf8_sound {bs : Bytes} {n r} (h : decodeUtf8 bs = some (n, r)) : ∃ pre, bs = pre ++ r ∧ Utf8 pre n := by
   cases bs with
@@ -259,5 +263,7 @@ theorem parseStr_complete {pre : Bytes} {s : String} (h : Str pre s) (rest : Byt
     rw [e]
     simp only [parseStr, beq_self_eq_true, ite_true]
     rw [this]
+
+end
 
 end LeanJson

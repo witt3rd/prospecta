@@ -1,4 +1,7 @@
-import VbmSimd.Escape
+module
+
+public import VbmSimd.Escape
+public import VbmSimd.Spec
 import VbmSimdProofs.Bits
 /-! # Proof: `escaped` and `escOut` compute the escape machine (clause `[VS-2]`)
 
@@ -10,6 +13,8 @@ The statement is restricted to bytes that are not backslashes on purpose: the ke
 backslash (`quote_not_escaped_spec`). -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 def evenM : BitVec 64 := 0x5555555555555555#64
 def oddM : BitVec 64 := 0xAAAAAAAAAAAAAAAA#64
@@ -195,5 +200,7 @@ theorem quote_not_escaped_spec (q b : UInt64) (pb : Bool) (hqb : q &&& b = 0) (i
     rw [escaped_spec b pb i hi hb]
   · simp [Bool.not_eq_true] at hq
     simp [hq]
+
+end
 
 end VbmSimdProofs

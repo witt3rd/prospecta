@@ -1,6 +1,8 @@
-import LeanJsonProofs.PrintBytes
-import LeanJsonProofs.FastLeaf
-import LeanJsonProofs.Str
+module
+
+public import LeanJsonProofs.PrintBytes
+public import LeanJsonProofs.FastLeaf
+public import LeanJsonProofs.Str
 /-! # The tape printer against the reference printer
 
 `printTape_encode`: for a value within `maxDepth` whose tape and text fit the format (the words and the text offsets below 2^50: the head word holds a length below 2^56 and an offset is a word), the tape that
@@ -9,12 +11,14 @@ checks that make that true are tested, `tests/abi_test.c`.) -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
 
+@[expose] public section
+
 /-! ## Reading words and bytes -/
 
 theorem size_L (a : ByteArray) : a.size = (L a).length := size_list a
 
 theorem getElem_L (a : ByteArray) (n : Nat) (h : n < a.size) : a[n] = (L a)[n]'(by rw [← size_L]; exact h) := by
-  unfold L
+  simp only [L]
   rw [ByteArray.getElem_eq_getElem_data, Array.getElem_toList]
 
 /-- A list laid out as `P ++ M ++ Q` has `M`'s `j`th element at `P.length + j`. -/
@@ -1079,5 +1083,7 @@ theorem escapeChecked_eq (s : String) : escapeChecked s.toUTF8 = some (ba (print
     · rw [Nat.sub_zero, List.drop_zero, size_L, List.take_length, hT]
     · rw [Nat.zero_add, show s.toUTF8.size = (L s.toUTF8).length from size_L _, hT]
   simp only [hv, ↓reduceIte, escapeString_eq]
+
+end
 
 end LeanJson

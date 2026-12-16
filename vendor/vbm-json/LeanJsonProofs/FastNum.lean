@@ -1,12 +1,16 @@
-import LeanJsonProofs.FastTape
-import LeanJsonProofs.FastLeaf
-import LeanJsonProofs.Leaf
+module
+
+public import LeanJsonProofs.FastTape
+public import LeanJsonProofs.FastLeaf
+public import LeanJsonProofs.Leaf
 /-! # F1: the number scan and the lexeme copy are `parseNumA` and `TapeBuf.num`
 
 `scanNum_eq`: the scan returns the end index `parseNumA` returns. `pushLex_eq`: when `parseNumA a i = some (n, j)`, copying `a[i..j)` canonically is `pushNumber b n` (the printed lexeme).
 `numLex_eq`: the node written from the input bytes is `TapeBuf.num n`. -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 theorem digitsAcc_snd (a : ByteArray) (i : Nat) (acc : List Digit) : (digitsAcc a i acc).2 = scanDigits a i := by
   fun_induction digitsAcc a i acc with
@@ -202,5 +206,7 @@ theorem pushLex_eq {a : ByteArray} {i j : Nat} {n : Number} (hp : parseNumA a i 
 theorem numLex_eq {a : ByteArray} {i j : Nat} {n : Number} (hp : parseNumA a i = some (n, j)) (s : TapeBuf) : s.numLex a i j = s.num n := by
   obtain ⟨tape, text⟩ := s
   simp only [TapeBuf.numLex, TapeBuf.num, pushLex_eq hp]
+
+end
 
 end LeanJson

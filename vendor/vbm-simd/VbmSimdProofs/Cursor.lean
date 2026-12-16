@@ -1,4 +1,7 @@
-import VbmSimd.Cursor
+module
+
+public import VbmSimd.Cursor
+import VbmSimdProofs.Bits
 import VbmSimdProofs.Shims
 import VbmSimdProofs.Mask
 /-! # Proof: the bit cursor walks the set bits in order (`[VS-7]`)
@@ -9,6 +12,8 @@ masks, a hit). (3) `seek` (move to the next non-empty word) does not change the 
 `cursorNext` for the rest after the one at `curPos`. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-! ## (1) clearing the lowest bit -/
 
@@ -330,5 +335,7 @@ theorem nextSet_spec (masks : ByteArray) (j : Nat) (hj : j ≤ 64 * wordCount ma
     · intro k hk hk'; omega
   · simp only [hw, ↓reduceIte]
     refine ⟨by omega, Nat.le_refl _, fun k hk hk' => by omega, Or.inl trivial⟩
+
+end
 
 end VbmSimdProofs

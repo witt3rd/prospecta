@@ -1,3 +1,5 @@
+module
+
 import VbmSimd.Spec
 /-! # `VbmSimd.Escape`: which bytes of a block are escaped by a backslash (the add-with-carry trick)
 
@@ -5,6 +7,8 @@ A backslash escapes the byte after it unless it is itself escaped, so a run of `
 carry chain: add the run starts (of one parity) to the backslash mask and the carry ripples to the end of the run. Two additions, one per parity of the start position, give
 the ends of the odd runs; the carry out of the top bit is the escape state handed to the next block. Proved against the machine `escSpec` (`[VS-2]`): `VbmSimdProofs.Escape`. -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- The mask of the even bit positions (0, 2, 4, ...). -/
 @[inline] def evenBits : UInt64 := 0x5555555555555555
@@ -25,5 +29,7 @@ namespace VbmSimd
   let bs := b &&& ~~~prev
   let starts := bs &&& ~~~(bs <<< 1)
   if bs + (starts &&& oddBits) < bs then 1 else 0
+
+end
 
 end VbmSimd

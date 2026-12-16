@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build libprospecta_core.so from Lean 4.35 ProspectaSpec.FFI.* modules + native C23 shim.
+# Build libprospecta_core.so from pinned Lean ProspectaSpec.FFI.* modules + native C23 shim.
 # Usage: bash scripts/build_core.sh [output_path]
 # Default output: native/build/libprospecta_core.so
 set -euo pipefail
@@ -11,7 +11,7 @@ NATIVE_DIR="${ROOT_DIR}/native"
 OUT_SO="${1:-${NATIVE_DIR}/build/libprospecta_core.so}"
 OUT_DIR="$(dirname "${OUT_SO}")"
 
-# Resolve Lean 4.35 toolchain even when invoked under mise shims without an active dir config.
+# Resolve pinned Lean toolchain even when invoked under mise shims without an active dir config.
 _resolve_lean_bin() {
   local lean_cmd
   lean_cmd="$(command -v lean 2>/dev/null || true)"
@@ -23,8 +23,10 @@ _resolve_lean_bin() {
     fi
   fi
 
+  local lean_ver
+  lean_ver="$(sed -n 's#^leanprover/lean4:v\?##p' "${ROOT_DIR}/spec/lean-toolchain" | tr -d '[:space:]')"
   local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---4.36.0/bin"; do
+  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---${lean_ver}/bin"; do
     if [ -x "${candidate}/lean" ] && [ -x "${candidate}/lake" ]; then
       export PATH="${candidate}:${PATH}"
       return 0
@@ -33,7 +35,7 @@ _resolve_lean_bin() {
 
   if command -v mise >/dev/null 2>&1; then
     local mise_dir
-    mise_dir="$(mise where github:leanprover/lean4@4.36.0 2>/dev/null || true)"
+    mise_dir="$(mise where github:leanprover/lean4@${lean_ver} 2>/dev/null || true)"
     if [ -n "${mise_dir}" ] && [ -x "${mise_dir}/bin/lean" ]; then
       export PATH="${mise_dir}/bin:${PATH}"
       return 0

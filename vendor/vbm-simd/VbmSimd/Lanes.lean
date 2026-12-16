@@ -1,3 +1,5 @@
+module
+
 import VbmSimd.Spec
 /-! # `VbmSimd.Lanes`: byte-lane predicates on a 64-bit word (SWAR), and the packing of their flags into a bit mask
 
@@ -8,6 +10,8 @@ Proved: `VbmSimdProofs.Lanes` (`[VS-3]` `eqLanes`, `[VS-4]` `pack8`).
 Write byte-lane constants as literals at the call site (`eqLanes 0x2222222222222222 w`), never as a computed `rep c`: a closed term built from a function is initialised once at start-up and read from memory by the
 C code Lean emits, not folded to an immediate (measured). -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- `0x7f` in every lane. -/
 @[inline] def lo7 : UInt64 := 0x7f7f7f7f7f7f7f7f
@@ -34,5 +38,7 @@ def blockWord (w0 w1 w2 w3 w4 w5 w6 w7 : UInt64) (k : Nat) : UInt64 :=
 /-- The mask of the bytes of a 64-byte block (eight words) equal to the byte `c` repeated in all lanes of `c` (a literal such as `0x2222222222222222`): bit `p` is set iff byte `p` of the block is that byte
 (`eqMask64_spec`, `[VS-8]`). -/
 @[inline] def eqMask64 (c w0 w1 w2 w3 w4 w5 w6 w7 : UInt64) : UInt64 := mask8 (fun w => pack8 (eqLanes c w)) w0 w1 w2 w3 w4 w5 w6 w7
+
+end
 
 end VbmSimd

@@ -1,8 +1,12 @@
-import LeanJsonProofs.Reference
+module
+
+public import LeanJsonProofs.Reference
 /-! # The reference against the grammar: completeness and unambiguity
 
 `val_complete`: a derivation gives the verdict `ok`, whatever follows (when what follows is a `Stop`: it cannot extend a number), given enough fuel and depth budget. -/
 namespace LeanJson
+
+@[expose] public section
 
 /-- A byte that can start a value or a member: not whitespace, not a closing bracket or brace. -/
 def HeadOK (b : UInt8) : Prop := isWs b = false ∧ b ≠ 0x5D ∧ b ≠ 0x7D
@@ -199,6 +203,8 @@ theorem members_complete {ms : Bytes} {kvs : List (String × Value)} (h : Member
       have hrec := members_complete hMs d n' rest hd2 (by simp at hn; omega) hs hnc
       simp only [List.cons_append, List.append_assoc] at hk hsk2 hv hsk1 hsk3 hrec ⊢
       simp [parseMembers, hk, hsk2, hv, hsk1, hsk3, hrec]
+end
+
 end
 
 end LeanJson

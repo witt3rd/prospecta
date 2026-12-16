@@ -1,8 +1,13 @@
-import VbmSimd.Bytes
+module
+
+public import VbmSimd.Bytes
+public import VbmSimd.Shims
 import VbmSimdProofs.Shims
 /-! # Proof: `zeroBytes n` is `n` zero bytes (`[VS-9]`): its data is `Array.replicate n 0`. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 theorem zeroSmall_data : ∀ n, (zeroSmall n).data = Array.replicate n 0 := by
   intro n
@@ -39,5 +44,7 @@ theorem zeroBytes_spec (n : Nat) : (zeroBytes n).size = n ∧ ∀ i, byteAt0 (ze
     by_cases h : i < n
     · simp [h]
     · rw [Array.getElem?_eq_none (by simpa using h)]; rfl
+
+end
 
 end VbmSimdProofs

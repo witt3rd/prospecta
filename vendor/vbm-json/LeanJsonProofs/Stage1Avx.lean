@@ -1,6 +1,8 @@
-import LeanJsonProofs.Stage1
-import LeanJsonProofs.ParseW
-import VbmSimdProofs.Classify
+module
+
+public import LeanJsonProofs.Stage1
+public import LeanJsonProofs.ParseW
+public import VbmSimdProofs.Classify
 /-! # Proof: the AVX2 classifier gives the portable stage 1 (`stage1Fast_eq`)
 
 `LeanJsonSimd/Stage1.lean`, `stage1LoopB`. The four class masks of a block come from `classify64`, whose Lean body (its model: the shim is trusted, trust ledger T14, vbm-simd T14) is `classifyModel`: word `r` of the result is
@@ -9,6 +11,9 @@ the mask whose bit `p` is "byte `64 k + p` exists and its class bits under the n
 words (`maskOutF_eq`: the escape computation skipped for a block with no backslash), and the two loops, and so `stage1A` and `stage1`, are equal. `stage1Fast` (the shim where `hasAvx2 ()`, the portable
 `stage1` otherwise) is `stage1` for either answer of the CPU test. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 theorem classTbl_quote : ∀ v : UInt8, ((classByte classTbl v &&& 0x01) != 0) = (v == 0x22) := u8_forall _ (by decide)
@@ -153,5 +158,7 @@ theorem stage1Fast_eq (a : ByteArray) (h : a.size < 2 ^ 31) : stage1Fast a = sta
   split
   · exact stage1A_eq a h
   · rfl
+
+end
 
 end LeanJsonProofs

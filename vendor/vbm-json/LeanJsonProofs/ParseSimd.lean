@@ -1,6 +1,8 @@
-import LeanJsonSimd.ParseSimd
-import LeanJsonProofs.Stage1
-import LeanJsonProofs.FastLoop
+module
+
+public import LeanJsonSimd.ParseSimd
+public import LeanJsonProofs.Stage1
+public import LeanJsonProofs.FastLoop
 /-! # Proof: the index-driven parser is sound (`parseTapeSimd_eq`)
 
 `docs/perf/simd-plan.md`, slices S5 to S7. `runI` is `runT` with `skipWsA` replaced by a lookup in the structural mask (`skipI`) and every error or disagreement declined. The proof is a simulation:
@@ -8,6 +10,9 @@ at every state the position `i` is *good* (`Good`): the structural machine of `L
 position at or after it is where the whitespace skip stops (`skip_good`), and the mask of stage 1 says where that is (`skipI_eq`, from `stage1_spec` and `VbmSimdProofs.nextSet_spec`). After each token the position is good again:
 after an operator (`good_op`), after a string that ends at the first structural position after its opening quote (`good_string`), after a scalar followed by a delimiter (`good_scalar`). -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-! ## Bytes -/
@@ -87,9 +92,10 @@ theorem skip_good (a : ByteArray) : ∀ d j r, a.size - j = d → j ≤ a.size �
               · rw [hnq] at h; exact absurd h (by simp)
             simp [isQ, hq', hnq, hsc', he]
       have hrj : r = j := by
-        refine Classical.byContradiction fun hne => ?_
-        have := hf3 j (Nat.le_refl _) (by omega)
-        rw [hst] at this; exact absurd this (by simp)
+        by_cases hne : r = j
+        · exact hne
+        · have := hf3 j (Nat.le_refl _) (by omega)
+          exact absurd (hst.symm.trans this) (by decide)
       subst hrj
       exact ⟨rfl, fun _ => ⟨he, hs, hsc⟩⟩
 
@@ -121,10 +127,10 @@ theorem good_string (a : ByteArray) (i r : Nat) (hg : Good a i) (hi : i < a.size
       have ih' := ih (by omega)
       have hns := hf3 (i + 1 + t) (by omega) (by omega)
       have hnq : isQ (sAt a (i + 1 + t)) (byteD a (i + 1 + t)) = false := by
-        refine Classical.byContradiction fun hh => ?_
-        have hh' : isQ (sAt a (i + 1 + t)) (byteD a (i + 1 + t)) = true := by simpa using hh
-        have : isStruct a (i + 1 + t) = true := by simp [isStruct, sStep, hh']
-        rw [hns] at this; exact absurd this (by simp)
+        cases hq_val : isQ (sAt a (i + 1 + t)) (byteD a (i + 1 + t))
+        · rfl
+        · have : isStruct a (i + 1 + t) = true := by simp [isStruct, sStep, hq_val]
+          exact absurd (this.symm.trans hns) (by decide)
       rw [show i + 1 + (t + 1) = (i + 1 + t) + 1 by omega, sAt_succ]
       simp [sStep, ih', hnq]
   have hstr := hrun (r - (i + 1)) (by omega)
@@ -711,5 +717,7 @@ theorem parseTapeI_eq (a : ByteArray) : parseTapeI a = parseTapeFast a := by
       rw [e1]
       exact this.symm
   · simp [hsz]
+
+end
 
 end LeanJsonProofs

@@ -1,10 +1,14 @@
-import LeanJsonProofs.Parse
-import LeanJsonProofs.Grammar
+module
+
+public import LeanJsonProofs.Parse
+public import LeanJsonProofs.Grammar
 /-! # The printer against the grammar
 
 `print_json`: the printer's output is derivable in the grammar, for every value (no depth condition: the grammar has none). `print_roundtrip`: the reference reads it back, when the value is within `maxDepth`.
 About the specification; nothing here is the code the exports run. -/
 namespace LeanJson
+
+@[expose] public section
 
 theorem toNat_byte {n : Nat} (h : n < 256) : (UInt8.ofNat n).toNat = n := by
   rw [UInt8.toNat_ofNat']; omega
@@ -200,5 +204,7 @@ theorem print_roundtrip {v : Value} (h : v.depth ≤ maxDepth) : parse (print v)
 /-- Canonicalising is stable: what the reference accepts, printed and read again, is the same value. -/
 theorem print_canonical {bs : Bytes} {v : Value} (h : parse bs = .ok v) : parse (print v) = .ok v :=
   print_roundtrip (parse_sound h).2
+
+end
 
 end LeanJson

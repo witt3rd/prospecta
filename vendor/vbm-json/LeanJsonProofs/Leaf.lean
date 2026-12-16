@@ -1,9 +1,13 @@
-import LeanJson
+module
+
+public import LeanJson
 /-! # The reference against the grammar: whitespace, digits, numbers
 
 For each nonterminal, `*_sound` (the function accepts, so the relation holds on what it read) and `*_complete` (the relation holds, so the function reads exactly that, whatever
 follows, when what follows cannot extend the production: `Stop`). Maximal munch is the only reason a follow condition exists. -/
 namespace LeanJson
+
+@[expose] public section
 
 /-- What may follow a value: nothing, whitespace, a comma, a closing bracket or brace. None of these can extend a number. -/
 def stopB (b : UInt8) : Bool := isWs b || b == 0x2C || b == 0x5D || b == 0x7D
@@ -300,5 +304,7 @@ theorem parseNum_complete {pre : Bytes} {n : Number} (h : Num pre n) {rest : Byt
     have e4 := parseExp_complete he hr
     simp only [List.append_assoc]
     simp [parseNum, e1, e2, e3, e4]
+
+end
 
 end LeanJson

@@ -1,7 +1,9 @@
-import LeanJsonProofs.FastLeaf
-import LeanJsonProofs.FastFuel
-import LeanJsonProofs.Print
-import LeanJsonProofs.Policy
+module
+
+public import LeanJsonProofs.FastLeaf
+public import LeanJsonProofs.FastFuel
+public import LeanJsonProofs.Print
+public import LeanJsonProofs.Policy
 /-! # The fast parser refines the reference
 
 `parseFast_eq_parse`: for every input the fast parser returns exactly what the reference `parse` returns, the same value or the same error code (`syntax` or `depth`).
@@ -12,6 +14,8 @@ How it is proved. The fast loop `run` and the reference's recursion are two ways
 `FastLeaf.lean`, the reference's fuel is `FastFuel.lean`. -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 /-- After a value in an array: the rest of the elements (the reference's `parseElems`, past its first value). -/
 def elemsFrom (d : Nat) (v : Value) (r : Bytes) : Except Error (List Value × Bytes) :=
@@ -578,5 +582,7 @@ theorem parseFast_depth_100000_is_error_code :
 
 theorem parseFast_depth_error_comes_first : parseFast ⟨(List.replicate 600 (0x5B : UInt8)).toArray⟩ = .error .depth := by
   rw [parseFast_list]; exact depth_error_comes_first
+
+end
 
 end LeanJson

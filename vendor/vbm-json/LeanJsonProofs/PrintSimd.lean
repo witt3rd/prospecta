@@ -1,11 +1,16 @@
-import LeanJsonProofs.PrintTape
-import LeanJsonProofs.Stage1
-import LeanJsonProofs.Swar
-import LeanJsonSimd.PrintSimd
+module
+
+public import LeanJsonProofs.PrintTape
+public import LeanJsonProofs.Stage1
+public import LeanJsonProofs.Swar
+public import LeanJsonSimd.PrintSimd
 /-! # Proof: the tape printer with the `ld64` load is the tape printer (`printTapeS_eq`)
 
 `ldwS_eq`: the load of a tape word by `ld64` is `ldw`. Then the leaves (`runS_eq`: a run found a word at a time is the byte-at-a-time run, for any flag whose lanes are exact; `plainEndS_eq`, `scanDigS_eq`, `utf8RangeS_eq`, `numLexS_eq`, `escLoopRS_eq`, `pleafS_eq`). In range, `ld64Model` is the little-endian word of the eight bytes with `|||`; `ldw` adds the same eight shifted bytes; the byte lanes do not overlap, so the two agree (`ors_eq`: each step is `or_add`, `Nat.shiftLeft_add_eq_or_of_lt`). -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd
 
 theorem bnd (y : UInt8) (s : Nat) (hs : s ≤ 56) : y.toNat * 2 ^ s + 2 ^ s ≤ 2 ^ 64 := by
@@ -531,5 +536,7 @@ theorem escapeCheckedS_eq (a : ByteArray) : escapeCheckedS a = escapeChecked a :
   have hT : ((L a).drop 0).take (a.size - 0) = a.data.toList.drop 0 := by
     rw [Nat.sub_zero, List.drop_zero, List.drop_zero, size_L, List.take_length]; rfl
   simp only [hU, hE, hR, hL, hT]
+
+end
 
 end LeanJsonProofs

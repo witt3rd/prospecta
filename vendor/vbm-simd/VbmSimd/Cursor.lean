@@ -1,4 +1,6 @@
-import VbmSimd.Shims
+module
+
+public import VbmSimd.Shims
 /-! # `VbmSimd.Cursor`: walking the set bits of a mask array, in order, without materialising an index
 
 A scanner turns a text into a mask array (one 64-bit word per 64 bytes, a set bit for each interesting position); its consumer wants the positions of the set bits, one at a time, in order. A cursor is a word index `w` and
@@ -6,6 +8,8 @@ A scanner turns a text into a mask array (one 64-bit word per 64 bytes, a set bi
 Carry `w` and `m` as two loop arguments (not as a pair that is returned from a non-inlined function) to keep them unboxed.
 Proved against the list of set positions (`[VS-7]`, `VbmSimdProofs.Cursor`): the positions the cursor yields, in order, are exactly the set bits of the words. -/
 namespace VbmSimd
+
+@[expose] public section
 
 /-- `x` with its lowest set bit cleared (`blsr` on x86-64). -/
 @[inline] def clearLowest (x : UInt64) : UInt64 := x &&& (x - 1)
@@ -45,5 +49,7 @@ def nextSetGo (masks : ByteArray) (n : Nat) : Nat → Nat → UInt64 → Nat
 def nextSet (masks : ByteArray) (j : Nat) : Nat :=
   let n := wordCount masks
   if j / 64 < n then nextSetGo masks n (n - j / 64) (j / 64) (wordAt masks (j / 64) &&& ((~~~(0 : UInt64)) <<< (j % 64).toUInt64)) else 64 * n
+
+end
 
 end VbmSimd

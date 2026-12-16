@@ -1,3 +1,5 @@
+module
+
 /-! # The shim's result-header check: two mutants of it are equivalent (docs/mutants.md)
 
 `abi/vbm_json.c` (trusted C, T09) accepts the Lean export's result only when its header is exact (line 54): the status is 0 and
@@ -6,6 +8,8 @@ The first two conjuncts only guard the third against wrapping. The scorecard's o
 survive every test, and cannot be killed: they are equivalent. Here the check is modelled on `Nat` with the wrap spelled out, and the two mutants are proved to
 accept exactly the same headers, for every `n` between 24 and 2^62 and every `nw`, `nt` (the byte size of a Lean array in memory; the size bound of the Lean runtime is 2^63). -/
 namespace LeanJsonProofs.ShimHeader
+
+@[expose] public section
 
 /-- `size_t` arithmetic: the result of every operation is taken modulo 2^64. -/
 def W : Nat := 2 ^ 64
@@ -38,5 +42,7 @@ theorem ltWords_not_equiv : ¬ ∀ n nw nt : Nat, 24 ≤ n → n < 2 ^ 62 → (o
   have := (h 40 2 0 (by omega) (by omega)).2 (by unfold ok W; omega)
   unfold okLtWords at this
   omega
+
+end
 
 end LeanJsonProofs.ShimHeader

@@ -1,4 +1,6 @@
-import LeanJsonProofs.Tape
+module
+
+public import LeanJsonProofs.Tape
 /-! # The tape layout as a pure function (the layout theorem)
 
 `encValue` (`LeanJson/Tape.lean`) builds the tape with a stateful `TapeBuf`. Here the layout is stated without it: `tapeV o v` is the bytes of the tape of `v` when its texts start at text offset `o`,
@@ -7,6 +9,8 @@ That is the layout theorem the ledger claim `tape-encode-decode` wants (the tape
 (`docs/perf/fuse-plan.md`) is built from. -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 /-- A word, little-endian, as bytes. -/
 def wordBytes (w : UInt64) : List UInt8 :=
@@ -286,5 +290,7 @@ theorem encValue_empty (v : Value) :
   have h := encValue_layout v ⟨.empty, .empty⟩ empty_wf
   simp only [empty_size, empty_list, List.nil_append] at h
   exact h
+
+end
 
 end LeanJson

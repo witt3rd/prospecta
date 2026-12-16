@@ -1,10 +1,14 @@
-import LeanJsonProofs.Parse
+module
+
+public import LeanJsonProofs.Parse
 /-! # The reference's fuel does not matter
 
 `parseVal`, `parseElems` and `parseMembers` spend one unit of fuel per nested call. Every call that succeeds consumes at least one byte, so `2 * length + 2` units are more than enough, and
 more fuel changes nothing: the result is the same for every fuel from that bound up (`parseVal_fuel`, `parseElems_fuel`, `parseMembers_fuel`). The refinement proof compares the fast parser with the
 reference at its canonical fuel (`pv`, `pe`, `pm`) and needs the reference's own recursive calls, which have less, to agree with it. -/
 namespace LeanJson
+
+@[expose] public section
 
 theorem parseVal_len {d n : Nat} {bs : Bytes} {v : Value} {r : Bytes} (h : parseVal d n bs = .ok (v, r)) : r.length < bs.length := by
   obtain ⟨⟨pre, hp, hV⟩, _⟩ := (parse_sound_aux n).1 d bs v r h
@@ -162,5 +166,7 @@ theorem parseMembers_canon {d n : Nat} {bs : Bytes} (hn : 2 * bs.length + 2 ≤ 
   have h1 := parseMembers_fuel_add d bs (2 * bs.length + 2) (n - (2 * bs.length + 2)) (Nat.le_refl _)
   rw [show 2 * bs.length + 2 + (n - (2 * bs.length + 2)) = n by omega] at h1
   rw [h1]; rfl
+
+end
 
 end LeanJson

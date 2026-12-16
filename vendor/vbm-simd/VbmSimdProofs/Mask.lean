@@ -1,3 +1,8 @@
+module
+
+public import VbmSimd.Lanes
+public import VbmSimd.Spec
+import VbmSimdProofs.Bits
 import VbmSimdProofs.Lanes
 import VbmSimdProofs.Pack
 /-! # Proof: assembling the 64-bit mask of a block (`[VS-8]`)
@@ -6,6 +11,8 @@ import VbmSimdProofs.Pack
 other seven terms contribute a zero there (a shift past it, or a byte that is not theirs). `eqMask64` is `mask8` of `pack8 (eqLanes c w)`, so its bit `p` says whether byte `p` of the block equals byte `p % 8` of `c`. -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-- `x <<< s` for a literal shift: bit `i` is bit `i - s` of `x` for `s ≤ i < 64`. -/
 theorem bit_shl (x : UInt64) (s : Nat) (hs : s < 64) (i : Nat) (hi : i < 64) : bit (x <<< (UInt64.ofNat s)) i = (decide (s ≤ i) && bit x (i - s)) := by
@@ -45,5 +52,7 @@ theorem eqMask64_spec (c w0 w1 w2 w3 w4 w5 w6 w7 : UInt64) (k j : Nat) (hk : k <
   simp only [laneFlag] at this
   rw [this]
   exact eqLanes_spec c w j hj
+
+end
 
 end VbmSimdProofs

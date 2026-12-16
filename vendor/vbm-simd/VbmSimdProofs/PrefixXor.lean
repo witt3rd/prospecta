@@ -1,4 +1,7 @@
-import VbmSimd.PrefixXor
+module
+
+public import VbmSimd.PrefixXor
+public import VbmSimd.Spec
 /-! # Proof: `prefixXor` computes the prefix xor (clause `[VS-1]`)
 
 Method: the six-step cascade doubles the width of a window each step. `xw x i w` is the xor of the `w` bits of `x` ending at bit `i` (clipped at bit 0); the one fact about windows that
@@ -6,6 +9,8 @@ is needed is that a window splits at any point (`xw_add`). Then step `k` turns "
 is 64 wide, which covers `0 .. i` for every `i < 64` (`xw_stable`, `xw_full`). Only the three standard axioms; no `bv_decide` (it adds one non-standard assumption per theorem, which a standard-axioms-only gate rejects). -/
 namespace VbmSimdProofs
 open VbmSimd
+
+@[expose] public section
 
 /-- xor of `x_(i-d)` for `d < w`, `d ≤ i`: the window of width `w` ending at bit `i`. -/
 def xw (x : BitVec 64) (i : Nat) : Nat → Bool
@@ -105,5 +110,7 @@ theorem prefixXorC_spec (x : UInt64) (c : Bool) (i : Nat) (hi : i < 64) : bit (p
 
 /-- `[VS-1]` the carry out is bit 63: the state after the block's last bit (the carry in to the next block). -/
 theorem prefixXorC_carry (x : UInt64) (c : Bool) : bit (prefixXorC x (carryWord c)) 63 = (c ^^ scanXor x 63) := prefixXorC_spec x c 63 (by omega)
+
+end
 
 end VbmSimdProofs

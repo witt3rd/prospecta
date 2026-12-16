@@ -1,6 +1,8 @@
-import LeanJsonProofs.FastNum
-import LeanJsonProofs.FastStr
-import LeanJsonProofs.Fast
+module
+
+public import LeanJsonProofs.FastNum
+public import LeanJsonProofs.FastStr
+public import LeanJsonProofs.Fast
 /-! # The fused loop against `run`, step by step (F4 helpers, F5)
 
 `runT` (`LeanJson/Tape.lean`) and `run` (`LeanJson/Parse.lean`) are two loops over the same text with the same branches. The simulation runs them in lock step:
@@ -9,6 +11,8 @@ the fused state is `tb` (the tape and text so far) and `fst` (header positions a
 `FRel st fst` says the fused containers' positions and counts are those of `st`. -/
 set_option linter.unusedSimpArgs false
 namespace LeanJson
+
+@[expose] public section
 
 /-- The empty buffers the fused parser starts from. -/
 def s0 : TapeBuf := ⟨.empty, .empty⟩
@@ -231,5 +235,7 @@ theorem parseTapeFast_ok {a : ByteArray} {v : Value} (h : parse (L a) = .ok v) :
 
 theorem parseTapeFast_error {a : ByteArray} {e : Error} (h : parse (L a) = .error e) : parseTapeFast a = tapeErr e := by
   rw [parseTapeFast_eq, parseTape_eq_finT, parseFast_eq_parse, h]; rfl
+
+end
 
 end LeanJson

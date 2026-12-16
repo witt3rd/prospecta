@@ -1,13 +1,18 @@
-import LeanJsonProofs.ParseU
-import LeanJsonProofs.NumFlag
-import LeanJsonProofs.StrU
-import LeanJsonProofs.Stack
+module
+
+public import LeanJsonProofs.ParseU
+public import LeanJsonProofs.NumFlag
+public import LeanJsonProofs.StrU
+public import LeanJsonProofs.Stack
 /-! # Proof: `runC` (the structural mask carried as a cursor) answers only what `runU` answers (`runC_sound`)
 
 `LeanJsonSimd/ParseSimd.lean`, `runC`. `CurInv m w b lo` says that the cursor `(w, b)` stands at the position `lo`: `b` is the part of word `w` of the mask that lies at or after `lo`, and no bit of the mask is set between `lo` and the word. Then the
 position the cursor reports (`curPosU`) is `skipI m size lo` (`curPos_eq`), the cursor after consuming that bit stands at the position after it (`advK_spec`: `clearLowest`, then the next non-empty word, `nextWordU_spec`), and a cursor that stands at
 `lo` also stands at any later `lo'` below its position (`curInv_skip`). `runC_sound` is then the induction of `runU_sound` with `skipU` replaced by these. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-- The cursor `(w, b)` stands at the position `lo`. -/
@@ -103,11 +108,12 @@ theorem curInv_ne (m : ByteArray) (w : Nat) (b : UInt64) (lo : Nat) (hc : CurInv
 /-- A cursor with a bit left is on a word that exists. -/
 theorem curInv_lt (m : ByteArray) (w : Nat) (b : UInt64) (lo : Nat) (hc : CurInv m w b lo) (hb : b ≠ 0) (hw : w < 2 ^ 28) : w < wordCount m := by
   obtain ⟨-, hs, -⟩ := curInv_ne m w b lo hc hb
-  refine Classical.byContradiction fun hn => ?_
-  have h0 := wordAt_ge m w hn hw
-  unfold bitPos at hs
-  rw [show (64 * w + (ctz b).toNat) / 64 = w by have := (curInv_ne m w b lo hc hb).1; omega, h0] at hs
-  simp [bit] at hs
+  by_cases hn : w < wordCount m
+  · exact hn
+  · have h0 := wordAt_ge m w hn hw
+    unfold bitPos at hs
+    rw [show (64 * w + (ctz b).toNat) / 64 = w by have := (curInv_ne m w b lo hc hb).1; omega, h0] at hs
+    simp [bit] at hs
 
 /-- The position the cursor reports is the first structural position at or after `lo`. -/
 theorem curPos_eq (a m : ByteArray) (hM : MaskOk m a.size) (hs : a.size < 2 ^ 26) (w : USize) (b : UInt64) (lo : Nat) (hw : w.toNat ≤ wordCount m)
@@ -124,17 +130,19 @@ theorem curPos_eq (a m : ByteArray) (hM : MaskOk m a.size) (hs : a.size < 2 ^ 26
       by_cases hl : lo ≤ 64 * wordCount m
       · obtain ⟨n1, n2, n3, n4⟩ := nextSet_spec m lo hl
         generalize nextSet m lo = p at n1 n2 n3 n4 ⊢
-        refine Classical.byContradiction fun hlt => ?_
-        rcases n4 with h4 | h4
-        · omega
-        · by_cases hp : p < 64 * w.toNat
-          · have := hc.2.1 _ n1 hp
-            rw [this] at h4; exact absurd h4 (by simp)
-          · have hi := hc.1 (p - 64 * w.toNat) (by omega)
-            rw [bit_zero, show 64 * w.toNat + (p - 64 * w.toNat) = p by omega, h4] at hi
-            have hd : decide (lo ≤ p) = true := by simpa using n1
-            rw [hd] at hi
-            simp at hi
+        by_cases hlt : a.size ≤ p
+        · exact hlt
+        · exfalso
+          rcases n4 with h4 | h4
+          · omega
+          · by_cases hp : p < 64 * w.toNat
+            · have := hc.2.1 _ n1 hp
+              rw [this] at h4; exact absurd h4 (by simp)
+            · have hi := hc.1 (p - 64 * w.toNat) (by omega)
+              rw [bit_zero, show 64 * w.toNat + (p - 64 * w.toNat) = p by omega, h4] at hi
+              have hd : decide (lo ≤ p) = true := by simpa using n1
+              rw [hd] at hi
+              simp at hi
       · have : ¬ lo / 64 < wordCount m := by omega
         unfold nextSet
         simp only [this, ↓reduceIte]
@@ -160,9 +168,10 @@ theorem curPos_eq (a m : ByteArray) (hM : MaskOk m a.size) (hs : a.size < 2 ^ 26
         rw [c2] at this; exact absurd this (by simp)
     rw [hp]
     have hlt : 64 * w.toNat + (ctz b).toNat < a.size := by
-      refine Classical.byContradiction fun hge => ?_
-      have := hM3 (64 * w.toNat + (ctz b).toNat) (by omega) (by omega)
-      rw [c2] at this; exact absurd this (by simp)
+      by_cases hge : 64 * w.toNat + (ctz b).toNat < a.size
+      · exact hge
+      · have := hM3 (64 * w.toNat + (ctz b).toNat) (by omega) (by omega)
+        rw [c2] at this; exact absurd this (by simp)
     have hs6 := wsh6 w hw28
     have hct := ctz_toUSize b hb
     rw [usize_add_lt _ _ (by rw [hs6, hct]; have := usize_ge32; omega), hs6, hct]
@@ -191,9 +200,10 @@ theorem advK_spec (a m : ByteArray) (hM : MaskOk m a.size) (w : USize) (b : UInt
     constructor
     · rintro ⟨hbi, j, hj, hbj⟩
       have : (ctzModel b).toNat ≤ j := by
-        refine Classical.byContradiction fun h => ?_
-        have := hlow j (by omega)
-        rw [this] at hbj; exact absurd hbj (by simp)
+        by_cases h : (ctzModel b).toNat ≤ j
+        · exact h
+        · have := hlow j (by omega)
+          rw [this] at hbj; exact absurd hbj (by simp)
       simp only [Bool.and_eq_true, decide_eq_true_eq]
       exact ⟨by omega, hbi⟩
     · intro h
@@ -517,7 +527,7 @@ theorem runC_sound (a : ByteArray) (hsz : a.size < 2 ^ 26) :
   induction f with
   | zero =>
     intro fu w b i iU ret tape tw text fst stk sp d t hf _ _ _ _ _ _ _ h
-    rw [runC] at h
+    rw [runC.eq_def] at h
     have h0 : (fu == 0) = true := (usize_beq_zero fu).2 hf
     simp [h0] at h
   | succ f ih =>
@@ -530,9 +540,9 @@ theorem runC_sound (a : ByteArray) (hsz : a.size < 2 ^ 26) :
     have hdd : ∀ d' : USize, ¬ (d' == 0) = true → (d' - 1).toNat = d'.toNat - 1 := fun d' hd0 => by
       have : d'.toNat ≠ 0 := fun h0 => hd0 ((usize_beq_zero d').2 h0)
       rw [USize.toNat_sub_of_le d' 1 (by rw [USize.le_iff_toNat_le, usize_lit 1 (by decide)]; omega), usize_lit 1 (by decide)]
-    rw [runC] at h
+    rw [runC.eq_def] at h
     simp only [hfu, Bool.false_eq_true, ↓reduceIte] at h
-    rw [runU]
+    rw [runU.eq_def]
     simp only [hfu, Bool.false_eq_true, ↓reduceIte]
     cases ret with
     | false =>
@@ -949,5 +959,7 @@ theorem parseTapeSimd_eq (a : ByteArray) : parseTapeSimd a = parseTapeFast a := 
       simp only [hu] at hU
       exact hU
   · simp [hsz]
+
+end
 
 end LeanJsonProofs

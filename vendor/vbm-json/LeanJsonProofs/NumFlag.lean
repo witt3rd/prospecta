@@ -1,9 +1,14 @@
-import LeanJsonProofs.ParseU
+module
+
+public import LeanJsonProofs.ParseU
 /-! # Proof: a number whose exponent letter is not `E` and has no `+` has a canonical lexeme equal to the input (`scanNumK_spec`)
 
 `scanNumK` (`LeanJsonSimd/ParseSimd.lean`) says whether the lexeme of a number has an `E` or a `+` from two bytes at the end of the fraction, so that `runC` need not check every byte of the lexeme (`lexOkU`, a second pass). The
 integer and fraction parts are digits, `-` and `.` (`scanInt_lex`, `scanFrac_lex`: no `E`, no `+`); the exponent part is the letter, an optional sign and digits. `scanNumK_spec`: the flag is false exactly when `lexOkU` is true. -/
 namespace LeanJsonProofs
+
+@[expose] public section
+
 open LeanJson VbmSimd VbmSimdProofs
 
 /-- The bytes of a number before its exponent: digits, `-`, `.`. -/
@@ -321,5 +326,7 @@ theorem scanNumK_spec (a : ByteArray) (hs : a.size < 2 ^ 31) (i : USize) (hi : i
                 by_cases hk : k < n2
                 · exact hpre k hk1 hk
                 · exact hall k (by omega) hk2
+
+end
 
 end LeanJsonProofs
