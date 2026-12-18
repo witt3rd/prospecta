@@ -25,6 +25,9 @@ private def instruction : Program → Value
   | .today _ => .obj [("op", .str "today")]
   | .embed texts width _ => .obj [("op", .str "embed"), ("texts", .arr (texts.map Value.str)),
       ("width", .num (VbmLlm.OpenAI.natNumber width))]
+  | .model service _ => .obj [("op", .str "model"), ("service", .str service.name)]
+  | .post service body timeout _ => .obj [("op", .str "post"), ("service", .str service.name),
+      ("text", .str body), ("timeout", .num (VbmLlm.OpenAI.natNumber timeout))]
   | .dimension s _ => .obj [("op", .str "dimension"), ("text", .str s)]
 
 @[export prospecta_lean_engine_inspect]
@@ -42,6 +45,10 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   | .today next => next (if success then some tag else none)
   | .embed texts width next =>
     next (batch texts.length width dim.toNat success rows)
+  | .model _ next => next (if success then some tag else none)
+  | .post _ _ timeout next =>
+    let elapsed := ((rows[0]?.bind fun r => r[0]?.join).bind String.toNat?).getD timeout
+    next ⟨dim.toNat, elapsed, if success then some tag else none⟩
   | .dimension _ next => next (if success then some dim.toNat else none)
   | .done r => .done r
 

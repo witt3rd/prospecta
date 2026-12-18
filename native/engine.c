@@ -4,6 +4,7 @@
 #include "pg_vector.h"
 #include "pg_pool.h"
 #include <limits.h>
+#include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +76,45 @@ static program_t *embed_step(program_t *p, prospecta_embed_client_t *client, con
     return next;
 }
 
+static uint64_t monotonic_ms(void) {
+    struct timespec t;
+    return clock_gettime(CLOCK_MONOTONIC, &t) ? 0 : (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* No URLs or keys in the command ABI. Neither credentials nor endpoints
+ * are inherited from the embedding service. */
+static program_t *provider_step(program_t *p, const jmin_val_t *effect, bool send) {
+    const char *service = jmin_obj_get_str(effect, "service", "");
+    const char *url = NULL, *key = NULL, *model = NULL;
+    if (!strcmp(service, "rerank")) {
+        url = getenv("PROSPECTA_RERANK_URL");
+        key = getenv("PROSPECTA_RERANK_API_KEY");
+        model = getenv("PROSPECTA_RERANKER_MODEL");
+    } else if (!strcmp(service, "decision")) {
+        url = getenv("PROSPECTA_DECISION_URL");
+        key = getenv("PROSPECTA_DECISION_API_KEY");
+        model = getenv("PROSPECTA_DECISION_MODEL");
+    } else if (!strcmp(service, "synth")) {
+        url = getenv("PROSPECTA_SYNTH_URL");
+        key = getenv("PROSPECTA_SYNTH_API_KEY");
+        model = getenv("PROSPECTA_SYNTH_MODEL");
+    }
+    if (!send) return engine_advance(p, url && *url, model ? model : "", NULL, 0, 0, 0);
+    uint64_t start = monotonic_ms();
+    long status = 0;
+    size_t size = 0;
+    char *raw = prospecta_provider_post(url, key, jmin_obj_get_str(effect, "text", NULL),
+                                        jmin_obj_get_i64(effect, "timeout", 0), &status, &size);
+    char elapsed[32];
+    snprintf(elapsed, sizeof(elapsed), "%llu", (unsigned long long)(monotonic_ms() - start));
+    const char *cells[] = {elapsed};
+    jmin_val_t *valid = raw ? jmin_parse(raw, size, NULL) : NULL;
+    program_t *next = engine_advance(p, valid != NULL, valid ? raw : "", cells, 1, 1, (uint32_t)status);
+    jmin_free(valid);
+    free(raw);
+    return next;
+}
+
 int prospecta_engine_run(const engine_host_t *host, const char *op, const char *bank,
                          const void *bytes, size_t length, char **body) {
     return prospecta_engine_run_ex(host, op, bank, bytes, length, body, false, NULL);
@@ -106,6 +146,12 @@ int prospecta_engine_run_ex(const engine_host_t *host, const char *op, const cha
         } else if (!strcmp(kind, "connect")) {
             bool ready = conn || (host->pool && prospecta_pg_pool_acquire(host->pool, &conn) == PROSPECTA_PG_POOL_OK && conn);
             p = engine_advance(p, ready, "", NULL, 0, 0, 0);
+        } else if (!strcmp(kind, "model") || !strcmp(kind, "post")) {
+            if (conn && !host->borrowed && PQtransactionStatus(conn) == PQTRANS_IDLE) {
+                prospecta_pg_pool_release(host->pool, conn);
+                conn = NULL;
+            }
+            p = provider_step(p, effect, !strcmp(kind, "post"));
         } else if (!strcmp(kind, "settings")) {
             const char *mode = getenv("PROSPECTA_DOCS_REINDEX_MODE");
             p = engine_advance(p, attested, mode ? mode : "", NULL, 0, 0, 0);

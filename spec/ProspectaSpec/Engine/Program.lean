@@ -19,6 +19,20 @@ structure Reply where
 def ok (value : Json) : Reply := ⟨200, value.compress⟩
 def failure (msg : String) (status := 500) : Reply := ⟨status, msg⟩
 
+/-- Capabilities, not URLs. Only the trusted host resolves endpoints and credentials. -/
+inductive Provider where
+  | rerank | synth | decision
+
+def Provider.name : Provider → String
+  | .rerank => "rerank"
+  | .synth => "synth"
+  | .decision => "decision"
+
+structure Response where
+  status : Nat
+  elapsedMs : Nat
+  body : Option String
+
 /-- A command is an executable tree of effects. Only the current effect crosses
     the host boundary. The continuation, including all validated input, stays
     inside the compiled program. A failed operation is not an empty result. -/
@@ -31,7 +45,11 @@ inductive Program where
   | utc (next : Option String → Program)
   | today (next : Option String → Program)
   | embed (texts : List String) (width : Nat) (next : Option (List String) → Program)
+  | model (service : Provider) (next : Option String → Program)
+  | post (service : Provider) (body : String) (timeoutMs : Nat) (next : Response → Program)
   | dimension (sample : String) (next : Option Nat → Program)
+
+abbrev Remote := Provider → String → Nat → (Response → Program) → Program
 
 /-- A batch receipt has exactly one vector per requested input, in provider
     order. The vector codec is responsible for finite elements and row width.

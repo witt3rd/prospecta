@@ -31,6 +31,10 @@ typedef struct prospecta_embed_config {
 
 typedef struct prospecta_embed_client prospecta_embed_client_t;
 
+/* Host-only URL and credential, response bytes owned by caller. */
+char *prospecta_provider_post(const char *url, const char *key, const char *body,
+                             long timeout, long *status, size_t *length);
+
 typedef struct prospecta_embed_result {
     prospecta_embed_status_t status;
     long http_status;       /* HTTP status code (0 if no HTTP response) */

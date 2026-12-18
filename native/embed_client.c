@@ -158,6 +158,62 @@ static size_t curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata
     return total;
 }
 
+/* Shared transport only. Do not follow redirects or log provider bodies. */
+static CURLcode post_json(CURL *curl, const char *url, struct curl_slist *headers,
+                          const char *req, long timeout, long connect_timeout,
+                          strbuf_t *resp, long *http_status) {
+    curl_easy_reset(curl);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)strlen(req));
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, resp);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, connect_timeout);
+    CURLcode rc = curl_easy_perform(curl);
+    if (rc == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, http_status);
+    return rc;
+}
+
+char *prospecta_provider_post(const char *url, const char *key, const char *body,
+                             long timeout, long *status, size_t *length) {
+    *status = 0;
+    *length = 0;
+    if (!url || !body || timeout <= 0 || !ensure_curl_global()) return NULL;
+    bool local = strncmp(url, "http://127.0.0.1:", strlen("http://127.0.0.1:")) == 0;
+    if (local) {
+        const char *port = url + strlen("http://127.0.0.1:");
+        size_t digits = strspn(port, "0123456789");
+        if (!digits || port[digits] != '/' || (key && *key)) return NULL;
+    } else if (strncmp(url, "https://", 8) != 0) return NULL;
+    if (key && strpbrk(key, "\r\n")) return NULL;
+    struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
+    if (!headers) return NULL;
+    if (key && *key) {
+        char *auth = dup_printf("Authorization: Bearer ", key);
+        struct curl_slist *more = auth ? curl_slist_append(headers, auth) : NULL;
+        free(auth);
+        if (!more) { curl_slist_free_all(headers); return NULL; }
+        headers = more;
+    }
+    CURL *curl = curl_easy_init();
+    strbuf_t resp = {0};
+    if (curl) {
+        post_json(curl, url, headers, body, timeout, timeout, &resp, status);
+        curl_easy_cleanup(curl);
+    }
+    curl_slist_free_all(headers);
+    if (*status < 200 || *status >= 300 || !resp.len || memchr(resp.data, 0, resp.len)) {
+        strbuf_free(&resp);
+        return NULL;
+    }
+    *length = resp.len;
+    return resp.data;
+}
+
 prospecta_embed_client_t *prospecta_embed_client_create(const prospecta_embed_config_t *config) {
     if (config == NULL || config->base_url == NULL || config->model == NULL ||
         config->base_url[0] == '\0' || config->model[0] == '\0') {
@@ -332,23 +388,9 @@ prospecta_embed_status_t prospecta_embed_texts_at_width(
             return out_result->status;
         }
 
-        curl_easy_reset(curl);
-        curl_easy_setopt(curl, CURLOPT_URL, client->endpoint_url);
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, client->headers);
-        curl_easy_setopt(curl, CURLOPT_POST, 1L);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)strlen(req));
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)client->timeout_ms);
-        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)client->connect_timeout_ms);
-
-        CURLcode rc = curl_easy_perform(curl);
-        long http_status = 0L;
-        if (rc == CURLE_OK) {
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
-        }
+        long http_status = 0;
+        CURLcode rc = post_json(curl, client->endpoint_url, client->headers, req,
+                                client->timeout_ms, client->connect_timeout_ms, &resp, &http_status);
         prospecta_core_free(req);
         out_result->batches_sent++;
 
