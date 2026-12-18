@@ -30,28 +30,8 @@ void prospecta_ep_handle_accounting(const prospecta_http_request_t *req, prospec
         return;
     }
     engine_host_t host = {.pool = ctx->pool};
-    const char *query = req->query ? req->query : "";
-    if (strstr(query, "%00")) {
-        prospecta_http_res_set_error(res, 400, "invalid query parameter");
-        return;
-    }
-    size_t size = strlen(query) + 1;
-    char *field = malloc(size);
-    if (!field) {
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    jmin_sb_t request;
-    jmin_sb_init(&request);
-    jmin_sb_append(&request, "{\"bank\":");
-    jmin_sb_append_json_str_or_null(&request, prospecta_http_query_param(query, "bank", field, size) ? field : NULL);
-    jmin_sb_append(&request, ",\"limit\":");
-    jmin_sb_append_json_str_or_null(&request, prospecta_http_query_param(query, "limit", field, size) ? field : NULL);
-    jmin_sb_append_char(&request, '}');
-    free(field);
-    if (request.oom) prospecta_http_res_set_error(res, 500, "out of memory");
-    else engine_http(&host, "accounting.summary", ctx_default_bank(ctx), request.data, request.len, res);
-    jmin_sb_free(&request);
+    const char *keys[] = {"bank", "limit", NULL};
+    engine_http_query(&host, "accounting.summary", ctx_default_bank(ctx), req->query, keys, res);
 }
 
 void prospecta_ep_handle_dream(const prospecta_http_request_t *req, prospecta_http_response_t *res,

@@ -78,7 +78,16 @@ allows nothing. A record with an empty or missing audience key
 there is no restriction (unchanged behavior). In the library the same filter is
 `metadata_filter={"_allow": {"audience_key": [...], "project": [...]}}`.
 
-## Indexing interface (`prospecta.source.SourceIndexer`)
+## Indexing interface
+
+`source.check`, `source.index`, `source.remove`, `source.reconcile` and `source.coverage` are standalone
+engine commands. The service checks configured views before listening. The server supplies schema,
+views and the destination bank; callers supply references, not schema names, SQL or document bodies.
+`prospecta.source.SourceIndexer` uses these same compiled commands with its caller's pool and embedding
+callback. The host view is read-only. The engine locks one reference, computes the derived items, then
+rereads the source before binding its revision. A read error or a change observed during embedding
+rolls the transaction back. The view can move after that last check: reconcile again on the next host
+change. A failed batch member does not roll back successful siblings.
 
 All idempotent; they take the record's reference, never its text.
 
@@ -331,8 +340,9 @@ pieces; when none is left the document is retired. It is kept under the record i
 `doc:` + JSON `[project, title]`, which is what `/lookup` and `/coverage` show.
 Rows of one document must share an `audience_key`; if they differ the reference
 is `unreadable` and nothing changes. Document scope reads `person` only when all
-rows agree, and `created_date` is the earliest. `/coverage` does not know
-document scope and lists its anchor as `orphaned`.
+rows agree, and `created_date` is the earliest. `/coverage` checks known document anchors against the current
+ordered piece revisions. Individual host rows are still separate references. The canonical
+`doc:[…]` identifier form is reserved for grouped documents.
 
 Environment: `DATABASE_URL`, `PROSPECTA_SCHEMA`, `PROSPECTA_SOURCE_SCHEMA`,
 `PROSPECTA_SOURCE_VIEWS`, `PROSPECTA_BANK` (default `prospecta`),

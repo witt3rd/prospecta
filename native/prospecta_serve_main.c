@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "embed_client.h"
+#include "engine.h"
 #include "ep_dream_feedback.h"
 #include "ep_lookup.h"
 #include "ep_parity.h"
@@ -148,6 +149,9 @@ static void print_usage(FILE *out) {
         "  PROSPECTA_DB_POOL_IDLE_SECONDS  Idle eviction threshold (default: 60)\n"
         "  PROSPECTA_REQUEST_TIMEOUT  Pool acquire timeout in seconds (default: 30)\n"
         "  PROSPECTA_EMBED_BASE_URL   Optional OpenAI-compatible embeddings base URL\n"
+        "  PROSPECTA_SOURCE_SCHEMA    Optional host record schema (read only)\n"
+        "  PROSPECTA_SOURCE_VIEWS     Comma-separated host views (default records)\n"
+        "  PROSPECTA_INDEX_CONCURRENCY  Source workers (default 8)\n"
         "  PROSPECTA_EMBED_MODEL      Embedding model name (when embedder configured)\n"
         "  PROSPECTA_RERANK_URL       Optional full cross-encoder endpoint; PROSPECTA_RERANKER_MODEL\n"
         "  PROSPECTA_DECISION_URL     Optional System One endpoint; PROSPECTA_DECISION_MODEL\n"
@@ -281,6 +285,18 @@ int main(int argc, char **argv) {
     }
 
     prospecta_embed_client_t *embed_client = NULL;
+    engine_host_t engine = {.pool = pool};
+    char *source_check = NULL;
+    int source_status = prospecta_engine_run(&engine, "source.check", default_bank, "{}", 2, &source_check);
+    if (source_status != 200) {
+        fprintf(stderr, "prospecta-serve: source contract check failed: %s\n",
+                source_check ? source_check : "engine unavailable");
+        free(source_check);
+        prospecta_pg_pool_destroy(pool);
+        return 1;
+    }
+    free(source_check);
+
     const char *embed_url = getenv("PROSPECTA_EMBED_BASE_URL");
     const char *embed_model = getenv("PROSPECTA_EMBED_MODEL");
     const char *openrouter_key = getenv("OPENROUTER_API_KEY");
