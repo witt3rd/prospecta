@@ -566,6 +566,21 @@ char *prospecta_effective_channel_config(const char *stored_json) {
  * Dream
  * ========================================================================= */
 
+extern lean_object *prospecta_lean_dream_run(lean_object *);
+char *prospecta_dream_run(const char *request) {
+    return call_lean_str1(prospecta_lean_dream_run, request);
+}
+
+extern lean_object *prospecta_lean_dream_context(lean_object *, lean_object *);
+char *prospecta_dream_context(const char *payload, const char *receipt) {
+    return call_lean_str2(prospecta_lean_dream_context, payload, receipt);
+}
+
+extern lean_object *prospecta_lean_dream_finish(lean_object *, lean_object *);
+char *prospecta_dream_finish(const char *report, const char *receipts) {
+    return call_lean_str2(prospecta_lean_dream_finish, report, receipts);
+}
+
 char *prospecta_dream_plan_note_proposals_json(const char *req_json) {
     return call_lean_str1(prospecta_lean_dream_plan_note_proposals_json, req_json);
 }

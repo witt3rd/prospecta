@@ -331,40 +331,7 @@ typedef struct dream_note {
     int date_y;
     int date_m;
     int date_d;
-    bool in_window;
-    bool is_superseded;
-    bool is_harmful;
-    bool in_cluster;
 } dream_note_t;
-
-typedef struct dream_proposal {
-    char proposal_id[17];
-    char *kind;
-    char *bank_id;
-    char *target_bank_id;
-    char *action;
-    char *reason;
-    bool dry_run;
-    bool applied;
-    bool auto_apply_allowed;
-    char *blocked_reason;
-    /* merge fields */
-    size_t cluster_size;
-    double max_cosine;
-    double max_exact_jaccard;
-    char **match_signals;
-    size_t n_match_signals;
-    size_t canonical_idx;
-    size_t *dup_indices;
-    size_t n_dups;
-    /* single-note fields (retire / promote_from_staging) */
-    size_t note_idx;
-    bool has_retention;
-    int64_t retention_days;
-    bool has_age_days;
-    int64_t age_days;
-    char *promoted_document_id;
-} dream_proposal_t;
 
 static void free_dream_notes(dream_note_t *notes, size_t n) {
     if (!notes) return;
@@ -382,25 +349,6 @@ static void free_dream_notes(dream_note_t *notes, size_t n) {
         free(notes[i].verification_status);
     }
     free(notes);
-}
-
-static void free_dream_proposals(dream_proposal_t *props, size_t n) {
-    if (!props) return;
-    for (size_t i = 0; i < n; i++) {
-        free(props[i].kind);
-        free(props[i].bank_id);
-        free(props[i].target_bank_id);
-        free(props[i].action);
-        free(props[i].reason);
-        free(props[i].blocked_reason);
-        for (size_t j = 0; j < props[i].n_match_signals; j++) {
-            free(props[i].match_signals[j]);
-        }
-        free(props[i].match_signals);
-        free(props[i].dup_indices);
-        free(props[i].promoted_document_id);
-    }
-    free(props);
 }
 
 /* Parse pgvector text '[0.1,0.2,...]' into double array. */
@@ -567,40 +515,6 @@ static void parse_exact_tsv_tokens(
     *out_len = len;
 }
 
-static double pair_cosine(const double *a, size_t la, const double *b, size_t lb) {
-    if (!a || !b || la == 0 || la != lb) return 0.0;
-    double dot = 0.0, na = 0.0, nb = 0.0;
-    for (size_t i = 0; i < la; i++) {
-        dot += a[i] * b[i];
-        na += a[i] * a[i];
-        nb += b[i] * b[i];
-    }
-    if (na <= 0.0 || nb <= 0.0) return 0.0;
-    double c = dot / sqrt(na * nb);
-    if (c < -1.0) c = -1.0;
-    if (c > 1.0) c = 1.0;
-    return c;
-}
-
-static double pair_jaccard(char *const *a, size_t la, char *const *b, size_t lb) {
-    if (la == 0 || lb == 0) return 0.0;
-    size_t i = 0, j = 0, inter = 0;
-    while (i < la && j < lb) {
-        int cmp = strcmp(a[i], b[j]);
-        if (cmp == 0) {
-            inter++;
-            i++;
-            j++;
-        } else if (cmp < 0) {
-            i++;
-        } else {
-            j++;
-        }
-    }
-    size_t uni = la + lb - inter;
-    return uni ? ((double)inter / (double)uni) : 0.0;
-}
-
 static void append_scaled_embedding_json(jmin_sb_t *sb, const double *vec, size_t len) {
     if (!vec || len == 0) {
         jmin_sb_append(sb, "null");
@@ -696,7 +610,7 @@ static void append_sanitized_stored_config(jmin_sb_t *sb, const jmin_val_t *cfg)
     jmin_sb_append_char(sb, '}');
 }
 
-static void append_lean_note_json(jmin_sb_t *sb, const dream_note_t *n, bool include_cluster_fields) {
+static void append_lean_note_json(jmin_sb_t *sb, const dream_note_t *n) {
     jmin_sb_append(sb, "{\"document_id\":");
     jmin_sb_append_json_str(sb, n->document_id);
     jmin_sb_append(sb, ",\"source\":");
@@ -717,7 +631,13 @@ static void append_lean_note_json(jmin_sb_t *sb, const dream_note_t *n, bool inc
     } else {
         jmin_sb_append(sb, "null");
     }
-    if (include_cluster_fields) {
+    if (n->has_date) {
+        char date[16];
+        snprintf(date, sizeof(date), "%04d-%02d-%02d", n->date_y, n->date_m, n->date_d);
+        jmin_sb_append(sb, ",\"date\":");
+        jmin_sb_append_json_str(sb, date);
+    }
+    {
         jmin_sb_append(sb, ",\"embedding\":");
         append_scaled_embedding_json(sb, n->embedding, n->emb_len);
         jmin_sb_append(sb, ",\"exact_tokens\":[");
@@ -765,17 +685,68 @@ static size_t find_note_index_by_id(const dream_note_t *notes, size_t n_notes, c
     return SIZE_MAX;
 }
 
-typedef struct idx_pair {
-    size_t idx;
-    const dream_note_t *note;
-} idx_pair_t;
-
-static int cmp_note_source_id(const void *a, const void *b) {
-    const idx_pair_t *pa = (const idx_pair_t *)a;
-    const idx_pair_t *pb = (const idx_pair_t *)b;
-    int c = strcmp(pa->note->source, pb->note->source);
-    if (c != 0) return c;
-    return strcmp(pa->note->document_id, pb->note->document_id);
+/* Only compiled plans reach this interpreter. A promotion receipt is consumed
+ * by the immediately following feedback step and also bound into the report. */
+static char *execute_dream(prospecta_ep_dream_feedback_ctx_t *ctx, PGconn *conn,
+    const char *bank, const dream_note_t *notes, size_t count, const jmin_val_t *plan,
+    int *http, char **error) {
+    const jmin_val_t *steps = jmin_obj_get(plan, "steps");
+    const char *report = jmin_obj_get_str(plan, "report", NULL);
+    if (!report || jmin_type(steps) != JMIN_ARR) return NULL;
+    char *pending = NULL, *reply = NULL;
+    const char *origin = NULL;
+    jmin_sb_t receipts;
+    jmin_sb_init(&receipts);
+    jmin_sb_append_char(&receipts, '[');
+    for (size_t i = 0; i < jmin_arr_len(steps); ++i) {
+        const jmin_val_t *step = jmin_arr_get(steps, i);
+        const char *op = jmin_obj_get_str(step, "op", "");
+        const char *id = jmin_obj_get_str(step, "document_id", NULL);
+        if (!id || (pending && (strcmp(op, "feedback") || strcmp(id, origin)))) goto done;
+        if (!strcmp(op, "annotate")) {
+            const char *sql = jmin_obj_get_str(step, "sql", NULL);
+            const char *args[] = {jmin_obj_get_str(step, "metadata", NULL), bank, id};
+            if (!sql || !args[0]) goto done;
+            PGresult *row = PQexecParams(conn, sql, 3, NULL, args, NULL, NULL, 0);
+            bool ok = row && PQresultStatus(row) == PGRES_COMMAND_OK && !strcmp(PQcmdTuples(row), "1");
+            PQclear(row);
+            if (!ok) goto done;
+        } else if (!strcmp(op, "promote")) {
+            const char *target = jmin_obj_get_str(step, "target", NULL);
+            size_t idx = find_note_index_by_id(notes, count, id);
+            if (!target || idx == SIZE_MAX) goto done;
+            const dream_note_t *n = &notes[idx];
+            origin = id;
+            if (ctx->promote_fn) pending = ctx->promote_fn(ctx->promote_user_data, target, bank,
+                id, n->source, n->content, n->tags_json, n->metadata_json, error, conn);
+            if (!pending || !*pending) {
+                *http = 503;
+                if (!*error) *error = dup_str("promotion returned no document");
+                goto done;
+            }
+            if (receipts.len > 1) jmin_sb_append_char(&receipts, ',');
+            jmin_sb_append_json_str(&receipts, pending);
+        } else if (!strcmp(op, "feedback")) {
+            const char *payload = jmin_obj_get_str(step, "context", NULL);
+            const char *signal = jmin_obj_get_str(step, "signal", NULL);
+            if (!payload || !signal) goto done;
+            char *bound = pending ? prospecta_dream_context(payload, pending) : NULL;
+            if (pending) payload = bound;
+            bool ok = payload && *payload && pg_record_recall_feedback(conn, bank, id, signal,
+                payload, NULL, http, error);
+            prospecta_core_free(bound);
+            free(pending);
+            pending = NULL;
+            if (!ok) goto done;
+        } else goto done;
+    }
+    jmin_sb_append_char(&receipts, ']');
+    if (!pending && !receipts.oom) reply = prospecta_dream_finish(report, receipts.data);
+    if (reply && !*reply) { prospecta_core_free(reply); reply = NULL; }
+done:
+    free(pending);
+    jmin_sb_free(&receipts);
+    return reply;
 }
 
 /* =========================================================================
@@ -909,7 +880,6 @@ void prospecta_ep_handle_dream(
     }
 
     uint32_t default_promote_min = 1u;
-    uint32_t review_harmful_min = 1u;
     if (prospecta_core_init() != 0) {
         jmin_free(body);
         prospecta_http_res_set_error(res, 500, "Lean core initialization failed");
@@ -918,8 +888,6 @@ void prospecta_ep_handle_dream(
     {
         uint32_t pm = prospecta_dream_default_promote_used_min();
         if (pm > 0) default_promote_min = pm;
-        uint32_t hm = prospecta_dream_review_harmful_min();
-        if (hm > 0) review_harmful_min = hm;
     }
 
     int64_t promote_used_min = (int64_t)default_promote_min;
@@ -1086,8 +1054,6 @@ void prospecta_ep_handle_dream(
         return;
     }
 
-    int64_t notes_superseded = 0;
-    int64_t notes_harmful = 0;
     for (size_t i = 0; i < n_notes; i++) {
         int row = (int)i;
         notes[i].document_id = dup_str(PQgetvalue(nres, row, 0));
@@ -1105,12 +1071,6 @@ void prospecta_ep_handle_dream(
         notes[i].used = strtoll(PQgetvalue(nres, row, 9), NULL, 10);
         notes[i].harmful = strtoll(PQgetvalue(nres, row, 10), NULL, 10);
         notes[i].verification_status = dup_str(PQgetvalue(nres, row, 11));
-        notes[i].is_superseded = (strcmp(notes[i].verification_status, "superseded") == 0);
-        notes[i].is_harmful = (notes[i].harmful >= (int64_t)review_harmful_min) ||
-                              (strcmp(notes[i].verification_status, "harmful") == 0);
-        if (notes[i].is_superseded) notes_superseded++;
-        else if (notes[i].is_harmful) notes_harmful++;
-
         const char *c_on = PQgetisnull(nres, row, 12) ? NULL : PQgetvalue(nres, row, 12);
         const char *c_at = PQgetisnull(nres, row, 13) ? NULL : PQgetvalue(nres, row, 13);
         if (c_on && parse_iso_date_prefix(c_on, &notes[i].date_y, &notes[i].date_m, &notes[i].date_d, &notes[i].date_ord)) {
@@ -1121,776 +1081,43 @@ void prospecta_ep_handle_dream(
     }
     PQclear(nres);
 
-    int64_t notes_active = (int64_t)n_notes - notes_superseded;
-    int64_t superseded_excluded = include_superseded ? 0 : notes_superseded;
-    int64_t harmful_excluded = include_harmful ? 0 : notes_harmful;
-
-    /* Step 1: Windowing via Lean planNoteProposalsJson */
-    jmin_sb_t win_req;
-    jmin_sb_init(&win_req);
-    jmin_sb_append(&win_req, "{\"bank_id\":");
-    jmin_sb_append_json_str(&win_req, bank_id);
-    jmin_sb_append(&win_req, ",\"profile\":");
-    jmin_sb_append_json_str(&win_req, profile);
-    jmin_sb_append(&win_req, ",\"stored\":");
-    append_sanitized_stored_config(&win_req, stored_cfg_dom);
-    jmin_sb_append(&win_req, ",\"target_bank_id\":");
-    jmin_sb_append_json_str_or_null(&win_req, effective_target_owned);
-    jmin_sb_append(&win_req, ",\"dry_run\":");
-    jmin_sb_append_json_bool(&win_req, dry_run);
-    jmin_sb_append(&win_req, ",\"promote_used_min\":");
-    jmin_sb_append_json_i64(&win_req, promote_used_min);
-    jmin_sb_append(&win_req, ",\"as_of\":");
-    jmin_sb_append_json_i64(&win_req, as_of_ord);
-    jmin_sb_append(&win_req, ",\"notes\":[");
+    jmin_sb_t run_req;
+    jmin_sb_init(&run_req);
+    jmin_sb_append(&run_req, "{\"bank_id\":");
+    jmin_sb_append_json_str(&run_req, bank_id);
+    jmin_sb_append(&run_req, ",\"profile\":");
+    jmin_sb_append_json_str(&run_req, profile);
+    jmin_sb_append(&run_req, ",\"stored\":");
+    append_sanitized_stored_config(&run_req, stored_cfg_dom);
+    jmin_sb_append(&run_req, ",\"target_bank_id\":");
+    jmin_sb_append_json_str_or_null(&run_req, effective_target_owned);
+    jmin_sb_append(&run_req, ",\"dry_run\":");
+    jmin_sb_append_json_bool(&run_req, dry_run);
+    jmin_sb_append(&run_req, ",\"promote_used_min\":");
+    jmin_sb_append_json_i64(&run_req, promote_used_min);
+    jmin_sb_append(&run_req, ",\"as_of\":");
+    jmin_sb_append_json_i64(&run_req, as_of_ord);
+    jmin_sb_append(&run_req, ",\"include_superseded\":");
+    jmin_sb_append_json_bool(&run_req, include_superseded);
+    jmin_sb_append(&run_req, ",\"include_harmful\":");
+    jmin_sb_append_json_bool(&run_req, include_harmful);
+    jmin_sb_append(&run_req, ",\"cosine_threshold\":");
+    append_exact_rat_json(&run_req, cosine_threshold);
+    jmin_sb_append(&run_req, ",\"jaccard_threshold\":");
+    append_exact_rat_json(&run_req, jaccard_threshold);
+    jmin_sb_append(&run_req, ",\"notes\":[");
     for (size_t i = 0; i < n_notes; i++) {
-        if (i > 0) jmin_sb_append_char(&win_req, ',');
-        append_lean_note_json(&win_req, &notes[i], false);
+        if (i > 0) jmin_sb_append_char(&run_req, ',');
+        append_lean_note_json(&run_req, &notes[i]);
     }
-    jmin_sb_append(&win_req, "]}");
+    jmin_sb_append(&run_req, "]}");
 
-    char *lean_err = NULL;
-    jmin_val_t *win_resp = NULL;
-    if (!win_req.oom && win_req.data) {
-        win_resp = call_lean_dream_fn(prospecta_dream_plan_note_proposals_json, win_req.data, &lean_err);
-    }
-    jmin_sb_free(&win_req);
-    if (!win_resp) {
-        free_dream_notes(notes, n_notes);
-        free(effective_target_owned);
-        jmin_free(eff_cfg_dom);
-        jmin_free(stored_cfg_dom);
-        free(profile);
-        free(profile_cfg_str);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, lean_err ? lean_err : "windowing failed");
-        free(lean_err);
-        return;
-    }
-
-    const jmin_val_t *wids = jmin_obj_get(win_resp, "windowed_doc_ids");
-    size_t n_win_ids = jmin_arr_len(wids);
-    size_t n_windowed = 0;
-    for (size_t i = 0; i < n_win_ids; i++) {
-        const char *did = jmin_as_str(jmin_arr_get(wids, i), NULL);
-        if (did) {
-            size_t idx = find_note_index_by_id(notes, n_notes, did);
-            if (idx != SIZE_MAX && !notes[idx].in_window) {
-                notes[idx].in_window = true;
-                n_windowed++;
-            }
-        }
-    }
-    jmin_free(win_resp);
-
-    /* Step 2: Near-duplicate clustering via Lean clusterNearDuplicates */
-    dream_proposal_t *proposals = NULL;
-    size_t n_proposals = 0;
-    size_t cap_proposals = 0;
-    size_t clusters_found = 0;
-
-    if (n_windowed >= 2) {
-        jmin_sb_t cl_req;
-        jmin_sb_init(&cl_req);
-        jmin_sb_append(&cl_req, "{\"cosine_threshold\":");
-        append_exact_rat_json(&cl_req, cosine_threshold);
-        jmin_sb_append(&cl_req, ",\"jaccard_threshold\":");
-        append_exact_rat_json(&cl_req, jaccard_threshold);
-        jmin_sb_append(&cl_req, ",\"include_superseded\":");
-        jmin_sb_append_json_bool(&cl_req, include_superseded);
-        jmin_sb_append(&cl_req, ",\"include_harmful\":");
-        jmin_sb_append_json_bool(&cl_req, include_harmful);
-        jmin_sb_append(&cl_req, ",\"notes\":[");
-        bool first_w = true;
-        for (size_t i = 0; i < n_notes; i++) {
-            if (!notes[i].in_window) continue;
-            if (!first_w) jmin_sb_append_char(&cl_req, ',');
-            append_lean_note_json(&cl_req, &notes[i], true);
-            first_w = false;
-        }
-        jmin_sb_append(&cl_req, "]}");
-
-        jmin_val_t *cl_resp = NULL;
-        if (!cl_req.oom && cl_req.data) {
-            cl_resp = call_lean_dream_fn(prospecta_dream_cluster_near_duplicates_json, cl_req.data, &lean_err);
-        }
-        jmin_sb_free(&cl_req);
-        if (!cl_resp) {
-            free_dream_notes(notes, n_notes);
-            free(effective_target_owned);
-            jmin_free(eff_cfg_dom);
-            jmin_free(stored_cfg_dom);
-            free(profile);
-            free(profile_cfg_str);
-            PGresult *rb = PQexec(conn, "ROLLBACK");
-            if (rb) PQclear(rb);
-            prospecta_pg_pool_release(ctx->pool, conn);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, lean_err ? lean_err : "clustering failed");
-            free(lean_err);
-            return;
-        }
-
-        const jmin_val_t *cl_arr = jmin_obj_get(cl_resp, "clusters");
-        clusters_found = jmin_arr_len(cl_arr);
-        if (clusters_found > 0) {
-            cap_proposals = clusters_found + 16;
-            proposals = calloc(cap_proposals, sizeof(dream_proposal_t));
-        }
-        for (size_t ci = 0; ci < clusters_found && proposals; ci++) {
-            const jmin_val_t *lc = jmin_arr_get(cl_arr, ci);
-            const char *canon_id = jmin_obj_get_str(lc, "canonical_id", "");
-            size_t canon_idx = find_note_index_by_id(notes, n_notes, canon_id);
-            const jmin_val_t *dup_ids_v = jmin_obj_get(lc, "duplicate_ids");
-            const jmin_val_t *note_ids_v = jmin_obj_get(lc, "note_ids");
-            const jmin_val_t *ms_v = jmin_obj_get(lc, "match_signals");
-            if (canon_idx == SIZE_MAX) continue;
-
-            size_t n_dups = jmin_arr_len(dup_ids_v);
-            size_t n_ranked = jmin_arr_len(note_ids_v);
-            size_t *ranked_idx = n_ranked > 0 ? malloc(n_ranked * sizeof(size_t)) : NULL;
-            size_t r_cnt = 0;
-            for (size_t k = 0; k < n_ranked && ranked_idx; k++) {
-                const char *nid = jmin_as_str(jmin_arr_get(note_ids_v, k), NULL);
-                size_t idx = nid ? find_note_index_by_id(notes, n_notes, nid) : SIZE_MAX;
-                if (idx != SIZE_MAX) ranked_idx[r_cnt++] = idx;
-            }
-
-            double max_cos = 0.0, max_jac = 0.0;
-            for (size_t a = 0; a < r_cnt; a++) {
-                for (size_t b = a + 1; b < r_cnt; b++) {
-                    const dream_note_t *na = &notes[ranked_idx[a]];
-                    const dream_note_t *nb = &notes[ranked_idx[b]];
-                    double cos_v = pair_cosine(na->embedding, na->emb_len, nb->embedding, nb->emb_len);
-                    double jac_v = pair_jaccard(na->exact_tokens, na->n_tokens, nb->exact_tokens, nb->n_tokens);
-                    if (cos_v >= cosine_threshold - 1e-12 || jac_v >= jaccard_threshold - 1e-12) {
-                        if (cos_v > max_cos) max_cos = cos_v;
-                        if (jac_v > max_jac) max_jac = jac_v;
-                    }
-                }
-            }
-            free(ranked_idx);
-
-            dream_proposal_t *p = &proposals[n_proposals++];
-            p->kind = dup_str("merge");
-            p->bank_id = dup_str(bank_id);
-            p->target_bank_id = dup_str(bank_id);
-            p->action = dup_str("merge_cluster");
-            p->reason = dup_str("near_duplicate_cluster");
-            p->dry_run = dry_run;
-            p->applied = false;
-            p->auto_apply_allowed = true;
-            p->blocked_reason = NULL;
-            p->cluster_size = n_ranked;
-            p->max_cosine = round(max_cos * 1e6) / 1e6;
-            p->max_exact_jaccard = round(max_jac * 1e6) / 1e6;
-            p->canonical_idx = canon_idx;
-
-            p->n_dups = 0;
-            p->dup_indices = n_dups > 0 ? malloc(n_dups * sizeof(size_t)) : NULL;
-            const char **all_doc_ids = malloc((1 + n_dups) * sizeof(char *));
-            size_t all_cnt = 0;
-            if (all_doc_ids) all_doc_ids[all_cnt++] = notes[canon_idx].document_id;
-            for (size_t k = 0; k < n_dups; k++) {
-                const char *did = jmin_as_str(jmin_arr_get(dup_ids_v, k), NULL);
-                size_t didx = did ? find_note_index_by_id(notes, n_notes, did) : SIZE_MAX;
-                if (didx != SIZE_MAX) {
-                    notes[didx].in_cluster = true;
-                    if (p->dup_indices) p->dup_indices[p->n_dups++] = didx;
-                    if (all_doc_ids) all_doc_ids[all_cnt++] = notes[didx].document_id;
-                }
-            }
-            prospecta_proposal_id("merge", bank_id, all_doc_ids, all_cnt, p->proposal_id);
-            free(all_doc_ids);
-
-            size_t n_ms = jmin_arr_len(ms_v);
-            p->match_signals = n_ms > 0 ? calloc(n_ms, sizeof(char *)) : NULL;
-            for (size_t k = 0; k < n_ms && p->match_signals; k++) {
-                const char *ms = jmin_as_str(jmin_arr_get(ms_v, k), NULL);
-                if (ms) p->match_signals[p->n_match_signals++] = dup_str(ms);
-            }
-        }
-        jmin_free(cl_resp);
-    }
-
-    /* Step 3: Per-note retire / promote_from_staging proposals */
-    bool has_retention_cfg = false;
-    int64_t retention_days_cfg = 0;
-    if (eff_cfg_dom) {
-        const jmin_val_t *rv = jmin_obj_get(jmin_obj_get(eff_cfg_dom, "effective"), "retention_days");
-        if (rv && !jmin_is_null(rv) && jmin_as_i64(rv, &retention_days_cfg)) {
-            has_retention_cfg = true;
-        }
-    }
-
-    idx_pair_t *elig = n_notes > 0 ? malloc(n_notes * sizeof(idx_pair_t)) : NULL;
-    size_t n_elig = 0;
-    for (size_t i = 0; i < n_notes && elig; i++) {
-        if (!notes[i].in_window) continue;
-        if (notes[i].in_cluster) continue;
-        if (notes[i].is_superseded && !include_superseded) continue;
-        if (notes[i].is_harmful && !include_harmful) continue;
-        elig[n_elig].idx = i;
-        elig[n_elig].note = &notes[i];
-        n_elig++;
-    }
-    if (n_elig > 1) {
-        qsort(elig, n_elig, sizeof(idx_pair_t), cmp_note_source_id);
-    }
-
-    for (size_t ei = 0; ei < n_elig; ei++) {
-        size_t ni = elig[ei].idx;
-        const dream_note_t *n = &notes[ni];
-
-        jmin_sb_t nreq;
-        jmin_sb_init(&nreq);
-        jmin_sb_append(&nreq, "{\"bank_id\":");
-        jmin_sb_append_json_str(&nreq, bank_id);
-        jmin_sb_append(&nreq, ",\"profile\":");
-        jmin_sb_append_json_str(&nreq, profile);
-        jmin_sb_append(&nreq, ",\"stored\":");
-        append_sanitized_stored_config(&nreq, stored_cfg_dom);
-        jmin_sb_append(&nreq, ",\"target_bank_id\":");
-        jmin_sb_append_json_str_or_null(&nreq, effective_target_owned);
-        jmin_sb_append(&nreq, ",\"dry_run\":");
-        jmin_sb_append_json_bool(&nreq, dry_run);
-        jmin_sb_append(&nreq, ",\"promote_used_min\":");
-        jmin_sb_append_json_i64(&nreq, promote_used_min);
-        jmin_sb_append(&nreq, ",\"as_of\":");
-        jmin_sb_append_json_i64(&nreq, as_of_ord);
-        jmin_sb_append(&nreq, ",\"notes\":[");
-        append_lean_note_json(&nreq, n, false);
-        jmin_sb_append(&nreq, "]}");
-
-        jmin_val_t *nresp = NULL;
-        if (!nreq.oom && nreq.data) {
-            nresp = call_lean_dream_fn(prospecta_dream_plan_note_proposals_json, nreq.data, &lean_err);
-        }
-        jmin_sb_free(&nreq);
-        if (!nresp) {
-            free(lean_err);
-            lean_err = NULL;
-            continue;
-        }
-        const jmin_val_t *parr = jmin_obj_get(nresp, "proposals");
-        if (jmin_arr_len(parr) == 0) {
-            jmin_free(nresp);
-            continue;
-        }
-        const jmin_val_t *lp = jmin_arr_get(parr, 0);
-        const char *kind = jmin_obj_get_str(lp, "kind", "");
-        if (strcmp(kind, "retire") != 0 && strcmp(kind, "promote_from_staging") != 0) {
-            jmin_free(nresp);
-            continue;
-        }
-
-        if (n_proposals == cap_proposals) {
-            size_t nc = (cap_proposals == 0) ? 16 : (cap_proposals * 2);
-            dream_proposal_t *np = realloc(proposals, nc * sizeof(dream_proposal_t));
-            if (!np) {
-                jmin_free(nresp);
-                continue;
-            }
-            memset(np + cap_proposals, 0, (nc - cap_proposals) * sizeof(dream_proposal_t));
-            proposals = np;
-            cap_proposals = nc;
-        }
-
-        dream_proposal_t *p = &proposals[n_proposals++];
-        const char *doc_arr[1] = { n->document_id };
-        prospecta_proposal_id(kind, bank_id, doc_arr, 1, p->proposal_id);
-        p->kind = dup_str(kind);
-        p->bank_id = dup_str(jmin_obj_get_str(lp, "bank_id", bank_id));
-        const char *tb = jmin_obj_get_str(lp, "target_bank_id", NULL);
-        p->target_bank_id = tb ? dup_str(tb) : NULL;
-        p->dry_run = jmin_obj_get_bool(lp, "dry_run", dry_run);
-        p->applied = jmin_obj_get_bool(lp, "applied", false);
-        p->auto_apply_allowed = jmin_obj_get_bool(lp, "auto_apply_allowed", false);
-        const char *br = jmin_obj_get_str(lp, "blocked_reason", NULL);
-        p->blocked_reason = br ? dup_str(br) : NULL;
-        p->note_idx = ni;
-
-        if (strcmp(kind, "retire") == 0) {
-            const char *rr = jmin_obj_get_str(lp, "retire_reason", "");
-            p->action = dup_str("retire_note");
-            p->reason = dup_str(rr);
-            if (strcmp(rr, "retention_expired") == 0) {
-                p->has_retention = has_retention_cfg;
-                p->retention_days = retention_days_cfg;
-                if (n->has_date) {
-                    p->has_age_days = true;
-                    p->age_days = as_of_ord - n->date_ord;
-                }
-            }
-        } else {
-            const char *pr = jmin_obj_get_str(lp, "promote_reason", "");
-            p->action = dup_str("promote_note");
-            p->reason = dup_str(pr);
-        }
-        jmin_free(nresp);
-    }
-    free(elig);
-
-    /* Step 4: Apply proposals when dry_run == false via Lean applyProposals */
-    bool apply_ok = true;
-    int apply_http_err = 500;
-    char *apply_err_msg = NULL;
-
-    if (!dry_run && n_proposals > 0) {
-        jmin_sb_t ap_req;
-        jmin_sb_init(&ap_req);
-        jmin_sb_append(&ap_req, "{\"dry_run\":false,\"profile\":");
-        jmin_sb_append_json_str(&ap_req, profile);
-        jmin_sb_append(&ap_req, ",\"stored\":");
-        append_sanitized_stored_config(&ap_req, stored_cfg_dom);
-        jmin_sb_append(&ap_req, ",\"proposals\":[");
-        for (size_t i = 0; i < n_proposals; i++) {
-            const dream_proposal_t *p = &proposals[i];
-            if (i > 0) jmin_sb_append_char(&ap_req, ',');
-            jmin_sb_append(&ap_req, "{\"kind\":");
-            jmin_sb_append_json_str(&ap_req, p->kind);
-            jmin_sb_append(&ap_req, ",\"bank_id\":");
-            jmin_sb_append_json_str(&ap_req, p->bank_id);
-            jmin_sb_append(&ap_req, ",\"target_bank_id\":");
-            jmin_sb_append_json_str_or_null(&ap_req, p->target_bank_id);
-            jmin_sb_append(&ap_req, ",\"dry_run\":");
-            jmin_sb_append_json_bool(&ap_req, p->dry_run);
-            jmin_sb_append(&ap_req, ",\"applied\":");
-            jmin_sb_append_json_bool(&ap_req, p->applied);
-            jmin_sb_append(&ap_req, ",\"auto_apply_allowed\":");
-            jmin_sb_append_json_bool(&ap_req, p->auto_apply_allowed);
-            jmin_sb_append(&ap_req, ",\"blocked_reason\":");
-            jmin_sb_append_json_str_or_null(&ap_req, p->blocked_reason);
-            jmin_sb_append(&ap_req, ",\"retire_reason\":");
-            jmin_sb_append_json_str_or_null(&ap_req, strcmp(p->kind, "retire") == 0 ? p->reason : NULL);
-            jmin_sb_append(&ap_req, ",\"promote_reason\":");
-            jmin_sb_append_json_str_or_null(&ap_req, strcmp(p->kind, "promote_from_staging") == 0 ? p->reason : NULL);
-            jmin_sb_append_char(&ap_req, '}');
-        }
-        jmin_sb_append(&ap_req, "]}");
-
-        jmin_val_t *ap_resp = NULL;
-        if (!ap_req.oom && ap_req.data) {
-            ap_resp = call_lean_dream_fn(prospecta_dream_apply_proposals_json, ap_req.data, &lean_err);
-        }
-        jmin_sb_free(&ap_req);
-
-        if (!ap_resp) {
-            apply_ok = false;
-            apply_http_err = 400;
-            apply_err_msg = lean_err ? lean_err : dup_str("applyProposals failed");
-            lean_err = NULL;
-        } else {
-            const jmin_val_t *ap_arr = jmin_obj_get(ap_resp, "proposals");
-            size_t n_ap = jmin_arr_len(ap_arr);
-            for (size_t i = 0; i < n_proposals && i < n_ap && apply_ok; i++) {
-                dream_proposal_t *p = &proposals[i];
-                const jmin_val_t *lp = jmin_arr_get(ap_arr, i);
-                p->auto_apply_allowed = jmin_obj_get_bool(lp, "auto_apply_allowed", p->auto_apply_allowed);
-                free(p->blocked_reason);
-                const char *br = jmin_obj_get_str(lp, "blocked_reason", NULL);
-                p->blocked_reason = br ? dup_str(br) : NULL;
-
-                if (!jmin_obj_get_bool(lp, "applied", false)) {
-                    p->applied = false;
-                    continue;
-                }
-
-                if (strcmp(p->kind, "merge") == 0) {
-                    const dream_note_t *canon = &notes[p->canonical_idx];
-                    jmin_sb_t meta_sb;
-                    jmin_sb_init(&meta_sb);
-                    jmin_sb_append(&meta_sb, "{\"merged_from_ids\":[");
-                    for (size_t k = 0; k < p->n_dups; k++) {
-                        if (k > 0) jmin_sb_append_char(&meta_sb, ',');
-                        jmin_sb_append_json_str(&meta_sb, notes[p->dup_indices[k]].document_id);
-                    }
-                    jmin_sb_append(&meta_sb, "],\"merged_from_sources\":[");
-                    for (size_t k = 0; k < p->n_dups; k++) {
-                        if (k > 0) jmin_sb_append_char(&meta_sb, ',');
-                        jmin_sb_append_json_str(&meta_sb, notes[p->dup_indices[k]].source);
-                    }
-                    jmin_sb_append(&meta_sb, "]}");
-
-                    const char *up_p[3] = {
-                        meta_sb.data ? meta_sb.data : "{}",
-                        bank_id,
-                        canon->document_id
-                    };
-                    PGresult *ures = PQexecParams(
-                        conn,
-                        "UPDATE documents "
-                        "SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || $1::jsonb, "
-                        "    updated_at = now() "
-                        "WHERE bank_id = $2 AND id = $3::uuid",
-                        3, NULL, up_p, NULL, NULL, 0
-                    );
-                    jmin_sb_free(&meta_sb);
-                    if (!ures || PQresultStatus(ures) != PGRES_COMMAND_OK) {
-                        if (ures) PQclear(ures);
-                        apply_ok = false;
-                        apply_http_err = 500;
-                        apply_err_msg = dup_str(PQerrorMessage(conn));
-                        break;
-                    }
-                    PQclear(ures);
-
-                    for (size_t k = 0; k < p->n_dups; k++) {
-                        const dream_note_t *dn = &notes[p->dup_indices[k]];
-                        jmin_sb_t ctx_sb;
-                        jmin_sb_init(&ctx_sb);
-                        jmin_sb_append(&ctx_sb, "{\"dream_action\":\"merge\",\"proposal_id\":");
-                        jmin_sb_append_json_str(&ctx_sb, p->proposal_id);
-                        jmin_sb_append(&ctx_sb, ",\"canonical_document_id\":");
-                        jmin_sb_append_json_str(&ctx_sb, canon->document_id);
-                        jmin_sb_append(&ctx_sb, ",\"canonical_source\":");
-                        jmin_sb_append_json_str(&ctx_sb, canon->source);
-                        jmin_sb_append_char(&ctx_sb, '}');
-                        if (!pg_record_recall_feedback(
-                                conn, bank_id, dn->document_id, "superseded",
-                                ctx_sb.data, NULL, &apply_http_err, &apply_err_msg)) {
-                            jmin_sb_free(&ctx_sb);
-                            apply_ok = false;
-                            break;
-                        }
-                        jmin_sb_free(&ctx_sb);
-                    }
-                    if (apply_ok) p->applied = true;
-                } else if (strcmp(p->kind, "retire") == 0) {
-                    const dream_note_t *rn = &notes[p->note_idx];
-                    jmin_sb_t ctx_sb;
-                    jmin_sb_init(&ctx_sb);
-                    jmin_sb_append(&ctx_sb, "{\"dream_action\":\"retire\",\"proposal_id\":");
-                    jmin_sb_append_json_str(&ctx_sb, p->proposal_id);
-                    jmin_sb_append(&ctx_sb, ",\"reason\":");
-                    jmin_sb_append_json_str(&ctx_sb, p->reason);
-                    jmin_sb_append_char(&ctx_sb, '}');
-                    if (!pg_record_recall_feedback(
-                            conn, bank_id, rn->document_id, "superseded",
-                            ctx_sb.data, NULL, &apply_http_err, &apply_err_msg)) {
-                        jmin_sb_free(&ctx_sb);
-                        apply_ok = false;
-                        break;
-                    }
-                    jmin_sb_free(&ctx_sb);
-                    p->applied = true;
-                } else if (strcmp(p->kind, "promote_from_staging") == 0) {
-                    const dream_note_t *pn = &notes[p->note_idx];
-                    if (ctx->promote_fn) {
-                        char *prom_err = NULL;
-                        char *prom_id = ctx->promote_fn(
-                            ctx->promote_user_data,
-                            p->target_bank_id,
-                            bank_id,
-                            pn->document_id,
-                            pn->source,
-                            pn->content,
-                            pn->tags_json,
-                            pn->metadata_json,
-                            &prom_err, conn
-                        );
-                        if (!prom_id || !*prom_id) {
-                            apply_ok = false;
-                            apply_http_err = 503;
-                            free(prom_id);
-                            apply_err_msg = prom_err ? prom_err : dup_str("promotion returned no document");
-                            break;
-                        }
-                        free(prom_err);
-                        p->promoted_document_id = prom_id;
-                    } else {
-                        apply_ok = false;
-                        apply_http_err = 503;
-                        apply_err_msg = dup_str("promotion unavailable");
-                        break;
-                    }
-                    jmin_sb_t ctx_sb;
-                    jmin_sb_init(&ctx_sb);
-                    jmin_sb_append(&ctx_sb, "{\"dream_action\":\"promote_from_staging\",\"proposal_id\":");
-                    jmin_sb_append_json_str(&ctx_sb, p->proposal_id);
-                    jmin_sb_append(&ctx_sb, ",\"target_bank_id\":");
-                    jmin_sb_append_json_str_or_null(&ctx_sb, p->target_bank_id);
-                    jmin_sb_append(&ctx_sb, ",\"promoted_document_id\":");
-                    jmin_sb_append_json_str_or_null(&ctx_sb, p->promoted_document_id);
-                    jmin_sb_append_char(&ctx_sb, '}');
-                    if (!pg_record_recall_feedback(
-                            conn, bank_id, pn->document_id, "superseded",
-                            ctx_sb.data, NULL, &apply_http_err, &apply_err_msg)) {
-                        jmin_sb_free(&ctx_sb);
-                        apply_ok = false;
-                        break;
-                    }
-                    jmin_sb_free(&ctx_sb);
-                    p->applied = true;
-                }
-            }
-            jmin_free(ap_resp);
-        }
-    }
-
-    if (!apply_ok) {
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free_dream_proposals(proposals, n_proposals);
-        free_dream_notes(notes, n_notes);
-        free(effective_target_owned);
-        jmin_free(eff_cfg_dom);
-        jmin_free(stored_cfg_dom);
-        free(profile);
-        free(profile_cfg_str);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, apply_http_err, apply_err_msg ? apply_err_msg : "dream apply failed");
-        free(apply_err_msg);
-        return;
-    }
-
-    if (dry_run) {
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-    } else {
-        PGresult *cm = PQexec(conn, "COMMIT");
-        if (!cm || PQresultStatus(cm) != PGRES_COMMAND_OK) {
-            if (cm) PQclear(cm);
-            prospecta_pg_pool_discard(ctx->pool, conn);
-            free_dream_proposals(proposals, n_proposals);
-            free_dream_notes(notes, n_notes);
-            free(effective_target_owned);
-            jmin_free(eff_cfg_dom);
-            jmin_free(stored_cfg_dom);
-            free(profile);
-            free(profile_cfg_str);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 500, "commit failed");
-            return;
-        }
-        PQclear(cm);
-    }
-    prospecta_pg_pool_release(ctx->pool, conn);
-
-    /* Build DreamReport JSON response */
-    int64_t cnt_merge = 0, cnt_retire = 0, cnt_promote = 0;
-    int64_t app_merge = 0, app_retire = 0, app_promote = 0;
-    int64_t cnt_blocked = 0;
-    for (size_t i = 0; i < n_proposals; i++) {
-        const dream_proposal_t *p = &proposals[i];
-        if (strcmp(p->kind, "merge") == 0) {
-            cnt_merge++;
-            if (p->applied) app_merge++;
-        } else if (strcmp(p->kind, "retire") == 0) {
-            cnt_retire++;
-            if (p->applied) app_retire++;
-        } else if (strcmp(p->kind, "promote_from_staging") == 0) {
-            cnt_promote++;
-            if (p->applied) app_promote++;
-        }
-        if (p->blocked_reason != NULL) cnt_blocked++;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"bank_id\":");
-    jmin_sb_append_json_str(&sb, bank_id);
-    jmin_sb_append(&sb, ",\"profile\":");
-    jmin_sb_append_json_str(&sb, profile);
-    jmin_sb_append(&sb, ",\"target_bank_id\":");
-    jmin_sb_append_json_str_or_null(&sb, effective_target_owned);
-    jmin_sb_append(&sb, ",\"dry_run\":");
-    jmin_sb_append_json_bool(&sb, dry_run);
-    jmin_sb_append(&sb, ",\"include_superseded\":");
-    jmin_sb_append_json_bool(&sb, include_superseded);
-    jmin_sb_append(&sb, ",\"include_harmful\":");
-    jmin_sb_append_json_bool(&sb, include_harmful);
-    jmin_sb_append(&sb, ",\"notes_scanned\":");
-    jmin_sb_append_json_u64(&sb, (uint64_t)n_notes);
-    jmin_sb_append(&sb, ",\"clusters_found\":");
-    jmin_sb_append_json_u64(&sb, (uint64_t)clusters_found);
-    jmin_sb_append(&sb, ",\"summary\":{");
-    jmin_sb_append(&sb, "\"notes_scanned\":");
-    jmin_sb_append_json_u64(&sb, (uint64_t)n_notes);
-    jmin_sb_append(&sb, ",\"notes_active\":");
-    jmin_sb_append_json_i64(&sb, notes_active);
-    jmin_sb_append(&sb, ",\"notes_superseded\":");
-    jmin_sb_append_json_i64(&sb, notes_superseded);
-    jmin_sb_append(&sb, ",\"notes_harmful\":");
-    jmin_sb_append_json_i64(&sb, notes_harmful);
-    jmin_sb_append(&sb, ",\"superseded_excluded\":");
-    jmin_sb_append_json_i64(&sb, superseded_excluded);
-    jmin_sb_append(&sb, ",\"harmful_excluded\":");
-    jmin_sb_append_json_i64(&sb, harmful_excluded);
-    jmin_sb_append(&sb, ",\"clusters_found\":");
-    jmin_sb_append_json_u64(&sb, (uint64_t)clusters_found);
-    jmin_sb_append(&sb, ",\"total_proposals\":");
-    jmin_sb_append_json_u64(&sb, (uint64_t)n_proposals);
-    jmin_sb_append(&sb, ",\"merge\":");
-    jmin_sb_append_json_i64(&sb, cnt_merge);
-    jmin_sb_append(&sb, ",\"retire\":");
-    jmin_sb_append_json_i64(&sb, cnt_retire);
-    jmin_sb_append(&sb, ",\"promote_from_staging\":");
-    jmin_sb_append_json_i64(&sb, cnt_promote);
-    jmin_sb_append(&sb, ",\"applied_total\":");
-    jmin_sb_append_json_i64(&sb, app_merge + app_retire + app_promote);
-    jmin_sb_append(&sb, ",\"applied_merge\":");
-    jmin_sb_append_json_i64(&sb, app_merge);
-    jmin_sb_append(&sb, ",\"applied_retire\":");
-    jmin_sb_append_json_i64(&sb, app_retire);
-    jmin_sb_append(&sb, ",\"applied_promote_from_staging\":");
-    jmin_sb_append_json_i64(&sb, app_promote);
-    jmin_sb_append(&sb, ",\"blocked\":");
-    jmin_sb_append_json_i64(&sb, cnt_blocked);
-    jmin_sb_append(&sb, "},\"proposals\":[");
-
-    for (size_t i = 0; i < n_proposals; i++) {
-        const dream_proposal_t *p = &proposals[i];
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        jmin_sb_append(&sb, "{\"proposal_id\":");
-        jmin_sb_append_json_str(&sb, p->proposal_id);
-        jmin_sb_append(&sb, ",\"kind\":");
-        jmin_sb_append_json_str(&sb, p->kind);
-        jmin_sb_append(&sb, ",\"bank_id\":");
-        jmin_sb_append_json_str(&sb, p->bank_id);
-        jmin_sb_append(&sb, ",\"target_bank_id\":");
-        jmin_sb_append_json_str_or_null(&sb, p->target_bank_id);
-        jmin_sb_append(&sb, ",\"action\":");
-        jmin_sb_append_json_str(&sb, p->action);
-        jmin_sb_append(&sb, ",\"reason\":");
-        jmin_sb_append_json_str(&sb, p->reason);
-        jmin_sb_append(&sb, ",\"dry_run\":");
-        jmin_sb_append_json_bool(&sb, p->dry_run);
-        jmin_sb_append(&sb, ",\"applied\":");
-        jmin_sb_append_json_bool(&sb, p->applied);
-        jmin_sb_append(&sb, ",\"auto_apply_allowed\":");
-        jmin_sb_append_json_bool(&sb, p->auto_apply_allowed);
-        jmin_sb_append(&sb, ",\"blocked_reason\":");
-        jmin_sb_append_json_str_or_null(&sb, p->blocked_reason);
-
-        if (strcmp(p->kind, "merge") == 0) {
-            const dream_note_t *canon = &notes[p->canonical_idx];
-            jmin_sb_append(&sb, ",\"evidence\":{\"cluster_size\":");
-            jmin_sb_append_json_u64(&sb, (uint64_t)p->cluster_size);
-            jmin_sb_append(&sb, ",\"max_cosine\":");
-            jmin_sb_append_json_f64(&sb, p->max_cosine);
-            jmin_sb_append(&sb, ",\"max_exact_jaccard\":");
-            jmin_sb_append_json_f64(&sb, p->max_exact_jaccard);
-            jmin_sb_append(&sb, ",\"match_signals\":[");
-            for (size_t k = 0; k < p->n_match_signals; k++) {
-                if (k > 0) jmin_sb_append_char(&sb, ',');
-                jmin_sb_append_json_str(&sb, p->match_signals[k]);
-            }
-            jmin_sb_append(&sb, "],\"canonical_accounting\":{\"considered\":");
-            jmin_sb_append_json_i64(&sb, canon->considered);
-            jmin_sb_append(&sb, ",\"recalled\":");
-            jmin_sb_append_json_i64(&sb, canon->recalled);
-            jmin_sb_append(&sb, ",\"used\":");
-            jmin_sb_append_json_i64(&sb, canon->used);
-            jmin_sb_append(&sb, ",\"harmful\":");
-            jmin_sb_append_json_i64(&sb, canon->harmful);
-            jmin_sb_append(&sb, ",\"verification_status\":");
-            jmin_sb_append_json_str(&sb, canon->verification_status);
-            jmin_sb_append(&sb, "}},\"provenance\":{\"canonical_document_id\":");
-            jmin_sb_append_json_str(&sb, canon->document_id);
-            jmin_sb_append(&sb, ",\"canonical_source\":");
-            jmin_sb_append_json_str(&sb, canon->source);
-            jmin_sb_append(&sb, ",\"merged_document_ids\":[");
-            for (size_t k = 0; k < p->n_dups; k++) {
-                if (k > 0) jmin_sb_append_char(&sb, ',');
-                jmin_sb_append_json_str(&sb, notes[p->dup_indices[k]].document_id);
-            }
-            jmin_sb_append(&sb, "],\"merged_sources\":[");
-            for (size_t k = 0; k < p->n_dups; k++) {
-                if (k > 0) jmin_sb_append_char(&sb, ',');
-                jmin_sb_append_json_str(&sb, notes[p->dup_indices[k]].source);
-            }
-            jmin_sb_append(&sb, "],\"source_document_ids\":[");
-            jmin_sb_append_json_str(&sb, canon->document_id);
-            for (size_t k = 0; k < p->n_dups; k++) {
-                jmin_sb_append_char(&sb, ',');
-                jmin_sb_append_json_str(&sb, notes[p->dup_indices[k]].document_id);
-            }
-            jmin_sb_append(&sb, "],\"sources\":[");
-            jmin_sb_append_json_str(&sb, canon->source);
-            for (size_t k = 0; k < p->n_dups; k++) {
-                jmin_sb_append_char(&sb, ',');
-                jmin_sb_append_json_str(&sb, notes[p->dup_indices[k]].source);
-            }
-            jmin_sb_append(&sb, "],\"preserved\":true}");
-        } else if (strcmp(p->kind, "retire") == 0) {
-            const dream_note_t *rn = &notes[p->note_idx];
-            jmin_sb_append(&sb, ",\"evidence\":{\"considered\":");
-            jmin_sb_append_json_i64(&sb, rn->considered);
-            jmin_sb_append(&sb, ",\"recalled\":");
-            jmin_sb_append_json_i64(&sb, rn->recalled);
-            jmin_sb_append(&sb, ",\"used\":");
-            jmin_sb_append_json_i64(&sb, rn->used);
-            jmin_sb_append(&sb, ",\"harmful\":");
-            jmin_sb_append_json_i64(&sb, rn->harmful);
-            jmin_sb_append(&sb, ",\"verification_status\":");
-            jmin_sb_append_json_str(&sb, rn->verification_status);
-            if (strcmp(p->reason, "retention_expired") == 0) {
-                jmin_sb_append(&sb, ",\"retention_days\":");
-                if (p->has_retention) jmin_sb_append_json_i64(&sb, p->retention_days);
-                else jmin_sb_append(&sb, "null");
-                jmin_sb_append(&sb, ",\"age_days\":");
-                if (p->has_age_days) jmin_sb_append_json_i64(&sb, p->age_days);
-                else jmin_sb_append(&sb, "null");
-                jmin_sb_append(&sb, ",\"note_date\":");
-                if (rn->has_date) {
-                    char dbuf[16];
-                    snprintf(dbuf, sizeof(dbuf), "%04d-%02d-%02d", rn->date_y, rn->date_m, rn->date_d);
-                    jmin_sb_append_json_str(&sb, dbuf);
-                } else {
-                    jmin_sb_append(&sb, "null");
-                }
-            }
-            jmin_sb_append(&sb, "},\"provenance\":{\"source_document_ids\":[");
-            jmin_sb_append_json_str(&sb, rn->document_id);
-            jmin_sb_append(&sb, "],\"sources\":[");
-            jmin_sb_append_json_str(&sb, rn->source);
-            jmin_sb_append(&sb, "],\"origin_bank_id\":");
-            jmin_sb_append_json_str(&sb, bank_id);
-            jmin_sb_append(&sb, ",\"origin_profile\":");
-            jmin_sb_append_json_str(&sb, profile);
-            jmin_sb_append(&sb, ",\"preserved\":true}");
-        } else {
-            const dream_note_t *pn = &notes[p->note_idx];
-            jmin_sb_append(&sb, ",\"evidence\":{\"considered\":");
-            jmin_sb_append_json_i64(&sb, pn->considered);
-            jmin_sb_append(&sb, ",\"recalled\":");
-            jmin_sb_append_json_i64(&sb, pn->recalled);
-            jmin_sb_append(&sb, ",\"used\":");
-            jmin_sb_append_json_i64(&sb, pn->used);
-            jmin_sb_append(&sb, ",\"harmful\":");
-            jmin_sb_append_json_i64(&sb, pn->harmful);
-            jmin_sb_append(&sb, ",\"verification_status\":");
-            jmin_sb_append_json_str(&sb, pn->verification_status);
-            jmin_sb_append(&sb, "},\"provenance\":{\"source_document_ids\":[");
-            jmin_sb_append_json_str(&sb, pn->document_id);
-            jmin_sb_append(&sb, "],\"sources\":[");
-            jmin_sb_append_json_str(&sb, pn->source);
-            jmin_sb_append(&sb, "],\"origin_bank_id\":");
-            jmin_sb_append_json_str(&sb, bank_id);
-            jmin_sb_append(&sb, ",\"origin_document_id\":");
-            jmin_sb_append_json_str(&sb, pn->document_id);
-            jmin_sb_append(&sb, ",\"origin_source\":");
-            jmin_sb_append_json_str(&sb, pn->source);
-            jmin_sb_append(&sb, ",\"origin_profile\":");
-            jmin_sb_append_json_str(&sb, profile);
-            jmin_sb_append(&sb, ",\"target_bank_id\":");
-            jmin_sb_append_json_str_or_null(&sb, p->target_bank_id);
-            if (!dry_run && p->applied) {
-                jmin_sb_append(&sb, ",\"promoted_document_id\":");
-                jmin_sb_append_json_str_or_null(&sb, p->promoted_document_id);
-            }
-            jmin_sb_append(&sb, ",\"preserved\":true}");
-        }
-        jmin_sb_append_char(&sb, '}');
-    }
-    jmin_sb_append(&sb, "]}");
-
-    free_dream_proposals(proposals, n_proposals);
+    char *error = NULL;
+    int http = 500;
+    jmin_val_t *plan = run_req.oom ? NULL : call_lean_dream_fn(prospecta_dream_run, run_req.data, &error);
+    jmin_sb_free(&run_req);
+    char *reply = plan ? execute_dream(ctx, conn, bank_id, notes, n_notes, plan, &http, &error) : NULL;
+    jmin_free(plan);
     free_dream_notes(notes, n_notes);
     free(effective_target_owned);
     jmin_free(eff_cfg_dom);
@@ -1899,14 +1126,19 @@ void prospecta_ep_handle_dream(
     free(profile_cfg_str);
     jmin_free(body);
 
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
+    bool commit = reply && !dry_run;
+    PGresult *end = PQexec(conn, commit ? "COMMIT" : "ROLLBACK");
+    if (!end || PQresultStatus(end) != PGRES_COMMAND_OK || (commit && strcmp(PQcmdStatus(end), "COMMIT"))) {
+        prospecta_pg_pool_discard(ctx->pool, conn);
+        prospecta_core_free(reply);
+        prospecta_http_res_set_error(res, 500, "failed to finish dream transaction");
+    } else {
+        prospecta_pg_pool_release(ctx->pool, conn);
+        if (reply) prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
+        else prospecta_http_res_set_error(res, http, error ? error : "dream failed");
     }
-    size_t rlen = sb.len;
-    char *rjson = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, rjson, rlen);
+    PQclear(end);
+    free(error);
 }
 
 /* =========================================================================

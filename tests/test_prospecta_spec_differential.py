@@ -2328,7 +2328,12 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
     lib.prospecta_chunk_paragraphs.restype = ctypes.c_void_p
 
     # Dream
+    for sym in ('prospecta_dream_context', 'prospecta_dream_finish'):
+        fn = getattr(lib, sym)
+        fn.argtypes = c_str_out_2
+        fn.restype = ctypes.c_void_p
     for sym in (
+        "prospecta_dream_run",
         "prospecta_dream_plan_note_proposals_json",
         "prospecta_dream_apply_proposals_json",
         "prospecta_dream_cluster_near_duplicates_json",
@@ -2688,6 +2693,30 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
             [e["name"] for e in eff_resp["effective"]],
             [e["name"] for e in channel_registry.effective_channel_config(stored)],
         )
+
+    def test_dream_effect_order_and_receipts(self) -> None:
+        request = dict(bank_id='draft', profile='staging', stored={}, target_bank_id='archive',
+                       as_of=1, include_superseded=False, include_harmful=True,
+                       cosine_threshold=1, jaccard_threshold=1,
+                       notes=[dict(document_id=k, source=k, verification_status='verified',
+                                   created_on_days=1) for k in ['b', 'a']])
+        run = self.lib.prospecta_dream_run
+        preview = _call_c23_json(self.lib, run, dict(request, dry_run=True))
+        self.assertEqual(preview['steps'], [])
+        planned = _call_c23_json(self.lib, run, dict(request, dry_run=False))
+        self.assertEqual([(s['op'], s['document_id']) for s in planned['steps']],
+                         [('promote', 'a'), ('feedback', 'a'), ('promote', 'b'), ('feedback', 'b')])
+        for ids in [[], ['x'], ['x', 'y'], ['x', 'y', 'z']]:
+            ptr = self.lib.prospecta_dream_finish(planned['report'].encode(), json.dumps(ids).encode())
+            try:
+                text = ctypes.string_at(ptr)
+                if len(ids) != 2:
+                    self.assertEqual(text, b'')
+                else:
+                    self.assertEqual([p['provenance']['promoted_document_id']
+                                      for p in json.loads(text)['proposals']], ids)
+            finally:
+                self.lib.prospecta_core_free(ptr)
 
     def test_dream_c23_parity(self) -> None:
         self.assertEqual(int(self.lib.prospecta_dream_review_harmful_min()), REVIEW_HARMFUL_MIN)

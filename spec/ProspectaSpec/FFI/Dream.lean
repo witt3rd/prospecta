@@ -4,8 +4,11 @@ public import LeanJson.Compat
 public import ProspectaSpec.Basic
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.Dream.Types
+public import ProspectaSpec.Dream.Run
 public import ProspectaSpec.DreamCluster.Types
 import ProspectaSpec.FFI.Codec
+import ProspectaSpec.FFI.Digest
+import Std.Data.HashMap
 
 section
 
@@ -313,5 +316,158 @@ public def leanDreamReviewRecalledWithoutUseMin (_ : Unit) : UInt32 :=
 @[export prospecta_lean_dream_default_promote_used_min]
 public def leanDreamDefaultPromoteUsedMin (_ : Unit) : UInt32 :=
   UInt32.ofNat defaultPromoteUsedMin
+
+open ProspectaSpec.Dream.Run
+
+private def countJson (n : Nat) : Json := .num ⟨n, 0⟩
+private def strings (xs : List String) : Json := .arr (xs.map Json.str).toArray
+
+private def accounting (n : NoteView) : Json :=
+  let status := match n.verificationStatus with
+    | .unverified => "unverified" | .verified => "verified"
+    | .harmful => "harmful" | .superseded => "superseded"
+  Json.mkObj [("considered", countJson n.considered), ("recalled", countJson n.recalled),
+    ("used", countJson n.used), ("harmful", countJson n.harmful), ("verification_status", .str status)]
+
+private def actionReason (p : DreamProposal) : String × String :=
+  match p.kind with
+  | .merge => ("merge_cluster", "near_duplicate_cluster")
+  | .retire => ("retire_note", (p.retireReason?.map retireReasonToString).getD "")
+  | .promoteFromStaging => ("promote_note", (p.promoteReason?.map promoteReasonToString).getD "")
+
+private def evidence (r : Request) (i : Item) (dates : Std.HashMap String String) : Json :=
+  match i.cluster with
+  | some c =>
+    let (cos, jac) := peakScores r c.notes
+    Json.mkObj [("cluster_size", countJson c.notes.length), ("max_cosine", .num ⟨cos, 6⟩),
+      ("max_exact_jaccard", .num ⟨jac, 6⟩), ("match_signals", strings (c.matchSignals.map (·.toString))),
+      ("canonical_accounting", accounting i.note)]
+  | none =>
+    if i.decision.retireReason? == some .retentionExpired then
+      (accounting i.note).mergeObj (Json.mkObj [
+        ("retention_days", optIntJson (effectiveRetentionDays (effectiveProfileConfig r.profile r.stored))),
+        ("age_days", optIntJson (noteAgeDays i.note r.asOf)), ("note_date", optStrJson dates[i.note.documentId]?)])
+    else accounting i.note
+
+private def provenance (i : Item) (profile : String) : Json :=
+  let common := [("source_document_ids", strings (i.sources.map (·.documentId))),
+    ("sources", strings (i.sources.map (·.source))), ("preserved", Json.bool true)]
+  let origin := [("origin_bank_id", Json.str i.decision.bankId), ("origin_profile", Json.str profile)]
+  Json.mkObj (common ++ match i.decision.kind with
+    | .merge => [("canonical_document_id", .str i.note.documentId), ("canonical_source", .str i.note.source),
+        ("merged_document_ids", strings (i.duplicates.map (·.documentId))),
+        ("merged_sources", strings (i.duplicates.map (·.source)))]
+    | .retire => origin
+    | .promoteFromStaging => origin ++ [("origin_document_id", .str i.note.documentId),
+        ("origin_source", .str i.note.source), ("target_bank_id", optStrJson i.decision.targetBankId?)])
+
+private def identifier (i : Item) : String :=
+  Digest.proposalId i.decision.kind.toString i.decision.bankId (i.sources.map (·.documentId)).toArray
+
+private def render (r : Request) (profile : String) (dates : Std.HashMap String String) (i : Item) : Json :=
+  let p := i.decision
+  let (action, reason) := actionReason p
+  Json.mkObj [("proposal_id", .str (identifier i)), ("kind", .str p.kind.toString),
+    ("bank_id", .str p.bankId), ("target_bank_id", optStrJson p.targetBankId?),
+    ("action", .str action), ("reason", .str reason), ("dry_run", .bool p.dryRun),
+    ("applied", .bool p.applied), ("auto_apply_allowed", .bool p.autoApplyAllowed),
+    ("blocked_reason", optStrJson (p.blockedReason?.map DreamBlockReason.toString)),
+    ("evidence", evidence r i dates), ("provenance", provenance i profile)]
+
+private def steps (r : Request) (i : Item) : List Json :=
+  let id := identifier i
+  let context := Json.mkObj [("dream_action", .str i.decision.kind.toString), ("proposal_id", .str id)]
+  let payload := match i.decision.kind with
+    | .merge => context.mergeObj (Json.mkObj [("canonical_document_id", .str i.note.documentId),
+        ("canonical_source", .str i.note.source)])
+    | .retire => context.setObjVal! "reason" (.str (actionReason i.decision).2)
+    | .promoteFromStaging => context.setObjVal! "target_bank_id" (optStrJson r.target)
+  (effects r.dry i).map fun e => match e with
+    | .annotate n ds =>
+      let patch := Json.mkObj [("merged_from_ids", strings (ds.map (·.documentId))),
+        ("merged_from_sources", strings (ds.map (·.source)))]
+      Json.mkObj [("op", .str "annotate"), ("document_id", .str n.documentId), ("metadata", .str patch.compress),
+        ("sql", .str "UPDATE documents SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE bank_id = $2 AND id = $3::uuid AND NOT versioned")]
+    | .promote n target => Json.mkObj [("op", .str "promote"), ("document_id", .str n.documentId),
+        ("target", .str target)]
+    | .supersede n => Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
+        ("signal", .str "superseded"), ("context", .str payload.compress)]
+
+private def runPlan (req : Json) : Except String Json := do
+  let profile ← (← getRequiredField req "profile").getStr?
+  let r : Request := {
+    bank := ← (← getRequiredField req "bank_id").getStr?
+    profile := ← decodeBankProfile profile
+    stored := ← decodeProfileConfig (← getRequiredField req "stored")
+    target := ← decodeOptStr req "target_bank_id"
+    dry := ← (← getRequiredField req "dry_run").getBool?
+    promoteMin := (← decodeOptNat req "promote_used_min").getD defaultPromoteUsedMin
+    asOf := ← (← getRequiredField req "as_of").getInt?
+    superseded := ← (← getRequiredField req "include_superseded").getBool?
+    harmful := ← (← getRequiredField req "include_harmful").getBool?
+    cosine := ← decodeExactRat (← getRequiredField req "cosine_threshold")
+    jaccard := ← decodeExactRat (← getRequiredField req "jaccard_threshold") }
+  let rows ← (← getRequiredField req "notes").getArr?
+  let notes ← rows.toList.mapM decodeClusterNoteView
+  let mut dates : Std.HashMap String String := {}
+  for j in rows do
+    if let some d ← decodeOptStr j "date" then dates := dates.insert (← (j.getObjValD "document_id").getStr?) d
+  let items := plan r notes
+  let ps := items.map (·.decision)
+  let applied := ps.filter (·.applied)
+  let count := fun (xs : List DreamProposal) k => countJson (xs.countP (fun p => p.kind == k))
+  let sup := notes.countP (·.isSuperseded)
+  let harm := notes.countP (fun n => !n.isSuperseded && n.isHarmful)
+  let base := [("notes_scanned", countJson notes.length), ("clusters_found", count ps .merge)]
+  let summary := Json.mkObj (base ++ [
+    ("notes_active", countJson (notes.length - sup)), ("notes_superseded", countJson sup),
+    ("notes_harmful", countJson harm), ("superseded_excluded", countJson (if r.superseded then 0 else sup)),
+    ("harmful_excluded", countJson (if r.harmful then 0 else harm)), ("total_proposals", countJson ps.length),
+    ("merge", count ps .merge), ("retire", count ps .retire), ("promote_from_staging", count ps .promoteFromStaging),
+    ("applied_total", countJson applied.length), ("applied_merge", count applied .merge),
+    ("applied_retire", count applied .retire), ("applied_promote_from_staging", count applied .promoteFromStaging),
+    ("blocked", countJson (ps.countP fun p => p.blockedReason?.isSome))])
+  let report := Json.mkObj (base ++ [("status", .str "ok"), ("bank_id", .str r.bank), ("profile", .str profile),
+    ("target_bank_id", optStrJson r.target), ("dry_run", .bool r.dry), ("include_superseded", .bool r.superseded),
+    ("include_harmful", .bool r.harmful), ("summary", summary),
+    ("proposals", .arr (items.map (render r profile dates)).toArray)])
+  return Json.mkObj [("status", .str "ok"), ("report", .str report.compress),
+    ("steps", .arr (items.flatMap (steps r)).toArray)]
+
+@[export prospecta_lean_dream_run]
+public def runJson (raw : String) : String :=
+  match Json.parse raw >>= runPlan with
+  | .ok j => j.compress
+  | .error e => errJson e
+
+private def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_document_id" (.str id)
+
+@[export prospecta_lean_dream_context]
+public def contextJson (raw id : String) : String :=
+  match Json.parse raw with
+  | .ok (.obj o) => (withReceipt (.obj o) id).compress
+  | _ => ""
+
+/-- Finalize before COMMIT. Every applied promotion needs exactly one receipt,
+    in plan order. Never return a partial success after a missing receipt. -/
+private def finish (report : Json) (ids : List String) : Except String Json := do
+  let mut rest := ids
+  let mut out := #[]
+  for p in ← (report.getObjValD "proposals").getArr? do
+    if (← (p.getObjValD "applied").getBool?) && (← (p.getObjValD "kind").getStr?) == "promote_from_staging" then
+      let id :: tail := rest | throw "missing receipt"
+      rest := tail
+      out := out.push (p.setObjVal! "provenance" (withReceipt (p.getObjValD "provenance") id))
+    else out := out.push p
+  unless rest.isEmpty do throw "unused receipt"
+  return report.setObjVal! "proposals" (.arr out)
+
+@[export prospecta_lean_dream_finish]
+public def finishJson (raw receipts : String) : String :=
+  let result : Except String Json := do
+    finish (← Json.parse raw) (← decodeStrList (← Json.parse receipts))
+  match result with
+  | .ok j => j.compress
+  | .error _ => ""
 
 end ProspectaSpec.FFI.Dream

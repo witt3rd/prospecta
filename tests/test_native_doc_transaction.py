@@ -164,6 +164,32 @@ def test_native_hybrid_sql_variants(native_store):
     assert len(embed.requests) == before
 
 
+def test_dream_merge_provenance_and_rollback(native_store):
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    ids = [post(port, '/retain', {'source': source, 'content': source})[1]['document_id']
+           for source in ['Copper beacon', 'Amber torch', 'Green lamp']]
+    db.execute("UPDATE memory_items SET embedding='[1,0,0]'::vector WHERE bank_id='trial'")
+    assert post(port, '/feedback', {'document_id': ids[0], 'signal': 'verified'})[0] == 200
+    code, preview = post(port, '/dream', {'dry_run': True})
+    assert code == 200 and preview['summary']['applied_total'] == 0
+    merge, = preview['proposals']
+    assert merge['kind'] == 'merge' and merge['evidence']['max_cosine'] == 1
+    assert merge['provenance']['source_document_ids'] == ids
+    db.execute("ALTER TABLE recall_feedback ADD CONSTRAINT reject_merge CHECK (signal <> 'superseded')")
+    assert post(port, '/dream', {'dry_run': False})[0] == 500
+    assert db.execute("SELECT count(*) FROM documents WHERE document_metadata ? 'merged_from_ids'").fetchone() == (0,)
+    db.execute('ALTER TABLE recall_feedback DROP CONSTRAINT reject_merge')
+    code, applied = post(port, '/dream', {'dry_run': False})
+    assert code == 200 and applied['summary']['applied_merge'] == 1
+    assert applied['proposals'][0]['proposal_id'] == merge['proposal_id']
+    assert db.execute("SELECT document_metadata->'merged_from_ids' FROM documents WHERE id=%s",
+                      (ids[0],)).fetchone() == (ids[1:],)
+    assert db.execute("""SELECT document_id::text, context->>'canonical_document_id', context->>'proposal_id'
+                         FROM recall_feedback WHERE signal='superseded' ORDER BY id""").fetchall() == [
+        (key, ids[0], merge['proposal_id']) for key in ids[1:]]
+
+
 def test_dream_promotion_is_atomic(native_store):
     db, _, port = native_store
     post = http_fixture.TestNativeEpLookup._http_post
@@ -180,6 +206,9 @@ def test_dream_promotion_is_atomic(native_store):
     code, report = post(port, '/dream', {'dry_run': False})
     assert code == 200, report
     assert report['summary']['applied_promote_from_staging'] == 1
+    receipt = report['proposals'][0]['provenance']['promoted_document_id']
+    assert db.execute("SELECT id::text FROM documents WHERE bank_id='target'").fetchone() == (receipt,)
+    assert db.execute("SELECT context->>'promoted_document_id' FROM recall_feedback WHERE signal='superseded'").fetchone() == (receipt,)
     # A later staging revision cannot overwrite the first promotion.
     later = post(port, '/retain', {'source': 'lamp', 'content': 'Silver lantern'})[1]
     assert post(port, '/feedback', {'document_id': later['document_id'], 'signal': 'verified'})[0] == 200
