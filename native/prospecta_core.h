@@ -214,6 +214,9 @@ char *prospecta_effective_channel_config(const char *stored_json);
  */
 int32_t prospecta_dream_accept_target(const char *status);
 char *prospecta_dream_snapshot_sql(void);
+char *prospecta_dream_bind(const char *request, const char *profile, const char *config);
+int32_t prospecta_dream_target_allowed(const char *profile);
+char *prospecta_dream_rows(const char *request, const char *const *cells, size_t count);
 char *prospecta_dream_run(const char *request);
 char *prospecta_dream_context(const char *payload, const char *receipt);
 char *prospecta_dream_finish(const char *report, const char *receipts);

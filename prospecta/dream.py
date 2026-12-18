@@ -33,7 +33,6 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -140,46 +139,6 @@ def parse_exact_tsv(val: Any, *, fallback_text: str | None = None) -> frozenset[
     if fallback_text:
         return frozenset(_FALLBACK_WORD_RE.findall(fallback_text.lower()))
     return frozenset()
-
-
-def _pair_cosine(a: Sequence[float] | None, b: Sequence[float] | None) -> float:
-    if a is None or b is None or len(a) != len(b) or not a:
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = sum(x * x for x in a)
-    nb = sum(y * y for y in b)
-    if na <= 0.0 or nb <= 0.0:
-        return 0.0
-    return max(-1.0, min(1.0, dot / math.sqrt(na * nb)))
-
-
-def _pair_jaccard(a: frozenset[str], b: frozenset[str]) -> float:
-    if not a or not b:
-        return 0.0
-    union = len(a | b)
-    return len(a & b) / union if union else 0.0
-
-
-def _encode_embedding_ints(vec: Sequence[float] | None) -> list[int] | None:
-    if vec is None or not vec:
-        return None
-    vals = [float(x) for x in vec]
-    if not all(math.isfinite(x) for x in vals):
-        return None
-    if all(x.is_integer() and abs(x) <= 1_000_000_000_000 for x in vals):
-        return [int(x) for x in vals]
-    max_abs = max(abs(x) for x in vals)
-    if max_abs <= 0.0:
-        return [0] * len(vals)
-    scale = 1_000_000_000.0 / max_abs
-    return [round(x * scale) for x in vals]
-
-
-def _encode_exact_rat(val: float | int) -> dict[str, int]:
-    if isinstance(val, int) and not isinstance(val, bool):
-        return {"num": int(val), "den": 1}
-    frac = Fraction(str(float(val))).limit_denominator(1_000_000_000)
-    return {"num": int(frac.numerator), "den": int(frac.denominator)}
 
 
 def _sanitize_stored_config(profile_config: dict[str, Any] | None) -> dict[str, Any]:
@@ -370,7 +329,8 @@ def _lean_note_payload(note: NoteSnapshot, *, include_cluster_fields: bool = Fal
         "created_on_days": d.toordinal() if d is not None else None,
     }
     if include_cluster_fields:
-        payload["embedding"] = _encode_embedding_ints(note.embedding)
+        values = [float(x) for x in note.embedding] if note.embedding is not None else []
+        payload["raw_embedding"] = values if values and all(map(math.isfinite, values)) else None
         payload["exact_tokens"] = sorted(note.exact_tokens)
     return payload
 
@@ -389,8 +349,8 @@ def cluster_near_duplicates(
     resp = _call_dream_json(
         "prospecta_lean_dream_cluster_near_duplicates_json",
         {
-            "cosine_threshold": _encode_exact_rat(cosine_threshold),
-            "jaccard_threshold": _encode_exact_rat(jaccard_threshold),
+            "cosine_threshold": float(cosine_threshold),
+            "jaccard_threshold": float(jaccard_threshold),
             "include_superseded": bool(include_superseded),
             "include_harmful": bool(include_harmful),
             "notes": [_lean_note_payload(n, include_cluster_fields=True) for n in notes],
@@ -402,24 +362,13 @@ def cluster_near_duplicates(
         ranked = [by_id[did] for did in lc["note_ids"]]
         canonical = by_id[lc["canonical_id"]]
         duplicates = [by_id[did] for did in lc["duplicate_ids"]]
-        max_cos = 0.0
-        max_jac = 0.0
-        for i in range(len(ranked)):
-            for j in range(i + 1, len(ranked)):
-                cos = _pair_cosine(ranked[i].embedding, ranked[j].embedding)
-                jac = _pair_jaccard(ranked[i].exact_tokens, ranked[j].exact_tokens)
-                if cos >= cosine_threshold - 1e-12 or jac >= jaccard_threshold - 1e-12:
-                    if cos > max_cos:
-                        max_cos = cos
-                    if jac > max_jac:
-                        max_jac = jac
         clusters.append(
             DreamCluster(
                 notes=ranked,
                 canonical=canonical,
                 duplicates=duplicates,
-                max_cosine=round(max_cos, 6),
-                max_exact_jaccard=round(max_jac, 6),
+                max_cosine=float(lc["max_cosine"]),
+                max_exact_jaccard=float(lc["max_exact_jaccard"]),
                 match_signals=tuple(lc["match_signals"]),
             )
         )

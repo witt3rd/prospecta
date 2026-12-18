@@ -779,12 +779,12 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                     ],
                     "rows": [
                         # Near-duplicate pair (cosine=1.0, used=5 vs used=1)
-                        [d1, "s1.md", "alpha beta gamma", "{}", "[]", "[1.0,0.0,0.0]", "'alpha':1 'beta':2", "5", "5", "5", "0", "verified", "2026-04-14", "2026-04-14"],
-                        [d2, "s2.md", "alpha beta gamma", "{}", "[]", "[1.0,0.0,0.0]", "'alpha':1 'beta':2", "2", "2", "1", "0", "unverified", "2026-04-14", "2026-04-14"],
+                        [d1, "s1.md", "alpha beta gamma", "{}", "[]", "[1.0,0.0,0.0]", '["alpha", "beta"]', "5", "5", "5", "0", "verified", "2026-04-14", "2026-04-14"],
+                        [d2, "s2.md", "alpha beta gamma", "{}", "[]", "[1.0,0.0,0.0]", '["alpha", "beta"]', "2", "2", "1", "0", "unverified", "2026-04-14", "2026-04-14"],
                         # Harmful note inside window -> retire
-                        [d3, "s3.md", "harmful note", "{}", "[]", "[0.0,1.0,0.0]", "'harmful':1", "3", "3", "0", "2", "harmful", "2026-04-14", "2026-04-14"],
+                        [d3, "s3.md", "harmful note", "{}", "[]", "[0.0,1.0,0.0]", '["harmful"]', "3", "3", "0", "2", "harmful", "2026-04-14", "2026-04-14"],
                         # Already superseded note -> excluded when include_superseded=false
-                        [d4, "s4.md", "old note", "{}", "[]", "[0.0,0.0,1.0]", "'old':1", "1", "1", "0", "0", "superseded", "2026-04-14", "2026-04-14"],
+                        [d4, "s4.md", "old note", "{}", "[]", "[0.0,0.0,1.0]", '["old"]', "1", "1", "0", "0", "superseded", "2026-04-14", "2026-04-14"],
                     ],
                 }
             if "UPDATE documents" in sql:
@@ -907,7 +907,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                         "harmful", "verification_status", "created_on", "created_at",
                     ],
                     "rows": [
-                        [staging_doc, "staging-note.md", "useful staging fact", '{"k":1}', '["tag1"]', "[1.0,0.0]", "'useful':1", "4", "3", "2", "0", "verified", "2026-04-14", "2026-04-14"],
+                        [staging_doc, "staging-note.md", "useful staging fact", '{"k":1}', '["tag1"]', "[1.0,0.0]", '["useful"]', "4", "3", "2", "0", "verified", "2026-04-14", "2026-04-14"],
                     ],
                 }
             if "INSERT INTO recall_feedback" in sql:

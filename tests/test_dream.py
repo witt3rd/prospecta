@@ -337,6 +337,20 @@ class TestDreamEngine(unittest.TestCase):
         self.assertIsInstance(DEFAULT_PROMOTE_USED_MIN, int)
         self.assertEqual(DEFAULT_PROMOTE_USED_MIN, ffi_val)
 
+    def test_decimal_embedding_and_positive_threshold(self):
+        def note(key, vec):
+            return NoteSnapshot(bank_id='b', document_id=key, source=key, content=key,
+                                embedding=vec, exact_tokens=frozenset({key}))
+
+        a = note('a', [1e-7, 0.0])
+        b = note('b', [0.0, -0.125])
+        self.assertEqual(cluster_near_duplicates([a, b], cosine_threshold=1e-12,
+                                                 jaccard_threshold=1e-12), [])
+        c = note('c', [0.3, -0.4])
+        cluster, = cluster_near_duplicates([a, c], cosine_threshold=0.6)
+        self.assertEqual(cluster.max_cosine, 0.6)
+        self.assertEqual(cluster.max_exact_jaccard, 0)
+
     def test_parse_exact_tsv_and_hybrid_clustering(self):
         toks = parse_exact_tsv("'cabinet':1 '7':2 'r-180':4 'it''s':5")
         self.assertEqual(toks, frozenset({"cabinet", "7", "r-180", "it's"}))

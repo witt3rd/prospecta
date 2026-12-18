@@ -566,6 +566,23 @@ char *prospecta_effective_channel_config(const char *stored_json) {
  * Dream
  * ========================================================================= */
 
+extern lean_object *prospecta_lean_dream_bind(lean_object *, lean_object *, lean_object *);
+extern lean_object *prospecta_lean_dream_rows(lean_object *, lean_object *);
+extern uint8_t prospecta_lean_dream_target_allowed(lean_object *);
+char *prospecta_dream_bind(const char *request, const char *profile, const char *config) {
+    if (!request || !profile || !config || prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_dream_bind(lean_mk_string(request),
+        lean_mk_string(profile), lean_mk_string(config)));
+}
+int32_t prospecta_dream_target_allowed(const char *profile) {
+    if (!profile || prospecta_core_init() != 0) return 0;
+    return prospecta_lean_dream_target_allowed(lean_mk_string(profile));
+}
+char *prospecta_dream_rows(const char *request, const char *const *cells, size_t count) {
+    if (!request || (!cells && count) || prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_dream_rows(lean_mk_string(request), nullable_rows(cells, count, 14)));
+}
+
 extern lean_object *prospecta_lean_dream_run(lean_object *);
 char *prospecta_dream_run(const char *request) {
     return call_lean_str1(prospecta_lean_dream_run, request);

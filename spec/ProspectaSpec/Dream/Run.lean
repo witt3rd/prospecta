@@ -55,8 +55,8 @@ def plan (r : Request) (notes : List ClusterNoteView) : List Item :=
 /-- Report only matching edges, using exactly the same vectors and predicates
     as clustering. Round half up to millionths, without a floating point cutoff.
     floor(2*x) is sufficient to decide which side of a half integer x lies on. -/
-def edgeScores (r : Request) (a b : ClusterNoteView) : Nat × Nat := Id.run do
-  if !notesSimilar r.cosine r.jaccard a b then return (0, 0)
+def edgeScores (cosineCut jaccardCut : ExactRat) (a b : ClusterNoteView) : Nat × Nat := Id.run do
+  if !notesSimilar cosineCut jaccardCut a b then return (0, 0)
   let x := a.embedding?.getD []
   let y := b.embedding?.getD []
   let dot := (intDot x y).toNat
@@ -66,12 +66,12 @@ def edgeScores (r : Request) (a b : ClusterNoteView) : Nat × Nat := Id.run do
   let j := exactJaccard a.exactTokens b.exactTokens
   return (cosine, (2000000 * j.num.toNat / j.den + 1) / 2)
 
-def peakScores (r : Request) (ns : List ClusterNoteView) : Nat × Nat := Id.run do
+def peakScores (cosineCut jaccardCut : ExactRat) (ns : List ClusterNoteView) : Nat × Nat := Id.run do
   let mut best := (0, 0)
   let mut prior := []
   for n in ns do
     for m in prior do
-      let (c, j) := edgeScores r n m
+      let (c, j) := edgeScores cosineCut jaccardCut n m
       best := (max best.1 c, max best.2 j)
     prior := n :: prior
   return best

@@ -164,6 +164,35 @@ def test_native_hybrid_sql_variants(native_store):
     assert len(embed.requests) == before
 
 
+def test_dream_input_boundary(native_store):
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    for source in ['amber', 'copper']:
+        assert post(port, '/retain', {'source': source, 'content': source})[0] == 200
+    db.execute("""UPDATE memory_items SET embedding = CASE WHEN content LIKE '%amber%'
+                  THEN '[0.0000001,0,0]' ELSE '[0,-0.125,0]' END::vector""")
+    db.execute("UPDATE documents SET created_on='2000-02-28'")
+    for field, value in [('as_of_date', '1900-02-29'), ('as_of_date', '2000-02-29T00:00'),
+                         ('limit', 1.0), ('promote_used_min', True), ('cosine_threshold', 0),
+                         ('jaccard_threshold', 1.01), ('dry_run', 0), ('include_superseded', 'yes')]:
+        assert post(port, '/dream', {field: value})[0] == 400
+    # A positive cutoff must not round to zero: the two notes are disjoint
+    # in both vector and exact-token space. Neither may supersede the other.
+    for key in ['cosine_threshold', 'jaccard_threshold']:
+        code, report = post(port, '/dream', {key: 1e-9, 'as_of_date': '2000-02-29', 'dry_run': False})
+        assert code == 200 and report['summary']['notes_scanned'] == 2, report
+        assert report['clusters_found'] == 0 and report['summary']['applied_total'] == 0
+    db.execute("""UPDATE banks SET profile_config='{"retention_days":1}' WHERE bank_id='trial'""")
+    code, preview = post(port, '/dream', {'as_of_date': '2000-03-01'})
+    assert code == 200 and preview['dry_run'] and preview['summary']['retire'] == 2, preview
+    assert all(p['evidence']['age_days'] == 2 for p in preview['proposals'])
+    # Corrupt policy must not be silently ignored when applying a dream.
+    db.execute("""UPDATE banks SET profile_config='{"auto_retire":"no","retention_days":1}'
+                  WHERE bank_id='trial'""")
+    assert post(port, '/dream', {'dry_run': False})[0] == 500
+    assert db.execute('SELECT count(*) FROM recall_feedback').fetchone() == (0,)
+
+
 def test_dream_merge_provenance_and_rollback(native_store):
     db, _, port = native_store
     post = http_fixture.TestNativeEpLookup._http_post

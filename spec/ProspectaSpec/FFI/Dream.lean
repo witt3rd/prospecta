@@ -5,6 +5,8 @@ public import ProspectaSpec.Basic
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.Dream.Run
+public import ProspectaSpec.Dream.Snapshot
+import ProspectaSpec.FFI.ProfilePolicy
 public import ProspectaSpec.DreamCluster.Types
 import ProspectaSpec.FFI.Codec
 import ProspectaSpec.FFI.Digest
@@ -41,9 +43,10 @@ public def snapshotSql (driver : String) : String :=
         'promoted_from_source', COALESCE(d.source, d.id::text)))::text, COALESCE(array_to_json(d.tags)::text, '[]'), mi.embedding::text"
   let dates := if python then "d.created_on, d.created_at"
     else "to_char(d.created_on, 'YYYY-MM-DD'), to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+  let lexemes := if python then "mi.exact_tsv::text" else "array_to_json(tsvector_to_array(mi.exact_tsv))::text"
   let bank := if python then "%(bank_id)s" else "$1"
   let count := if python then "%(limit)s" else "$2::int"
-  "SELECT " ++ columns ++ ", mi.exact_tsv::text, COALESCE(na.considered, 0),
+  "SELECT " ++ columns ++ ", " ++ lexemes ++ ", COALESCE(na.considered, 0),
     COALESCE(na.recalled, 0), COALESCE(na.used, 0), COALESCE(na.harmful, 0),
     COALESCE(na.verification_status, 'unverified'), " ++ dates ++ "
   FROM documents d
@@ -129,9 +132,15 @@ private def decodeNoteView (j : Json) : Except String NoteView := do
 
 private def decodeClusterNoteView (j : Json) : Except String ClusterNoteView := do
   let note ← decodeNoteView j
-  let embedding? ← match getOptField? j "embedding" with
-    | none => .ok none
-    | some v => (decodeIntList v).map some
+  let embedding? ← match getOptField? j "raw_embedding" with
+    | some raw => do
+      let values ← (← raw.getArr?).mapM Json.getNum?
+      -- Python's shortest finite binary64 decimal representation.
+      if values.any (·.exponent > 340) then throw "invalid binary64 exponent"
+      pure (some (Snapshot.scale values))
+    | none => match getOptField? j "embedding" with
+      | none => .ok none
+      | some v => (decodeIntList v).map some
   let exactTokens ← match getOptField? j "exact_tokens" with
     | none => .ok []
     | some v => decodeStrList v
@@ -193,8 +202,10 @@ private def dreamProposalJson (p : DreamProposal) : Json :=
     ("promote_reason", optStrJson (p.promoteReason?.map promoteReasonToString))
   ]
 
-private def dreamClusterJson (c : DreamClusterSpec) : Json :=
+private def dreamClusterJson (cosine jaccard : ExactRat) (c : DreamClusterSpec) : Json :=
+  let (cos, jac) := Run.peakScores cosine jaccard c.notes
   Json.mkObj [
+    ("max_cosine", .num ⟨cos, 6⟩), ("max_exact_jaccard", .num ⟨jac, 6⟩),
     ("note_ids", Json.arr (c.notes.map (fun n => Json.str n.documentId)).toArray),
     ("canonical_id", Json.str c.canonical.documentId),
     ("duplicate_ids", Json.arr (c.duplicates.map (fun n => Json.str n.documentId)).toArray),
@@ -287,7 +298,7 @@ public def clusterNearDuplicatesJson (reqJson : String) : String :=
       let clusters := clusterNearDuplicates notes cosineThreshold jaccardThreshold includeSuperseded includeHarmful
       .ok (Json.mkObj [
         ("status", Json.str "ok"),
-        ("clusters", Json.arr (clusters.map dreamClusterJson).toArray)
+        ("clusters", Json.arr (clusters.map (dreamClusterJson cosineThreshold jaccardThreshold)).toArray)
       ])
     match res with
     | .ok j => j.compress
@@ -338,7 +349,7 @@ private def actionReason (p : DreamProposal) : String × String :=
 private def evidence (r : Request) (i : Item) (dates : Std.HashMap String String) : Json :=
   match i.cluster with
   | some c =>
-    let (cos, jac) := peakScores r c.notes
+    let (cos, jac) := peakScores r.cosine r.jaccard c.notes
     Json.mkObj [("cluster_size", countJson c.notes.length), ("max_cosine", .num ⟨cos, 6⟩),
       ("max_exact_jaccard", .num ⟨jac, 6⟩), ("match_signals", strings (c.matchSignals.map (·.toString))),
       ("canonical_accounting", accounting i.note)]
@@ -393,7 +404,7 @@ private def steps (r : Request) (i : Item) : List Json :=
     | .supersede n => Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
         ("signal", .str "superseded"), ("context", .str payload.compress)]
 
-private def runPlan (req : Json) : Except String Json := do
+private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String) : Except String Json := do
   let profile ← (← getRequiredField req "profile").getStr?
   let r : Request := {
     bank := ← (← getRequiredField req "bank_id").getStr?
@@ -407,11 +418,6 @@ private def runPlan (req : Json) : Except String Json := do
     harmful := ← (← getRequiredField req "include_harmful").getBool?
     cosine := ← decodeExactRat (← getRequiredField req "cosine_threshold")
     jaccard := ← decodeExactRat (← getRequiredField req "jaccard_threshold") }
-  let rows ← (← getRequiredField req "notes").getArr?
-  let notes ← rows.toList.mapM decodeClusterNoteView
-  let mut dates : Std.HashMap String String := {}
-  for j in rows do
-    if let some d ← decodeOptStr j "date" then dates := dates.insert (← (j.getObjValD "document_id").getStr?) d
   let items := plan r notes
   let ps := items.map (·.decision)
   let applied := ps.filter (·.applied)
@@ -434,9 +440,89 @@ private def runPlan (req : Json) : Except String Json := do
   return Json.mkObj [("status", .str "ok"), ("report", .str report.compress),
     ("steps", .arr (items.flatMap (steps r)).toArray)]
 
+@[export prospecta_lean_dream_target_allowed]
+public def targetAllowed (profile : String) : Bool :=
+  (BankProfile.ofString? profile).any (· != .staging)
+
+@[export prospecta_lean_dream_request]
+public def request (body : NativeJson.View) (fallback today : String) : NativeJson.View :=
+  let reject := fun msg => NativeJson.View.node (.str msg) msg #[]
+  match Input.normalize body.value fallback today with
+  | .error msg => reject msg
+  | .ok v => (NativeJson.project 129 v).getD (reject "invalid dream request")
+
+/-- Bind the request to the source bank before acquiring the target. Invalid
+    stored policy is an error; never discard a malformed auto_retire override. -/
+@[export prospecta_lean_dream_bind]
+public def bindProfile (raw profile config : String) : String :=
+  let result : Except String Json := do
+    let req ← Json.parse raw
+    let p ← decodeBankProfile profile
+    let .ok cfg := FFI.ProfilePolicy.decodeStoredProfileConfig config | throw "invalid bank profile config"
+    let target := (← decodeOptStr req "target_bank_id").or (effectiveProfileConfig p cfg).promoteTo
+    if let some t := target then
+      unless SourceContract.isValidBankId t do throw "invalid target_bank_id"
+      if t == (← (req.getObjValD "bank_id").getStr?) then throw "target_bank_id must differ from bank_id"
+    return req.mergeObj (Json.mkObj [("profile", .str profile), ("stored", FFI.ProfilePolicy.profileConfigJson cfg),
+      ("target_bank_id", optStrJson target)])
+  match result with
+  | .error e => errJson e
+  | .ok obj => obj.compress
+
+private abbrev Row := Array (Option String)
+private def cell (r : Row) (i : Nat) : Except String String :=
+  match r[i]?.join with
+  | some v => .ok v
+  | none => .error "missing dream column"
+
+private def counter (r : Row) (i : Nat) : Except String Nat := do
+  let some n := (← cell r i).toNat? | throw "invalid dream counter"
+  return n
+
+private def readRow (r : Row) : Except String (ClusterNoteView × Option String) := do
+  let id ← cell r 0
+  let date := r[12]?.join.or r[13]?.join
+  let day ← match date with
+    | none => pure none
+    | some s => do
+      let some d := Input.day s | throw "invalid dream date"
+      pure (some (Int.ofNat d))
+  let note : NoteView := {
+    documentId := id, source := (r[1]?.join).getD id
+    considered := ← counter r 7, recalled := ← counter r 8
+    used := ← counter r 9, harmful := ← counter r 10
+    verificationStatus := ← decodeVerificationStatus (← cell r 11)
+    createdOnDays? := day }
+  let embedding ← Snapshot.embedding r[5]?.join
+  let terms ← Snapshot.tokens r[6]?.join (← cell r 2)
+  return (⟨note, embedding, terms⟩, date)
+
+@[export prospecta_lean_dream_rows]
+public def runRows (raw : String) (rows : Array (Array (Option String))) : String :=
+  let result : Except String Json := do
+    let req ← Json.parse raw
+    let mut dates : Std.HashMap String String := {}
+    let mut notes := #[]
+    for row in rows do
+      let (n, date) ← readRow row
+      if let some d := date then dates := dates.insert n.documentId d
+      notes := notes.push n
+    runPlan req notes.toList dates
+  match result with
+  | .ok obj => obj.compress
+  | .error _ => errJson "invalid dream snapshot"
+
+private def runFixture (req : Json) : Except String Json := do
+  let rows ← (← getRequiredField req "notes").getArr?
+  let notes ← rows.toList.mapM decodeClusterNoteView
+  let mut dates : Std.HashMap String String := {}
+  for j in rows do
+    if let some d ← decodeOptStr j "date" then dates := dates.insert (← (j.getObjValD "document_id").getStr?) d
+  runPlan req notes dates
+
 @[export prospecta_lean_dream_run]
 public def runJson (raw : String) : String :=
-  match Json.parse raw >>= runPlan with
+  match Json.parse raw >>= runFixture with
   | .ok j => j.compress
   | .error e => errJson e
 
