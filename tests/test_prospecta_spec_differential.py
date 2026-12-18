@@ -145,18 +145,19 @@ def _get_check_bin() -> Path:
         env = os.environ.copy()
         if lake_dir is not None:
             env["PATH"] = f"{lake_dir}:{env.get('PATH', '')}"
-        proc = subprocess.run(
-            [*cmd_prefix, "build", "prospecta-check"],
-            cwd=SPEC_DIR,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode != 0:
-            raise AssertionError(
-                f"lake build prospecta-check failed (exit {proc.returncode}):\n"
-                f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        # LeanJson's moreLinkObjs requests SIMD object facets through multiple
+        # paths. Build their shared oleans first: on a cold checkout concurrent
+        # Lanes builds have removed one another's output. Both steps must pass.
+        for target in ('vbm-simd/VbmSimd', 'prospecta-check'):
+            proc = subprocess.run(
+                [*cmd_prefix, 'build', target], cwd=SPEC_DIR, env=env,
+                capture_output=True, text=True,
             )
+            if proc.returncode != 0:
+                raise AssertionError(
+                    f"lake build {target} failed (exit {proc.returncode}):\n"
+                    f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+                )
     if CHECK_BIN.is_file():
         _BUILT_BIN = CHECK_BIN
         return _BUILT_BIN
