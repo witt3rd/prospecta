@@ -2,7 +2,7 @@ module
 
 public import LeanJson.Compat
 public import ProspectaSpec.Basic
-public import ProspectaSpec.Expand.Types
+public import ProspectaSpec.Expand.Terms
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Expand
@@ -14,6 +14,28 @@ open ProspectaSpec.Expand
 open ProspectaSpec.FFI.Codec
 
 /-! ## JSON decoding helpers -/
+
+/-- Transitional binding for legacy clients; the engine calls Terms directly. -/
+@[export prospecta_lean_expand_terms]
+public def termProjection (raw : String) : String :=
+  let result : Except String Json := do
+    let obj ← Json.parse raw
+    let token := (← decodeOptStr obj "token").getD ""
+    match (← (obj.getObjValD "op").getStr?) with
+    | "plain" => return Json.mkObj [("plain", .bool (Terms.plain token))]
+    | "exact" => return Json.mkObj [("exact", optStrJson (Terms.exact (← decodeStrList (obj.getObjValD "terms"))))]
+    | "scan" =>
+      let ctx := Terms.scan token
+      let list := fun (xs : List String) => Json.arr (xs.map Json.str).toArray
+      return Json.mkObj [("quoted", list (ctx.quoted.map normTerm)), ("names", list (ctx.names.flatMap Terms.words)),
+        ("verbatim", list ctx.verbatim)]
+    | "keep" =>
+      let ctx : Terms.Context := ⟨← decodeStrList (obj.getObjValD "quoted"), [], ← decodeStrList (obj.getObjValD "names")⟩
+      return Json.mkObj [("keep", .bool (Terms.keep ctx token))]
+    | _ => throw "unknown term operation"
+  match result with
+  | .ok j => j.compress
+  | .error e => errJson e
 
 private def decodeOptVecList (j : Json) : Except String (List (Option (List Int))) := do
   let arr ← j.getArr?

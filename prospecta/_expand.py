@@ -21,7 +21,6 @@ from datetime import date
 from fractions import Fraction
 from typing import Any, Callable, Mapping, Sequence
 
-from prospecta._common_words import COMMON_WORDS
 from prospecta._template import render_prompt
 from prospecta._types import GateDecision, RecalledMemory, SearchSpec, TaskBrief
 from prospecta.stages import NEAR_COPY_COSINE, NEAR_COPY_JACCARD
@@ -277,209 +276,32 @@ def parse_searches(raw: str, today: date) -> tuple[list[SearchSpec], str | None]
 
 # ------------------------------------------------------------------ plain words
 
-_APOSTROPHE_TAIL = {"s", "t", "ll", "re", "ve", "d", "m"}
-_SUFFIXES = (("ies", "y"), ("es", ""), ("s", ""), ("ed", ""), ("ed", "e"), ("d", ""), ("ing", ""),
-             ("ing", "e"), ("ly", ""), ("er", ""), ("ers", ""), ("ness", ""), ("ment", ""), ("ments", ""))
+def _terms(op: str, **fields) -> dict:
+    return _call_expand_json('prospecta_lean_expand_terms', {'op': op, **fields})
 
 
 def is_plain_word(token: str) -> bool:
-    """True for a plain English word (any case): a word of the embedded list of common words
-    (prospecta/_common_words.py), or its plural, past, -ing, -ly or agent form, or a contraction of
-    one. Names, identifiers, versions, paths, words with digits or underscores, and words the list
-    does not hold (rarer words, product names, jargon) are not plain."""
-    w = token.lower().replace("\u2019", "'")
-    if "'" in w:
-        head, *tail = w.split("'")
-        if not tail or any(t not in _APOSTROPHE_TAIL for t in tail):
-            return False
-        w = head[:-1] if head.endswith("n") and tail == ["t"] and head[:-1] in COMMON_WORDS else head
-    if not w or not w.isascii() or not w.isalpha():
-        return False
-    if w in COMMON_WORDS:
-        return True
-    return any(w.endswith(suf) and len(w) - len(suf) >= 3 and w[:-len(suf)] + rep in COMMON_WORDS
-               for suf, rep in _SUFFIXES)
-
-
-# ------------------------------------------------------------------ the verbatim-terms guard and the term filter
-
-_QUOTED = re.compile(r'["\u201c]([^"\u201d\n]{1,%d})["\u201d]' % TERM_MAX_CHARS)
-_TOKEN_STRIP = ".,;:!?()[]{}<>'\"\u201c\u201d\u2018\u2019`*"
-_TERM_STRIP = "()[]{}<>'\"\u201c\u201d\u2018\u2019`*,;:!?"          # not the dots and slashes a path starts with
-_ORDINAL = re.compile(r"\d+(?:st|nd|rd|th|am|pm|s|k|x|ms|h|d|w|m)", re.IGNORECASE)
-_PATHLIKE = re.compile(r"[~.]?/?[\w.\-]+(?:[/\\][\w.\-]+)+/?")
-_DOTTED = re.compile(r"[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)+")
-_CAMEL = re.compile(r"[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*")
-_FLAG = re.compile(r"--[A-Za-z][\w\-]*")
-_HYPHENATED = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+")
-# what may stand before a word on its line and still leave it at the start of a sentence: a markdown
-# heading, bullet, quote or list number
-_LINE_START = re.compile(r"\s*(?:#{1,6}|[-*+>\u2022]+|\d{1,3}[.)])?\s*(?:\*\*|__)?")
-_SLASH_WORDS = {"and/or", "either/or", "yes/no", "he/she", "his/her", "him/her", "w/o", "n/a", "i/o"}
-_CAPS_SKIP = {
-    "i", "i'm", "i'll", "i've", "i'd", "the", "a", "an", "and", "but", "or", "so", "if", "when", "what",
-    "where", "why", "how", "who", "which", "that", "this", "these", "those", "there", "then", "now",
-    "do", "does", "did", "can", "could", "would", "should", "will", "please", "also", "is", "are", "was",
-    "were", "it", "its", "we", "you", "he", "she", "they", "my", "our", "your", "yes", "no", "ok", "okay",
-    "thanks", "thank", "hi", "hello", "hey", "january", "february", "march", "april", "may", "june", "july",
-    "august", "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday",
-    "friday", "saturday", "sunday", "am", "pm",
-}
-
-
-def _is_identifier(tok: str) -> bool:
-    if len(tok) < 2 or _ORDINAL.fullmatch(tok):
-        return False
-    has_alpha = any(c.isalpha() for c in tok)
-    has_digit = any(c.isdigit() for c in tok)
-    if has_alpha and has_digit:
-        return True                                           # v1.14, 0x80070005, ABC-123, 3f9a1c7e2b
-    if _FLAG.fullmatch(tok):
-        return True
-    if "_" in tok and has_alpha:
-        return True                                           # PROSPECTA_DB_POOL_MAX
-    if _CAMEL.fullmatch(tok) and has_alpha:
-        return True                                           # HybridChunks, jevScore
-    if tok.lower() in _SLASH_WORDS:
-        return False
-    if _PATHLIKE.fullmatch(tok) and has_alpha:
-        return any(len(p) >= 2 for p in re.split(r"[/\\]", tok))   # src/main.rs, docs/exact-tsv.md
-    if _DOTTED.fullmatch(tok) and has_alpha:
-        parts = tok.split(".")
-        return len(parts) >= 2 and max(len(p) for p in parts) >= 2 and not all(
-            len(p) == 1 for p in parts)                       # config.yaml, main.rs (not e.g. / i.e.)
-    return False
-
-
-@dataclasses.dataclass(frozen=True)
-class _Scan:
-    quoted: tuple[str, ...]        # the "quoted phrases", as written
-    identifiers: tuple[str, ...]
-    names: tuple[str, ...]         # runs of capitalised words
-
-
-def _scan(text: str) -> _Scan:
-    """The quoted phrases, identifiers and capitalised names of `text`, each once, in order of
-    appearance. A capitalised word is a name unless it stands at the start of a sentence or a line
-    (alone), is a function word, a month or a weekday, or is written in capitals and is a plain
-    English word (IMPORTANT, SILENT, DELIVERY: emphasis, not a name); a run of capitalised plain words
-    that the text also writes in lower case (`Session`, `session`) is emphasis too."""
-    seen: set[str] = set()
-
-    def once(items: list[str]) -> tuple[str, ...]:
-        out = []
-        for it in items:
-            key = _norm(it)
-            if key and key not in seen:
-                seen.add(key)
-                out.append(it)
-        return tuple(out)
-
-    quoted = once([m.group(1).strip() for m in _QUOTED.finditer(text) if m.group(1).strip()])
-    rest = _QUOTED.sub(" ", text)
-    cleaned = []
-    for m in re.finditer(r"\S+", rest):
-        raw, start = m.group(), m.start()
-        before = rest[:start].rstrip()
-        line_prefix = rest[rest.rfind("\n", 0, start) + 1:start]
-        sentence_start = (not before or before[-1] in ".!?:" or "\n" in rest[len(before):start]
-                          or _LINE_START.fullmatch(line_prefix) is not None)
-        cleaned.append((raw.strip(_TOKEN_STRIP), sentence_start, raw))
-    identifiers = once([tok for tok, _, _ in cleaned if _is_identifier(tok)])
-    lower = set(re.findall(r"\b[a-z]+\b", rest))        # the words the text also writes in lower case
-
-    def common_use(word: str) -> bool:
-        """A plain word the text also writes in lower case: its capital is emphasis or a heading, not a name."""
-        w = re.sub(r"'s$", "", word.lower())
-        return is_plain_word(w) and (w in lower or w + "s" in lower or w + "es" in lower
-                                     or (w.endswith("s") and w[:-1] in lower))
-
-    names: list[str] = []
-    run: list[str] = []
-    run_starts_sentence = False
-
-    def flush() -> None:
-        if (len(run) >= 2 or (run and not run_starts_sentence)) and not all(common_use(w) for w in run):
-            names.append(" ".join(run))
-        run.clear()
-
-    for tok, sentence_start, raw in cleaned:
-        name = (tok[:1].isupper() and tok.lower() not in _CAPS_SKIP and len(tok) >= 2
-                and not _is_identifier(tok) and tok.replace("'", "").replace("-", "").isalpha()
-                and not (tok.isupper() and is_plain_word(tok)))
-        if name:
-            if not run:
-                run_starts_sentence = sentence_start
-            elif sentence_start:
-                flush()
-                run_starts_sentence = True
-            run.append(tok)
-            if raw[-1:] in ".,;:!?)":
-                flush()
-        else:
-            flush()
-    flush()
-    return _Scan(quoted, identifiers, once(names))
+    return _terms('plain', token=token)['plain']
 
 
 def verbatim_terms(text: str) -> list[str]:
-    """The names, identifiers and "quoted phrases" of `text`, as written, in this order: every
-    "quoted phrase" (kept in its double quotes), then identifiers (versions, error codes, file
-    names, flags, snake_case and camelCase words, paths), then capitalised names (a run of
-    capitalised words is one name: `Dan Maycock`; one at the start of a sentence counts only as
-    part of such a run; months, weekdays and function words never count, nor does an all-caps
-    plain word such as IMPORTANT or SILENT unless it is quoted). What the exact retriever must be
-    able to find, whatever the writer did to it."""
-    scan = _scan(text)
-    return [f'"{q}"' for q in scan.quoted] + list(scan.identifiers) + list(scan.names)
+    return _terms('scan', token=text)['verbatim']
 
 
 @dataclasses.dataclass(frozen=True)
 class TermContext:
-    """What the term filter needs to know of the prompt: its "quoted phrases" and the words it
-    writes with a capital letter inside a sentence (names)."""
-
     quoted: frozenset[str]
     name_words: frozenset[str]
 
 
 def term_context(prompt_text: str) -> TermContext:
-    scan = _scan(prompt_text or "")
-    words = {w.lower() for run in scan.names for w in run.split()}
-    return TermContext(frozenset(_norm(q) for q in scan.quoted),
-                       frozenset(words | {re.sub(r"'s$", "", w) for w in words}))
+    scan = _terms('scan', token=prompt_text or '')
+    return TermContext(frozenset(scan['quoted']), frozenset(scan['names']))
 
 
-def _token_ok(tok: str, ctx: TermContext) -> bool:
-    tok = tok.strip(_TERM_STRIP).rstrip(".")
-    if not tok:
-        return False
-    if any(c.isdigit() for c in tok):                        # versions, error codes, hashes, ports, years
-        return not _ORDINAL.fullmatch(tok) and not (tok.isdigit() and len(tok) <= 2)
-    if _is_identifier(tok) or _HYPHENATED.fullmatch(tok):    # snake_case, camelCase, flags, paths, files, a-b
-        return True
-    if "/" in tok or "\\" in tok:                            # a path the identifier test did not take (/a/b/c)
-        parts = [p for p in re.split(r"[/\\]", tok) if p]
-        return (tok.lower() not in _SLASH_WORDS and len(parts) >= 1
-                and (tok[0] in "/~." or any(not is_plain_word(p) for p in parts)))
-    if tok.lower() in ctx.name_words:                        # capitalised mid-sentence in the prompt
-        return True
-    return len(tok) >= 2 and not is_plain_word(tok)          # a word the list does not hold: a name, jargon
-
-
-def keep_term(term: str, prompt: "str | TermContext") -> bool:
-    """Whether a term the writer wrote stays: only proper names, identifiers, versions, paths, error
-    codes and "quoted phrases" do. Kept: a phrase the prompt quotes; a token with a digit (not an
-    ordinal or a time), an underscore, a dot, a slash, a hyphen inside a word, camelCase or a flag;
-    a word the prompt writes with a capital letter inside a sentence; any word that is not a plain
-    English word. Dropped: a plain English word (session, report, cron, IMPORTANT), alone or in a
-    phrase of plain words, however it is written, unless the prompt quoted it. A phrase stays when
-    one of its words qualifies (`the Maycock survey`)."""
+def keep_term(term: str, prompt: str | TermContext) -> bool:
     ctx = prompt if isinstance(prompt, TermContext) else term_context(prompt)
-    inner = _SPACES.sub(" ", term.strip().strip('"\u201c\u201d').strip())
-    if not inner:
-        return False
-    return _norm(inner) in ctx.quoted or any(_token_ok(tok, ctx) for tok in inner.split())
+    return _terms('keep', token=term, quoted=list(ctx.quoted), names=list(ctx.name_words))['keep']
 
 
 def _norm(term: str) -> str:
@@ -531,19 +353,7 @@ def guard_terms(searches: list[SearchSpec], prompt_text: str) -> tuple[list[Sear
 
 
 def exact_query(terms: Sequence[str]) -> str | None:
-    """What the exact retriever reads for a search's terms (websearch syntax over the 'simple'
-    configuration): each term as written, a multi-word one as an adjacent phrase, all OR-ed so a
-    note holding ANY term is a candidate. None when there is no term (the exact retriever then
-    reads the search's query, as it does for any Stage 1 question)."""
-    parts: list[str] = []
-    for t in terms:
-        t = t.strip()
-        inner = t[1:-1] if len(t) >= 2 and t[0] == '"' and t[-1] == '"' else t
-        inner = _SPACES.sub(" ", inner.replace('"', " ")).strip().lstrip("-").strip()
-        if not inner or inner.lower() == "or":
-            continue
-        parts.append(f'"{inner}"' if " " in inner else inner)
-    return " OR ".join(parts) or None
+    return _terms('exact', terms=list(terms))['exact']
 
 
 def apply_maximum(searches: list[SearchSpec], max_searches: int) -> tuple[list[SearchSpec], int | None]:

@@ -1,4 +1,4 @@
-"""Build prospecta/_common_words.py: the plain English words the query expansion's term filter drops.
+"""Build spec/ProspectaSpec/Expand/common_words.txt: the plain English words the query expansion's term filter drops.
 
 The list needs to be small, embedded (no network, no host dictionary: a filter that behaves
 differently on two hosts cannot be tested) and frequency-based, so a rare word that is a name or an
@@ -8,7 +8,7 @@ word); a candidate must also be a lowercase alphabetic entry of the system word 
 (cracklib-small), which drops the fragments (" irre", " subst") and the junk. Words of the
 curated lists below (function words, agent / operations vocabulary) are added whatever their rank.
 
-    python scripts/build_common_words.py TOKENIZER_FILE WORDLIST > prospecta/_common_words.py
+    python scripts/build_common_words.py TOKENIZER_FILE WORDLIST > spec/ProspectaSpec/Expand/common_words.txt
 
 TOKENIZER_FILE is a tiktoken file of base64(token) rank lines (litellm ships r50k_base under
 litellm/litellm_core_utils/tokenizers/ec7223a39ce59f226a68acc30dc1af2788490e15); WORDLIST is
@@ -75,15 +75,7 @@ def main(tokenizer: str, wordlist: str) -> None:
             ranked[token[1:]] = int(rank)
     words = sorted(set(ranked) | set(FUNCTION_WORDS) | set(AGENT_WORDS))
     body = textwrap.fill(" ".join(words), width=100)
-    print(f'''"""The plain English words the query expansion's term filter drops (generated, do not edit).
-
-{len(words)} lowercase words: the {len(ranked)} words of the first {MAX_RANK} ranks of a language-model
-vocabulary that a system word list also holds, plus the function words and the agent / operations
-vocabulary of scripts/build_common_words.py, which says how and why."""
-
-COMMON_WORDS = frozenset("""
-{body}
-""".split())''')
+    print(body)
 
 
 if __name__ == "__main__":
