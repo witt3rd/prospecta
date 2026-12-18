@@ -74,6 +74,20 @@ def test_doc_index_transaction(fresh_db, tmp_path):
             assert state() == [(2, 'second', 'second', 2)]
             assert put('', 2) == 200
             assert state() == [(3, '', None, 3)]
+            def read_first():
+                return http_fixture.TestNativeEpLookup._http_post(port, '/docs/get', {
+                    'source': 'guide', 'rev': 1, 'offset': 1, 'limit': 1})[1]
+
+            assert read_first()['doc']['content'] == 'first'
+            # A full replacement in the final delta must not hide a damaged intermediate.
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE document_revisions SET size_bytes=0 WHERE source='guide' AND rev=2")
+                # Only committed rows are visible to the separate HTTP process.
+                assert read_first()['doc']['content'] == 'first'
+            db.execute("UPDATE document_revisions SET size_bytes=0 WHERE source='guide' AND rev=2")
+            assert read_first()['reason'] == 'provider'
+            db.execute("UPDATE document_revisions SET size_bytes=6 WHERE source='guide' AND rev=2")
+            assert read_first()['doc']['content'] == 'first'
             # Simulate a non-versioned writer changing the head behind the ledger.
             db.execute("UPDATE documents SET original_text='damaged' WHERE versioned AND source='guide'")
             for text in ('', 'next'):

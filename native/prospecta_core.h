@@ -157,6 +157,8 @@ char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint6
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_get(const char *req_json);
+char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,
+                              uint64_t rev, uint64_t offset, uint64_t limit);
 
 /**
  * DocsStore: JSON-in/JSON-out 1-indexed line-range slicing (`sliceDocLines`).

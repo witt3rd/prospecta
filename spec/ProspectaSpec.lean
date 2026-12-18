@@ -14,6 +14,7 @@ public import ProspectaSpec.DreamCluster.Proofs
 public import ProspectaSpec.DocsStore.Types
 public import ProspectaSpec.DocsStore.Proofs
 public import ProspectaSpec.DocsStore.WriteProofs
+public import ProspectaSpec.DocsStore.Read
 public import ProspectaSpec.Fusion.Types
 public import ProspectaSpec.Fusion.Proofs
 public import ProspectaSpec.Cited.Types

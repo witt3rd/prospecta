@@ -2,7 +2,6 @@
 
 #include "ep_lookup.h"
 #include "ep_retain_db.h"
-#include "ep_retain_crypto.h"
 #include "json_min.h"
 #include "prospecta_core.h"
 
@@ -1422,8 +1421,7 @@ static void handle_doc_get(
     bool has_offset,
     int64_t offset,
     bool has_limit,
-    int64_t limit,
-    bool compat_wire
+    int64_t limit
 ) {
     if (!check_bank_id(bank)) {
         jmin_sb_t ds;
@@ -1475,305 +1473,48 @@ static void handle_doc_get(
     if (PQntuples(hr) == 0) {
         PQclear(hr);
         prospecta_pg_pool_release(ctx->pool, conn);
-        if (compat_wire) {
-            jmin_sb_t sb;
-            jmin_sb_init(&sb);
-            jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
-            jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-            jmin_sb_append_char(&sb, '}');
-            size_t len = sb.len;
-            char *json = jmin_sb_take(&sb);
-            prospecta_http_res_set_json_owned(res, 200, json, len);
-        } else {
-            send_doc_unavailable(res, ctx, 200, "scope", "document not found");
-        }
+        send_doc_unavailable(res, ctx, 200, "scope", "document not found");
         return;
     }
-
-    char *doc_id = dup_str(PQgetvalue(hr, 0, 0));
-    int64_t head_rev = strtoll(PQgetvalue(hr, 0, 1), NULL, 10);
-    char *head_hash = dup_str(PQgetvalue(hr, 0, 2));
-    int64_t head_size = strtoll(PQgetvalue(hr, 0, 3), NULL, 10);
-    char *head_meta = dup_str(PQgetvalue(hr, 0, 4));
-    char *head_tags = dup_str(PQgetvalue(hr, 0, 5));
-    char *created_at = PQgetisnull(hr, 0, 6) ? NULL : dup_str(PQgetvalue(hr, 0, 6));
-    char *updated_at = PQgetisnull(hr, 0, 7) ? NULL : dup_str(PQgetvalue(hr, 0, 7));
-    char *head_text = dup_str(PQgetvalue(hr, 0, 8));
-    bool versioned = (strcmp(PQgetvalue(hr, 0, 9), "t") == 0);
-    PQclear(hr);
-
-    int64_t target_rev = has_rev ? rev : head_rev;
-    if (target_rev > head_rev) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-        free(created_at); free(updated_at); free(head_text);
-        if (compat_wire) {
-            jmin_sb_t sb;
-            jmin_sb_init(&sb);
-            jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
-            jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-            jmin_sb_append_char(&sb, '}');
-            size_t len = sb.len;
-            char *json = jmin_sb_take(&sb);
-            prospecta_http_res_set_json_owned(res, 200, json, len);
-        } else {
-            send_doc_unavailable(res, ctx, 200, "scope", "revision not found");
-        }
-        return;
-    }
-
-    char *out_text = NULL;
-    char *out_hash = NULL;
-    int64_t out_size = head_size;
-    char *out_meta = NULL;
-    char *out_created = NULL;
-
-    if (target_rev == head_rev) {
-        char actual_sha[65];
-        if (!head_text || !head_hash || !prospecta_ep_retain_sha256_hex(head_text, strlen(head_text), actual_sha) ||
-            strcmp(actual_sha, head_hash) != 0) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-            free(created_at); free(updated_at); free(head_text);
-            send_doc_unavailable(res, ctx, 200, "provider", "integrity check failed");
-            return;
-        }
-        out_text = head_text;
-        out_hash = head_hash;
-        out_meta = head_meta;
-        out_created = created_at;
-    } else {
-        char trev_buf[32], hrev_buf[32];
-        snprintf(trev_buf, sizeof(trev_buf), "%lld", (long long)target_rev);
-        snprintf(hrev_buf, sizeof(hrev_buf), "%lld", (long long)head_rev);
-        const char *rp[4] = { bank, source, trev_buf, hrev_buf };
-        PGresult *rr = PQexecParams(
-            conn,
+    const char *head[13];
+    for (int i = 0; i < 10; ++i) head[i] = PQgetvalue(hr, 0, i);
+    head[10] = bank;
+    head[11] = source;
+    head[12] = ctx_retention(ctx);
+    PGresult *history = NULL;
+    if (has_rev && rev < strtoll(head[1], NULL, 10)) {
+        char target[32];
+        snprintf(target, sizeof(target), "%lld", (long long)rev);
+        const char *params[] = {bank, source, target, head[1], head[0]};
+        history = PQexecParams(conn,
             "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESCE(metadata::text, '{}'), "
-            "       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM document_revisions "
-            "WHERE bank_id = $1 AND source = $2 AND rev >= $3::int AND rev < $4::int "
-            "ORDER BY rev DESC",
-            4, NULL, rp, NULL, NULL, 0
-        );
-        if (!rr || PQresultStatus(rr) != PGRES_TUPLES_OK) {
-            if (rr) PQclear(rr);
+            "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
+            "FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int "
+            "AND rev < $4::int AND document_id=$5::uuid ORDER BY rev DESC",
+            5, NULL, params, NULL, NULL, 0);
+        if (!history || PQresultStatus(history) != PGRES_TUPLES_OK) {
+            PQclear(history);
+            PQclear(hr);
             prospecta_pg_pool_release(ctx->pool, conn);
-            free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-            free(created_at); free(updated_at); free(head_text);
             send_doc_unavailable(res, ctx, 200, "provider", NULL);
             return;
         }
-
-        int nrevs = PQntuples(rr);
-        if ((int64_t)nrevs != (head_rev - target_rev)) {
-            PQclear(rr);
-            prospecta_pg_pool_release(ctx->pool, conn);
-            free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-            free(created_at); free(updated_at); free(head_text);
-            if (compat_wire) {
-                jmin_sb_t sb;
-                jmin_sb_init(&sb);
-                jmin_sb_append(&sb, "{\"status\":\"not_found\",\"retention\":");
-                jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-                jmin_sb_append_char(&sb, '}');
-                size_t len = sb.len;
-                char *json = jmin_sb_take(&sb);
-                prospecta_http_res_set_json_owned(res, 200, json, len);
-            } else {
-                send_doc_unavailable(res, ctx, 200, "scope", "revision history incomplete");
-            }
-            return;
-        }
-
-        char *cur_text = head_text;
-        for (int i = 0; i < nrevs; i++) {
-            const char *delta_json = PQgetvalue(rr, i, 3);
-            if (prospecta_core_init() != 0) {
-                free(cur_text);
-                PQclear(rr);
-                prospecta_pg_pool_release(ctx->pool, conn);
-                free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-                free(created_at); free(updated_at);
-                send_doc_unavailable(res, ctx, 200, "provider", "core init failed");
-                return;
-            }
-            char *resp_json = prospecta_doc_apply_reverse_delta(cur_text, delta_json);
-            free(cur_text);
-            if (!resp_json) {
-                PQclear(rr);
-                prospecta_pg_pool_release(ctx->pool, conn);
-                free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-                free(created_at); free(updated_at);
-                send_doc_unavailable(res, ctx, 200, "provider", "reverse delta failed");
-                return;
-            }
-            jmin_val_t *dom = jmin_parse_cstr(resp_json, NULL);
-            prospecta_core_free(resp_json);
-            bool ok = false;
-            jmin_as_bool(jmin_obj_get(dom, "ok"), &ok);
-            const char *next_text = ok ? jmin_as_str(jmin_obj_get(dom, "text"), NULL) : NULL;
-            if (!ok || !next_text) {
-                jmin_free(dom);
-                PQclear(rr);
-                prospecta_pg_pool_release(ctx->pool, conn);
-                free(doc_id); free(head_hash); free(head_meta); free(head_tags);
-                free(created_at); free(updated_at);
-                send_doc_unavailable(res, ctx, 200, "provider", "reverse delta decode failed");
-                return;
-            }
-            cur_text = dup_str(next_text);
-            jmin_free(dom);
-
-            if (i == nrevs - 1) {
-                out_hash = dup_str(PQgetvalue(rr, i, 1));
-                out_size = strtoll(PQgetvalue(rr, i, 2), NULL, 10);
-                out_meta = dup_str(PQgetvalue(rr, i, 4));
-                out_created = PQgetisnull(rr, i, 5) ? NULL : dup_str(PQgetvalue(rr, i, 5));
-            }
-        }
-        PQclear(rr);
-        free(head_hash);
-        free(head_meta);
-        free(created_at);
-        out_text = cur_text;
-
-        char actual_sha[65];
-        if (!out_text || !out_hash || !prospecta_ep_retain_sha256_hex(out_text, strlen(out_text), actual_sha) ||
-            strcmp(actual_sha, out_hash) != 0) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            free(doc_id); free(out_hash); free(out_meta); free(head_tags);
-            free(out_created); free(updated_at); free(out_text);
-            send_doc_unavailable(res, ctx, 200, "provider", "integrity check failed");
-            return;
-        }
     }
-
     prospecta_pg_pool_release(ctx->pool, conn);
-
-    /* Delegate 1-indexed line-range slicing & line accounting to Lean core (zero C/Python duplication). */
-    char *sliced_text = NULL;
-    int64_t total_lines = 0;
-    int64_t line_offset = has_offset ? offset : 1;
-    int64_t lines_returned = 0;
-    bool truncated = false;
-    {
-        jmin_sb_t sreq;
-        jmin_sb_init(&sreq);
-        jmin_sb_append(&sreq, "{\"text\":");
-        jmin_sb_append_json_str(&sreq, out_text ? out_text : "");
-        if (has_offset) {
-            jmin_sb_append(&sreq, ",\"offset\":");
-            jmin_sb_append_json_i64(&sreq, offset);
-        }
-        if (has_limit) {
-            jmin_sb_append(&sreq, ",\"limit\":");
-            jmin_sb_append_json_i64(&sreq, limit);
-        }
-        jmin_sb_append_char(&sreq, '}');
-        char *sreq_json = jmin_sb_take(&sreq);
-        if (!sreq_json || prospecta_core_init() != 0) {
-            free(sreq_json);
-            free(doc_id); free(out_hash); free(out_meta); free(head_tags);
-            free(out_created); free(updated_at); free(out_text);
-            send_doc_unavailable(res, ctx, 200, "provider", "core init failed");
-            return;
-        }
-        char *sresp_json = prospecta_doc_slice_lines(sreq_json);
-        free(sreq_json);
-        if (!sresp_json) {
-            free(doc_id); free(out_hash); free(out_meta); free(head_tags);
-            free(out_created); free(updated_at); free(out_text);
-            send_doc_unavailable(res, ctx, 200, "provider", "line slice failed");
-            return;
-        }
-        jmin_val_t *sdom = jmin_parse_cstr(sresp_json, NULL);
-        prospecta_core_free(sresp_json);
-        bool sok = false;
-        jmin_as_bool(jmin_obj_get(sdom, "ok"), &sok);
-        const char *scont = sok ? jmin_as_str(jmin_obj_get(sdom, "content"), NULL) : NULL;
-        if (!sok || !scont) {
-            const char *serr = jmin_as_str(jmin_obj_get(sdom, "error"), NULL);
-            char *err_dup = dup_str(serr ? serr : "line slice error");
-            jmin_free(sdom);
-            free(doc_id); free(out_hash); free(out_meta); free(head_tags);
-            free(out_created); free(updated_at); free(out_text);
-            send_doc_unavailable(res, ctx, 200, "malformed", err_dup);
-            free(err_dup);
-            return;
-        }
-        sliced_text = dup_str(scont);
-        (void)jmin_as_i64(jmin_obj_get(sdom, "total_lines"), &total_lines);
-        (void)jmin_as_i64(jmin_obj_get(sdom, "line_offset"), &line_offset);
-        (void)jmin_as_i64(jmin_obj_get(sdom, "lines_returned"), &lines_returned);
-        (void)jmin_as_bool(jmin_obj_get(sdom, "truncated"), &truncated);
-        jmin_free(sdom);
+    size_t n = history ? (size_t)PQntuples(history) : 0;
+    const char **rows = n ? calloc(n, 6 * sizeof(*rows)) : NULL;
+    char *reply = NULL;
+    if (!n || rows) {
+        for (size_t i = 0; i < n; ++i)
+            for (int j = 0; j < 6; ++j) rows[i*6+j] = PQgetvalue(history, (int)i, j);
+        reply = prospecta_doc_read_reply(head, rows, n, has_rev ? rev : 0,
+                                         has_offset ? offset : 0, has_limit ? limit : 0);
     }
-    free(out_text);
-    out_text = sliced_text;
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"doc\":{\"bank_id\":");
-    jmin_sb_append_json_str(&sb, bank);
-    jmin_sb_append(&sb, ",\"bank\":");
-    jmin_sb_append_json_str(&sb, bank);
-    jmin_sb_append(&sb, ",\"source\":");
-    jmin_sb_append_json_str(&sb, source);
-    jmin_sb_append(&sb, ",\"path\":");
-    jmin_sb_append_json_str(&sb, source);
-    jmin_sb_append(&sb, ",\"document_id\":");
-    jmin_sb_append_json_str(&sb, doc_id);
-    jmin_sb_append(&sb, ",\"rev\":");
-    jmin_sb_append_json_i64(&sb, target_rev);
-    jmin_sb_append(&sb, ",\"version\":");
-    jmin_sb_append_json_i64(&sb, target_rev);
-    jmin_sb_append(&sb, ",\"head_rev\":");
-    jmin_sb_append_json_i64(&sb, head_rev);
-    jmin_sb_append(&sb, ",\"content\":");
-    jmin_sb_append_json_str(&sb, out_text ? out_text : "");
-    jmin_sb_append(&sb, ",\"content_hash\":");
-    jmin_sb_append_json_str(&sb, out_hash ? out_hash : "");
-    jmin_sb_append(&sb, ",\"size_bytes\":");
-    jmin_sb_append_json_i64(&sb, out_size);
-    jmin_sb_append(&sb, ",\"total_lines\":");
-    jmin_sb_append_json_i64(&sb, total_lines);
-    jmin_sb_append(&sb, ",\"line_offset\":");
-    jmin_sb_append_json_i64(&sb, line_offset);
-    jmin_sb_append(&sb, ",\"lines_returned\":");
-    jmin_sb_append_json_i64(&sb, lines_returned);
-    jmin_sb_append(&sb, ",\"truncated\":");
-    jmin_sb_append_json_bool(&sb, truncated);
-    jmin_sb_append(&sb, ",\"metadata\":");
-    jmin_sb_append(&sb, (out_meta && out_meta[0]) ? out_meta : "{}");
-    jmin_sb_append(&sb, ",\"tags\":");
-    jmin_sb_append(&sb, (head_tags && head_tags[0]) ? head_tags : "[]");
-    jmin_sb_append(&sb, ",\"created_at\":");
-    jmin_sb_append_json_str_or_null(&sb, out_created);
-    jmin_sb_append(&sb, ",\"updated_at\":");
-    jmin_sb_append_json_str_or_null(&sb, updated_at ? updated_at : out_created);
-    jmin_sb_append(&sb, ",\"versioned\":");
-    jmin_sb_append_json_bool(&sb, versioned);
-    jmin_sb_append(&sb, "},\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-
-    free(doc_id);
-    free(out_hash);
-    free(out_meta);
-    free(head_tags);
-    free(out_created);
-    free(updated_at);
-    free(out_text);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_doc_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
+    free(rows);
+    PQclear(history);
+    PQclear(hr);
+    if (reply) prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
+    else send_doc_unavailable(res, ctx, 500, "provider", NULL);
 }
 
 static void handle_doc_put(
@@ -2285,7 +2026,7 @@ static void handle_docs_get_route(
         prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
         return;
     }
-    handle_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit, false);
+    handle_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit);
     jmin_free(body);
 }
 

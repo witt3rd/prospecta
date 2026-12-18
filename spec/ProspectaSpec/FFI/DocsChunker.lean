@@ -52,7 +52,7 @@ private def decodeDeltaOp (j : Json) : Except String DeltaOp := do
     else .error s!"Unknown reverse_delta opcode: {kind}"
   | _ => .error "Unsupported reverse_delta opcode shape"
 
-private def decodeReverseDelta (j : Json) : Except String ReverseDelta := do
+public def decodeReverseDelta (j : Json) : Except String ReverseDelta := do
   match j with
   | .obj _ =>
     let v ← match j.getObjVal? "v" with
