@@ -164,6 +164,60 @@ def test_native_hybrid_sql_variants(native_store):
     assert len(embed.requests) == before
 
 
+def test_dream_promotion_is_atomic(native_store):
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    db.execute("INSERT INTO banks(bank_id, embedding_dim) VALUES ('target', 3)")
+    db.execute("""UPDATE banks SET profile='staging', profile_config='{"promote_to":"target"}'
+                  WHERE bank_id='trial'""")
+    note = post(port, '/retain', {'source': 'lamp', 'content': 'Copper lantern', 'tags': ['copper']})[1]
+    key = note['document_id']
+    assert post(port, '/feedback', {'document_id': key, 'signal': 'verified'})[0] == 200
+    db.execute("ALTER TABLE recall_feedback ADD CONSTRAINT reject_apply CHECK (signal <> 'superseded')")
+    assert post(port, '/dream', {'dry_run': False})[0] == 500
+    assert db.execute("SELECT count(*) FROM documents WHERE bank_id='target'").fetchone() == (0,)
+    db.execute('ALTER TABLE recall_feedback DROP CONSTRAINT reject_apply')
+    code, report = post(port, '/dream', {'dry_run': False})
+    assert code == 200, report
+    assert report['summary']['applied_promote_from_staging'] == 1
+    # A later staging revision cannot overwrite the first promotion.
+    later = post(port, '/retain', {'source': 'lamp', 'content': 'Silver lantern'})[1]
+    assert post(port, '/feedback', {'document_id': later['document_id'], 'signal': 'verified'})[0] == 200
+    assert post(port, '/dream', {'dry_run': False})[0] == 503
+    assert db.execute("SELECT original_text FROM documents WHERE bank_id='target'").fetchall() == [('Copper lantern',)]
+    assert db.execute("""SELECT tags, document_metadata->>'promoted_from_document_id',
+                         document_metadata->>'promoted_from_bank' FROM documents
+                         WHERE bank_id='target'""").fetchall() == [(['copper'], key, 'trial')]
+
+
+def test_dream_note_boundary_and_apply(native_store):
+    from prospecta.dream import fetch_dream_notes
+
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    assert post(port, '/docs/put', {'source': 'ledger', 'content': 'Amber', 'expected_rev': 0})[0] == 200
+    note = post(port, '/retain', {'source': 'lamp', 'content': 'Copper lantern'})[1]
+    key = note['document_id']
+    assert post(port, '/feedback', {'document_id': key, 'signal': 'harmful'})[0] == 200
+    _, _, notes = fetch_dream_notes(db, bank_id='trial', limit=1)
+    assert [n.document_id for n in notes] == [key]
+
+    def dream(dry):
+        code, report = post(port, '/dream', {'dry_run': dry, 'limit': 1})
+        assert code == 200, report
+        assert report['summary']['notes_scanned'] == 1
+        return report
+
+    assert dream(True)['summary']['applied_total'] == 0
+    db.execute("UPDATE banks SET profile='lived_experience' WHERE bank_id='trial'")
+    assert dream(False)['summary']['blocked'] == 1
+    assert db.execute('SELECT count(*) FROM recall_feedback').fetchone() == (1,)
+    db.execute("UPDATE banks SET profile='task_domain' WHERE bank_id='trial'")
+    assert dream(False)['summary']['applied_retire'] == 1
+    assert db.execute("SELECT document_id::text FROM recall_feedback WHERE signal='superseded'").fetchall() == [(key,)]
+    assert dream(False)['summary']['applied_total'] == 0
+
+
 def test_feedback_projection_transaction(native_store):
     from tests.test_native_ep_parity import _http_req
 

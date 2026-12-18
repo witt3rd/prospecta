@@ -49,8 +49,8 @@ from prospecta.db.queries import (
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import call_lean_json, init_lean_module, load_core_library
-        return load_core_library, init_lean_module, call_lean_json
+        from prospecta._core_ffi import call_lean_json, call_lean_str, init_lean_module, load_core_library
+        return load_core_library, init_lean_module, call_lean_json, call_lean_str
     except ModuleNotFoundError:
         import importlib.util
 
@@ -59,10 +59,10 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library, mod.init_lean_module, mod.call_lean_json
+        return mod.load_core_library, mod.init_lean_module, mod.call_lean_json, mod.call_lean_str
 
 
-load_core_library, _init_lean_module, _call_lean_json = _load_core_ffi()
+load_core_library, _init_lean_module, _call_lean_json, _call_lean_str = _load_core_ffi()
 
 
 def _load_default_promote_used_min() -> int:
@@ -630,37 +630,9 @@ def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) ->
         profile = bank_row[1] or "task_domain"
         profile_config = bank_row[2] if isinstance(bank_row[2], dict) else {}
 
+        lib = load_core_library(auto_build=True, verify_abi=True)
         cur.execute(
-            """
-            SELECT
-                d.id,
-                d.source,
-                d.original_text,
-                d.document_metadata,
-                d.tags,
-                mi.embedding,
-                mi.exact_tsv::text,
-                COALESCE(na.considered, 0) AS considered,
-                COALESCE(na.recalled, 0) AS recalled,
-                COALESCE(na.used, 0) AS used,
-                COALESCE(na.harmful, 0) AS harmful,
-                COALESCE(na.verification_status, 'unverified') AS verification_status,
-                d.created_on,
-                d.created_at
-            FROM documents d
-            LEFT JOIN LATERAL (
-                SELECT embedding, exact_tsv
-                FROM memory_items m
-                WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk'
-                ORDER BY m.chunk_index ASC NULLS LAST, m.id ASC
-                LIMIT 1
-            ) mi ON true
-            LEFT JOIN note_accounting na
-              ON na.bank_id = d.bank_id AND na.document_id = d.id
-            WHERE d.bank_id = %(bank_id)s
-            ORDER BY d.created_at ASC, d.id ASC
-            LIMIT %(limit)s
-            """,
+            _call_lean_str(lib, "prospecta_lean_dream_snapshot_sql", "psycopg"),
             {"bank_id": bank_id, "limit": int(limit)},
         )
         rows = cur.fetchall()
@@ -798,6 +770,8 @@ def _apply_proposals(
             promoted_id = None
             if promote_fn is not None:
                 promoted_id = promote_fn(note, target)
+            if not promoted_id:
+                raise RuntimeError("promotion returned no document")
             p.provenance["promoted_document_id"] = promoted_id
             record_recall_feedback(
                 conn,

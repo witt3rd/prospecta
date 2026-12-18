@@ -29,7 +29,7 @@ typedef char *(*prospecta_ep_promote_fn)(
     const char *content,
     const char *tags_json,
     const char *metadata_json,
-    char **out_err
+    char **out_err, PGconn *transaction
 );
 
 /**

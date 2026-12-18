@@ -994,7 +994,7 @@ void prospecta_ep_handle_dream(
 
     const char *effective_target = target_bank;
     if (!effective_target && eff_cfg_dom) {
-        const char *pt = jmin_obj_get_str(eff_cfg_dom, "promote_to", NULL);
+        const char *pt = jmin_obj_get_str(jmin_obj_get(eff_cfg_dom, "effective"), "promote_to", NULL);
         if (pt && pt[0] != '\0') effective_target = pt;
     }
     char *effective_target_owned = effective_target ? dup_str(effective_target) : NULL;
@@ -1051,38 +1051,9 @@ void prospecta_ep_handle_dream(
     char lim_buf[32];
     snprintf(lim_buf, sizeof(lim_buf), "%lld", (long long)limit);
     const char *notes_params[2] = { bank_id, lim_buf };
-    PGresult *nres = PQexecParams(
-        conn,
-        "SELECT "
-        "    d.id::text, "
-        "    d.source, "
-        "    d.original_text, "
-        "    COALESCE(d.document_metadata::text, '{}'), "
-        "    COALESCE(array_to_json(d.tags)::text, '[]'), "
-        "    mi.embedding::text, "
-        "    mi.exact_tsv::text, "
-        "    COALESCE(na.considered, 0), "
-        "    COALESCE(na.recalled, 0), "
-        "    COALESCE(na.used, 0), "
-        "    COALESCE(na.harmful, 0), "
-        "    COALESCE(na.verification_status, 'unverified'), "
-        "    to_char(d.created_on, 'YYYY-MM-DD'), "
-        "    to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') "
-        "FROM documents d "
-        "LEFT JOIN LATERAL ( "
-        "    SELECT embedding, exact_tsv "
-        "    FROM memory_items m "
-        "    WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk' "
-        "    ORDER BY m.chunk_index ASC NULLS LAST, m.id ASC "
-        "    LIMIT 1 "
-        ") mi ON true "
-        "LEFT JOIN note_accounting na "
-        "  ON na.bank_id = d.bank_id AND na.document_id = d.id "
-        "WHERE d.bank_id = $1 "
-        "ORDER BY d.created_at ASC, d.id ASC "
-        "LIMIT $2::int",
-        2, NULL, notes_params, NULL, NULL, 0
-    );
+    char *snapshot = prospecta_dream_snapshot_sql();
+    PGresult *nres = snapshot ? PQexecParams(conn, snapshot, 2, NULL, notes_params, NULL, NULL, 0) : NULL;
+    prospecta_core_free(snapshot);
     if (!nres || PQresultStatus(nres) != PGRES_TUPLES_OK) {
         if (nres) PQclear(nres);
         free(effective_target_owned);
@@ -1349,7 +1320,7 @@ void prospecta_ep_handle_dream(
     bool has_retention_cfg = false;
     int64_t retention_days_cfg = 0;
     if (eff_cfg_dom) {
-        const jmin_val_t *rv = jmin_obj_get(eff_cfg_dom, "retention_days");
+        const jmin_val_t *rv = jmin_obj_get(jmin_obj_get(eff_cfg_dom, "effective"), "retention_days");
         if (rv && !jmin_is_null(rv) && jmin_as_i64(rv, &retention_days_cfg)) {
             has_retention_cfg = true;
         }
@@ -1619,16 +1590,22 @@ void prospecta_ep_handle_dream(
                             pn->content,
                             pn->tags_json,
                             pn->metadata_json,
-                            &prom_err
+                            &prom_err, conn
                         );
-                        if (!prom_id && prom_err) {
+                        if (!prom_id || !*prom_id) {
                             apply_ok = false;
                             apply_http_err = 503;
-                            apply_err_msg = prom_err;
+                            free(prom_id);
+                            apply_err_msg = prom_err ? prom_err : dup_str("promotion returned no document");
                             break;
                         }
                         free(prom_err);
                         p->promoted_document_id = prom_id;
+                    } else {
+                        apply_ok = false;
+                        apply_http_err = 503;
+                        apply_err_msg = dup_str("promotion unavailable");
+                        break;
                     }
                     jmin_sb_t ctx_sb;
                     jmin_sb_init(&ctx_sb);

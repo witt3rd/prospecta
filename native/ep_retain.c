@@ -217,14 +217,15 @@ static int execute_retain_flow(
     bool create_bank,
     const jmin_val_t *v_tags,
     const jmin_val_t *v_meta,
+    PGconn *outer,
     retain_outcome_t *out,
     char *errbuf,
     size_t errcap
 ) {
     memset(out, 0, sizeof(*out));
 
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || conn == NULL) {
+    PGconn *conn = outer;
+    if (!outer && (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || conn == NULL)) {
         snprintf(errbuf, errcap, "database busy, try again");
         return 503;
     }
@@ -232,13 +233,13 @@ static int execute_retain_flow(
     int64_t bank_dim = 0;
     int bank_rc = resolve_or_create_bank(conn, ctx, bank_id, create_bank, &bank_dim, errbuf, errcap);
     if (bank_rc != 0) {
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
         return bank_rc;
     }
 
     char content_hash[65];
     if (!prospecta_ep_retain_sha256_hex(content, content_len, content_hash)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
         snprintf(errbuf, errcap, "digest unavailable");
         return 500;
     }
@@ -249,7 +250,7 @@ static int execute_retain_flow(
     if (meta_json == NULL || tags_json == NULL) {
         free(meta_json);
         free(tags_json);
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
         snprintf(errbuf, errcap, "out of memory");
         return 500;
     }
@@ -258,7 +259,7 @@ static int execute_retain_flow(
     if (tags_pg == NULL) {
         free(meta_json);
         free(tags_json);
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
         snprintf(errbuf, errcap, "invalid tags array");
         return 400;
     }
@@ -275,7 +276,7 @@ static int execute_retain_flow(
         free(tags_pg);
         free(meta_json);
         free(tags_json);
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
         snprintf(errbuf, errcap, "failed to project note fields");
         return 500;
     }
@@ -283,7 +284,7 @@ static int execute_retain_flow(
     char today_iso[11];
     prospecta_ep_retain_today_iso(today_iso);
 
-    if (!exec_cmd_ok(conn, "BEGIN")) {
+    if (!outer && !exec_cmd_ok(conn, "BEGIN")) {
         jmin_free(projection);
         free(doc_meta_json);
         free(tags_pg);
@@ -325,8 +326,8 @@ static int execute_retain_flow(
     free(tags_json);
 
     if (st != PROSPECTA_RETAIN_DB_OK) {
-        exec_cmd_ok(conn, "ROLLBACK");
-        prospecta_pg_pool_release(ctx->pool, conn);
+        if (!outer) exec_cmd_ok(conn, "ROLLBACK");
+        if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
 
         int http_status = 500;
         if (st == PROSPECTA_RETAIN_DB_ERR_CONFLICT) {
@@ -355,7 +356,7 @@ static int execute_retain_flow(
         return http_status;
     }
 
-    if (!exec_cmd_ok(conn, "COMMIT")) {
+    if (!outer && !exec_cmd_ok(conn, "COMMIT")) {
         exec_cmd_ok(conn, "ROLLBACK");
         prospecta_pg_pool_discard(ctx->pool, conn);
         prospecta_retain_db_result_free(&db_res);
@@ -363,11 +364,37 @@ static int execute_retain_flow(
         return 500;
     }
 
-    prospecta_pg_pool_release(ctx->pool, conn);
+    if (!outer) prospecta_pg_pool_release(ctx->pool, conn);
     snprintf(out->document_id, sizeof(out->document_id), "%s", db_res.document_id);
     out->status = db_res.unchanged ? "unchanged" : db_res.replaced ? "replaced" : "created";
     prospecta_retain_db_result_free(&db_res);
     return 0;
+}
+
+char *prospecta_promote_in_transaction(
+    void *user_data, const char *target, const char *origin_bank, const char *origin_id,
+    const char *source, const char *content, const char *tags_json, const char *metadata_json,
+    char **out_err, PGconn *conn)
+{
+    (void)origin_bank; (void)origin_id; /* Lean snapshot attached the origin fields. */
+    jmin_val_t *tags = jmin_parse_cstr(tags_json, NULL);
+    jmin_val_t *meta = jmin_parse_cstr(metadata_json, NULL);
+    retain_outcome_t out;
+    char error[512] = "invalid promotion payload";
+    int rc = conn && tags && meta && content && source
+        ? execute_retain_flow(user_data, target, source, content, strlen(content), false,
+                              tags, meta, conn, &out, error, sizeof(error)) : 500;
+    jmin_free(tags);
+    jmin_free(meta);
+    if (rc != 0) {
+        *out_err = dup_str(error);
+        return NULL;
+    }
+    if (!prospecta_dream_accept_target(out.status)) {
+        *out_err = dup_str("promotion target already exists");
+        return NULL; /* caller rolls back the entire dream */
+    }
+    return dup_str(out.document_id);
 }
 
 /* =========================================================================
@@ -419,7 +446,7 @@ void prospecta_ep_handle_retain(
     char errbuf[256];
     int rc = execute_retain_flow(
         ctx, bank_id, source, content, content_len, create_bank,
-        v_tags, v_meta, &outcome, errbuf, sizeof(errbuf)
+        v_tags, v_meta, NULL, &outcome, errbuf, sizeof(errbuf)
     );
     jmin_free(request);
     if (rc != 0) {
@@ -476,7 +503,7 @@ char *prospecta_ep_retain_note(
     char errbuf[256];
     int rc = execute_retain_flow(
         ctx, bank_id, source, text, strlen(text), true,
-        NULL, NULL, &outcome, errbuf, sizeof(errbuf)
+        NULL, NULL, NULL, &outcome, errbuf, sizeof(errbuf)
     );
     if (rc != 0) {
         if (out_status != NULL) {

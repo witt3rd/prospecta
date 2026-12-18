@@ -212,6 +212,8 @@ char *prospecta_effective_channel_config(const char *stored_json);
  * Dream: JSON-in/JSON-out `planNoteProposals`.
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
+int32_t prospecta_dream_accept_target(const char *status);
+char *prospecta_dream_snapshot_sql(void);
 char *prospecta_dream_plan_note_proposals_json(const char *req_json);
 
 /**

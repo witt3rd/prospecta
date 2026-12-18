@@ -495,6 +495,17 @@ extern lean_object *prospecta_lean_feedback_delta(lean_object *);
 extern lean_object *prospecta_lean_feedback_reply(lean_object *);
 extern lean_object *prospecta_lean_accounting_reply(lean_object *);
 
+extern uint8_t prospecta_lean_dream_accept_target(lean_object *);
+int32_t prospecta_dream_accept_target(const char *status) {
+    if (!status || prospecta_core_init() != 0) return 0;
+    return prospecta_lean_dream_accept_target(lean_mk_string(status));
+}
+
+extern lean_object *prospecta_lean_dream_snapshot_sql(lean_object *);
+char *prospecta_dream_snapshot_sql(void) {
+    return call_lean_str1(prospecta_lean_dream_snapshot_sql, "libpq");
+}
+
 char *prospecta_feedback_sql(uint8_t summary) {
     if (prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_feedback_sql(summary));

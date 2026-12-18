@@ -18,6 +18,41 @@ open ProspectaSpec.Dream
 open ProspectaSpec.DreamCluster
 open ProspectaSpec.FFI.Codec
 
+/-- Promotion must establish a fresh target with its own origin metadata.
+    A replacement or replay cannot justify superseding a staging note. -/
+@[export prospecta_lean_dream_accept_target]
+public def acceptTarget (status : String) : Bool := status == "created"
+
+public theorem accepted_is_fresh (s : String) (h : acceptTarget s = true) : s = "created" :=
+  by simpa [acceptTarget] using h
+
+/-- Both clients scan ordinary notes, never versioned document heads. The lateral
+    join takes one representative chunk, not one row per chunk. Only the driver
+    bindings and the native text wire format differ. -/
+@[export prospecta_lean_dream_snapshot_sql]
+public def snapshotSql (driver : String) : String :=
+  let python := driver == "psycopg"
+  let columns := if python then "d.id, d.source, d.original_text, d.document_metadata, d.tags, mi.embedding"
+    else "d.id::text, d.source, d.original_text, (COALESCE(d.document_metadata, '{}'::jsonb) ||
+      jsonb_build_object('promoted_from_bank', d.bank_id, 'promoted_from_document_id', d.id,
+        'promoted_from_source', COALESCE(d.source, d.id::text)))::text, COALESCE(array_to_json(d.tags)::text, '[]'), mi.embedding::text"
+  let dates := if python then "d.created_on, d.created_at"
+    else "to_char(d.created_on, 'YYYY-MM-DD'), to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+  let bank := if python then "%(bank_id)s" else "$1"
+  let count := if python then "%(limit)s" else "$2::int"
+  "SELECT " ++ columns ++ ", mi.exact_tsv::text, COALESCE(na.considered, 0),
+    COALESCE(na.recalled, 0), COALESCE(na.used, 0), COALESCE(na.harmful, 0),
+    COALESCE(na.verification_status, 'unverified'), " ++ dates ++ "
+  FROM documents d
+  LEFT JOIN LATERAL (
+    SELECT embedding, exact_tsv FROM memory_items m
+    WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk'
+    ORDER BY m.ordinal ASC NULLS LAST, m.id ASC LIMIT 1
+  ) mi ON true
+  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
+  WHERE NOT d.versioned AND d.bank_id = " ++ bank ++ "
+  ORDER BY d.created_at ASC, d.id ASC LIMIT " ++ count
+
 /-! ## JSON decoding helpers -/
 
 private def decodeBankProfile (s : String) : Except String BankProfile :=

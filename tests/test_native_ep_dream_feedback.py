@@ -171,6 +171,7 @@ _PROMOTE_CB = ctypes.CFUNCTYPE(
     ctypes.c_char_p,
     ctypes.c_char_p,
     ctypes.POINTER(ctypes.c_void_p),
+    ctypes.c_void_p,
 )
 
 
@@ -874,8 +875,9 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
             content,
             tags_json,
             metadata_json,
-            out_err_ptr,
+            out_err_ptr, transaction,
         ):
+            assert transaction
             promote_calls.append({
                 "target": target_bank_id.decode("utf-8"),
                 "source_bank": source_bank_id.decode("utf-8"),

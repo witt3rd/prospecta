@@ -115,32 +115,6 @@ static bool run_startup_migrations(const char *database_url, const char *schema,
     return true;
 }
 
-static char *promote_note_cb(
-    void *user_data,
-    const char *target_bank_id,
-    const char *source_bank_id,
-    const char *document_id,
-    const char *source,
-    const char *content,
-    const char *tags_json,
-    const char *metadata_json,
-    char **out_err
-) {
-    (void)source_bank_id;
-    (void)document_id;
-    (void)tags_json;
-    (void)metadata_json;
-    int status = 0;
-    return prospecta_ep_retain_note(
-        user_data,
-        target_bank_id,
-        content,
-        source,
-        &status,
-        out_err
-    );
-}
-
 typedef struct serve_state {
     prospecta_pg_pool_t *pool;
     prospecta_embed_client_t *embed_client;
@@ -357,7 +331,7 @@ int main(int argc, char **argv) {
         .dream_feedback_ctx = {
             .pool = pool,
             .default_bank_id = default_bank,
-            .promote_fn = promote_note_cb,
+            .promote_fn = prospecta_promote_in_transaction,
             .promote_user_data = NULL, /* set to &state.retain_banks_ctx below */
         },
     };
