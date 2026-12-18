@@ -200,7 +200,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 
 `POST /epochs/put` stores a deterministic projection of session turns in PostgreSQL. It returns 503 if storage is unavailable. `POST /epochs/get` reads by `bank`, `agent_id`, `session_id` and `epoch_seq`. A source retracted in that bank hides dependent epochs. The caller owns any external raw archive referenced by an escape pointer.
 
-The native `/ghost-probe` endpoint can evaluate supplied inline epoch metadata and compile structured questions. It does **not** yet index or search archived turns, invoke a witness model, or record probe traces. Archive queries return `degraded: true` with `reason: "archive_probe_unavailable"` when enabled, or `"feature_disabled"` otherwise. Neither means that a search found no matches.
+On `main`, `POST /ghost-probe` (`ghost.probe`) searches the separate lexical archive index from migration 0027. Probing is off by default. Enabling it can send authorized skeletal text to explicitly configured providers. See [archive setup, access policy and failure behavior](docs/queryable-memory.md) before enabling. A degraded result does not mean that a search found no matches. Inline epoch metadata is a preview only.
 
 ## Observability
 

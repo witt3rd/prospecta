@@ -1,6 +1,6 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0026` build it
+The Postgres schema as the migrations `0001` to `0027` build it
 (`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
 database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
 `spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
@@ -306,3 +306,4 @@ entity and link rows (if the bank has any) and its `source_refs` row by cascade.
 | 0024 | ACL visibility scopes, provenance chains, and standing on `documents`, `memory_items`, `memory_entities`, `memory_links`, and `doc_heads`; `retracted_sources`, `dream_watermarks`, and `entity_links` tables (additive) |
 | 0025 | `skeletal_epochs` table (deterministic session epochs + lossless byte-range `EscapePointer`s) and epoch linkage on `memory_items` (additive) |
 | 0026 | `ghost_probe_runs` table (durable trace of ACL/provenance-gated Ghost Probe runs, escalations, and timings) (additive) |
+| 0027 | `prospecta_epoch_terms` and `skeletal_epochs_active_terms`, a partial GIN index for [archive discovery](queryable-memory.md). Builds over existing active epochs and can block concurrent writes. |

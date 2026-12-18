@@ -157,5 +157,25 @@ theorem missing_results_degrade (p : Expansion.Plan) (specs : List Expand.Search
     Expansion.joined p specs issues rows = Expansion.degraded "parallel_search_unavailable" := by
   simp [Expansion.joined, h]
 
+-- PRINCIPLES.md P24: a caller must not widen visibility through the
+-- secondary channel. Assume the deployment supplied the bank ceiling.
+theorem archive_grants_bounded (requested ceiling : AclPolicy.AclFilter) (bank : String)
+    (gone : List String) (a : GhostProbe.EpochAccessRecord)
+    (h : Archive.allowed ⟨bank, Archive.narrow requested ceiling, gone⟩ a = true) :
+    GhostProbe.canGhostSeeEpoch ceiling gone a = true := by
+  have empty : Archive.safe "" = false := by decide +kernel
+  cases same : (Archive.safe requested.principal && requested.principal == ceiling.principal) <;>
+    simp only [Archive.allowed, Archive.narrow, same, GhostProbe.canGhostSeeEpoch,
+      AclPolicy.canReadOn] at h ⊢ <;>
+    cases hs : a.scope <;> simp [hs, AclPolicy.canRead] at h ⊢ <;> grind
+
+-- P26: a failed final check must not release even previously validated clues.
+theorem missing_trace_withholds (s : Probe.Run) (o : Probe.Output) :
+    Probe.release s o none = Probe.degraded s.request "trace_unavailable" := rfl
+
+theorem stale_probe_withholds (s : Probe.Run) (o : Probe.Output) (tag : String) :
+    Probe.release s o (some ⟨tag, #[#[some "t"]]⟩) =
+      Probe.degraded s.request (o.error.getD "archive_changed") := rfl
+
 end
 end ProspectaSpec.Engine

@@ -2,6 +2,7 @@ module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
+public import ProspectaSpec.Engine.Probe
 public import ProspectaSpec.Engine.Documents
 public import ProspectaSpec.Engine.Dreaming
 public import VbmLlm.Wire
@@ -13,6 +14,8 @@ open LeanJson VbmLlm ProfilePolicy
 @[expose] public section
 
 inductive Command where
+  | archive (key : Archive.Key) (body : Compat.Json) (write : Bool)
+  | probe (request : Probe.Request)
   | dream (bank : String) (body : Value)
   | docs (request : Documents.Request)
   | retain (note : Notes.Note)
@@ -22,6 +25,11 @@ inductive Command where
   | ledger (fallback : String) (operation : Ledger.Command)
 
 def execute (env : Banks.Environment) : Command → Program
+  | .archive key body false => Archive.read key body
+  | .archive key body true => match Archive.put key body with
+    | .ok p => p
+    | .error e => .done (failure e 400)
+  | .probe r => Probe.run r
   | .dream bank body => Dreaming.run bank body
   | .docs request => Documents.run request
   | .retain note => Notes.run env note
@@ -103,6 +111,10 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "notes.ask" => return .lookup (← Search.decode (← Search.alias (body ()) true) bank true)
   | "notes.search" | "notes.recall" => return .lookup (← Search.decode (← Search.alias (body ()) false) bank)
   | "notes.lookup" => return .lookup (← Search.decode (body ()) bank)
+  | "epochs.get" | "epochs.put" | "ghost.probe" =>
+    let obj ← Compat.Json.parse (jsonText (body ()))
+    if op == "ghost.probe" then return .probe (← Probe.decode obj bank)
+    return .archive (← Archive.keyOf obj bank) obj (op == "epochs.put")
   | "dream.run" => return .dream bank (body ())
   | "docs.get" => return .docs (← Documents.decode .get bank (body ()))
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
