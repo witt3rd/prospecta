@@ -9,6 +9,7 @@
 #include <string.h>
 
 extern lean_object *prospecta_lean_json_parse(lean_object *);
+extern lean_object *prospecta_lean_retain_request(lean_object *, lean_object *);
 extern lean_object *prospecta_lean_doc_request(lean_object *, lean_object *, lean_object *);
 extern uint8_t prospecta_lean_json_kind(lean_object *);
 extern size_t prospecta_lean_json_slot(lean_object *, lean_object *);
@@ -31,6 +32,9 @@ static char *copy_bytes(lean_object *a) {
 static lean_object *retain(const jmin_val_t *v) {
     lean_inc((lean_object *)v);
     return (lean_object *)v;
+}
+jmin_val_t *prospecta_retain_request(const jmin_val_t *body, const char *bank) {
+    return (jmin_val_t *)prospecta_lean_retain_request(retain(body), lean_mk_string(bank));
 }
 jmin_val_t *prospecta_doc_request(const jmin_val_t *body, const char *path, const char *bank) {
     return (jmin_val_t *)prospecta_lean_doc_request(retain(body), lean_mk_string(path), lean_mk_string(bank));

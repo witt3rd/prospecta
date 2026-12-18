@@ -51,44 +51,6 @@ static const char *ctx_default_bank(const prospecta_ep_retain_banks_ctx_t *ctx) 
     return "default";
 }
 
-static bool is_valid_iso_date(const char *s) {
-    if (s == NULL || strlen(s) != 10u) {
-        return false;
-    }
-    for (size_t i = 0u; i < 10u; i++) {
-        if (i == 4u || i == 7u) {
-            if (s[i] != '-') {
-                return false;
-            }
-        } else if (!isdigit((unsigned char)s[i])) {
-            return false;
-        }
-    }
-    int year = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
-    int month = (s[5] - '0') * 10 + (s[6] - '0');
-    int day = (s[8] - '0') * 10 + (s[9] - '0');
-    if (year < 1 || month < 1 || month > 12 || day < 1) {
-        return false;
-    }
-    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    int maxd = mdays[month - 1];
-    if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0))) {
-        maxd = 29;
-    }
-    return day <= maxd;
-}
-
-static bool is_allowed_retain_meta_key(const char *k, size_t klen) {
-    static const char *const allowed[4] = {"created_on", "project", "person", "kind"};
-    for (size_t i = 0u; i < 4u; i++) {
-        size_t alen = strlen(allowed[i]);
-        if (klen == alen && memcmp(k, allowed[i], alen) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool exec_cmd_ok(PGconn *conn, const char *sql) {
     PGresult *r = PQexec(conn, sql);
     if (r == NULL) {
@@ -550,128 +512,35 @@ void prospecta_ep_handle_retain(
         return;
     }
 
-    size_t content_len = 0u;
-    const char *content = jmin_as_str(jmin_obj_get(body, "content"), &content_len);
-    if (content == NULL || is_blank_str(content)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "content is required (non-empty string)");
+    jmin_val_t *request = prospecta_retain_request(body, ctx_default_bank(ctx));
+    jmin_free(body);
+    const char *error = jmin_as_str(request, NULL);
+    if (error) {
+        prospecta_http_res_set_error(res, 400, error);
+        jmin_free(request);
         return;
     }
-
-    const char *source = jmin_as_str(jmin_obj_get(body, "source"), NULL);
-    if (source == NULL || source[0] == '\0') {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "source is required (non-empty string): it is the note's key");
-        return;
-    }
-
-    const jmin_val_t *v_meta = jmin_obj_get(body, "metadata");
-    if (v_meta != NULL && !jmin_is_null(v_meta)) {
-        if (jmin_type(v_meta) != JMIN_OBJ) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "metadata must be an object with only created_on, project, person, kind");
-            return;
-        }
-        size_t n_meta = jmin_obj_len(v_meta);
-        for (size_t i = 0u; i < n_meta; i++) {
-            size_t klen = 0u;
-            const char *k = jmin_obj_key_at(v_meta, i, &klen);
-            if (!is_allowed_retain_meta_key(k, klen)) {
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "metadata must be an object with only created_on, project, person, kind");
-                return;
-            }
-            const jmin_val_t *mv = jmin_obj_val_at(v_meta, i);
-            const char *ms = jmin_as_str(mv, NULL);
-            if (ms == NULL || ms[0] == '\0') {
-                char errbuf[128];
-                snprintf(errbuf, sizeof(errbuf), "metadata.%s must be a non-empty string", k);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, errbuf);
-                return;
-            }
-            if (strcmp(k, "created_on") == 0 && !is_valid_iso_date(ms)) {
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "metadata.created_on must be a YYYY-MM-DD date");
-                return;
-            }
-        }
-    } else {
-        v_meta = NULL;
-    }
-
-    const jmin_val_t *v_tags = jmin_obj_get(body, "tags");
-    if (v_tags != NULL) {
-        if (jmin_type(v_tags) != JMIN_ARR) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "tags must be a list of strings");
-            return;
-        }
-        size_t n_tags = jmin_arr_len(v_tags);
-        for (size_t i = 0u; i < n_tags; i++) {
-            if (jmin_type(jmin_arr_get(v_tags, i)) != JMIN_STR) {
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "tags must be a list of strings");
-                return;
-            }
-        }
-    }
-
-    bool create_bank = false;
-    const jmin_val_t *v_create = jmin_obj_get(body, "create");
-    if (v_create != NULL) {
-        if (!jmin_as_bool(v_create, &create_bank)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "create must be true or false");
-            return;
-        }
-    }
-
-    const char *bank_id = ctx_default_bank(ctx);
-    const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
-    if (v_bank != NULL && !jmin_is_null(v_bank)) {
-        const char *b = jmin_as_str(v_bank, NULL);
-        if (b == NULL || b[0] == '\0') {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
-            return;
-        }
-        if (!prospecta_source_is_valid_bank_id(b)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "Invalid bank_id");
-            return;
-        }
-        bank_id = b;
-    }
-
+    size_t content_len = 0;
+    const char *content = jmin_as_str(jmin_obj_get(request, "content"), &content_len);
+    const char *bank_id = jmin_obj_get_str(request, "bank", NULL);
+    const char *source = jmin_obj_get_str(request, "source", NULL);
+    bool create_bank = jmin_obj_get_bool(request, "create", false);
+    const jmin_val_t *v_tags = jmin_obj_get(request, "tags");
+    const jmin_val_t *v_meta = jmin_obj_get(request, "metadata");
     retain_outcome_t outcome;
     char errbuf[256];
     int rc = execute_retain_flow(
         ctx, bank_id, source, content, content_len, create_bank,
         v_tags, v_meta, &outcome, errbuf, sizeof(errbuf)
     );
-    jmin_free(body);
-
+    jmin_free(request);
     if (rc != 0) {
         prospecta_http_res_set_error(res, rc, errbuf);
         return;
     }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"document_id\":");
-    jmin_sb_append_json_str(&sb, outcome.document_id);
-    jmin_sb_append(&sb, ",\"status\":");
-    jmin_sb_append_json_str(&sb, outcome.status);
-    jmin_sb_append_char(&sb, '}');
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
+    char *json = prospecta_retain_reply(outcome.document_id, outcome.status);
+    if (json) prospecta_http_res_set_json_owned(res, 200, json, strlen(json));
+    else prospecta_http_res_set_error(res, 500, "retain reply unavailable");
 }
 
 /* =========================================================================

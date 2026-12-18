@@ -150,6 +150,7 @@ char *prospecta_doc_put(const char *req_json);
 /* Fixed positional wire arrays for the native transaction boundary. */
 char *prospecta_doc_write_plan(const char *const fields[7], uint64_t actual,
                               uint64_t expected, uint8_t cas, uint8_t explicit_fields);
+char *prospecta_retain_reply(const char *id, const char *status);
 char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint64_t bytes);
 
 /**

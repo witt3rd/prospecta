@@ -11,6 +11,8 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite(uint8_t)
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Retain(uint8_t);
+extern lean_object *prospecta_lean_retain_reply(lean_object *, lean_object *);
 extern lean_object *prospecta_lean_doc_page_reply(lean_object *, lean_object *, uint8_t, uint64_t);
 extern lean_object *prospecta_lean_doc_read_reply(lean_object *, lean_object *, uint64_t, uint64_t, uint64_t);
 extern lean_object *prospecta_lean_doc_write_plan(lean_object *, uint64_t, uint64_t, uint8_t, uint8_t);
@@ -173,6 +175,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Retain,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -426,6 +429,10 @@ char *prospecta_doc_compute_reverse_delta(const char *new_text, const char *old_
 
 char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *delta_json) {
     return call_lean_str2(prospecta_lean_doc_apply_reverse_delta, current_text, delta_json);
+}
+
+char *prospecta_retain_reply(const char *id, const char *status) {
+    return call_lean_str2(prospecta_lean_retain_reply, id, status);
 }
 
 char *prospecta_doc_put(const char *req_json) {
