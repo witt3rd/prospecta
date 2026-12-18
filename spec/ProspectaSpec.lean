@@ -8,6 +8,7 @@ public import ProspectaSpec.Scorecut.Proofs
 public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.ProfilePolicy.Proofs
 public import ProspectaSpec.Dream.Types
+public import ProspectaSpec.Dream.Run
 public import ProspectaSpec.Dream.Proofs
 public import ProspectaSpec.Dream.FeedbackSql
 public import ProspectaSpec.DreamCluster.Types
