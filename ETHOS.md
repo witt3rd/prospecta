@@ -2,7 +2,21 @@
 
 **VBM is an open engineering standard for building, auditing and evolving verified bare-metal software with agents.** This repository is the canonical home of the discipline as well as the libraries. Our test of success is whether an independent team can build a system, challenge its guarantees and maintain it without ever having a conversation with us.
 
-The [manifesto](https://github.com/witt3rd/vbm/blob/5312c4e/MANIFESTO.md) defines the standard. The [guidelines](https://github.com/witt3rd/vbm/blob/5312c4e/guidelines/INDEX.md) explain the engineering choices. The [skills](https://github.com/witt3rd/vbm/tree/5312c4e/skills/) turn those choices into repeatable practices for humans and agents. The [libraries](https://github.com/witt3rd/vbm/tree/5312c4e/lib/) supply reusable implementations and evidence. The scorecard reports what it can measure and where it falls short. None of these substitutes for the others.
+The [manifesto](https://github.com/witt3rd/vbm/blob/4194167/MANIFESTO.md) defines the standard. The [guidelines](https://github.com/witt3rd/vbm/blob/4194167/guidelines/INDEX.md) explain the engineering choices. The [skills](https://github.com/witt3rd/vbm/tree/4194167/skills/) turn those choices into repeatable practices for humans and agents. The [libraries](https://github.com/witt3rd/vbm/tree/4194167/lib/) supply reusable implementations and evidence. The scorecard reports what it can measure and where it falls short. None of these substitutes for the others.
+
+## Preserve meaning across boundaries
+
+**Never allow the authority of the machinery to exceed the authority of the evidence.** Follow intent through interpretation, representation, execution, observation and reporting. Every component can meet its local contract while the system misses its purpose.
+
+- **Conserve evidentiary status.** Promotion requires new qualifying evidence. Carry sources, uncertainty, scope and assumptions through summaries and handoffs. Inherited memory is testimony, not firsthand observation. A theorem about a model does not establish that reality instantiates it.
+- **Establish independence.** Name shared inputs and failure modes. Five agents citing one observation still have one observation. Permission, signatures and consensus cannot establish correctness.
+- **Maintain assurance.** Corrections reopen dependent justifications, not necessarily conclusions. Preserve material failures and reasons for revision. A passing retry does not explain a failing first attempt.
+- **Challenge the nearest wrong system.** What is the cheapest way to satisfy the specification while violating intent? Check required success, refusal, progress and ambiguity at the actual effect.
+- **Know when to stop.** Define success, failure, uncertainty and stopping conditions before a substantial investigation. Demonstrated infeasibility can complete the mission.
+
+## Local audit obligation
+
+Distinguish the source graph (derived from) from the evidence graph (supports, contradicts, qualifies, contextualizes, reports, offers an alternative or is irrelevant). Ranking proves neither support nor truth. Follow revision, visibility, time and verification status beyond the pure policy through storage, caches, summaries and downstream recall. Identify trusted adapters. Correct, restrict or retract a source and inspect every serving path plus an unaffected control. Mark untraceable dependents unchecked; preserve the reason for correction without disclosing restricted material.
 
 ## First principle for formal work: prove the right claim
 

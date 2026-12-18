@@ -5,6 +5,10 @@ description: Audit a running product composed of verified components. Use for in
 
 # Follow the effect
 
+For a campaign, agree on scope, budget, authority, acceptance, rejection, inconclusive outcomes and when to stop. Separate permission from correctness. Distinguish receipt, execution, acknowledgment, observed outcome and independent verification. Lose an acknowledgment after execution: can retry duplicate the effect? Can success be reported with no effect?
+
+Change or withdraw an upstream premise. Follow direct and indirect dependents through caches, summaries, memory and future decisions. Preserve historical effects. Require evidence of independence, equivalence or revalidation before reusing a justification. Record unchecked paths and invalidated support separately from refuted conclusions. Report structural checks separately from substantive assessment; retain material failures even after a clean rerun.
+
 Start from an independently stated user guarantee, not the implementation's proof inventory. Freeze the revision, target, dependency pins and relevant configuration.
 
 1. Identify every entry point capable of producing the effect, including retries, recovery, streaming, alternate providers and administrative paths. Trace backwards from the external mutation to the last decision that can prevent it.

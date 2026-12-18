@@ -5,6 +5,8 @@ description: Independently audit Lean specifications for missing obligations, va
 
 # Challenge the specification
 
+Trace premises to original evidence and revisions. Distinguish reviewer independence from independent interpretation, data, implementation and toolchain. Name shared failure modes. Reopen transitive dependents of changed premises; document why each survives or remains unchecked. Separate structural completeness from substantive judgment. A passed replay cannot promote a premise into a fact.
+
 Work independently of the author. Preserve the original acceptance criteria. Report findings before proposing repairs.
 
 Give each consequential claim and each objection its own row. Identify the exact inference or conclusion the objection targets. Record three independent judgments per row: reconstruction (faithful, mismatched, unresolved), argument (valid, gap, unresolved), original conclusion (established, refuted, open). Justify each with evidence. If the reconstruction is wrong, do not transfer a verdict from it to the source. Preserve the correction alongside the superseded finding.
