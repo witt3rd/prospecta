@@ -399,7 +399,18 @@ static void handle_epoch_put(
     char *pg_acl_str = jmin_sb_take(&pg_acl_sb);
 
     PGconn *pconn = NULL;
-    if (ctx->pool != NULL && prospecta_pg_pool_acquire(ctx->pool, &pconn) == PROSPECTA_PG_POOL_OK) {
+    if (!pg_acl_str || !prov_json || !esc_json || !ctx->pool ||
+        prospecta_pg_pool_acquire(ctx->pool, &pconn) != PROSPECTA_PG_POOL_OK || !pconn) {
+        free(pg_acl_str);
+        free(prov_json);
+        free(esc_json);
+        free(skeletal_text);
+        jmin_free(skel);
+        jmin_free(root);
+        prospecta_http_res_set_error(res, 503, "epoch storage unavailable");
+        return;
+    }
+    {
         char seq_buf[32];
         char tok_buf[32];
         snprintf(seq_buf, sizeof(seq_buf), "%lld", (long long)epoch_seq);
@@ -450,12 +461,11 @@ static void handle_epoch_put(
             NULL,
             0
         );
-        ExecStatusType st = PQresultStatus(pg_res);
-        if (st != PGRES_COMMAND_OK) {
-            const char *errmsg = PQerrorMessage(pconn);
+        if (!pg_res || PQresultStatus(pg_res) != PGRES_COMMAND_OK ||
+            strcmp(PQcmdTuples(pg_res), "1") != 0) {
             PQclear(pg_res);
             prospecta_pg_pool_release(ctx->pool, pconn);
-            prospecta_http_res_set_error(res, 500, errmsg != NULL ? errmsg : "epoch_put DB error");
+            prospecta_http_res_set_error(res, 500, "epoch_put DB error");
             free(pg_acl_str);
             free(prov_json);
             free(esc_json);
@@ -604,7 +614,9 @@ static void handle_epoch_get(
         "       content_sha256, visibility_scope, COALESCE(to_json(acl_principals)::text, '[]'), scope_id,"
         "       standing, provenance_refs::text "
         "FROM skeletal_epochs "
-        "WHERE bank_id = $1 AND agent_id = $2 AND session_id = $3 AND epoch_seq = $4::int",
+        "WHERE bank_id = $1 AND agent_id = $2 AND session_id = $3 AND epoch_seq = $4::int "
+        "AND NOT EXISTS (SELECT FROM retracted_sources r WHERE r.bank_id = $1 "
+        "AND skeletal_epochs.provenance_refs @> jsonb_build_array(jsonb_build_object('source_key', r.source_key)))",
         4,
         NULL,
         params,
@@ -713,12 +725,17 @@ static void handle_ghost_probe(
     bool has_questions = questions_v != NULL && jmin_type(questions_v) == JMIN_ARR && jmin_arr_len(questions_v) > 0u;
     const char *chosen_engine = (strcmp(engine_req, "A") == 0 || (strcmp(engine_req, "auto") == 0 && !has_questions)) ? "A" : "C";
 
-    if (!queryable_memory_enabled_env()) {
+    const bool enabled = queryable_memory_enabled_env();
+    const jmin_val_t *epochs_v = jmin_obj_get(root, "epochs");
+    /* Inline probe evaluation is available, but no stored-epoch inference backend yet. */
+    if (!enabled || !epochs_v || jmin_type(epochs_v) != JMIN_ARR || jmin_arr_len(epochs_v) == 0) {
         jmin_sb_t out;
         jmin_sb_init(&out);
         jmin_sb_append(&out, "{\"engine\":");
         jmin_sb_append_json_str(&out, chosen_engine);
-        jmin_sb_append(&out, ",\"answers\":[],\"clues\":[],\"escalated\":[],\"citations\":[],\"degraded\":true,\"reason\":\"feature_disabled\"}");
+        jmin_sb_append(&out, ",\"answers\":[],\"clues\":[],\"escalated\":[],\"citations\":[],\"degraded\":true,\"reason\":");
+        jmin_sb_append_json_str(&out, enabled ? "archive_probe_unavailable" : "feature_disabled");
+        jmin_sb_append_char(&out, '}');
         char *out_str = jmin_sb_take(&out);
         prospecta_http_res_set_json(res, 200, out_str != NULL ? out_str : "{}");
         free(out_str);
@@ -729,7 +746,6 @@ static void handle_ghost_probe(
     /* Filter inline epochs (if provided) through Lean can_ghost_see_epoch BEFORE any probe. */
     const jmin_val_t *acl_v = jmin_obj_get(root, "acl");
     const jmin_val_t *retracted_v = jmin_obj_get(root, "retracted_sources");
-    const jmin_val_t *epochs_v = jmin_obj_get(root, "epochs");
     int64_t visible_count = 0;
     if (epochs_v != NULL && jmin_type(epochs_v) == JMIN_ARR) {
         size_t ne = jmin_arr_len(epochs_v);

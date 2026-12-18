@@ -13,7 +13,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 - **Cited evidence, never unattributed prose.** Every recalled hit and synthesized answer carries its `source`, `created_on`, `match_kind`, `relevance_score`, and a verbatim highlighted snippet, formatted as quoted material rather than instructions.
 - **Unified ACLs, provenance, and closed-subgraph KG.** Every document, chunk, entity, and link carries a visibility scope (`confined`, `scoped`, `shared`) checked by one proven gate across recall, dreaming, overlay promotion, graph queries, and ghost probing. Derived items carry provenance chains and monotone standing (`active` / `disputed` / `retracted`): soft-retracting a source hides every derived item that depends on it, and graph views return closed subgraphs with no dangling edges or scope escalation.
 - **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, offline dreaming (duplicate clustering + watermarked rollups with strict scope meet), and 4-gate copy-on-write overlay promotion (`sanitized`, `floorPreserved`, `evalCertified`, `grantRecorded`).
-- **Queryable Memory for agent sessions.** Deterministic skeletal epochs archive session transcripts without LLM calls—stripping inherited compaction summaries to stop rumor echoes while preserving lossless byte-range escape pointers back to the raw wire archive—and ACL/provenance-gated Ghost Probing queries archived sessions on demand with sentinel-augmented MCQs (`UNMENTIONED`, `NEEDS_ANALYSIS`) and exact-rational escalation thresholds.
+- **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads, not yet question answering over stored sessions.
 - **Lean 4.36 verified core + bare-metal C23 server.** All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`) in Lean 4.36 (`spec/ProspectaSpec/`), compiled into `libprospecta_core.so`. The sole HTTP server is the zero-Python C23 binary `prospecta-serve`; a Python library/CLI calls the same verified core via FFI, and `tui/` provides a Rust + Ratatui terminal UI over Postgres's durable event tables.
 
 ## Three ways to recall
@@ -198,10 +198,9 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 
 ### Queryable Memory (Time-of-Use Distillation)
 
-Instead of lossy upfront summarization, Prospecta stores deterministic **Skeletal Epochs** (`POST /epochs/put`, `POST /epochs/get`) — compact indexed turns with a lossless `EscapePointer` referencing raw wire archives outside Postgres.
-At recall time, **Ghost Probe** (`POST /ghost-probe`) runs targeted queries over visible epochs with hard Lean 4 + SQL ACL and provenance non-leak enforcement so unauthorized or retracted sources never enter the prompt.
-**Approach C (Single-Pass Grammar-Gated Hybrid Escalation)** answers structured probes in one grammar-constrained pass and escalates only on uncertainty, while **Approach A (Unstructured Funnel)** provides a free-form fallback when grammar-gated decoding is unavailable.
-An opt-in per-bank **Ambient Pre-Turn Trigger Gate** (default **OFF**) can invoke Ghost Probe automatically before a turn, and any probe timeout degrades gracefully (`degraded: true`) without blocking the caller.
+`POST /epochs/put` stores a deterministic projection of session turns in PostgreSQL. It returns 503 if storage is unavailable. `POST /epochs/get` reads by `bank`, `agent_id`, `session_id` and `epoch_seq`. A source retracted in that bank hides dependent epochs. The caller owns any external raw archive referenced by an escape pointer.
+
+The native `/ghost-probe` endpoint can evaluate supplied inline epoch metadata and compile structured questions. It does **not** yet index or search archived turns, invoke a witness model, or record probe traces. Archive queries return `degraded: true` with `reason: "archive_probe_unavailable"` when enabled, or `"feature_disabled"` otherwise. Neither means that a search found no matches.
 
 ## Observability
 
