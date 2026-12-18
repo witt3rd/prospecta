@@ -125,6 +125,31 @@ def test_doc_index_transaction(native_store):
         assert db.execute("SELECT reverse_delta FROM document_revisions WHERE rev=3 AND source='guide'").fetchone() == ('',)
 
 
+def test_native_hybrid_sql_variants(native_store):
+    db, embed, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    for source, day in [('early', '2024-02-01'), ('late', '2024-02-02')]:
+        status, _ = post(port, '/retain', dict(source=source, content='Copper beacon ' + source,
+                                             metadata={'created_on': day, 'project': source}))
+        assert status == 200
+
+    def lookup(q, **filters):
+        status, body = post(port, '/lookup', dict(questions=[q], **filters))
+        assert status == 200, body
+        return body['results'][0]['results']
+
+    before = len(embed.requests)
+    assert [r['source'] for r in lookup('the', date_from='2024-02-01')] == ['late', 'early']
+    assert lookup('...',) == []
+    assert len(embed.requests) == before
+    exact = lookup('"Copper beacon"', allowed_projects=['early'])
+    assert [(r['source'], r['match_kind']) for r in exact] == [('early', 'exact+semantic')]
+    assert lookup('beacon', allowed_projects=[]) == []
+    embed._dims = 4  # incompatible vector: lexical retrieval still works
+    assert [r['source'] for r in lookup('beacon OR lantern', excluded_sources=['early'])] == ['late']
+    assert lookup('unrelated') == []
+
+
 def test_retain_locked_decisions(native_store):
     db, embed, port = native_store
 

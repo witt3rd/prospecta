@@ -159,9 +159,14 @@ char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint6
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_get(const char *req_json);
-/* Ten nullable text columns per row, owned by the caller. */
+enum { LOOKUP_SKIP, LOOKUP_WINDOW, LOOKUP_TEXT };
+uint8_t prospecta_lean_lookup_mode(uint8_t no_stem, uint8_t no_simple, uint8_t window);
+uint32_t prospecta_lean_lookup_pool(uint32_t limit);
+char *prospecta_lookup_sql(const char *query, uint8_t window, uint32_t width);
+/* Thirteen nullable text columns per row, owned by the caller. */
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
                             uint32_t limit, uint8_t explain);
+/* Ten nullable text columns per row, owned by the caller. */
 char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
                               uint8_t history, uint64_t offset);
 char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,

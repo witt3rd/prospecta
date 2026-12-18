@@ -178,36 +178,6 @@ static void append_pg_text_array_literal(jmin_sb_t *sb, const jmin_val_t *arr) {
     jmin_sb_append_char(sb, '}');
 }
 
-static void append_vec_literal(jmin_sb_t *sb, const float *vec, size_t dims) {
-    jmin_sb_append_char(sb, '[');
-    for (size_t i = 0; i < dims; i++) {
-        if (i > 0) jmin_sb_append_char(sb, ',');
-        jmin_sb_append_fmt(sb, "%.9g", (double)vec[i]);
-    }
-    jmin_sb_append_char(sb, ']');
-}
-
-/* =========================================================================
- * Stage 1 hybrid_chunk retrieval in C23 (matching queries.py stage1_search)
- * ========================================================================= */
-
-static bool has_websearch_operators(const char *q) {
-    if (!q) return false;
-    for (size_t i = 0; q[i]; i++) {
-        if (q[i] == '"') return true;
-        if (q[i] == '-' && (i == 0 || isspace((unsigned char)q[i - 1])) &&
-            (isalnum((unsigned char)q[i + 1]) || q[i + 1] == '_')) {
-            return true;
-        }
-        if (q[i] == 'O' && q[i + 1] == 'R' &&
-            (i == 0 || isspace((unsigned char)q[i - 1])) &&
-            (q[i + 2] == '\0' || isspace((unsigned char)q[i + 2]))) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool run_stage1_search(
     PGconn *conn,
     prospecta_embed_client_t *embed_client,
@@ -219,7 +189,7 @@ static bool run_stage1_search(
     const char *excluded_pg_arr,
     bool include_superseded,
     const char *meta_filter_json,
-    int fused_limit,
+    uint32_t limit,
     PGresult **out_rows,
     char **out_err
 ) {
@@ -251,184 +221,34 @@ static bool run_stage1_search(
     bool no_simple = (strcmp(PQgetvalue(mode_res, 0, 1), "t") == 0);
     PQclear(mode_res);
 
-    bool date_mode = false;
-    if (no_stem) {
-        if (date_from != NULL || date_to != NULL) {
-            date_mode = true;
-        } else if (no_simple) {
-            PGresult *rb = PQexec(conn, "ROLLBACK");
-            if (rb) PQclear(rb);
-            return true;
-        }
+    uint8_t mode = prospecta_lean_lookup_mode(no_stem, no_simple, date_from || date_to);
+    if (mode == LOOKUP_SKIP) {
+        PQclear(PQexec(conn, "ROLLBACK"));
+        return true;
     }
-
+    char *vector = NULL;
+    uint32_t width = 0;
+    if (mode == LOOKUP_TEXT && embed_client) {
+        prospecta_embed_result_t result;
+        if (prospecta_embed_texts_at_width(embed_client, &query_text, 1, (uint32_t)embedding_dim, &result)
+            == PROSPECTA_EMBED_OK) {
+            vector = prospecta_retain_vec_literal(result.vectors, result.dims);
+            if (vector) width = (uint32_t)result.dims;
+        }
+        prospecta_embed_result_free(&result);
+    }
+    if (vector) {
+        PQclear(PQexec(conn, "SET LOCAL hnsw.iterative_scan = relaxed_order"));
+        PQclear(PQexec(conn, "SET LOCAL hnsw.ef_search = 100"));
+    }
     char limit_buf[32];
-    snprintf(limit_buf, sizeof(limit_buf), "%d", fused_limit > 0 ? fused_limit : 50);
-    const char *inc_sup_str = include_superseded ? "true" : "false";
-
-    PGresult *pg = NULL;
-    if (date_mode) {
-        const char *p7[7] = {
-            bank_id, date_from, date_to, excluded_pg_arr, inc_sup_str, meta_filter_json, limit_buf
-        };
-        pg = PQexecParams(
-            conn,
-            "WITH win AS ("
-            "  SELECT m.id, m.document_id, d.source, m.content, m.original_chunk, m.metadata,"
-            "         COALESCE(d.created_on, d.created_at::date) AS created_on,"
-            "         d.created_at AS note_created_at, m.ordinal"
-            "  FROM memory_items m JOIN documents d ON d.id = m.document_id"
-            "  WHERE m.bank_id = $1 AND m.kind = 'chunk'"
-            "    AND ($2::date IS NULL OR COALESCE(d.created_on, d.created_at::date) >= $2::date)"
-            "    AND ($3::date IS NULL OR COALESCE(d.created_on, d.created_at::date) <= $3::date)"
-            "    AND ($4::text[] IS NULL OR d.source IS NULL OR NOT (d.source = ANY($4::text[])))"
-            "    AND ($5::boolean OR NOT EXISTS ("
-            "          SELECT 1 FROM note_accounting na"
-            "          WHERE na.bank_id = m.bank_id AND na.document_id = m.document_id"
-            "            AND na.verification_status = 'superseded'))"
-            "    AND ($6::jsonb IS NULL OR m.metadata @> ($6::jsonb - '_allow'))"
-            "    AND ($6::jsonb->'_allow' IS NULL OR ("
-            "          ($6::jsonb->'_allow'->'audience_key' IS NULL OR COALESCE(m.metadata->>'audience_key','') IN"
-            "              (SELECT jsonb_array_elements_text($6::jsonb->'_allow'->'audience_key')))"
-            "          AND ($6::jsonb->'_allow'->'project' IS NULL OR COALESCE(m.metadata->>'project','') IN"
-            "              (SELECT jsonb_array_elements_text($6::jsonb->'_allow'->'project')))))"
-            "  ORDER BY COALESCE(d.created_on, d.created_at::date) DESC, d.created_at DESC, m.document_id, m.ordinal, m.id"
-            "  LIMIT $7::int"
-            ")"
-            "SELECT id::text, document_id::text, COALESCE(source, ''), content, original_chunk,"
-            "       metadata::text, to_char(created_on, 'YYYY-MM-DD'),"
-            "       NULL::bigint, NULL::bigint, NULL::bigint,"
-            "       (1.0 / (60 + ROW_NUMBER() OVER w))::float8,"
-            "       NULL::text, ROW_NUMBER() OVER w AS date_rank "
-            "FROM win "
-            "WINDOW w AS (ORDER BY created_on DESC, note_created_at DESC, document_id, ordinal, id) "
-            "ORDER BY date_rank",
-            7, NULL, p7, NULL, NULL, 0
-        );
-    } else {
-        jmin_sb_t vec_sb;
-        jmin_sb_init(&vec_sb);
-        bool have_vec = false;
-        size_t vec_dim = (embedding_dim > 0) ? (size_t)embedding_dim : 0u;
-        if (embed_client) {
-            prospecta_embed_result_t eres;
-            const char *texts[1] = { query_text };
-            if (prospecta_embed_texts_at_width(embed_client, texts, 1u, (uint32_t)vec_dim, &eres) == PROSPECTA_EMBED_OK &&
-                eres.count == 1u && eres.dims > 0u && eres.vectors != NULL) {
-                append_vec_literal(&vec_sb, eres.vectors, eres.dims);
-                if (!vec_sb.oom) {
-                    have_vec = true;
-                    vec_dim = eres.dims;
-                }
-            }
-            prospecta_embed_result_free(&eres);
-        }
-
-        if (have_vec) {
-            PGresult *r1 = PQexec(conn, "SET LOCAL hnsw.iterative_scan = relaxed_order");
-            if (r1) PQclear(r1);
-            PGresult *r2 = PQexec(conn, "SET LOCAL hnsw.ef_search = 100");
-            if (r2) PQclear(r2);
-        }
-
-        const char *stem_expr = has_websearch_operators(query_text)
-            ? "websearch_to_tsquery('english', $2)"
-            : "(SELECT COALESCE(string_agg(t.quoted, ' | '), '')::tsquery FROM ("
-              "SELECT '''' || replace(replace(w.lexeme, '\\', '\\\\'), '''', '''''') || '''' AS quoted "
-              "FROM unnest(to_tsvector('english', $2)) AS w ORDER BY w.lexeme) t)";
-
-        jmin_sb_t sql;
-        jmin_sb_init(&sql);
-        jmin_sb_append(&sql, "WITH q AS (SELECT ");
-        jmin_sb_append(&sql, stem_expr);
-        jmin_sb_append(&sql, " AS stem, websearch_to_tsquery('simple', $2) AS exact), ");
-
-        if (have_vec) {
-            jmin_sb_append_fmt(
-                &sql,
-                "semantic_hits AS ("
-                "  SELECT m.id, ROW_NUMBER() OVER (ORDER BY m.embedding::vector(%zu) <=> $9::vector(%zu)) AS rank_ix"
-                "  FROM memory_items m JOIN documents d ON d.id = m.document_id"
-                "  WHERE m.bank_id = $1 AND m.kind = 'chunk'"
-                "    AND ($3::date IS NULL OR COALESCE(d.created_on, d.created_at::date) >= $3::date)"
-                "    AND ($4::date IS NULL OR COALESCE(d.created_on, d.created_at::date) <= $4::date)"
-                "    AND ($5::text[] IS NULL OR d.source IS NULL OR NOT (d.source = ANY($5::text[])))"
-                "    AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM note_accounting na WHERE na.bank_id = m.bank_id AND na.document_id = m.document_id AND na.verification_status = 'superseded'))"
-                "    AND ($7::jsonb IS NULL OR m.metadata @> ($7::jsonb - '_allow'))"
-                "    AND ($7::jsonb->'_allow' IS NULL OR (($7::jsonb->'_allow'->'audience_key' IS NULL OR COALESCE(m.metadata->>'audience_key','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'audience_key'))) AND ($7::jsonb->'_allow'->'project' IS NULL OR COALESCE(m.metadata->>'project','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'project')))))"
-                "  ORDER BY m.embedding::vector(%zu) <=> $9::vector(%zu) LIMIT 25"
-                "), ",
-                vec_dim, vec_dim, vec_dim, vec_dim
-            );
-        } else {
-            jmin_sb_append(&sql, "semantic_hits AS (SELECT NULL::uuid AS id, NULL::bigint AS rank_ix WHERE FALSE), ");
-        }
-
-        jmin_sb_append(&sql,
-            "stemmed_hits AS ("
-            "  SELECT m.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(m.body_tsv, (SELECT stem FROM q)) DESC, COALESCE(d.created_on, d.created_at::date) DESC, m.id) AS rank_ix"
-            "  FROM memory_items m JOIN documents d ON d.id = m.document_id"
-            "  WHERE m.bank_id = $1 AND m.kind = 'chunk' AND m.body_tsv @@ (SELECT stem FROM q)"
-            "    AND ($3::date IS NULL OR COALESCE(d.created_on, d.created_at::date) >= $3::date)"
-            "    AND ($4::date IS NULL OR COALESCE(d.created_on, d.created_at::date) <= $4::date)"
-            "    AND ($5::text[] IS NULL OR d.source IS NULL OR NOT (d.source = ANY($5::text[])))"
-            "    AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM note_accounting na WHERE na.bank_id = m.bank_id AND na.document_id = m.document_id AND na.verification_status = 'superseded'))"
-            "    AND ($7::jsonb IS NULL OR m.metadata @> ($7::jsonb - '_allow'))"
-            "    AND ($7::jsonb->'_allow' IS NULL OR (($7::jsonb->'_allow'->'audience_key' IS NULL OR COALESCE(m.metadata->>'audience_key','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'audience_key'))) AND ($7::jsonb->'_allow'->'project' IS NULL OR COALESCE(m.metadata->>'project','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'project')))))"
-            "  ORDER BY ts_rank_cd(m.body_tsv, (SELECT stem FROM q)) DESC, COALESCE(d.created_on, d.created_at::date) DESC, m.id LIMIT 20"
-            "), "
-            "exact_hits AS ("
-            "  SELECT m.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(m.exact_tsv, (SELECT exact FROM q), 4) DESC, COALESCE(d.created_on, d.created_at::date) DESC, m.id) AS rank_ix"
-            "  FROM memory_items m JOIN documents d ON d.id = m.document_id"
-            "  WHERE m.bank_id = $1 AND m.kind = 'chunk' AND m.exact_tsv @@ (SELECT exact FROM q)"
-            "    AND ($3::date IS NULL OR COALESCE(d.created_on, d.created_at::date) >= $3::date)"
-            "    AND ($4::date IS NULL OR COALESCE(d.created_on, d.created_at::date) <= $4::date)"
-            "    AND ($5::text[] IS NULL OR d.source IS NULL OR NOT (d.source = ANY($5::text[])))"
-            "    AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM note_accounting na WHERE na.bank_id = m.bank_id AND na.document_id = m.document_id AND na.verification_status = 'superseded'))"
-            "    AND ($7::jsonb IS NULL OR m.metadata @> ($7::jsonb - '_allow'))"
-            "    AND ($7::jsonb->'_allow' IS NULL OR (($7::jsonb->'_allow'->'audience_key' IS NULL OR COALESCE(m.metadata->>'audience_key','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'audience_key'))) AND ($7::jsonb->'_allow'->'project' IS NULL OR COALESCE(m.metadata->>'project','') IN (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'project')))))"
-            "  ORDER BY ts_rank_cd(m.exact_tsv, (SELECT exact FROM q), 4) DESC, COALESCE(d.created_on, d.created_at::date) DESC, m.id LIMIT 20"
-            "), "
-            "fused AS ("
-            "  SELECT COALESCE(s.id, st.id, ex.id) AS id,"
-            "         s.rank_ix AS sem_rank, st.rank_ix AS stem_rank, ex.rank_ix AS exact_rank,"
-            "         (COALESCE(0.45 / (60 + s.rank_ix), 0.0) + COALESCE(0.25 / (60 + st.rank_ix), 0.0) + COALESCE(0.30 / (60 + ex.rank_ix), 0.0))::float8 AS rrf_score"
-            "  FROM semantic_hits s"
-            "  FULL OUTER JOIN stemmed_hits st ON s.id = st.id"
-            "  FULL OUTER JOIN exact_hits ex ON COALESCE(s.id, st.id) = ex.id"
-            "  ORDER BY rrf_score DESC, COALESCE(s.id, st.id, ex.id) LIMIT $8::int"
-            ") "
-            "SELECT c.id::text, c.document_id::text, COALESCE(d.source, ''), c.content, c.original_chunk,"
-            "       c.metadata::text, to_char(COALESCE(d.created_on, d.created_at::date), 'YYYY-MM-DD'),"
-            "       f.sem_rank, f.stem_rank, f.exact_rank, f.rrf_score,"
-            "       CASE"
-            "         WHEN f.exact_rank IS NOT NULL THEN ts_headline('simple', c.original_chunk, (SELECT exact FROM q), 'StartSel=<<, StopSel=>>, MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=\" … \"')"
-            "         WHEN f.stem_rank IS NOT NULL THEN ts_headline('english', c.original_chunk, (SELECT stem FROM q), 'StartSel=<<, StopSel=>>, MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=\" … \"')"
-            "       END AS exact_snippet,"
-            "       NULL::bigint AS date_rank "
-            "FROM fused f JOIN memory_items c ON c.id = f.id JOIN documents d ON d.id = c.document_id "
-            "ORDER BY f.rrf_score DESC, c.id"
-        );
-
-        if (sql.oom) {
-            jmin_sb_free(&sql);
-            jmin_sb_free(&vec_sb);
-            PGresult *rb = PQexec(conn, "ROLLBACK");
-            if (rb) PQclear(rb);
-            if (out_err) *out_err = dup_str("out of memory");
-            return false;
-        }
-
-        const char *params[9] = {
-            bank_id, query_text, date_from, date_to, excluded_pg_arr,
-            inc_sup_str, meta_filter_json, limit_buf,
-            have_vec ? vec_sb.data : NULL
-        };
-        pg = PQexecParams(conn, sql.data, have_vec ? 9 : 8, NULL, params, NULL, NULL, 0);
-        jmin_sb_free(&sql);
-        jmin_sb_free(&vec_sb);
-    }
-
+    snprintf(limit_buf, sizeof(limit_buf), "%u", prospecta_lean_lookup_pool(limit));
+    const char *params[] = {bank_id, query_text, date_from, date_to, excluded_pg_arr,
+                           include_superseded ? "true" : "false", meta_filter_json, limit_buf, vector};
+    char *sql = prospecta_lookup_sql(query_text, mode == LOOKUP_WINDOW, width);
+    PGresult *pg = sql ? PQexecParams(conn, sql, vector ? 9 : 8, NULL, params, NULL, NULL, 0) : NULL;
+    prospecta_core_free(sql);
+    free(vector);
     if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
         if (out_err) *out_err = dup_str(PQerrorMessage(conn));
         if (pg) PQclear(pg);
@@ -838,7 +658,7 @@ void prospecta_ep_handle_lookup(
         PGresult *pg = NULL;
         if (!run_stage1_search(conn, ctx->embed_client, bank_id, emb_dim, query,
                                date_from, date_to, excluded_pg, include_superseded,
-                               is_task ? NULL : meta_filter_json, is_task ? 25 : (int)(limit * 3), &pg, &err)) {
+                               is_task ? NULL : meta_filter_json, is_task ? 0 : (uint32_t)limit, &pg, &err)) {
             if (!err) err = dup_str("lookup query failed");
             if (!err) out.oom = true;
             break;

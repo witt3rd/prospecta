@@ -1,5 +1,6 @@
 module
 import ProspectaSpec.Lookup.Types
+import ProspectaSpec.Lookup.Postgres
 import VbmLlm.OpenAI.Request
 import LeanJson.Parse
 import LeanJson.PrintBytes
@@ -67,4 +68,18 @@ public def reply (rows : Array (Array (Option String))) (fields : Array String)
   let output := if limit == 0 then task fields[0]! fields[1]! fields[2]! fields[3]! hits
                 else question fields[0]! hits limit.toNat explain
   return String.fromUTF8! (printBytes output)
+
+@[export prospecta_lean_lookup_mode]
+public def mode (noStem noSimple window : Bool) : UInt8 :=
+  match classify noStem noSimple window with
+  | .skip => 0
+  | .window => 1
+  | .text => 2
+
+@[export prospecta_lean_lookup_pool]
+public def pool (limit : UInt32) : UInt32 := (candidatePool limit.toNat).toUInt32
+
+@[export prospecta_lean_lookup_sql]
+public def sql (query : String) (window : Bool) (width : UInt32) : String :=
+  Postgres.render (makePlan window query width.toNat)
 end ProspectaSpec.FFI.Lookup

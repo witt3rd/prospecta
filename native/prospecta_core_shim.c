@@ -474,6 +474,12 @@ static lean_object *nullable_rows(const char *const *cells, size_t count, size_t
     return rows;
 }
 
+extern lean_object *prospecta_lean_lookup_sql(lean_object *, uint8_t, uint32_t);
+char *prospecta_lookup_sql(const char *query, uint8_t window, uint32_t width) {
+    if (!query || prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_lookup_sql(lean_mk_string(query), window, width));
+}
+
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
                             uint32_t limit, uint8_t explain) {
     if (prospecta_core_init() != 0) return NULL;
