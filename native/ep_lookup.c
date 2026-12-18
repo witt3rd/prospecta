@@ -1869,6 +1869,189 @@ static void handle_doc_get(
     prospecta_http_res_set_json_owned(res, 200, json, len);
 }
 
+/* Reindex `memory_items` (kind='chunk') for a versioned document inside the open
+ * `doc_put` transaction using Lean DocsChunker FFI + `embed_client`.
+ * Best-effort on transient embedder failure so a versioned doc write is never lost. */
+static void reindex_doc_memory_items(
+    PGconn *conn,
+    prospecta_embed_client_t *embed_client,
+    const char *bank,
+    const char *doc_id,
+    const char *content,
+    const char *meta_json,
+    const char *tags_pg
+) {
+    if (!conn || !embed_client || !bank || !doc_id || !content) return;
+    const char *mode = getenv("PROSPECTA_DOCS_REINDEX_MODE");
+    if (mode && strcmp(mode, "none") == 0) return;
+
+    /* Blank content: simply clear any stale chunk rows for this document. */
+    if (is_blank_str(content)) {
+        const char *dp[1] = { doc_id };
+        PGresult *dr = PQexecParams(
+            conn,
+            "DELETE FROM memory_items WHERE document_id = $1::uuid AND kind = 'chunk'",
+            1, NULL, dp, NULL, NULL, 0
+        );
+        if (dr) PQclear(dr);
+        return;
+    }
+
+    if (prospecta_core_init() != 0) {
+        fprintf(stderr, "docs/put reindex skipped: libprospecta_core init failed\n");
+        return;
+    }
+
+    char *chunk_json = prospecta_chunk_paragraphs(content, 1000u, 100);
+    if (!chunk_json) {
+        fprintf(stderr, "docs/put reindex skipped: prospecta_chunk_paragraphs returned NULL\n");
+        return;
+    }
+    jmin_val_t *cdom = jmin_parse_cstr(chunk_json, NULL);
+    prospecta_core_free(chunk_json);
+    bool cok = false;
+    jmin_as_bool(jmin_obj_get(cdom, "ok"), &cok);
+    const jmin_val_t *carr = cok ? jmin_obj_get(cdom, "chunks") : NULL;
+    if (!cok || !carr || jmin_type(carr) != JMIN_ARR) {
+        fprintf(stderr, "docs/put reindex skipped: invalid chunker response\n");
+        jmin_free(cdom);
+        return;
+    }
+
+    size_t n_chunks = jmin_arr_len(carr);
+    if (n_chunks == 0u) {
+        jmin_free(cdom);
+        const char *dp[1] = { doc_id };
+        PGresult *dr = PQexecParams(
+            conn,
+            "DELETE FROM memory_items WHERE document_id = $1::uuid AND kind = 'chunk'",
+            1, NULL, dp, NULL, NULL, 0
+        );
+        if (dr) PQclear(dr);
+        return;
+    }
+
+    const char **texts = calloc(n_chunks, sizeof(*texts));
+    if (!texts) {
+        jmin_free(cdom);
+        return;
+    }
+    for (size_t i = 0u; i < n_chunks; i++) {
+        const jmin_val_t *cobj = jmin_arr_get(carr, i);
+        const char *ct = jmin_as_str(jmin_obj_get(cobj, "content"), NULL);
+        texts[i] = ct ? ct : "";
+    }
+
+    prospecta_embed_result_t eres;
+    prospecta_embed_status_t est = prospecta_embed_texts(embed_client, texts, n_chunks, &eres);
+    free(texts);
+    if (est != PROSPECTA_EMBED_OK || eres.count != n_chunks || eres.dims == 0u || !eres.vectors) {
+        fprintf(
+            stderr,
+            "docs/put reindex skipped for %s/%s: embed failed (%s)\n",
+            bank, doc_id,
+            eres.error_message ? eres.error_message : prospecta_embed_status_str(est)
+        );
+        prospecta_embed_result_free(&eres);
+        jmin_free(cdom);
+        return;
+    }
+
+    PGresult *sp = PQexec(conn, "SAVEPOINT docs_reindex_sp");
+    if (!sp || PQresultStatus(sp) != PGRES_COMMAND_OK) {
+        if (sp) PQclear(sp);
+        prospecta_embed_result_free(&eres);
+        jmin_free(cdom);
+        return;
+    }
+    PQclear(sp);
+
+    bool ok = true;
+    const char *dp[1] = { doc_id };
+    PGresult *dr = PQexecParams(
+        conn,
+        "DELETE FROM memory_items WHERE document_id = $1::uuid AND kind = 'chunk'",
+        1, NULL, dp, NULL, NULL, 0
+    );
+    if (!dr || PQresultStatus(dr) != PGRES_COMMAND_OK) {
+        fprintf(stderr, "docs/put reindex failed to delete old chunks for %s\n", doc_id);
+        if (dr) PQclear(dr);
+        ok = false;
+    } else {
+        PQclear(dr);
+    }
+
+    const char *item_meta = (meta_json && meta_json[0]) ? meta_json : "{}";
+    const char *item_tags = (tags_pg && tags_pg[0]) ? tags_pg : "{}";
+
+    for (size_t i = 0u; ok && i < n_chunks; i++) {
+        const jmin_val_t *cobj = jmin_arr_get(carr, i);
+        const char *ct = jmin_as_str(jmin_obj_get(cobj, "content"), NULL);
+        int64_t ord = (int64_t)i, cs = 0, ce = 0;
+        (void)jmin_as_i64(jmin_obj_get(cobj, "ordinal"), &ord);
+        (void)jmin_as_i64(jmin_obj_get(cobj, "char_start"), &cs);
+        (void)jmin_as_i64(jmin_obj_get(cobj, "char_end"), &ce);
+
+        jmin_sb_t vsb;
+        jmin_sb_init(&vsb);
+        append_vec_literal(&vsb, eres.vectors + i * eres.dims, eres.dims);
+        char *vec_lit = jmin_sb_take(&vsb);
+        if (!vec_lit) {
+            ok = false;
+            break;
+        }
+
+        char ord_buf[32], start_buf[32], end_buf[32];
+        snprintf(ord_buf, sizeof(ord_buf), "%lld", (long long)ord);
+        snprintf(start_buf, sizeof(start_buf), "%lld", (long long)cs);
+        snprintf(end_buf, sizeof(end_buf), "%lld", (long long)ce);
+
+        const char *ip[11] = {
+            bank,
+            doc_id,
+            ct ? ct : "",
+            ct ? ct : "",
+            vec_lit,
+            item_meta,
+            item_tags,
+            "append",
+            ord_buf,
+            start_buf,
+            end_buf,
+        };
+        PGresult *ir = PQexecParams(
+            conn,
+            "INSERT INTO memory_items "
+            "  (bank_id, document_id, content, original_chunk, embedding, "
+            "   metadata, tags, update_mode, llm_generated, "
+            "   kind, ordinal, char_start, char_end) "
+            "VALUES "
+            "  ($1, $2::uuid, $3, $4, $5::vector, "
+            "   $6::jsonb, $7::text[], $8, FALSE, "
+            "   'chunk', $9::int, $10::int, $11::int)",
+            11, NULL, ip, NULL, NULL, 0
+        );
+        free(vec_lit);
+        if (!ir || PQresultStatus(ir) != PGRES_COMMAND_OK) {
+            fprintf(
+                stderr,
+                "docs/put reindex failed to insert chunk %zu for %s: %s\n",
+                i, doc_id, ir ? PQresultErrorMessage(ir) : PQerrorMessage(conn)
+            );
+            if (ir) PQclear(ir);
+            ok = false;
+            break;
+        }
+        PQclear(ir);
+    }
+
+    PGresult *sp_end = PQexec(conn, ok ? "RELEASE SAVEPOINT docs_reindex_sp" : "ROLLBACK TO SAVEPOINT docs_reindex_sp");
+    if (sp_end) PQclear(sp_end);
+
+    prospecta_embed_result_free(&eres);
+    jmin_free(cdom);
+}
+
 static void handle_doc_put(
     prospecta_http_response_t *res,
     prospecta_ep_lookup_ctx_t *ctx,
@@ -2212,6 +2395,10 @@ static void handle_doc_put(
             }
             PQclear(ir);
         }
+    }
+
+    if (strcmp(put_status, "created") == 0 || strcmp(put_status, "updated") == 0) {
+        reindex_doc_memory_items(conn, ctx->embed_client, bank, doc_id, content, meta_json, tags_pg);
     }
 
     PGresult *cm = PQexec(conn, "COMMIT");

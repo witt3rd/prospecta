@@ -834,9 +834,17 @@ class TestNativeEpLookup(unittest.TestCase):
             "head_text": "",
             "head_sha": "",
             "rev1_delta": "",
+            "deleted_chunks": 0,
+            "inserted_chunks": [],
         }
 
         def pg_handler(sql: str, params: list[str | None]) -> dict[str, Any]:
+            if "DELETE FROM memory_items" in sql:
+                state["deleted_chunks"] += 1
+                return {"cols": [], "rows": [], "tag": "DELETE 1"}
+            if "INSERT INTO memory_items" in sql:
+                state["inserted_chunks"].append({"bank": params[0], "doc_id": params[1], "content": params[2], "vec": params[4]})
+                return {"cols": [], "rows": [], "tag": "INSERT 0 1"}
             if "FROM banks WHERE bank_id" in sql:
                 if params[0] == "docs-bank":
                     return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [["docs-bank", "3", "task_domain", "{}"]]}
@@ -891,7 +899,8 @@ class TestNativeEpLookup(unittest.TestCase):
                 }
             return {"cols": [], "rows": []}
 
-        pg, pool, embed_client, srv, _ctx, port = self._start_stack(pg_handler)
+        embed_srv = _MockEmbedServer(dims=3)
+        pg, pool, embed_client, srv, _ctx, port = self._start_stack(pg_handler, embed_url=embed_srv.base_url)
         try:
             # POST /docs/put v1 (created)
             st, p1 = self._http_post(
@@ -961,8 +970,16 @@ class TestNativeEpLookup(unittest.TestCase):
             self.assertEqual(st, 200, dh)
             self.assertEqual(len(dh["history"]), 2)
             self.assertEqual(dh["history"][0]["rev"], 2)
+
+            # Verify POST /docs/put reindexed memory_items for both v1 (created) and v2 (updated)
+            self.assertEqual(state["deleted_chunks"], 2)
+            self.assertEqual(len(state["inserted_chunks"]), 2)
+            self.assertEqual(state["inserted_chunks"][0]["content"], v1_text.strip())
+            self.assertEqual(state["inserted_chunks"][1]["content"], v2_text.strip())
+            self.assertTrue(state["inserted_chunks"][1]["vec"].startswith("[1"))
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
+            embed_srv.close()
 
 
 if __name__ == "__main__":
