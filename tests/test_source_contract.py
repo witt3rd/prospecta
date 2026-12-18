@@ -120,6 +120,18 @@ def test_deleted_marker_and_vanished_record_retire(env):
     assert _q(url, "SELECT count(*) FROM prospecta_shared.memory_items")[0][0] == 0
 
 
+def test_source_reference_is_not_a_file_or_note(env):
+    url, mem, ix = env
+    _note(url, 1)
+    ix.index_record('note', '1')
+    before = _items(url, '1')
+    assert before
+    mem.retain('A separate note', source='note:1')
+    assert mem.remove_documents(['note:1']) == 1
+    assert _items(url, '1') == before
+    assert ix.index_record('note', '1').status == 'unchanged'
+
+
 def test_remove_record_explicit(env):
     url, mem, ix = env
     _note(url, 1)

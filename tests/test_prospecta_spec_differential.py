@@ -2102,46 +2102,22 @@ class TestSourceContractDifferential(unittest.TestCase):
             ("note", "proj-a", "r-orphan", "v1"),
             ("note", "proj-a", 'doc:["proj-a", "Doc1"]', "doc-v2"),
         ]
-        doc_states = {
-            'doc:["proj-a", "Doc1"]': {"revision": "doc-v2"},
-        }
-
-        class _FakeCovPool:
-            max_size = 1
-
-            class _FakeConn:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *exc):
-                    return False
-
-                def execute(self, sql, params=None):
-                    class _Res:
-                        def __init__(self, rows):
-                            self._rows = rows
-
-                        def fetchall(self):
-                            return self._rows
-
-                    s = " ".join(sql.split()).lower()
-                    if "from source_refs" in s:
-                        return _Res(ref_rows)
-                    return _Res(host_rows)
-
-                def rollback(self):
-                    pass
-
-            def connection(self):
-                return self._FakeConn()
-
-        class _FakeMem:
-            _default_bank_id = "bank-cov"
-            _pool = _FakeCovPool()
-
-        indexer = source.SourceIndexer(_FakeMem(), source.SourceConfig(schema="host_app"))
-        indexer._document_state = lambda k, rid: doc_states.get(rid)
-        py_covs = indexer.coverage(kind="note", project="proj-a")
+        # Synthesize the single snapshot returned by the host/derived join.
+        import hashlib
+        import contextlib
+        group_rev = hashlib.sha256(json.dumps([['r1', 'v1']]).encode()).hexdigest()
+        ref_rows[-1] = (*ref_rows[-1][:3], group_rev)
+        doc_states = {ref_rows[-1][2]: {'revision': group_rev}}
+        have = {rid: rev for k, p, rid, rev in ref_rows}
+        joined = [[k, rid, rev, 'Doc1' if rid == 'r1' else None, None, None, p, None, None,
+                   'gone' if gone else None, have.get(rid), 'f'] for k, p, rid, rev, gone in host_rows]
+        joined.extend([k, rid, None, None, None, None, p, None, None, None, rev, 't']
+                      for k, p, rid, rev in ref_rows if rid not in {h[2] for h in host_rows})
+        mem = mock.Mock(_default_bank_id='bank-cov')
+        mem._pool.connection.return_value = contextlib.nullcontext(None)
+        indexer = source.SourceIndexer(mem, source.SourceConfig(schema='host_app'))
+        with mock.patch('prospecta._engine._sql', return_value={'rows': joined}):
+            py_covs = indexer.coverage(kind='note', project='proj-a')
         self.assertEqual(len(py_covs), 1)
         py_cov = py_covs[0]
 

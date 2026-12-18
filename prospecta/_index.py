@@ -430,6 +430,7 @@ def _delete_prior_docs_at_source_diff_hash(
             DELETE FROM documents
             WHERE bank_id = %(bank_id)s
               AND NOT versioned
+              AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)
               AND source = %(source)s
               AND id <> %(keep)s
             """,

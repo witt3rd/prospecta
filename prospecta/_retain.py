@@ -107,7 +107,8 @@ def retain(
             _lock_note(cur, bank_id, resolved_source, content_hash)
             cur.execute(
                 "SELECT id, source FROM documents "
-                "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s",
+                "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s "
+                "AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
                 {"bank_id": bank_id, "content_hash": content_hash},
             )
             row = cur.fetchone()
@@ -338,6 +339,7 @@ def _refresh_document(
                 person = %(person)s, source_kind = %(source_kind)s,
                 updated_at = now()
             WHERE id = %(id)s AND NOT versioned
+              AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)
             """,
             {
                 "id": document_id,
