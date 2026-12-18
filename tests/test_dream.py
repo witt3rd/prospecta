@@ -101,6 +101,7 @@ class _FakeDreamCursor:
                 )
             self._all = rows[:limit]
         elif "update documents set document_metadata" in s:
+            self.rowcount = 1
             meta_patch = json.loads(params[0])
             b = params[1]
             doc_id = str(params[2])
@@ -389,6 +390,22 @@ class TestDreamEngine(unittest.TestCase):
         self.assertEqual(c.canonical.document_id, "d1")
         self.assertEqual({d.document_id for d in c.duplicates}, {"d2", "d3"})
         self.assertEqual(c.match_signals, ("exact_tsv", "pgvector"))
+
+    def test_preview_of_apply_has_no_effects(self):
+        from prospecta.dream import _call_dream_json, plan_dream
+
+        note = NoteSnapshot(bank_id='trial', document_id='lamp', source='a', content='lamp', harmful=1)
+        _, proposals = plan_dream([note], bank_id='trial', profile='task_domain', dry_run=False)
+        self.assertTrue(proposals[0].auto_apply_allowed)
+        self.assertFalse(proposals[0].dry_run)
+        self.assertFalse(proposals[0].applied)
+        payload = dict(bank_id='trial', profile='task_domain', stored={}, dry_run=False,
+                       include_superseded=False, include_harmful=True, as_of=1,
+                       cosine_threshold=0.9, jaccard_threshold=0.85,
+                       notes=[dict(document_id='lamp', harmful=1)])
+        for preview, expected in [(True, []), (False, ['feedback'])]:
+            wire = _call_dream_json('prospecta_lean_dream_python', dict(payload, preview=preview))
+            self.assertEqual([step['op'] for step in wire['steps']], expected)
 
     def test_dry_run_default_emits_typed_proposals_without_mutating(self):
         state = _sample_state()

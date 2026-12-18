@@ -114,6 +114,7 @@ class _FakeWindowCursor:
                 )
             self._all = rows[:limit]
         elif "update documents" in s:
+            self.rowcount = 1
             self._state["document_updates"].append(params)
         elif "insert into recall_feedback" in s:
             self._state["feedback"].append(

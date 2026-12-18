@@ -37,7 +37,7 @@ def Item.sources (i : Item) := i.note :: i.duplicates
 def authorize (r : Request) (i : Item) : Item :=
   { i with decision := applyProposal r.dry r.profile r.stored i.decision }
 
-def plan (r : Request) (notes : List ClusterNoteView) : List Item :=
+def propose (r : Request) (notes : List ClusterNoteView) : List Item :=
   let window := effectiveWindow (effectiveProfileConfig r.profile r.stored)
   let active := filterClusterNotes (notes.filter fun n => inTrailingWindow window r.asOf n.note)
     r.superseded r.harmful
@@ -50,7 +50,10 @@ def plan (r : Request) (notes : List ClusterNoteView) : List Item :=
   let proposals := singles.flatMap fun n =>
     (planNoteProposals r.bank r.profile r.stored r.target r.dry r.promoteMin r.asOf [n.note]).map
       fun p => Item.mk p n.note none
-  (merges ++ proposals).map (authorize r)
+  merges ++ proposals
+
+def plan (r : Request) (notes : List ClusterNoteView) : List Item :=
+  (propose r notes).map (authorize r)
 
 /-- Report only matching edges, using exactly the same vectors and predicates
     as clustering. Round half up to millionths, without a floating point cutoff.

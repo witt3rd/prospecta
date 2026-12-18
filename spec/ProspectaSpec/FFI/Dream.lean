@@ -385,9 +385,16 @@ private def render (r : Request) (profile : String) (dates : Std.HashMap String 
     ("blocked_reason", optStrJson (p.blockedReason?.map DreamBlockReason.toString)),
     ("evidence", evidence r i dates), ("provenance", provenance i profile)]
 
-private def steps (r : Request) (i : Item) : List Json :=
+private def annotationSql (python : Bool) : String :=
+  let slot := fun (n : Nat) => if python then "%s" else "$" ++ toString n
+  "UPDATE documents SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || " ++
+    slot 1 ++ "::jsonb, updated_at = now() WHERE bank_id = " ++ slot 2 ++ " AND id = " ++
+    slot 3 ++ "::uuid AND NOT versioned"
+
+private def steps (python : Bool) (profile : String) (r : Request) (i : Item) : List Json :=
   let id := identifier i
   let context := Json.mkObj [("dream_action", .str i.decision.kind.toString), ("proposal_id", .str id)]
+  let context := if python then context.setObjVal! "provenance" (provenance i profile) else context
   let payload := match i.decision.kind with
     | .merge => context.mergeObj (Json.mkObj [("canonical_document_id", .str i.note.documentId),
         ("canonical_source", .str i.note.source)])
@@ -398,13 +405,42 @@ private def steps (r : Request) (i : Item) : List Json :=
       let patch := Json.mkObj [("merged_from_ids", strings (ds.map (·.documentId))),
         ("merged_from_sources", strings (ds.map (·.source)))]
       Json.mkObj [("op", .str "annotate"), ("document_id", .str n.documentId), ("metadata", .str patch.compress),
-        ("sql", .str "UPDATE documents SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE bank_id = $2 AND id = $3::uuid AND NOT versioned")]
+        ("sql", .str (annotationSql python))]
     | .promote n target => Json.mkObj [("op", .str "promote"), ("document_id", .str n.documentId),
         ("target", .str target)]
     | .supersede n => Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
         ("signal", .str "superseded"), ("context", .str payload.compress)]
 
-private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String) : Except String Json := do
+private def proposalCounts (ps : List DreamProposal) : Json :=
+  let applied := ps.filter (·.applied)
+  let count := fun (xs : List DreamProposal) k => countJson (xs.countP (fun p => p.kind == k))
+  Json.mkObj [("total_proposals", countJson ps.length),
+    ("merge", count ps .merge), ("retire", count ps .retire), ("promote_from_staging", count ps .promoteFromStaging),
+    ("applied_total", countJson applied.length), ("applied_merge", count applied .merge),
+    ("applied_retire", count applied .retire), ("applied_promote_from_staging", count applied .promoteFromStaging),
+    ("blocked", countJson (ps.countP fun p => p.blockedReason?.isSome))]
+
+/-- DreamReport is mutable in Python. Recompute from its current decisions. -/
+@[export prospecta_lean_dream_counts]
+public def countsJson (raw : String) : String :=
+  let result : Except String Json := do
+    let ps ← (← (← Json.parse raw).getArr?).toList.mapM decodeDreamProposal
+    return proposalCounts ps
+  match result with
+  | .ok j => j.compress
+  | .error e => errJson e
+
+/-- `prospecta/dream.py:plan_dream`: "Return proposals, never applied, even
+    when previewing an apply request." The wire plan must expose no effects
+    even if a caller passes an already authorized decision to the renderer. -/
+private def wireEffects (preview python : Bool) (profile : String) (r : Request) (items : List Item) : Array Json :=
+  if preview then #[] else (items.flatMap (steps python profile r)).toArray
+
+private theorem preview_no_effects (profile : String) (r : Request) (items : List Item) :
+    wireEffects true true profile r items = #[] := rfl
+
+private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String)
+    (python := false) (preview := false) : Except String Json := do
   let profile ← (← getRequiredField req "profile").getStr?
   let r : Request := {
     bank := ← (← getRequiredField req "bank_id").getStr?
@@ -418,27 +454,23 @@ private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.Has
     harmful := ← (← getRequiredField req "include_harmful").getBool?
     cosine := ← decodeExactRat (← getRequiredField req "cosine_threshold")
     jaccard := ← decodeExactRat (← getRequiredField req "jaccard_threshold") }
-  let items := plan r notes
+  let items := if preview then propose r notes else plan r notes
   let ps := items.map (·.decision)
-  let applied := ps.filter (·.applied)
-  let count := fun (xs : List DreamProposal) k => countJson (xs.countP (fun p => p.kind == k))
+  let counts := proposalCounts ps
   let sup := notes.countP (·.isSuperseded)
   let harm := notes.countP (fun n => !n.isSuperseded && n.isHarmful)
-  let base := [("notes_scanned", countJson notes.length), ("clusters_found", count ps .merge)]
+  let base := [("notes_scanned", countJson notes.length), ("clusters_found", counts.getObjValD "merge")]
   let summary := Json.mkObj (base ++ [
     ("notes_active", countJson (notes.length - sup)), ("notes_superseded", countJson sup),
     ("notes_harmful", countJson harm), ("superseded_excluded", countJson (if r.superseded then 0 else sup)),
-    ("harmful_excluded", countJson (if r.harmful then 0 else harm)), ("total_proposals", countJson ps.length),
-    ("merge", count ps .merge), ("retire", count ps .retire), ("promote_from_staging", count ps .promoteFromStaging),
-    ("applied_total", countJson applied.length), ("applied_merge", count applied .merge),
-    ("applied_retire", count applied .retire), ("applied_promote_from_staging", count applied .promoteFromStaging),
-    ("blocked", countJson (ps.countP fun p => p.blockedReason?.isSome))])
+    ("harmful_excluded", countJson (if r.harmful then 0 else harm))])
+  let summary := summary.mergeObj counts
   let report := Json.mkObj (base ++ [("status", .str "ok"), ("bank_id", .str r.bank), ("profile", .str profile),
     ("target_bank_id", optStrJson r.target), ("dry_run", .bool r.dry), ("include_superseded", .bool r.superseded),
     ("include_harmful", .bool r.harmful), ("summary", summary),
     ("proposals", .arr (items.map (render r profile dates)).toArray)])
   return Json.mkObj [("status", .str "ok"), ("report", .str report.compress),
-    ("steps", .arr (items.flatMap (steps r)).toArray)]
+    ("steps", .arr (wireEffects preview python profile r items))]
 
 @[export prospecta_lean_dream_target_allowed]
 public def targetAllowed (profile : String) : Bool :=
@@ -512,17 +544,24 @@ public def runRows (raw : String) (rows : Array (Array (Option String))) : Strin
   | .ok obj => obj.compress
   | .error _ => errJson "invalid dream snapshot"
 
-private def runFixture (req : Json) : Except String Json := do
+private def runNotes (python : Bool) (req : Json) : Except String Json := do
   let rows ← (← getRequiredField req "notes").getArr?
   let notes ← rows.toList.mapM decodeClusterNoteView
   let mut dates : Std.HashMap String String := {}
   for j in rows do
     if let some d ← decodeOptStr j "date" then dates := dates.insert (← (j.getObjValD "document_id").getStr?) d
-  runPlan req notes dates
+  let preview := python && (← decodeOptBool req "preview").getD false
+  runPlan req notes dates python preview
+
+@[export prospecta_lean_dream_python]
+public def pythonJson (raw : String) : String :=
+  match Json.parse raw >>= runNotes true with
+  | .ok j => j.compress
+  | .error e => errJson e
 
 @[export prospecta_lean_dream_run]
 public def runJson (raw : String) : String :=
-  match Json.parse raw >>= runFixture with
+  match Json.parse raw >>= runNotes false with
   | .ok j => j.compress
   | .error e => errJson e
 
@@ -531,7 +570,11 @@ private def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_docum
 @[export prospecta_lean_dream_context]
 public def contextJson (raw id : String) : String :=
   match Json.parse raw with
-  | .ok (.obj o) => (withReceipt (.obj o) id).compress
+  | .ok (.obj o) =>
+    let ctx := withReceipt (.obj o) id
+    match ctx.getObjValD "provenance" with
+    | .obj fields => (ctx.setObjVal! "provenance" (withReceipt (.obj fields) id)).compress
+    | _ => ctx.compress
   | _ => ""
 
 /-- Finalize before COMMIT. Every applied promotion needs exactly one receipt,

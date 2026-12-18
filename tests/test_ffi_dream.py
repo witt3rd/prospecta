@@ -61,16 +61,15 @@ from prospecta.dream import (  # noqa: E402
     DEFAULT_PROMOTE_USED_MIN,
     REVIEW_HARMFUL_MIN,
     REVIEW_RECALLED_WITHOUT_USE_MIN,
-    DreamProposal,
     NoteSnapshot,
-    _apply_proposals,
+    run_dream,
     cluster_near_duplicates,
     plan_dream,
 )
 
 
 class _FakeConn:
-    """Minimal stub connection for `_apply_proposals` parity checks."""
+    """Minimal stub connection for `run_dream` parity checks."""
 
     class _FakeCursor:
         def __enter__(self):
@@ -382,29 +381,13 @@ class TestFFIDreamParity(unittest.TestCase):
 
         for (profile, stored, dry_run), lean_resp in zip(scenarios, resp["results"]):
             self.assertEqual(lean_resp["status"], "ok", msg=lean_resp)
-            py_prop = DreamProposal(
-                proposal_id="forged-1",
-                kind="retire",
-                bank_id="diary-bank",
-                target_bank_id=None,
-                action="retire_note",
-                reason="harmful_feedback",
-                dry_run=dry_run,
-                applied=False,
-                auto_apply_allowed=True,
-                blocked_reason=None,
-                evidence={},
-                provenance={"source_document_ids": [note.document_id]},
-            )
-            if not dry_run:
-                _apply_proposals(
-                    _FakeConn(),
-                    bank_id="diary-bank",
-                    profile=profile,
-                    profile_config=stored,
-                    proposals=[py_prop],
-                    notes_by_id={note.document_id: note},
-                )
+            # Compare the forged input to the compiled application policy against
+            # the real production path, which now accepts only source notes.
+            from unittest.mock import patch
+            with patch('prospecta.dream.fetch_dream_notes', return_value=(profile, stored, [note])):
+                report = run_dream(_FakeConn(), bank_id='diary-bank', dry_run=dry_run)
+            py_prop, = report.proposals
+
             lp = lean_resp["proposals"][0]
             self.assertEqual(lp["applied"], py_prop.applied)
             self.assertEqual(lp["auto_apply_allowed"], py_prop.auto_apply_allowed)

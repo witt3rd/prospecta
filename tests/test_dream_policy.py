@@ -8,7 +8,7 @@ Covers:
   - lived_experience with stored auto_retire=True still blocks retire proposals
     (`lived_experience_protected`) because effective_profile_config enforces the invariant
   - task_domain with default profile_config ({}) allows auto-retire when dry_run=False
-  - belt-and-suspenders guard in _apply_proposals blocks retire even if auto_apply_allowed=True
+  - a mutated preview cannot authorize a blocked retirement
 
 Uses unittest + invented examples only (also pytest-compatible).
 """
@@ -54,9 +54,7 @@ def _ensure_dream_importable():
 _ensure_dream_importable()
 
 from prospecta.dream import (  # noqa: E402
-    DreamProposal,
     NoteSnapshot,
-    _apply_proposals,
     plan_dream,
     run_dream,
 )
@@ -114,6 +112,7 @@ class _FakePolicyCursor:
                 )
             self._all = rows[:limit]
         elif "update documents" in s:
+            self.rowcount = 1
             self._state["document_updates"].append(params)
         elif "insert into recall_feedback" in s:
             self._state["feedback"].append(
@@ -404,31 +403,18 @@ class TestDreamAutoRetirePolicy(unittest.TestCase):
         self.assertFalse(proposals[0].auto_apply_allowed)
         self.assertEqual(proposals[0].blocked_reason, "auto_retire_disabled")
 
-        # Simulate a proposal forged with auto_apply_allowed=True: _apply_proposals still blocks it.
-        forged = DreamProposal(
-            proposal_id="forged-1",
-            kind="retire",
-            bank_id="task-no-retire",
-            target_bank_id=None,
-            action="retire_note",
-            reason="harmful_feedback",
-            dry_run=False,
-            applied=False,
-            auto_apply_allowed=True,
-            blocked_reason=None,
-            evidence={},
-            provenance={"source_document_ids": [note.document_id]},
-        )
+        # Mutating the public proposal cannot authorize an effect. The actual
+        # run must plan from its own snapshot, not execute this forged object.
+        self.assertFalse(proposals[0].applied)
+        proposals[0].auto_apply_allowed = True
+        proposals[0].blocked_reason = None
         state = _policy_state()
-        conn = _FakePolicyConn(state)
-        _apply_proposals(
-            conn,
-            bank_id="task-no-retire",
-            profile="task_domain",
-            profile_config={"auto_retire": False},
-            proposals=[forged],
-            notes_by_id={note.document_id: note},
-        )
+        from unittest.mock import patch
+        with patch('prospecta.dream.fetch_dream_notes', return_value=(
+            'task_domain', {'auto_retire': False}, [note]
+        )):
+            result = run_dream(_FakePolicyConn(state), bank_id='task-no-retire', dry_run=False)
+        forged, = result.proposals
         self.assertFalse(forged.auto_apply_allowed)
         self.assertFalse(forged.applied)
         self.assertEqual(forged.blocked_reason, "auto_retire_disabled")

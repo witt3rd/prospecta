@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import ctypes
 import datetime
-import hashlib
 import json
 import math
 import re
@@ -141,28 +140,7 @@ def parse_exact_tsv(val: Any, *, fallback_text: str | None = None) -> frozenset[
     return frozenset()
 
 
-def _sanitize_stored_config(profile_config: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(profile_config, dict):
-        return {}
-    out: dict[str, Any] = {}
-    if isinstance(profile_config.get("recall_allowed"), bool):
-        out["recall_allowed"] = profile_config["recall_allowed"]
-    if isinstance(profile_config.get("auto_retire"), bool):
-        out["auto_retire"] = profile_config["auto_retire"]
-    if isinstance(profile_config.get("promote_to"), str):
-        out["promote_to"] = profile_config["promote_to"]
-    ret = profile_config.get("retention_days")
-    if isinstance(ret, int) and not isinstance(ret, bool):
-        out["retention_days"] = ret
-    win = profile_config.get("window")
-    if isinstance(win, int) and not isinstance(win, bool):
-        out["window"] = win
-    return out
-
-
-def _proposal_id(kind: str, bank_id: str, doc_ids: Sequence[str]) -> str:
-    payload = f"{kind}:{bank_id}:{','.join(sorted(doc_ids))}"
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+_NOTE_COUNTS = ('notes_active', 'notes_superseded', 'notes_harmful', 'superseded_excluded', 'harmful_excluded')
 
 
 @dataclass(frozen=True)
@@ -260,33 +238,12 @@ class DreamReport:
     harmful_excluded: int = 0
 
     def summary(self) -> dict[str, int]:
-        by_kind = {k: 0 for k in PROPOSAL_TYPES}
-        applied_by_kind = {k: 0 for k in PROPOSAL_TYPES}
-        blocked = 0
-        for p in self.proposals:
-            by_kind[p.kind] = by_kind.get(p.kind, 0) + 1
-            if p.applied:
-                applied_by_kind[p.kind] = applied_by_kind.get(p.kind, 0) + 1
-            if p.blocked_reason is not None:
-                blocked += 1
-        return {
-            "notes_scanned": self.notes_scanned,
-            "notes_active": self.notes_active,
-            "notes_superseded": self.notes_superseded,
-            "notes_harmful": self.notes_harmful,
-            "superseded_excluded": self.superseded_excluded,
-            "harmful_excluded": self.harmful_excluded,
-            "clusters_found": self.clusters_found,
-            "total_proposals": len(self.proposals),
-            "merge": by_kind["merge"],
-            "retire": by_kind["retire"],
-            "promote_from_staging": by_kind["promote_from_staging"],
-            "applied_total": sum(applied_by_kind.values()),
-            "applied_merge": applied_by_kind["merge"],
-            "applied_retire": applied_by_kind["retire"],
-            "applied_promote_from_staging": applied_by_kind["promote_from_staging"],
-            "blocked": blocked,
-        }
+        lib = load_core_library(auto_build=True, verify_abi=True)
+        counts = _call_lean_json(lib, 'prospecta_lean_dream_counts', [p.to_dict() for p in self.proposals])
+        if 'error' in counts:
+            raise ValueError(counts['error'])
+        return {'notes_scanned': self.notes_scanned, 'clusters_found': self.clusters_found,
+                **{k: getattr(self, k) for k in _NOTE_COUNTS}, **counts}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -326,6 +283,7 @@ def _lean_note_payload(note: NoteSnapshot, *, include_cluster_fields: bool = Fal
         "used": int(note.used),
         "harmful": int(note.harmful),
         "verification_status": note.verification_status,
+        "date": d.isoformat() if d is not None else None,
         "created_on_days": d.toordinal() if d is not None else None,
     }
     if include_cluster_fields:
@@ -390,179 +348,34 @@ def plan_dream(
     include_harmful: bool = True,
     as_of_date: datetime.date | None = None,
 ) -> tuple[list[DreamCluster], list[DreamProposal]]:
-    """Build typed merge, retire, and promote_from_staging proposals via Lean FFI (`ProspectaSpec.FFI.Dream`)."""
-    eff_cfg = effective_profile_config(profile, profile_config)
-    stored_sanitized = _sanitize_stored_config(profile_config)
-    today_date = as_of_date if as_of_date is not None else _today_in_tz()
-    as_of_days = today_date.toordinal()
-
-    win_resp = _call_dream_json(
-        "prospecta_lean_dream_plan_note_proposals_json",
-        {
-            "bank_id": bank_id,
-            "profile": profile,
-            "stored": stored_sanitized,
-            "target_bank_id": target_bank_id,
-            "dry_run": bool(dry_run),
-            "promote_used_min": int(promote_used_min),
-            "as_of": as_of_days,
-            "notes": [_lean_note_payload(n) for n in notes],
-        },
-    )
-    windowed_ids = set(win_resp["windowed_doc_ids"])
-    windowed_notes = [n for n in notes if n.document_id in windowed_ids]
-
-    clusters = cluster_near_duplicates(
-        windowed_notes,
-        cosine_threshold=cosine_threshold,
-        jaccard_threshold=jaccard_threshold,
-        include_superseded=include_superseded,
-        include_harmful=include_harmful,
-    )
-    proposals: list[DreamProposal] = []
-    duplicate_doc_ids: set[str] = set()
-
-    for c in clusters:
-        dup_ids = [d.document_id for d in c.duplicates]
-        dup_sources = [d.source for d in c.duplicates]
-        duplicate_doc_ids.update(dup_ids)
-        all_ids = [c.canonical.document_id, *dup_ids]
-        all_sources = [c.canonical.source, *dup_sources]
-        proposals.append(
-            DreamProposal(
-                proposal_id=_proposal_id("merge", bank_id, all_ids),
-                kind="merge",
-                bank_id=bank_id,
-                target_bank_id=bank_id,
-                action="merge_cluster",
-                reason="near_duplicate_cluster",
-                dry_run=dry_run,
-                applied=False,
-                auto_apply_allowed=True,
-                blocked_reason=None,
-                evidence={
-                    "cluster_size": len(c.notes),
-                    "max_cosine": c.max_cosine,
-                    "max_exact_jaccard": c.max_exact_jaccard,
-                    "match_signals": list(c.match_signals),
-                    "canonical_accounting": {
-                        "considered": c.canonical.considered,
-                        "recalled": c.canonical.recalled,
-                        "used": c.canonical.used,
-                        "harmful": c.canonical.harmful,
-                        "verification_status": c.canonical.verification_status,
-                    },
-                },
-                provenance={
-                    "canonical_document_id": c.canonical.document_id,
-                    "canonical_source": c.canonical.source,
-                    "merged_document_ids": dup_ids,
-                    "merged_sources": dup_sources,
-                    "source_document_ids": all_ids,
-                    "sources": all_sources,
-                    "preserved": True,
-                },
-            )
-        )
-
-    eligible_notes = [
-        n
-        for n in sorted(windowed_notes, key=lambda x: (x.source, x.document_id))
-        if n.document_id not in duplicate_doc_ids
-        and (not n.is_superseded or include_superseded)
-        and (not n.is_harmful or include_harmful)
-    ]
-    retention_days = eff_cfg.get("retention_days")
-
-    for n in eligible_notes:
-        note_resp = _call_dream_json(
-            "prospecta_lean_dream_plan_note_proposals_json",
-            {
-                "bank_id": bank_id,
-                "profile": profile,
-                "stored": stored_sanitized,
-                "target_bank_id": target_bank_id,
-                "dry_run": bool(dry_run),
-                "promote_used_min": int(promote_used_min),
-                "as_of": as_of_days,
-                "notes": [_lean_note_payload(n)],
-            },
-        )
-        if not note_resp["proposals"]:
-            continue
-        lp = note_resp["proposals"][0]
-        kind = lp["kind"]
-
-        if kind == "retire":
-            retire_reason = lp["retire_reason"]
-            evidence: dict[str, Any] = {
-                "considered": n.considered,
-                "recalled": n.recalled,
-                "used": n.used,
-                "harmful": n.harmful,
-                "verification_status": n.verification_status,
-            }
-            if retire_reason == "retention_expired":
-                note_day = _note_date(n)
-                evidence["retention_days"] = retention_days
-                evidence["age_days"] = (today_date - note_day).days if note_day is not None else None
-                evidence["note_date"] = note_day.isoformat() if note_day is not None else None
-            proposals.append(
-                DreamProposal(
-                    proposal_id=_proposal_id("retire", bank_id, [n.document_id]),
-                    kind="retire",
-                    bank_id=lp["bank_id"],
-                    target_bank_id=lp["target_bank_id"],
-                    action="retire_note",
-                    reason=retire_reason,
-                    dry_run=lp["dry_run"],
-                    applied=lp["applied"],
-                    auto_apply_allowed=lp["auto_apply_allowed"],
-                    blocked_reason=lp["blocked_reason"],
-                    evidence=evidence,
-                    provenance={
-                        "source_document_ids": [n.document_id],
-                        "sources": [n.source],
-                        "origin_bank_id": bank_id,
-                        "origin_profile": profile,
-                        "preserved": True,
-                    },
-                )
-            )
-        elif kind == "promote_from_staging":
-            proposals.append(
-                DreamProposal(
-                    proposal_id=_proposal_id("promote_from_staging", bank_id, [n.document_id]),
-                    kind="promote_from_staging",
-                    bank_id=lp["bank_id"],
-                    target_bank_id=lp["target_bank_id"],
-                    action="promote_note",
-                    reason=lp["promote_reason"],
-                    dry_run=lp["dry_run"],
-                    applied=lp["applied"],
-                    auto_apply_allowed=lp["auto_apply_allowed"],
-                    blocked_reason=lp["blocked_reason"],
-                    evidence={
-                        "considered": n.considered,
-                        "recalled": n.recalled,
-                        "used": n.used,
-                        "harmful": n.harmful,
-                        "verification_status": n.verification_status,
-                    },
-                    provenance={
-                        "source_document_ids": [n.document_id],
-                        "sources": [n.source],
-                        "origin_bank_id": bank_id,
-                        "origin_document_id": n.document_id,
-                        "origin_source": n.source,
-                        "origin_profile": profile,
-                        "target_bank_id": lp["target_bank_id"],
-                        "preserved": True,
-                    },
-                )
-            )
-
+    """Return proposals, never applied, even when previewing an apply request."""
+    effective_profile_config(profile, profile_config)  # validate the supplied profile
+    result = _compile(notes, bank_id, profile, profile_config, target_bank_id, dry_run,
+                      cosine_threshold, jaccard_threshold, promote_used_min, include_superseded,
+                      include_harmful, as_of_date, preview=True)
+    report = json.loads(result['report'])
+    proposals = [DreamProposal(**p) for p in report['proposals']]
+    by_id = {n.document_id: n for n in notes}
+    clusters = []
+    for p in proposals:
+        if p.kind == 'merge':
+            ranked = [by_id[key] for key in p.provenance['source_document_ids']]
+            clusters.append(DreamCluster(ranked, ranked[0], ranked[1:],
+                                        float(p.evidence['max_cosine']), float(p.evidence['max_exact_jaccard']),
+                                        tuple(p.evidence['match_signals'])))
     return clusters, proposals
+
+
+def _compile(notes, bank, profile, stored, target, dry_run, cosine, jaccard, promote_min,
+             superseded, harmful, as_of, *, preview):
+    return _call_dream_json('prospecta_lean_dream_python', {
+        'bank_id': bank, 'profile': profile, 'stored': stored or {}, 'target_bank_id': target,
+        'dry_run': dry_run, 'preview': preview, 'cosine_threshold': float(cosine),
+        'jaccard_threshold': float(jaccard), 'promote_used_min': promote_min,
+        'include_superseded': superseded, 'include_harmful': harmful,
+        'as_of': (as_of or _today_in_tz()).toordinal(),
+        'notes': [_lean_note_payload(n, include_cluster_fields=True) for n in notes],
+    })
 
 
 def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) -> tuple[str, dict[str, Any], list[NoteSnapshot]]:
@@ -616,126 +429,43 @@ def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) ->
     return profile, profile_config, notes
 
 
-def _apply_proposals(
-    conn,
-    *,
-    bank_id: str,
-    profile: str,
-    profile_config: dict[str, Any] | None = None,
-    proposals: list[DreamProposal],
-    notes_by_id: dict[str, NoteSnapshot],
-    promote_fn: Callable[[NoteSnapshot, str], str] | None = None,
-) -> None:
-    """Apply eligible proposals when dry_run=False. Policy enforcement delegated to Lean FFI (`applyProposals`)."""
-    if not proposals:
-        return
-    resp = _call_dream_json(
-        "prospecta_lean_dream_apply_proposals_json",
-        {
-            "dry_run": False,
-            "profile": profile,
-            "stored": _sanitize_stored_config(profile_config),
-            "proposals": [
-                {
-                    "kind": p.kind,
-                    "bank_id": p.bank_id,
-                    "target_bank_id": p.target_bank_id,
-                    "dry_run": p.dry_run,
-                    "applied": p.applied,
-                    "auto_apply_allowed": p.auto_apply_allowed,
-                    "blocked_reason": p.blocked_reason,
-                    "retire_reason": p.reason if p.kind == "retire" else None,
-                    "promote_reason": p.reason if p.kind == "promote_from_staging" else None,
-                }
-                for p in proposals
-            ],
-        },
-    )
-    for p, lp in zip(proposals, resp["proposals"]):
-        p.auto_apply_allowed = lp["auto_apply_allowed"]
-        p.blocked_reason = lp["blocked_reason"]
-        if not lp["applied"]:
-            p.applied = False
-            continue
-
-        if p.kind == "merge":
-            canon_id = p.provenance["canonical_document_id"]
-            canon_source = p.provenance["canonical_source"]
-            dup_ids = p.provenance["merged_document_ids"]
-            dup_sources = p.provenance["merged_sources"]
+def _execute(conn, bank_id, notes, plan, promote_fn) -> DreamReport:
+    """Interpret only the compiled plan. Caller owns transaction and rollback."""
+    lib = load_core_library(auto_build=True, verify_abi=True)
+    by_id = {n.document_id: n for n in notes}
+    receipts = []
+    pending = None
+    for step in plan['steps']:
+        op, key = step['op'], step['document_id']
+        if pending is not None and (op != 'feedback' or key != pending):
+            raise RuntimeError('promotion feedback out of order')
+        if op == 'annotate':
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE documents
-                    SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || %s::jsonb,
-                        updated_at = now()
-                    WHERE bank_id = %s AND id = %s::uuid
-                    """,
-                    (
-                        json.dumps({
-                            "merged_from_ids": dup_ids,
-                            "merged_from_sources": dup_sources,
-                        }),
-                        bank_id,
-                        canon_id,
-                    ),
-                )
-            for dup_id in dup_ids:
-                record_recall_feedback(
-                    conn,
-                    bank_id=bank_id,
-                    document_id=dup_id,
-                    signal="superseded",
-                    context={
-                        "dream_action": "merge",
-                        "proposal_id": p.proposal_id,
-                        "canonical_document_id": canon_id,
-                        "canonical_source": canon_source,
-                        "provenance": p.provenance,
-                    },
-                )
-            p.applied = True
-
-        elif p.kind == "retire":
-            doc_id = p.provenance["source_document_ids"][0]
-            record_recall_feedback(
-                conn,
-                bank_id=bank_id,
-                document_id=doc_id,
-                signal="superseded",
-                context={
-                    "dream_action": "retire",
-                    "proposal_id": p.proposal_id,
-                    "reason": p.reason,
-                    "provenance": p.provenance,
-                },
-            )
-            p.applied = True
-
-        elif p.kind == "promote_from_staging":
-            target = p.target_bank_id
-            doc_id = p.provenance["origin_document_id"]
-            note = notes_by_id[doc_id]
-            promoted_id = None
-            if promote_fn is not None:
-                promoted_id = promote_fn(note, target)
-            if not promoted_id:
-                raise RuntimeError("promotion returned no document")
-            p.provenance["promoted_document_id"] = promoted_id
-            record_recall_feedback(
-                conn,
-                bank_id=bank_id,
-                document_id=doc_id,
-                signal="superseded",
-                context={
-                    "dream_action": "promote_from_staging",
-                    "proposal_id": p.proposal_id,
-                    "target_bank_id": target,
-                    "promoted_document_id": promoted_id,
-                    "provenance": p.provenance,
-                },
-            )
-            p.applied = True
+                cur.execute(step['sql'], (step['metadata'], bank_id, key))
+                if cur.rowcount != 1:
+                    raise RuntimeError('merge target unavailable')
+        elif op == 'promote':
+            receipt = promote_fn(by_id[key], step['target']) if promote_fn else None
+            if not isinstance(receipt, str) or not receipt:
+                raise RuntimeError('promotion returned no document')
+            receipts.append(receipt)
+            pending = key
+        elif op == 'feedback':
+            context = step['context']
+            if pending is not None:
+                context = _call_lean_str(lib, 'prospecta_lean_dream_context', context, receipts[-1])
+                pending = None
+            record_recall_feedback(conn, bank_id=bank_id, document_id=key,
+                                   signal=step['signal'], context=json.loads(context))
+        else:
+            raise RuntimeError('unknown dream effect')
+    if pending is not None:
+        raise RuntimeError('missing promotion feedback')
+    data = json.loads(_call_lean_str(lib, 'prospecta_lean_dream_finish', plan['report'], json.dumps(receipts)))
+    data.pop('status')
+    summary = data.pop('summary')
+    data['proposals'] = [DreamProposal(**p) for p in data['proposals']]
+    return DreamReport(**data, **{key: summary[key] for key in _NOTE_COUNTS})
 
 
 def run_dream(
@@ -775,52 +505,7 @@ def run_dream(
             if trow[1] == "staging":
                 raise ValueError(f"target bank cannot be staging: {effective_target}")
 
-    notes_superseded = sum(1 for n in notes if n.is_superseded)
-    notes_harmful = sum(1 for n in notes if not n.is_superseded and n.is_harmful)
-    notes_active = len(notes) - notes_superseded
-    superseded_excluded = 0 if include_superseded else notes_superseded
-    harmful_excluded = 0 if include_harmful else notes_harmful
-
-    clusters, proposals = plan_dream(
-        notes,
-        bank_id=bank_id,
-        profile=profile,
-        profile_config=profile_config,
-        target_bank_id=effective_target,
-        dry_run=dry_run,
-        cosine_threshold=cosine_threshold,
-        jaccard_threshold=jaccard_threshold,
-        promote_used_min=promote_used_min,
-        include_superseded=include_superseded,
-        include_harmful=include_harmful,
-        as_of_date=as_of_date,
-    )
-
-    if not dry_run:
-        notes_by_id = {n.document_id: n for n in notes}
-        _apply_proposals(
-            conn,
-            bank_id=bank_id,
-            profile=profile,
-            profile_config=profile_config,
-            proposals=proposals,
-            notes_by_id=notes_by_id,
-            promote_fn=promote_fn,
-        )
-
-    return DreamReport(
-        bank_id=bank_id,
-        profile=profile,
-        target_bank_id=effective_target,
-        dry_run=dry_run,
-        notes_scanned=len(notes),
-        clusters_found=len(clusters),
-        proposals=proposals,
-        include_superseded=bool(include_superseded),
-        include_harmful=bool(include_harmful),
-        notes_active=notes_active,
-        notes_superseded=notes_superseded,
-        notes_harmful=notes_harmful,
-        superseded_excluded=superseded_excluded,
-        harmful_excluded=harmful_excluded,
-    )
+    plan = _compile(notes, bank_id, profile, profile_config, effective_target, dry_run,
+                    cosine_threshold, jaccard_threshold, promote_used_min, include_superseded,
+                    include_harmful, as_of_date, preview=False)
+    return _execute(conn, bank_id, notes, plan, promote_fn)

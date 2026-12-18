@@ -4,7 +4,7 @@ Builds `prospecta-check` via `lake build prospecta-check` in `spec/` when `lake`
 and compares Lean specification outputs against the Python reference implementations:
   1. `prospecta._scorecut`: `rel_cut`, `split_batches`, `pool_min_rel`
   2. `prospecta.bank_defaults`: `validate_profile_config`, `effective_profile_config`
-  3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `_apply_proposals`
+  3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `run_dream`
   4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
   5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
@@ -115,9 +115,8 @@ from prospecta.docs_store import (  # noqa: E402
 )
 from prospecta.dream import (  # noqa: E402
     DEFAULT_PROMOTE_USED_MIN,
-    DreamProposal,
     NoteSnapshot,
-    _apply_proposals,
+    run_dream,
     cluster_near_duplicates,
     plan_dream,
 )
@@ -204,7 +203,7 @@ def _rat(num: int, den: int = 1) -> dict[str, int]:
 
 
 class _FakeConn:
-    """Minimal stub connection for `_apply_proposals` differential checks."""
+    """Minimal stub connection for `run_dream` differential checks."""
 
     class _FakeCursor:
         def __init__(self):
@@ -646,29 +645,12 @@ class TestDreamDifferential(unittest.TestCase):
             ("task_domain", {}, False),
             ("task_domain", {}, True),
         ]:
-            py_prop = DreamProposal(
-                proposal_id="forged-1",
-                kind="retire",
-                bank_id="diary-bank",
-                target_bank_id=None,
-                action="retire_note",
-                reason="harmful_feedback",
-                dry_run=dry_run,
-                applied=False,
-                auto_apply_allowed=True,
-                blocked_reason=None,
-                evidence={},
-                provenance={"source_document_ids": [note.document_id]},
-            )
-            if not dry_run:
-                _apply_proposals(
-                    _FakeConn(),
-                    bank_id="diary-bank",
-                    profile=profile,
-                    profile_config=stored,
-                    proposals=[py_prop],
-                    notes_by_id={note.document_id: note},
-                )
+            # Compare the forged input to the compiled application policy against
+            # the real production path, which now accepts only source notes.
+            from unittest.mock import patch
+            with patch('prospecta.dream.fetch_dream_notes', return_value=(profile, stored, [note])):
+                report = run_dream(_FakeConn(), bank_id='diary-bank', dry_run=dry_run)
+            py_prop, = report.proposals
 
             lean_resp = _run_lean(
                 {
