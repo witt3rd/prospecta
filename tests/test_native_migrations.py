@@ -843,6 +843,9 @@ class TestNativeMigrations(unittest.TestCase):
                 state["batch_0004_calls"] += 1
                 n = 2 if state["batch_0004_calls"] == 1 else 0
                 return {"cols": [], "rows": [], "tag": f"UPDATE {n}"}
+            if "pg_catalog.md5" in sql:
+                assert params == [long_bank]
+                return {"cols": ["suffix"], "rows": [[long_digest]]}
             if "SELECT bank_id, embedding_dim FROM banks" in sql:
                 return {"cols": ["bank_id", "embedding_dim"], "rows": [["main-bank", "32"], [long_bank, "64"]]}
             if "SELECT bank_id FROM banks ORDER BY bank_id" in sql:

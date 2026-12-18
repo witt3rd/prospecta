@@ -51,34 +51,6 @@ static const char *ctx_default_bank(const prospecta_ep_retain_banks_ctx_t *ctx) 
     return "default";
 }
 
-static bool is_valid_bank_id_fallback(const char *s) {
-    if (s == NULL || s[0] == '\0') {
-        return false;
-    }
-    size_t n = strlen(s);
-    if (n > 63u) {
-        return false;
-    }
-    for (size_t i = 0u; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (isalnum(c) || c == '_' || c == '-') {
-            continue;
-        }
-        return false;
-    }
-    return true;
-}
-
-static bool check_bank_id(const char *s) {
-    if (s == NULL || s[0] == '\0') {
-        return false;
-    }
-    if (prospecta_core_init() == 0) {
-        return prospecta_source_is_valid_bank_id(s) == 1;
-    }
-    return is_valid_bank_id_fallback(s);
-}
-
 static bool is_valid_iso_date(const char *s) {
     if (s == NULL || strlen(s) != 10u) {
         return false;
@@ -117,236 +89,6 @@ static bool is_allowed_retain_meta_key(const char *k, size_t klen) {
     return false;
 }
 
-/* =========================================================================
- * Minimal RFC 1321 MD5 for >63-byte Postgres index name truncation parity
- * ========================================================================= */
-
-typedef struct {
-    uint32_t state[4];
-    uint64_t count;
-    uint8_t buffer[64];
-} md5_ctx_t;
-
-static inline uint32_t md5_rotl(uint32_t x, unsigned int n) {
-    return (x << n) | (x >> (32u - n));
-}
-
-static void md5_transform(uint32_t state[4], const uint8_t block[64]) {
-    static const uint32_t k[64] = {
-        0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu,
-        0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
-        0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu,
-        0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
-        0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau,
-        0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
-        0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu,
-        0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
-        0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu,
-        0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
-        0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u,
-        0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
-        0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u,
-        0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
-        0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u,
-        0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u
-    };
-    static const unsigned int r[64] = {
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-        5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
-        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
-    };
-    uint32_t m[16];
-    for (size_t i = 0u; i < 16u; i++) {
-        m[i] = ((uint32_t)block[i * 4u]) |
-               ((uint32_t)block[i * 4u + 1u] << 8) |
-               ((uint32_t)block[i * 4u + 2u] << 16) |
-               ((uint32_t)block[i * 4u + 3u] << 24);
-    }
-    uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
-    for (size_t i = 0u; i < 64u; i++) {
-        uint32_t f, g;
-        if (i < 16u) {
-            f = (b & c) | ((~b) & d);
-            g = (uint32_t)i;
-        } else if (i < 32u) {
-            f = (d & b) | ((~d) & c);
-            g = (uint32_t)((5u * i + 1u) & 15u);
-        } else if (i < 48u) {
-            f = b ^ c ^ d;
-            g = (uint32_t)((3u * i + 5u) & 15u);
-        } else {
-            f = c ^ (b | (~d));
-            g = (uint32_t)((7u * i) & 15u);
-        }
-        uint32_t temp = d;
-        d = c;
-        c = b;
-        b = b + md5_rotl(a + f + k[i] + m[g], r[i]);
-        a = temp;
-    }
-    state[0] += a;
-    state[1] += b;
-    state[2] += c;
-    state[3] += d;
-}
-
-static void md5_init(md5_ctx_t *ctx) {
-    ctx->state[0] = 0x67452301u;
-    ctx->state[1] = 0xefcdab89u;
-    ctx->state[2] = 0x98badcfeu;
-    ctx->state[3] = 0x10325476u;
-    ctx->count = 0u;
-}
-
-static void md5_update(md5_ctx_t *ctx, const void *data, size_t len) {
-    const uint8_t *in = (const uint8_t *)data;
-    size_t idx = (size_t)(ctx->count & 63u);
-    ctx->count += (uint64_t)len;
-    size_t i = 0u;
-    if (idx > 0u && idx + len >= 64u) {
-        size_t take = 64u - idx;
-        memcpy(ctx->buffer + idx, in, take);
-        md5_transform(ctx->state, ctx->buffer);
-        i = take;
-        idx = 0u;
-    }
-    while (i + 64u <= len) {
-        md5_transform(ctx->state, in + i);
-        i += 64u;
-    }
-    if (i < len) {
-        memcpy(ctx->buffer + idx, in + i, len - i);
-    }
-}
-
-static void md5_final(md5_ctx_t *ctx, uint8_t digest[16]) {
-    uint64_t bit_len = ctx->count * 8u;
-    uint8_t bits[8];
-    for (size_t i = 0u; i < 8u; i++) {
-        bits[i] = (uint8_t)((bit_len >> (i * 8u)) & 0xffu);
-    }
-    size_t idx = (size_t)(ctx->count & 63u);
-    size_t pad_len = (idx < 56u) ? (56u - idx) : (120u - idx);
-    uint8_t pad[64] = {0x80u};
-    md5_update(ctx, pad, pad_len);
-    md5_update(ctx, bits, 8u);
-    for (size_t i = 0u; i < 4u; i++) {
-        digest[i * 4u]      = (uint8_t)(ctx->state[i] & 0xffu);
-        digest[i * 4u + 1u] = (uint8_t)((ctx->state[i] >> 8) & 0xffu);
-        digest[i * 4u + 2u] = (uint8_t)((ctx->state[i] >> 16) & 0xffu);
-        digest[i * 4u + 3u] = (uint8_t)((ctx->state[i] >> 24) & 0xffu);
-    }
-}
-
-static void md5_hex8(const char *s, char out[9]) {
-    static const char hex[] = "0123456789abcdef";
-    md5_ctx_t ctx;
-    uint8_t digest[16];
-    md5_init(&ctx);
-    md5_update(&ctx, s, strlen(s));
-    md5_final(&ctx, digest);
-    for (size_t i = 0u; i < 4u; i++) {
-        out[i * 2u] = hex[(digest[i] >> 4) & 0x0fu];
-        out[i * 2u + 1u] = hex[digest[i] & 0x0fu];
-    }
-    out[8] = '\0';
-}
-
-static void make_safe_bank_name(const char *bank_id, char out[64]) {
-    size_t i = 0u;
-    for (; bank_id[i] != '\0' && i < 63u; i++) {
-        out[i] = (bank_id[i] == '-') ? '_' : bank_id[i];
-    }
-    out[i] = '\0';
-}
-
-static bool format_hnsw_kind_index_name(const char *bank_id, const char *kind, char out[64]) {
-    char safe[64];
-    make_safe_bank_name(bank_id, safe);
-    size_t safe_len = strlen(safe);
-    size_t kind_len = strlen(kind);
-    size_t full_len = 23u + safe_len + 1u + kind_len + 4u;
-    if (full_len <= 63u) {
-        size_t pos = 0u;
-        memcpy(out + pos, "memory_items_embedding_", 23u); pos += 23u;
-        memcpy(out + pos, safe, safe_len); pos += safe_len;
-        out[pos++] = '_';
-        memcpy(out + pos, kind, kind_len); pos += kind_len;
-        memcpy(out + pos, "_idx", 4u); pos += 4u;
-        out[pos] = '\0';
-        return true;
-    }
-    char digest[9];
-    md5_hex8(bank_id, digest);
-    size_t fixed_len = 37u + kind_len;
-    if (fixed_len > 63u) {
-        return false;
-    }
-    size_t room = 63u - fixed_len;
-    if (room > safe_len) {
-        room = safe_len;
-    }
-    size_t pos = 0u;
-    memcpy(out + pos, "memory_items_embedding_", 23u); pos += 23u;
-    memcpy(out + pos, safe, room); pos += room;
-    out[pos++] = '_';
-    memcpy(out + pos, digest, 8u); pos += 8u;
-    out[pos++] = '_';
-    memcpy(out + pos, kind, kind_len); pos += kind_len;
-    memcpy(out + pos, "_idx", 4u); pos += 4u;
-    out[pos] = '\0';
-    return true;
-}
-
-static bool format_lexical_kind_index_name(
-    const char *stem,
-    const char *bank_id,
-    const char *kind,
-    char out[64]
-) {
-    char safe[64];
-    make_safe_bank_name(bank_id, safe);
-    size_t stem_len = strlen(stem);
-    size_t safe_len = strlen(safe);
-    size_t kind_len = strlen(kind);
-    size_t full_len = 13u + stem_len + 1u + safe_len + 1u + kind_len + 4u;
-    if (full_len <= 63u) {
-        size_t pos = 0u;
-        memcpy(out + pos, "memory_items_", 13u); pos += 13u;
-        memcpy(out + pos, stem, stem_len); pos += stem_len;
-        out[pos++] = '_';
-        memcpy(out + pos, safe, safe_len); pos += safe_len;
-        out[pos++] = '_';
-        memcpy(out + pos, kind, kind_len); pos += kind_len;
-        memcpy(out + pos, "_gin", 4u); pos += 4u;
-        out[pos] = '\0';
-        return true;
-    }
-    char digest[9];
-    md5_hex8(bank_id, digest);
-    size_t fixed_len = 28u + stem_len + kind_len;
-    if (fixed_len > 63u) {
-        return false;
-    }
-    size_t room = 63u - fixed_len;
-    if (room > safe_len) {
-        room = safe_len;
-    }
-    size_t pos = 0u;
-    memcpy(out + pos, "memory_items_", 13u); pos += 13u;
-    memcpy(out + pos, stem, stem_len); pos += stem_len;
-    out[pos++] = '_';
-    memcpy(out + pos, safe, room); pos += room;
-    out[pos++] = '_';
-    memcpy(out + pos, digest, 8u); pos += 8u;
-    out[pos++] = '_';
-    memcpy(out + pos, kind, kind_len); pos += kind_len;
-    memcpy(out + pos, "_gin", 4u); pos += 4u;
-    out[pos] = '\0';
-    return true;
-}
-
 static bool exec_cmd_ok(PGconn *conn, const char *sql) {
     PGresult *r = PQexec(conn, sql);
     if (r == NULL) {
@@ -355,43 +97,6 @@ static bool exec_cmd_ok(PGconn *conn, const char *sql) {
     ExecStatusType st = PQresultStatus(r);
     PQclear(r);
     return st == PGRES_COMMAND_OK || st == PGRES_TUPLES_OK;
-}
-
-static bool create_bank_indexes(PGconn *conn, const char *bank_id, int64_t dim) {
-    char idx_name[64];
-    char sql[512];
-    if (!format_hnsw_kind_index_name(bank_id, "chunk", idx_name)) {
-        return false;
-    }
-    snprintf(
-        sql, sizeof(sql),
-        "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"%s\" "
-        "ON memory_items USING hnsw ((embedding::vector(%" PRId64 ")) vector_cosine_ops) "
-        "WITH (m = 16, ef_construction = 64) "
-        "WHERE bank_id = '%s' AND kind = 'chunk'",
-        idx_name, dim, bank_id
-    );
-    if (!exec_cmd_ok(conn, sql)) {
-        return false;
-    }
-
-    static const char *const stems[2] = {"body_tsv", "exact_tsv"};
-    for (size_t i = 0u; i < 2u; i++) {
-        if (!format_lexical_kind_index_name(stems[i], bank_id, "chunk", idx_name)) {
-            return false;
-        }
-        snprintf(
-            sql, sizeof(sql),
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"%s\" "
-            "ON memory_items USING gin (%s) "
-            "WHERE bank_id = '%s' AND kind = 'chunk'",
-            idx_name, stems[i], bank_id
-        );
-        if (!exec_cmd_ok(conn, sql)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 /* =========================================================================
@@ -523,7 +228,7 @@ static int resolve_or_create_bank(
             );
             return 409;
         }
-    } else if (!create_bank_indexes(conn, bank_id, dim)) {
+    } else if (!prospecta_create_bank_indexes(conn, bank_id, dim)) {
         snprintf(errbuf, errcap, "failed to create bank indexes");
         return 500;
     }
@@ -931,7 +636,7 @@ void prospecta_ep_handle_retain(
             prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
             return;
         }
-        if (!check_bank_id(b)) {
+        if (!prospecta_source_is_valid_bank_id(b)) {
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "Invalid bank_id");
             return;
@@ -994,7 +699,7 @@ char *prospecta_ep_retain_note(
         if (out_err != NULL) *out_err = dup_str("database pool not configured");
         return NULL;
     }
-    if (bank_id == NULL || !check_bank_id(bank_id)) {
+    if (bank_id == NULL || !prospecta_source_is_valid_bank_id(bank_id)) {
         if (out_status != NULL) *out_status = 400;
         if (out_err != NULL) *out_err = dup_str("Invalid bank_id");
         return NULL;

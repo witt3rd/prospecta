@@ -1,7 +1,7 @@
 module
 
 public import LeanJson.Compat
-public import ProspectaSpec.SourceContract.Types
+public import ProspectaSpec.SourceContract.Index
 import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.SourceContract
@@ -55,6 +55,10 @@ public def leanIsValidIdent (s : String) : UInt8 :=
   if isValidIdent s then 1 else 0
 
 /-- Validate a bank identifier (`^[a-zA-Z0-9_-]{1,63}$`): `1` = valid, `0` = invalid. -/
+@[export prospecta_lean_bank_index]
+public def leanBankIndex (bank stem suffix : String) (dim : UInt64) : String :=
+  ((IndexKind.ofStem stem).bind fun k => k.render bank suffix dim.toNat).getD ""
+
 @[export prospecta_lean_source_is_valid_bank_id]
 public def leanIsValidBankId (s : String) : UInt8 :=
   if isValidBankId s then 1 else 0

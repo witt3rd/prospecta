@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pg_migrate.h"
 #include "json_min.h"
+#include "bank_index.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -13,271 +14,6 @@
 
 #define PROSPECTA_PG_MIGRATE_DEFAULT_BATCH_SIZE 5000u
 #define PROSPECTA_BUILDER_LOCK_POLL_NS 50000000L /* 50 ms, matching builder_locks.POLL_SECONDS */
-
-/* =========================================================================
- * Minimal RFC 1321 MD5 (for >63-byte Postgres index name truncation parity)
- * ========================================================================= */
-
-typedef struct {
-    uint32_t state[4];
-    uint64_t count_bits;
-    uint8_t buffer[64];
-} md5_ctx_t;
-
-static inline uint32_t md5_rotl(uint32_t x, unsigned int n) {
-    return (x << n) | (x >> (32u - n));
-}
-
-static void md5_transform(uint32_t state[4], const uint8_t block[64]) {
-    static const uint32_t k[64] = {
-        0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu,
-        0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
-        0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu,
-        0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
-        0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau,
-        0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
-        0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu,
-        0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
-        0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu,
-        0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
-        0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u,
-        0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
-        0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u,
-        0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
-        0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u,
-        0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u
-    };
-    static const unsigned int r[64] = {
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-        5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
-        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
-    };
-
-    uint32_t m[16];
-    for (unsigned int i = 0u; i < 16u; i++) {
-        size_t j = (size_t)i * 4u;
-        m[i] = ((uint32_t)block[j]) |
-               ((uint32_t)block[j + 1u] << 8) |
-               ((uint32_t)block[j + 2u] << 16) |
-               ((uint32_t)block[j + 3u] << 24);
-    }
-
-    uint32_t a = state[0];
-    uint32_t b = state[1];
-    uint32_t c = state[2];
-    uint32_t d = state[3];
-
-    for (unsigned int i = 0u; i < 64u; i++) {
-        uint32_t f = 0u;
-        unsigned int g = 0u;
-        if (i < 16u) {
-            f = (b & c) | ((~b) & d);
-            g = i;
-        } else if (i < 32u) {
-            f = (d & b) | ((~d) & c);
-            g = (5u * i + 1u) % 16u;
-        } else if (i < 48u) {
-            f = b ^ c ^ d;
-            g = (3u * i + 5u) % 16u;
-        } else {
-            f = c ^ (b | (~d));
-            g = (7u * i) % 16u;
-        }
-        uint32_t tmp = d;
-        d = c;
-        c = b;
-        b = b + md5_rotl(a + f + k[i] + m[g], r[i]);
-        a = tmp;
-    }
-
-    state[0] += a;
-    state[1] += b;
-    state[2] += c;
-    state[3] += d;
-}
-
-static void md5_init(md5_ctx_t *ctx) {
-    ctx->state[0] = 0x67452301u;
-    ctx->state[1] = 0xefcdab89u;
-    ctx->state[2] = 0x98badcfeu;
-    ctx->state[3] = 0x10325476u;
-    ctx->count_bits = 0u;
-}
-
-static void md5_update(md5_ctx_t *ctx, const void *data, size_t len) {
-    const uint8_t *in = (const uint8_t *)data;
-    size_t idx = (size_t)((ctx->count_bits >> 3) & 0x3fu);
-    ctx->count_bits += (uint64_t)len * 8ull;
-
-    size_t i = 0u;
-    if (idx > 0u) {
-        size_t take = 64u - idx;
-        if (take > len) {
-            take = len;
-        }
-        memcpy(ctx->buffer + idx, in, take);
-        idx += take;
-        i += take;
-        if (idx == 64u) {
-            md5_transform(ctx->state, ctx->buffer);
-        }
-    }
-    while (i + 64u <= len) {
-        md5_transform(ctx->state, in + i);
-        i += 64u;
-    }
-    if (i < len) {
-        memcpy(ctx->buffer, in + i, len - i);
-    }
-}
-
-static void md5_final(md5_ctx_t *ctx, uint8_t digest[16]) {
-    uint8_t bits[8];
-    for (unsigned int i = 0u; i < 8u; i++) {
-        bits[i] = (uint8_t)((ctx->count_bits >> (8u * i)) & 0xffu);
-    }
-
-    size_t idx = (size_t)((ctx->count_bits >> 3) & 0x3fu);
-    size_t pad_len = (idx < 56u) ? (56u - idx) : (120u - idx);
-    uint8_t pad[120];
-    memset(pad, 0, pad_len);
-    pad[0] = 0x80u;
-    md5_update(ctx, pad, pad_len);
-    md5_update(ctx, bits, 8u);
-
-    for (unsigned int i = 0u; i < 4u; i++) {
-        digest[i * 4u]      = (uint8_t)(ctx->state[i] & 0xffu);
-        digest[i * 4u + 1u] = (uint8_t)((ctx->state[i] >> 8) & 0xffu);
-        digest[i * 4u + 2u] = (uint8_t)((ctx->state[i] >> 16) & 0xffu);
-        digest[i * 4u + 3u] = (uint8_t)((ctx->state[i] >> 24) & 0xffu);
-    }
-}
-
-static void md5_hex8(const char *s, char out[9]) {
-    static const char hex[] = "0123456789abcdef";
-    md5_ctx_t ctx;
-    uint8_t digest[16];
-    md5_init(&ctx);
-    md5_update(&ctx, s, strlen(s));
-    md5_final(&ctx, digest);
-    for (size_t i = 0u; i < 4u; i++) {
-        out[i * 2u] = hex[(digest[i] >> 4) & 0x0fu];
-        out[i * 2u + 1u] = hex[digest[i] & 0x0fu];
-    }
-    out[8] = '\0';
-}
-
-/* =========================================================================
- * Validation & Index Naming Helpers
- * ========================================================================= */
-
-static bool is_valid_bank_id(const char *bank_id) {
-    if (bank_id == NULL || bank_id[0] == '\0') {
-        return false;
-    }
-    size_t len = strlen(bank_id);
-    if (len > 63u) {
-        return false;
-    }
-    for (size_t i = 0u; i < len; i++) {
-        unsigned char c = (unsigned char)bank_id[i];
-        bool ok = (c >= 'A' && c <= 'Z') ||
-                  (c >= 'a' && c <= 'z') ||
-                  (c >= '0' && c <= '9') ||
-                  c == '_' || c == '-';
-        if (!ok) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static void make_safe_bank_name(const char *bank_id, char out[64]) {
-    size_t i = 0u;
-    for (; bank_id[i] != '\0' && i < 63u; i++) {
-        out[i] = (bank_id[i] == '-') ? '_' : bank_id[i];
-    }
-    out[i] = '\0';
-}
-
-static bool format_hnsw_kind_index_name(const char *bank_id, const char *kind, char out[64]) {
-    if (!is_valid_bank_id(bank_id) || kind == NULL) {
-        return false;
-    }
-    char safe[64];
-    make_safe_bank_name(bank_id, safe);
-    size_t safe_len = strlen(safe);
-    size_t kind_len = strlen(kind);
-    /* "memory_items_embedding_" (23) + safe + "_" (1) + kind + "_idx" (4) */
-    size_t full_len = 23u + safe_len + 1u + kind_len + 4u;
-    if (full_len <= 63u) {
-        size_t pos = 0u;
-        memcpy(out + pos, "memory_items_embedding_", 23u); pos += 23u;
-        memcpy(out + pos, safe, safe_len); pos += safe_len;
-        out[pos++] = '_';
-        memcpy(out + pos, kind, kind_len); pos += kind_len;
-        memcpy(out + pos, "_idx", 4u); pos += 4u;
-        out[pos] = '\0';
-        return true;
-    }
-    char digest[9];
-    md5_hex8(bank_id, digest);
-    /* "memory_items_embedding__" (24) + digest (8) + "_" (1) + kind + "_idx" (4) = 37 + kind_len */
-    size_t fixed_len = 37u + kind_len;
-    if (fixed_len > 63u) {
-        return false;
-    }
-    size_t room = 63u - fixed_len;
-    if (room > safe_len) {
-        room = safe_len;
-    }
-    snprintf(out, 64u, "memory_items_embedding_%.*s_%s_%s_idx", (int)room, safe, digest, kind);
-    return true;
-}
-
-static bool format_lexical_kind_index_name(
-    const char *stem,
-    const char *bank_id,
-    const char *kind,
-    char out[64]
-) {
-    if (stem == NULL || !is_valid_bank_id(bank_id) || kind == NULL) {
-        return false;
-    }
-    char safe[64];
-    make_safe_bank_name(bank_id, safe);
-    size_t stem_len = strlen(stem);
-    size_t safe_len = strlen(safe);
-    size_t kind_len = strlen(kind);
-    /* "memory_items_" (13) + stem + "_" (1) + safe + "_" (1) + kind + "_gin" (4) */
-    size_t full_len = 13u + stem_len + 1u + safe_len + 1u + kind_len + 4u;
-    if (full_len <= 63u) {
-        size_t pos = 0u;
-        memcpy(out + pos, "memory_items_", 13u); pos += 13u;
-        memcpy(out + pos, stem, stem_len); pos += stem_len;
-        out[pos++] = '_';
-        memcpy(out + pos, safe, safe_len); pos += safe_len;
-        out[pos++] = '_';
-        memcpy(out + pos, kind, kind_len); pos += kind_len;
-        memcpy(out + pos, "_gin", 4u); pos += 4u;
-        out[pos] = '\0';
-        return true;
-    }
-    char digest[9];
-    md5_hex8(bank_id, digest);
-    /* "memory_items_" (13) + stem + "__" (2) + digest (8) + "_" (1) + kind + "_gin" (4) */
-    size_t fixed_len = 28u + stem_len + kind_len;
-    if (fixed_len > 63u) {
-        return false;
-    }
-    size_t room = 63u - fixed_len;
-    if (room > safe_len) {
-        room = safe_len;
-    }
-    snprintf(out, 64u, "memory_items_%s_%.*s_%s_%s_gin", stem, (int)room, safe, digest, kind);
-    return true;
-}
 
 /* =========================================================================
  * libpq Helpers & Builder Advisory Locks
@@ -575,7 +311,7 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0004(
             for (size_t i = 0u; i < bank_count; i++) {
                 const char *bid = PQgetvalue(bres, (int)i, 0);
                 const char *dim_str = PQgetvalue(bres, (int)i, 1);
-                if (!is_valid_bank_id(bid)) {
+                if (!prospecta_source_is_valid_bank_id(bid)) {
                     PQclear(bres);
                     status = PROSPECTA_PG_MIGRATE_ERR_SQL;
                     goto cleanup;
@@ -612,7 +348,7 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0004(
             status = PROSPECTA_PG_MIGRATE_ERR_OOM;
             goto cleanup;
         }
-        if (!format_hnsw_kind_index_name(banks[i].bank_id, "chunk", idx_name)) {
+        if (!bank_index_name(conn, banks[i].bank_id, "embedding", idx_name)) {
             free(idx_name);
             status = PROSPECTA_PG_MIGRATE_ERR_SQL;
             goto cleanup;
@@ -1144,7 +880,7 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_bank_lexical_indexes(
 
     for (size_t i = 0u; i < bank_count; i++) {
         const char *bid = PQgetvalue(bres, (int)i, 0);
-        if (!is_valid_bank_id(bid)) {
+        if (!prospecta_source_is_valid_bank_id(bid)) {
             status = PROSPECTA_PG_MIGRATE_ERR_SQL;
             goto cleanup;
         }
@@ -1165,7 +901,7 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_bank_lexical_indexes(
                 status = PROSPECTA_PG_MIGRATE_ERR_OOM;
                 goto cleanup;
             }
-            if (!format_lexical_kind_index_name(stems[s], bank_ids[i], "chunk", wanted[idx].index_name)) {
+            if (!bank_index_name(conn, bank_ids[i], stems[s], wanted[idx].index_name)) {
                 status = PROSPECTA_PG_MIGRATE_ERR_SQL;
                 goto cleanup;
             }

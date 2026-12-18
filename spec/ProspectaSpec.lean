@@ -30,6 +30,7 @@ public import ProspectaSpec.ChunkerRegistry.Proofs
 public import ProspectaSpec.FiltersIgnore.Types
 public import ProspectaSpec.FiltersIgnore.Proofs
 public import ProspectaSpec.SourceContract.Types
+public import ProspectaSpec.SourceContract.Index
 public import ProspectaSpec.SourceContract.Proofs
 public import ProspectaSpec.AclPolicy.Types
 public import ProspectaSpec.AclPolicy.Proofs

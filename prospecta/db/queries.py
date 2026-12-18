@@ -106,25 +106,36 @@ HNSW_KIND_INDEX_TEMPLATE = """
 """
 
 
-def hnsw_kind_index_name(bank_id: str, kind: str) -> str:
-    """memory_items_embedding_<bank>_<kind>_idx, kept within Postgres' 63 bytes.
-
-    When the natural name is too long the bank part is cut and an md5 of the
-    full bank_id is appended so two long bank ids never collide.
-    """
+def _bank_index_name(stem: str, bank_id: str, kind: str) -> str:
     import hashlib
 
     validate_bank_id(bank_id)
     if kind not in KIND_INDEX_KINDS:
         raise ValueError(f"unknown kind {kind!r}")
-    safe = bank_id.replace("-", "_")
-    name = f"memory_items_embedding_{safe}_{kind}_idx"
-    if len(name) <= 63:
+    lib = _source_contract_bank_id_lib()
+    lib.prospecta_bank_index.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_uint64]
+    lib.prospecta_bank_index.restype = ctypes.c_void_p
+    # Match pg_catalog.md5 for the legacy non-security identifier suffix.
+    suffix = hashlib.md5(bank_id.encode(), usedforsecurity=False).hexdigest()[:8]
+    ptr = lib.prospecta_bank_index(bank_id.encode(), stem.encode(), suffix.encode(), 0)
+    if not ptr:
+        raise RuntimeError('bank index naming unavailable')
+    try:
+        name = ctypes.string_at(ptr).decode('ascii')
+        if not name:
+            raise ValueError(f'unsupported index stem {stem!r}')
         return name
-    digest = hashlib.md5(bank_id.encode()).hexdigest()[:8]
-    fixed = f"memory_items_embedding__{digest}_{kind}_idx"
-    room = 63 - len(fixed)
-    return f"memory_items_embedding_{safe[:room]}_{digest}_{kind}_idx"
+    finally:
+        lib.prospecta_core_free(ptr)
+
+
+def hnsw_kind_index_name(bank_id: str, kind: str) -> str:
+    """memory_items_embedding_<bank>_<kind>_idx, kept within Postgres' 63 bytes.
+
+    When the natural name is too long the bank part is cut and an md5 of the
+    full bank_id is appended to reduce collisions.
+    """
+    return _bank_index_name('embedding', bank_id, kind)
 
 
 def ensure_kind_hnsw_indexes(conn, bank_id: str, embedding_dim: int) -> None:
@@ -157,19 +168,7 @@ LEXICAL_KIND_INDEX_TEMPLATE = """
 
 def lexical_kind_index_name(stem: str, bank_id: str, kind: str) -> str:
     """memory_items_<stem>_<bank>_<kind>_gin, kept within 63 bytes (the md5 rule of hnsw_kind_index_name)."""
-    import hashlib
-
-    validate_bank_id(bank_id)
-    if kind not in KIND_INDEX_KINDS:
-        raise ValueError(f"unknown kind {kind!r}")
-    safe = bank_id.replace("-", "_")
-    name = f"memory_items_{stem}_{safe}_{kind}_gin"
-    if len(name) <= 63:
-        return name
-    digest = hashlib.md5(bank_id.encode()).hexdigest()[:8]
-    fixed = f"memory_items_{stem}__{digest}_{kind}_gin"
-    room = 63 - len(fixed)
-    return f"memory_items_{stem}_{safe[:room]}_{digest}_{kind}_gin"
+    return _bank_index_name(stem, bank_id, kind)
 
 
 def ensure_kind_lexical_indexes(conn, bank_id: str) -> None:

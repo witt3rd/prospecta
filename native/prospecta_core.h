@@ -420,6 +420,8 @@ int32_t prospecta_source_is_valid_ident(const char *s);
  * SourceContract: validate a bank identifier (`1` = valid, `0` = invalid).
  */
 int32_t prospecta_source_is_valid_bank_id(const char *s);
+/* dim=0 returns the index name; positive dim returns CREATE INDEX. Free with prospecta_core_free. */
+char *prospecta_bank_index(const char *bank, const char *stem, const char *suffix, uint64_t dim);
 
 /**
  * SourceContract: JSON-in/JSON-out `validateSourceConfig`.

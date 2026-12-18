@@ -2,6 +2,7 @@
 #define PROSPECTA_EP_RETAIN_BANKS_H
 
 #include "embed_client.h"
+#include <libpq-fe.h>
 #include "http_server.h"
 #include "pg_pool.h"
 
@@ -11,6 +12,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+bool prospecta_create_bank_indexes(PGconn *conn, const char *bank, int64_t dim);
 
 /**
  * Configuration / shared dependencies for the /banks, /banks/profile,

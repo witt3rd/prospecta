@@ -682,6 +682,13 @@ int32_t prospecta_source_is_valid_ident(const char *s) {
     return (int32_t)prospecta_lean_source_is_valid_ident(ls);
 }
 
+extern lean_object *prospecta_lean_bank_index(lean_object *, lean_object *, lean_object *, uint64_t);
+char *prospecta_bank_index(const char *bank, const char *stem, const char *suffix, uint64_t dim) {
+    if (!bank || !stem || !suffix || prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_bank_index(lean_mk_string(bank), lean_mk_string(stem),
+                                                         lean_mk_string(suffix), dim));
+}
+
 int32_t prospecta_source_is_valid_bank_id(const char *s) {
     if (s == NULL || prospecta_core_init() != 0) {
         return 0;

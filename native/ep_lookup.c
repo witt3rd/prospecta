@@ -52,26 +52,6 @@ static const char *ctx_retention(const prospecta_ep_lookup_ctx_t *ctx) {
     return (ctx && ctx->zdr_attested) ? "attested" : "unattested";
 }
 
-static bool is_valid_bank_id_fallback(const char *s) {
-    if (!s || !s[0]) return false;
-    size_t n = strlen(s);
-    if (n > 63) return false;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (isalnum(c) || c == '_' || c == '-') continue;
-        return false;
-    }
-    return true;
-}
-
-static bool check_bank_id(const char *s) {
-    if (!s || !s[0]) return false;
-    if (prospecta_core_init() == 0) {
-        return prospecta_source_is_valid_bank_id(s) == 1;
-    }
-    return is_valid_bank_id_fallback(s);
-}
-
 static bool is_leap_year(int y) {
     return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
 }
@@ -848,7 +828,7 @@ void prospecta_ep_handle_lookup(
             prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
             return;
         }
-        if (!check_bank_id(b)) {
+        if (!prospecta_source_is_valid_bank_id(b)) {
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "invalid bank_id");
             return;
@@ -1372,7 +1352,7 @@ static bool docs_need_banks(
 ) {
     for (size_t i = 0; i < n_banks; i++) {
         const char *b = banks[i];
-        if (!check_bank_id(b)) {
+        if (!prospecta_source_is_valid_bank_id(b)) {
             if (out_detail) {
                 jmin_sb_t sb;
                 jmin_sb_init(&sb);
@@ -1420,7 +1400,7 @@ static void handle_doc_get(
     int64_t offset,
     int64_t limit
 ) {
-    if (!check_bank_id(bank)) {
+    if (!prospecta_source_is_valid_bank_id(bank)) {
         jmin_sb_t ds;
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
@@ -1526,7 +1506,7 @@ static void handle_doc_put(
     const char *author,
     const char *message
 ) {
-    if (!check_bank_id(bank)) {
+    if (!prospecta_source_is_valid_bank_id(bank)) {
         jmin_sb_t ds;
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
@@ -1690,7 +1670,7 @@ static void handle_doc_page(
     int64_t limit,
     int64_t offset
 ) {
-    if (!check_bank_id(bank)) {
+    if (!prospecta_source_is_valid_bank_id(bank)) {
         jmin_sb_t ds;
         jmin_sb_init(&ds);
         jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);

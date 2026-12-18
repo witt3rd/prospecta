@@ -110,26 +110,6 @@ static bool signal_effects(
     return false;
 }
 
-static bool is_valid_bank_id_fallback(const char *s) {
-    if (!s || !s[0]) return false;
-    size_t n = strlen(s);
-    if (n > 64) return false;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (isalnum(c) || c == '_' || c == '-' || c == '.') continue;
-        return false;
-    }
-    return true;
-}
-
-static bool check_bank_id(const char *s) {
-    if (!s || !s[0]) return false;
-    if (prospecta_core_init() == 0) {
-        return prospecta_source_is_valid_bank_id(s) == 1;
-    }
-    return is_valid_bank_id_fallback(s);
-}
-
 /* =========================================================================
  * Proleptic Gregorian calendar helpers (matching Python date.toordinal())
  * ========================================================================= */
@@ -424,7 +404,7 @@ void prospecta_ep_handle_feedback(
             prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
             return;
         }
-        if (!check_bank_id(b)) {
+        if (!prospecta_source_is_valid_bank_id(b)) {
             free(ctx_json);
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "invalid bank_id");
@@ -582,7 +562,7 @@ void prospecta_ep_handle_accounting(
     bool has_bank = false;
     if (prospecta_http_query_param(req->query, "bank", bank_buf, sizeof(bank_buf))) {
         if (bank_buf[0] != '\0') {
-            if (!check_bank_id(bank_buf)) {
+            if (!prospecta_source_is_valid_bank_id(bank_buf)) {
                 prospecta_http_res_set_error(res, 400, "invalid bank_id");
                 return;
             }
@@ -1316,7 +1296,7 @@ void prospecta_ep_handle_dream(
             prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
             return;
         }
-        if (!check_bank_id(b)) {
+        if (!prospecta_source_is_valid_bank_id(b)) {
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "invalid bank_id");
             return;
@@ -1363,7 +1343,7 @@ void prospecta_ep_handle_dream(
             prospecta_http_res_set_error(res, 400, "target_bank must be a non-empty string");
             return;
         }
-        if (!check_bank_id(tb)) {
+        if (!prospecta_source_is_valid_bank_id(tb)) {
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "invalid target_bank");
             return;
@@ -1490,7 +1470,7 @@ void prospecta_ep_handle_dream(
     char *effective_target_owned = effective_target ? dup_str(effective_target) : NULL;
 
     if (effective_target_owned) {
-        if (!check_bank_id(effective_target_owned)) {
+        if (!prospecta_source_is_valid_bank_id(effective_target_owned)) {
             free(effective_target_owned);
             jmin_free(eff_cfg_dom);
             jmin_free(stored_cfg_dom);

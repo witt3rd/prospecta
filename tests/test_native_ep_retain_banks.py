@@ -715,6 +715,9 @@ class TestNativeEpRetainBanks(unittest.TestCase):
                     "profile_config": params[8],
                 }
                 return {"cols": ["bank_id", "embedding_dim"], "rows": [[bid, params[1]]]}
+            if 'pg_catalog.md5' in sql:
+                suffix = hashlib.md5(params[0].encode(), usedforsecurity=False).hexdigest()[:8]
+                return {'cols': ['suffix'], 'rows': [[suffix]]}
             if "CREATE INDEX CONCURRENTLY" in sql:
                 return {"cols": [], "rows": [], "tag": "CREATE INDEX"}
             if "FROM banks WHERE bank_id = $1" in sql:
@@ -787,7 +790,8 @@ class TestNativeEpRetainBanks(unittest.TestCase):
             self.assertEqual(len(idx_queries), 3)
             for iq in idx_queries:
                 idx_name = iq.split('"')[1]
-                self.assertLessEqual(len(idx_name), 63, idx_name)
+                self.assertEqual(len(idx_name), 63, idx_name)
+                self.assertIn(hashlib.md5(long_bank.encode(), usedforsecurity=False).hexdigest()[:8], idx_name)
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
             embed_srv.close()
