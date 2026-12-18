@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Banks
+public import ProspectaSpec.Engine.Ledger
 public import VbmLlm.Wire
 public import LeanJson.Parse
 public import LeanJson.PrintBytes
@@ -10,9 +11,11 @@ open LeanJson VbmLlm ProfilePolicy
 
 inductive Command where
   | banks (operation : Banks.Command)
+  | ledger (fallback : String) (operation : Ledger.Command)
 
 def execute (env : Banks.Environment) : Command → Program
   | .banks operation => Banks.run env operation
+  | .ledger fallback operation => Ledger.run fallback operation
 
 def validateBank (s : String) : Except String String := do
   if s.isEmpty then throw "bank must be a non-empty string"
@@ -80,6 +83,8 @@ def update (body : Value) (fallback : String) : Except String Banks.Command := d
 def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   let body := fun _ => (parseFast bytes).toOption.getD .null
   match op with
+  | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
+  | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
   | "banks.list" => return .banks .list
   | "banks.create" => return .banks (← create (body ()))
   | "banks.profile" => return .banks (.profile (← validateBank bank))

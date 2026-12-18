@@ -6,18 +6,25 @@ from pathlib import Path
 import subprocess
 
 import psycopg
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_direct_engine(fresh_db, tmp_path):
-    # This is a separate link: no endpoint sources, CLI or Python library.
+@pytest.fixture(scope='module')
+def client(tmp_path_factory):
+    # Tier 1 must link the application independently of all its clients.
+    tmp_path = tmp_path_factory.mktemp('engine')
+    env = os.environ.copy()
+    core = ROOT / 'native/build/libprospecta_core.o'
+    if core.exists():
+        env['PROSPECTA_CORE_SO'] = str(core.with_suffix('.so'))
     subprocess.run(['bash', '-ec', '''
         source scripts/build_engine.sh "$1/engine.o"
         "$CC_BIN" "${CFLAGS[@]}" -c tests/engine_client.c -o "$1/client.o"
         bash scripts/link_native.sh "$CC_BIN" "$1/client" "$ENGINE_OBJ" "$1/client.o"
-    ''', 'build-client', str(tmp_path)], cwd=ROOT, check=True)
+    ''', 'build-client', str(tmp_path)], cwd=ROOT, env=env, check=True)
     client = tmp_path / 'client'
     linked = subprocess.check_output(['ldd', client], text=True)
     for dependency in ('libpython', 'libprospecta_core', 'libleanshared'):
@@ -25,8 +32,25 @@ def test_direct_engine(fresh_db, tmp_path):
     symbols = subprocess.check_output(['nm', str(client)], text=True)
     assert 'prospecta_http_server' not in symbols and 'prospecta_ep_handle' not in symbols
 
-    def invoke(op, status=200, bank='trial', **payload):
-        result = subprocess.run([client, op, bank, json.dumps(payload)], check=True,
+    return client
+
+
+def test_engine_without_clients_or_database(client):
+    def run(command, body):
+        return subprocess.check_output([client, command, 'trial', json.dumps(body)], env={}, text=True).splitlines()
+
+    assert run('banks.create', {'bank_id': 'bad bank'}) == ['400', 'Invalid bank_id']
+    assert run('banks.create', {'bank_id': 'trial'})[0] == '503'  # no dimension provider
+    assert run('banks.list', {}) == ['503', 'database busy, try again']
+    assert run('feedback.record', {'document_id': 'bad'}) == ['400', 'invalid document_id']
+    assert run('accounting.summary', {'bank': []}) == ['400', 'invalid bank_id']
+    # Untrusted input cannot submit an effect to the interpreter.
+    assert run('sql', {'text': 'SELECT 1'}) == ['400', 'unknown command']
+
+
+def test_direct_engine(fresh_db, client):
+    def invoke(op, status=200, default_bank='trial', **payload):
+        result = subprocess.run([client, op, default_bank, json.dumps(payload)], check=True,
                                 capture_output=True, text=True, env={'ENGINE_FIXTURE_DB': fresh_db})
         code, body = result.stdout.split('\n', 1)
         assert int(code) == status, body
@@ -48,6 +72,23 @@ def test_direct_engine(fresh_db, tmp_path):
     invoke('banks.change', profile='lived_experience', profile_config={})
     assert not invoke('banks.profile')['effective_profile_config']['auto_retire']
     with psycopg.connect(fresh_db, autocommit=True) as db:
+        # Same executable, same three generic ABI operations, no ledger client logic.
+        key, = db.execute("""INSERT INTO documents(bank_id,source,original_text,content_hash)
+                             VALUES ('trial','lamp','Amber lantern',repeat('a',64)) RETURNING id::text""").fetchone()
+        invoke('banks.create', bank_id='control', embedding_dim=3)
+        invoke('feedback.record', 404, bank='control', document_id=key, signal='used')
+        invoke('feedback.record', 400, document_id=key, signal='invalid')
+        assert invoke('accounting.summary')['accounting']['notes_tracked'] == 0
+        for _ in range(3):
+            invoke('feedback.record', document_id=key, signal='recalled', context={'mode': 'trial'})
+        invoke('accounting.summary', 400, bank='bad bank')
+        assert invoke('accounting.summary', bank='control')['accounting']['notes_tracked'] == 0
+        summary = invoke('accounting.summary', bank='trial', limit=1)['accounting']
+        assert summary['review_candidates'][0]['reasons'] == ['recalled_without_use']
+        db.execute('ALTER TABLE note_accounting ADD CONSTRAINT deny_use CHECK (used = 0)')
+        invoke('feedback.record', 500, document_id=key, signal='used')
+        assert db.execute('SELECT count(*) FROM recall_feedback').fetchone() == (3,)
+
         # A deferred constraint fails on COMMIT, after a successful UPDATE and readback.
         db.execute('''CREATE FUNCTION refuse_profile() RETURNS trigger LANGUAGE plpgsql AS $$
                       BEGIN RAISE EXCEPTION 'fixture failure'; END $$''')

@@ -435,8 +435,12 @@ private def steps (python : Bool) (profile : String) (r : Request) (i : Item) : 
         ("sql", .str (annotationSql python))]
     | .promote n target => Json.mkObj [("op", .str "promote"), ("document_id", .str n.documentId),
         ("target", .str target)]
-    | .supersede n => Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
-        ("signal", .str "superseded"), ("context", .str payload.compress)]
+    | .supersede n =>
+      let command := Json.mkObj [("document_id", .str n.documentId), ("signal", .str "superseded"),
+                                 ("context", payload)]
+      Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
+        ("signal", .str "superseded"), ("context", .str payload.compress)] |>.mergeObj
+        (if python then Json.mkObj [] else Json.mkObj [("command", .str command.compress)])
 
 private def proposalCounts (ps : List DreamProposal) : Json :=
   let applied := ps.filter (·.applied)
@@ -598,10 +602,14 @@ private def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_docum
 public def contextJson (raw id : String) : String :=
   match Json.parse raw with
   | .ok (.obj o) =>
-    let ctx := withReceipt (.obj o) id
-    match ctx.getObjValD "provenance" with
-    | .obj fields => (ctx.setObjVal! "provenance" (withReceipt (.obj fields) id)).compress
-    | _ => ctx.compress
+    let obj := Json.obj o
+    match obj.getObjValD "context" with
+    | .obj ctx => (obj.setObjVal! "context" (withReceipt (.obj ctx) id)).compress
+    | _ =>
+      let ctx := withReceipt obj id
+      match ctx.getObjValD "provenance" with
+      | .obj fields => (ctx.setObjVal! "provenance" (withReceipt (.obj fields) id)).compress
+      | _ => ctx.compress
   | _ => ""
 
 /-- Finalize before COMMIT. Every applied promotion needs exactly one receipt,

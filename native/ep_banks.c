@@ -1,6 +1,6 @@
 /* HTTP binding only. The same commands run without HTTP via engine.h. */
 #include "ep_retain_banks.h"
-#include "engine.h"
+#include "engine_http.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +14,10 @@ static void dispatch(const char *command, const prospecta_http_request_t *req,
     const char *bank = ctx->default_bank_id && *ctx->default_bank_id ? ctx->default_bank_id : "default";
     char *param = NULL;
     if (query_bank && req->query) {
+        if (strstr(req->query, "%00")) {
+            prospecta_http_res_set_error(res, 400, "invalid query parameter");
+            return;
+        }
         size_t size = strlen(req->query) + 1;
         param = malloc(size);
         if (!param) {
@@ -23,14 +27,8 @@ static void dispatch(const char *command, const prospecta_http_request_t *req,
         if (prospecta_http_query_param(req->query, "bank", param, size)) bank = param;
     }
     engine_host_t host = {ctx->pool, NULL, ctx->embed_client, ctx->default_embedding_dim};
-    char *reply = NULL;
-    int code = prospecta_engine_run(&host, command, bank, req->body, req->body_len, &reply);
+    engine_http(&host, command, bank, req->body, req->body_len, res);
     free(param);
-    if (code == 200 && reply) prospecta_http_res_set_json_owned(res, code, reply, strlen(reply));
-    else {
-        prospecta_http_res_set_error(res, code, reply ? reply : "engine unavailable");
-        free(reply);
-    }
 }
 
 void prospecta_ep_handle_banks_list(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {

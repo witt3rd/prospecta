@@ -20,7 +20,7 @@ private def uuid (raw : String) : Option String := do
   guard (s == digits || s == canonical)
   return canonical
 
-private def normalize (v : Value) (fallback : String) : Except String Value := do
+public def normalize (v : Value) (fallback : String) : Except String Value := do
   let raw := (str? (get v "document_id")).getD ""
   if raw.isEmpty then throw "document_id is required"
   let some id := uuid raw | throw "invalid document_id"

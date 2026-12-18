@@ -486,6 +486,8 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
             f"-I{_NATIVE_DIR}",
             *inc_flags,
             str(_NATIVE_DIR / "json_min.c"),
+            str(_NATIVE_DIR / "engine.c"),
+            str(_NATIVE_DIR / "embed_client.c"),
             str(_NATIVE_DIR / "pg_pool.c"),
             str(_NATIVE_DIR / "http_server.c"),
             str(_EP_C),
@@ -493,6 +495,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
             f"-L{core_dir}",
             f"-l{core_name}",
             "-lpq",
+            "-lcurl",
             "-lpthread",
             "-lm",
             "-o",
@@ -731,6 +734,8 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 ("/accounting?limit=501", 400),
                 ("/accounting?limit=abc", 400),
                 ("/accounting?bank=bad%20bank", 400),
+                ("/accounting?bank=%00", 400),
+                ("/accounting?bank=" + 'a' * 256, 400),
                 ("/accounting?bank=no-such-bank", 404),
             ):
                 st, _ = self._http_req(port, "GET", bad_path)
@@ -789,13 +794,10 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 }
             if "UPDATE documents" in sql:
                 return {"cols": [], "rows": [], "tag": "UPDATE 1"}
-            if "INSERT INTO recall_feedback" in sql:
-                return {"cols": ["id", "created_at"], "rows": [["101", "2026-04-15T12:00:00.000000+00:00"]]}
-            if "INSERT INTO note_accounting" in sql:
-                return {
-                    "cols": ["bank_id", "document_id", "considered", "recalled", "used", "harmful", "verification_status", "last_feedback_at"],
-                    "rows": [[params[0], params[1], "0", "0", "0", "0", "superseded", "2026-04-15T12:00:00.000000+00:00"]],
-                }
+            if 'INSERT INTO recall_feedback' in sql:
+                stamp = '2026-04-15T12:00:00.000000+00:00'
+                row = [params[0], params[1], '0', '0', '0', '0', 'superseded', stamp, '101', stamp]
+                return {'cols': list('abcdefghij'), 'rows': [row]}
             return {"cols": [], "rows": []}
 
         pg, pool, srv, _ctx, port = self._start_stack(pg_handler)
@@ -914,13 +916,10 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                         [staging_doc, "staging-note.md", "useful staging fact", '{"k":1}', '["tag1"]', "[1.0,0.0]", '["useful"]', "4", "3", "2", "0", "verified", "2026-04-14", "2026-04-14"],
                     ],
                 }
-            if "INSERT INTO recall_feedback" in sql:
-                return {"cols": ["id", "created_at"], "rows": [["202", "2026-04-15T12:00:00.000000+00:00"]]}
-            if "INSERT INTO note_accounting" in sql:
-                return {
-                    "cols": ["bank_id", "document_id", "considered", "recalled", "used", "harmful", "verification_status", "last_feedback_at"],
-                    "rows": [[params[0], params[1], "0", "0", "0", "0", "superseded", "2026-04-15T12:00:00.000000+00:00"]],
-                }
+            if 'INSERT INTO recall_feedback' in sql:
+                stamp = '2026-04-15T12:00:00.000000+00:00'
+                row = [params[0], params[1], '0', '0', '0', '0', 'superseded', stamp, '101', stamp]
+                return {'cols': list('abcdefghij'), 'rows': [row]}
             return {"cols": [], "rows": []}
 
         pg, pool, srv, _ctx, port = self._start_stack(

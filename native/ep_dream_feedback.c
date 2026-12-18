@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ep_dream_feedback.h"
+#include "engine_http.h"
 #include "ep_retain_crypto.h"
 #include "json_min.h"
 #include "prospecta_core.h"
@@ -63,177 +64,49 @@ static bool pg_check_bank_exists(PGconn *conn, const char *bank_id, char **out_p
     return true;
 }
 
-/* libpq boundary. The compiled plan supplies SQL and delta; Postgres performs
- * both inserts in a single statement, also usable inside a dream transaction. */
-static char *accounting_json(PGresult *result, bool summary) {
-    int width = summary ? 18 : 10;
-    if (PQnfields(result) != width || PQntuples(result) < 1) return NULL;
-    size_t count = (size_t)PQntuples(result);
-    const char **cells = calloc(count, (size_t)width * sizeof(*cells));
-    if (!cells) return NULL;
-    for (size_t i = 0; i < count; ++i)
-        for (int j = 0; j < width; ++j)
-            if (!PQgetisnull(result, (int)i, j)) cells[i * width + j] = PQgetvalue(result, (int)i, j);
-    char *json = prospecta_feedback_reply(cells, count, summary);
-    free(cells);
-    if (json && !*json) { prospecta_core_free(json); return NULL; }
-    return json;
-}
-
-static bool pg_record_recall_feedback(PGconn *conn, const char *bank_id, const char *doc_uuid,
-    const char *signal, const char *ctx_json, char **out, int *http, char **error) {
-    char *sql = prospecta_feedback_sql(false);
-    char *delta = prospecta_feedback_delta(signal);
-    const char *params[] = {bank_id, doc_uuid, signal, ctx_json, delta};
-    PGresult *row = sql && delta && ctx_json && strcmp(delta, "null") != 0
-        ? PQexecParams(conn, sql, 5, NULL, params, NULL, NULL, 0) : NULL;
-    prospecta_core_free(sql);
-    prospecta_core_free(delta);
-    bool ok = row && PQresultStatus(row) == PGRES_TUPLES_OK;
-    if (ok && !PQntuples(row)) {
-        *http = 404;
-        *error = dup_str("no such document");
-        ok = false;
-    } else if (!ok || (out && !(*out = accounting_json(row, false)))) {
-        *http = 500;
-        *error = dup_str("feedback failed");
-        ok = false;
-    }
-    PQclear(row);
-    return ok;
-}
-
 void prospecta_ep_handle_feedback(const prospecta_http_request_t *req, prospecta_http_response_t *res,
                                    void *user_data) {
-    prospecta_ep_dream_feedback_ctx_t *ctx = user_data;
+    const prospecta_ep_dream_feedback_ctx_t *ctx = user_data;
     if (!req || !res) return;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 503, "database pool not configured");
         return;
     }
-    jmin_val_t *raw = jmin_parse(req->body, req->body_len, NULL);
-    if (jmin_type(raw) != JMIN_OBJ) {
-        jmin_free(raw);
-        prospecta_http_res_set_error(res, 400, "request body must be a JSON object");
-        return;
-    }
-    const char *fallback = ctx_default_bank(ctx);
-    jmin_val_t *body = prospecta_feedback_request(raw, fallback);
-    jmin_free(raw);
-    const char *err = jmin_as_str(body, NULL);
-    if (err) {
-        prospecta_http_res_set_error(res, 400, err);
-        jmin_free(body);
-        return;
-    }
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 503, "database busy, try again");
-        return;
-    }
-    const char *bank = jmin_obj_get_str(body, "bank", NULL);
-    if (strcmp(bank, fallback) && !pg_check_bank_exists(conn, bank, NULL, NULL)) {
-        prospecta_http_res_set_error(res, 404, "no such bank");
-    } else {
-        char *context = jmin_serialize(jmin_obj_get(body, "context"));
-        char *reply = NULL, *error = NULL;
-        int code = 500;
-        if (pg_record_recall_feedback(conn, bank, jmin_obj_get_str(body, "document_id", NULL),
-            jmin_obj_get_str(body, "signal", NULL), context, &reply, &code, &error))
-            prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
-        else prospecta_http_res_set_error(res, code, error ? error : "feedback failed");
-        free(context);
-        free(error);
-    }
-    prospecta_pg_pool_release(ctx->pool, conn);
-    jmin_free(body);
+    engine_host_t host = {.pool = ctx->pool};
+    engine_http(&host, "feedback.record", ctx_default_bank(ctx), req->body, req->body_len, res);
 }
 
-/* =========================================================================
- * GET /accounting?bank=&limit=
- * ========================================================================= */
-
-static bool parse_strict_int(const char *s, int64_t *out) {
-    if (!s || s[0] == '\0') return false;
-    const char *p = s;
-    if (*p == '+' || *p == '-') p++;
-    if (!isdigit((unsigned char)*p)) return false;
-    while (*p) {
-        if (!isdigit((unsigned char)*p)) return false;
-        p++;
-    }
-    errno = 0;
-    char *end = NULL;
-    long long v = strtoll(s, &end, 10);
-    if (errno == ERANGE || !end || *end != '\0') return false;
-    *out = (int64_t)v;
-    return true;
-}
-
-void prospecta_ep_handle_accounting(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_dream_feedback_ctx_t *ctx = (prospecta_ep_dream_feedback_ctx_t *)user_data;
+void prospecta_ep_handle_accounting(const prospecta_http_request_t *req, prospecta_http_response_t *res,
+                                     void *user_data) {
+    const prospecta_ep_dream_feedback_ctx_t *ctx = user_data;
     if (!req || !res) return;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 503, "database pool not configured");
         return;
     }
-
-    int64_t limit = 50;
-    char limit_buf[64];
-    if (prospecta_http_query_param(req->query, "limit", limit_buf, sizeof(limit_buf))) {
-        if (limit_buf[0] != '\0') {
-            if (!parse_strict_int(limit_buf, &limit) || limit < 1 || limit > 500) {
-                prospecta_http_res_set_error(res, 400, "limit must be an integer 1..500");
-                return;
-            }
-        }
-    }
-
-    char bank_buf[128];
-    bool has_bank = false;
-    if (prospecta_http_query_param(req->query, "bank", bank_buf, sizeof(bank_buf))) {
-        if (bank_buf[0] != '\0') {
-            if (!prospecta_source_is_valid_bank_id(bank_buf)) {
-                prospecta_http_res_set_error(res, 400, "invalid bank_id");
-                return;
-            }
-            has_bank = true;
-        }
-    }
-
-    PGconn *conn = NULL;
-    prospecta_pg_pool_status_t pst = prospecta_pg_pool_acquire(ctx->pool, &conn);
-    if (pst != PROSPECTA_PG_POOL_OK || !conn) {
-        prospecta_http_res_set_error(res, 503, "database busy, try again");
+    engine_host_t host = {.pool = ctx->pool};
+    const char *query = req->query ? req->query : "";
+    if (strstr(query, "%00")) {
+        prospecta_http_res_set_error(res, 400, "invalid query parameter");
         return;
     }
-
-    const char *def_bank = ctx_default_bank(ctx);
-    if (has_bank && strcmp(bank_buf, def_bank) != 0) {
-        if (!pg_check_bank_exists(conn, bank_buf, NULL, NULL)) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            char errbuf[192];
-            snprintf(errbuf, sizeof(errbuf), "no such bank: %.128s", bank_buf);
-            prospecta_http_res_set_error(res, 404, errbuf);
-            return;
-        }
+    size_t size = strlen(query) + 1;
+    char *field = malloc(size);
+    if (!field) {
+        prospecta_http_res_set_error(res, 500, "out of memory");
+        return;
     }
-
-    const char *params[] = { has_bank ? bank_buf : NULL, limit_buf };
-    snprintf(limit_buf, sizeof(limit_buf), "%lld", (long long)limit);
-    char *sql = prospecta_feedback_sql(true);
-    PGresult *rows = sql ? PQexecParams(conn, sql, 2, NULL, params, NULL, NULL, 0) : NULL;
-    prospecta_core_free(sql);
-    prospecta_pg_pool_release(ctx->pool, conn);
-    char *reply = rows && PQresultStatus(rows) == PGRES_TUPLES_OK ? accounting_json(rows, true) : NULL;
-    PQclear(rows);
-    if (reply) prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
-    else prospecta_http_res_set_error(res, 500, "failed to query accounting summary");
+    jmin_sb_t request;
+    jmin_sb_init(&request);
+    jmin_sb_append(&request, "{\"bank\":");
+    jmin_sb_append_json_str_or_null(&request, prospecta_http_query_param(query, "bank", field, size) ? field : NULL);
+    jmin_sb_append(&request, ",\"limit\":");
+    jmin_sb_append_json_str_or_null(&request, prospecta_http_query_param(query, "limit", field, size) ? field : NULL);
+    jmin_sb_append_char(&request, '}');
+    free(field);
+    if (request.oom) prospecta_http_res_set_error(res, 500, "out of memory");
+    else engine_http(&host, "accounting.summary", ctx_default_bank(ctx), request.data, request.len, res);
+    jmin_sb_free(&request);
 }
 
 /* The transaction owns the PGresult until the last promotion: payload columns
@@ -316,13 +189,17 @@ static char *execute_dream(prospecta_ep_dream_feedback_ctx_t *ctx, PGconn *conn,
             if (receipts.len > 1) jmin_sb_append_char(&receipts, ',');
             jmin_sb_append_json_str(&receipts, pending);
         } else if (!strcmp(op, "feedback")) {
-            const char *payload = jmin_obj_get_str(step, "context", NULL);
-            const char *signal = jmin_obj_get_str(step, "signal", NULL);
-            if (!payload || !signal) goto done;
+            const char *payload = jmin_obj_get_str(step, "command", NULL);
+            if (!payload) goto done;
             char *bound = pending ? prospecta_dream_context(payload, pending) : NULL;
             if (pending) payload = bound;
-            bool ok = payload && *payload && pg_record_recall_feedback(conn, bank, id, signal,
-                payload, NULL, http, error);
+            engine_host_t host = {.borrowed = conn};
+            char *reply = NULL;
+            int code = payload && *payload
+                ? prospecta_engine_run(&host, "feedback.record", bank, payload, strlen(payload), &reply) : 500;
+            bool ok = code == 200;
+            if (ok) free(reply);
+            else { *http = code; *error = reply; }
             prospecta_core_free(bound);
             free(pending);
             pending = NULL;
