@@ -98,11 +98,12 @@ def bind (n : Note) (today id : String) : Param → Cell
   | .sourceKind => n.projection.fields.sourceKind
   | _ => none
 
-def persist (n : Note) (dim : Nat) (today : String) (finish : Finish) (d : Decision) : Program := Id.run do
+def persist (n : Note) (dim : Nat) (today : String) (finish : Finish) (d : Decision)
+    (stored : Option (String → Program) := none) : Program := Id.run do
   if n.promotion && d != .create then return finish (failure "promotion target already exists" 409)
   if let .conflict s := d then return finish (failure s!"the same content is already stored under source '{s}'" 409)
   let initial := match d with | .unchanged id | .refresh id => id | _ => ""
-  let success := fun id => finish ⟨200, FFI.Retain.reply id d.status⟩
+  let success := stored.getD (fun id => finish ⟨200, FFI.Retain.reply id d.status⟩)
   let run := d.effects.foldr (fun effect next id =>
     match FFI.Retain.sqlStep effect with
     | none => index ⟨n.bank, n.projection.body, n.projection.offset, n.metadata, n.tags⟩ id dim finish (next id)
@@ -122,19 +123,11 @@ def locked (n : Note) (dim : Nat) (today : String) (finish : Finish) : Program :
       | none => finish (failure "invalid existing note")
       | some d => persist n dim today finish d) finish) finish
 
-/-- A promotion belongs to the dreamer's outer transaction. SAVEPOINT also
-    rejects attempts to use this internal command outside a transaction. -/
-def nested (body : Finish → Program) : Program :=
-  query "SAVEPOINT promote_note" [] "missing promotion transaction" fun _ =>
-    body fun r =>
-      let action := if r.status == 200 then "RELEASE SAVEPOINT promote_note" else "ROLLBACK TO SAVEPOINT promote_note"
-      query action [] "failed to close promotion savepoint" (fun _ => .done r)
-
 def run (env : Banks.Environment) (n : Note) : Program :=
   Banks.ensure env n.bank n.create fun dim => .today fun today =>
     match today with
     | none => .done (failure "clock unavailable")
-    | some date => (if n.promotion then nested else transaction) (locked n dim date)
+    | some date => transaction (locked n dim date)
 
 end Notes
 end

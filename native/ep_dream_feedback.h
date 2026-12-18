@@ -3,6 +3,7 @@
 
 #include "http_server.h"
 #include "pg_pool.h"
+#include "embed_client.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,35 +12,10 @@
 extern "C" {
 #endif
 
-/**
- * Optional callback invoked by POST /dream when applying a `promote_from_staging`
- * proposal (dry_run=false).
- *
- * Implementations should retain the note into `target_bank_id` and return a newly
- * allocated NUL-terminated promoted document UUID string (freed via free()), or
- * NULL if promotion failed (optionally setting `*out_err` to a newly allocated
- * error string, also freed via free()).
- */
-typedef char *(*prospecta_ep_promote_fn)(
-    void *user_data,
-    const char *target_bank_id,
-    const char *source_bank_id,
-    const char *document_id,
-    const char *source,
-    const char *content,
-    const char *tags_json,
-    const char *metadata_json,
-    char **out_err, PGconn *transaction
-);
-
-/**
- * Configuration / shared dependencies for the /feedback, /accounting, and /dream handlers.
- */
 typedef struct prospecta_ep_dream_feedback_ctx {
     prospecta_pg_pool_t *pool;          /* Required Postgres connection pool. */
     const char *default_bank_id;        /* Default bank when `bank` is omitted; NULL -> "default". */
-    prospecta_ep_promote_fn promote_fn; /* Optional callback for staging promotion. */
-    void *promote_user_data;            /* Opaque user data passed to `promote_fn`. */
+    prospecta_embed_client_t *embed_client; /* Required only for promotion. */
 } prospecta_ep_dream_feedback_ctx_t;
 
 /**

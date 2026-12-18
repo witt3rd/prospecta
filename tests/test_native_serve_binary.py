@@ -56,7 +56,7 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
         self.assertIn("prospecta_ep_dream_feedback_register", serve_src)
         self.assertIn("prospecta_ep_retain_banks_register", serve_src)
         self.assertIn("prospecta_ep_lookup_register", serve_src)
-        self.assertIn(".promote_fn = prospecta_promote_in_transaction", serve_src)
+        self.assertNotIn(".promote_fn", serve_src)
         self.assertIn("prospecta_pg_migrate_run", serve_src)
 
         for unit in (

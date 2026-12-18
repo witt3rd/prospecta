@@ -331,11 +331,9 @@ int main(int argc, char **argv) {
         .dream_feedback_ctx = {
             .pool = pool,
             .default_bank_id = default_bank,
-            .promote_fn = prospecta_promote_in_transaction,
-            .promote_user_data = NULL, /* set to &state.retain_banks_ctx below */
+            .embed_client = embed_client,
         },
     };
-    state.dream_feedback_ctx.promote_user_data = &state.retain_banks_ctx;
     state.parity_ctx.pool = pool;
     state.parity_ctx.default_bank_id = default_bank;
     state.parity_ctx.lookup_ctx = &state.lookup_ctx;

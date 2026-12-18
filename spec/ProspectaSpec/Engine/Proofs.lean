@@ -85,5 +85,21 @@ theorem stale_revision_rolls_back (c : Documents.Context) (width actual expected
   simp only [Documents.choose, cas, DocsStore.Write.mismatch_has_no_effects _ _ _ _ _ _ _ _ stale]
   rfl
 
+-- `prospecta/memory.py:Memory.dream`: "When dry_run=True (default)"
+-- rolls back. At the snapshot boundary the only effect is rollback, even
+-- if the supplied plan contains actions that would otherwise write.
+theorem dream_preview_rolls_back (s : Dreaming.Snapshot) (dry : s.request.dry = true) :
+    Dreaming.execute s = query "ROLLBACK" [] "failed to finish dream transaction"
+      (fun _ => .done (ok s.report)) := by
+  simp [Dreaming.execute, dry]
+
+-- `FFI.Dream.finish`: "Never return a partial success after a missing receipt."
+-- A rejected receipt list cannot issue COMMIT, regardless of prior effects.
+theorem invalid_receipts_abort (s : Dreaming.Snapshot) (ids : List String) (msg : String)
+    (bad : FFI.Dream.finish s.report ids.reverse = .error msg) :
+    Dreaming.complete s ids = .sql "ROLLBACK" [] (fun _ => .done (failure msg)) := by
+  simp only [Dreaming.complete, bad]
+  rfl
+
 end
 end ProspectaSpec.Engine

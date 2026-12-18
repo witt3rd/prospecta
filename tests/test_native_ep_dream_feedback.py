@@ -23,20 +23,6 @@ _EP_H = _NATIVE_DIR / "ep_dream_feedback.h"
 _BUILD_CORE_SH = _REPO_ROOT / "scripts" / "build_core.sh"
 
 
-_LIBC = ctypes.CDLL(None)
-_LIBC.malloc.argtypes = [ctypes.c_size_t]
-_LIBC.malloc.restype = ctypes.c_void_p
-
-
-def _c_strdup(text: str) -> int:
-    raw = text.encode("utf-8") + b"\x00"
-    ptr = _LIBC.malloc(len(raw))
-    if not ptr:
-        raise MemoryError("libc malloc failed")
-    ctypes.memmove(ptr, raw, len(raw))
-    return int(ptr)
-
-
 def _find_c_compiler() -> str | None:
     for cand in ("/usr/bin/clang", "/usr/bin/gcc", "clang", "gcc", "cc"):
         found = shutil.which(cand)
@@ -146,27 +132,11 @@ class _HttpResponse(ctypes.Structure):
     ]
 
 
-_PROMOTE_CB = ctypes.CFUNCTYPE(
-    ctypes.c_void_p,
-    ctypes.c_void_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.POINTER(ctypes.c_void_p),
-    ctypes.c_void_p,
-)
-
-
 class _EpDreamFeedbackCtx(ctypes.Structure):
     _fields_ = [
         ("pool", ctypes.c_void_p),
         ("default_bank_id", ctypes.c_char_p),
-        ("promote_fn", ctypes.c_void_p),
-        ("promote_user_data", ctypes.c_void_p),
+        ("embed_client", ctypes.c_void_p),
     ]
 
 
@@ -549,7 +519,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         pg_handler,
         *,
         default_bank_id: bytes | None = b"default",
-        promote_fn: Any = None,
+        embed_client: Any = None,
     ):
         pg = _MockPgServer(pg_handler)
         pg_cfg = _PgPoolConfig(
@@ -572,8 +542,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         ctx = _EpDreamFeedbackCtx(
             pool=pool,
             default_bank_id=default_bank_id,
-            promote_fn=ctypes.cast(promote_fn, ctypes.c_void_p) if promote_fn is not None else None,
-            promote_user_data=None,
+            embed_client=embed_client,
         )
         self.assertEqual(self._lib.prospecta_ep_dream_feedback_register(srv, ctypes.byref(ctx)), 0)
         self.assertEqual(self._lib.prospecta_http_server_start(srv), 0)
@@ -600,7 +569,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
 
     def test_register_guards_and_unconfigured_pool(self) -> None:
         lib = self._lib
-        ctx = _EpDreamFeedbackCtx(pool=None, default_bank_id=None, promote_fn=None, promote_user_data=None)
+        ctx = _EpDreamFeedbackCtx(pool=None, default_bank_id=None, embed_client=None)
         self.assertEqual(lib.prospecta_ep_dream_feedback_register(None, ctypes.byref(ctx)), -1)
 
         srv_cfg = _HttpServerConfig(host=b"127.0.0.1", port=0, num_workers=1)
@@ -848,38 +817,19 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         finally:
             self._stop_stack(pg, pool, srv)
 
-    def test_post_dream_staging_promote_callback(self) -> None:
+    def test_post_dream_staging_promotion(self) -> None:
         staging_doc = "20000000-0000-0000-0000-000000000001"
         promoted_uuid = "30000000-0000-0000-0000-000000000009"
-        promote_calls: list[dict[str, str]] = []
-        should_fail = {"flag": False}
-
-        @_PROMOTE_CB
-        def promote_cb(
-            _ud,
-            target_bank_id,
-            source_bank_id,
-            document_id,
-            source,
-            content,
-            tags_json,
-            metadata_json,
-            out_err_ptr, transaction,
-        ):
-            assert transaction
-            promote_calls.append({
-                "target": target_bank_id.decode("utf-8"),
-                "source_bank": source_bank_id.decode("utf-8"),
-                "document_id": document_id.decode("utf-8"),
-                "source": source.decode("utf-8"),
-                "content": content.decode("utf-8"),
-                "tags": tags_json.decode("utf-8"),
-                "meta": metadata_json.decode("utf-8"),
-            })
-            if should_fail["flag"]:
-                out_err_ptr[0] = _c_strdup("embedder unavailable")
-                return 0
-            return _c_strdup(promoted_uuid)
+        from tests.test_native_ep_lookup import _MockEmbedServer, _EmbedConfig
+        provider = _MockEmbedServer(dims=2)
+        self.addCleanup(provider.close)
+        self._lib.prospecta_embed_client_create.argtypes = [ctypes.POINTER(_EmbedConfig)]
+        self._lib.prospecta_embed_client_create.restype = ctypes.c_void_p
+        self._lib.prospecta_embed_client_destroy.argtypes = [ctypes.c_void_p]
+        cfg = _EmbedConfig(provider.base_url.encode(), None, b'fixture', 8, 2000, 1000)
+        client = self._lib.prospecta_embed_client_create(ctypes.byref(cfg))
+        self.assertTrue(client)
+        self.addCleanup(self._lib.prospecta_embed_client_destroy, client)
 
         def pg_handler(sql: str, params: list[str | None]) -> dict[str, Any]:
             if "FROM banks WHERE bank_id" in sql:
@@ -890,6 +840,10 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 return {"cols": ["profile", "profile_config"], "rows": []}
             if 'pg_advisory_xact_lock' in sql:
                 return {'cols': ['locked'], 'rows': [['']]}
+            if 'INSERT INTO documents' in sql:
+                return {'cols': ['id'], 'rows': [[promoted_uuid]]}
+            if 'INSERT INTO memory_items' in sql:
+                return {'cols': [], 'rows': [], 'tag': 'INSERT 0 1'}
             if 'FOR UPDATE OF a' in sql:
                 return {'cols': ['metadata', 'tags', 'dim'], 'rows': [['{"k":1}', '["tag1"]', '2']]}
             if "FROM documents d" in sql:
@@ -912,7 +866,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         pg, pool, srv, _ctx, port = self._start_stack(
             pg_handler,
             default_bank_id=b"staging-bank",
-            promote_fn=promote_cb,
+            embed_client=client,
         )
         try:
             st, rep = self._http_req(
@@ -923,16 +877,18 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
             )
             self.assertEqual(st, 200, rep)
             self.assertEqual(rep["summary"]["applied_promote_from_staging"], 1, rep)
-            self.assertEqual(len(promote_calls), 1)
-            self.assertEqual(promote_calls[0]["target"], "prod-bank")
-            self.assertEqual(promote_calls[0]["document_id"], staging_doc)
+            writes = [args for sql, args in pg.extended_queries if 'INSERT INTO documents' in sql]
+            self.assertEqual(writes[0][:3], ['prod-bank', 'staging-note.md', 'useful staging fact'])
+            events = [args for sql, args in pg.extended_queries if 'INSERT INTO recall_feedback' in sql]
+            self.assertEqual(events[0][1], staging_doc)
+            self.assertEqual(json.loads(events[0][3])['promoted_document_id'], promoted_uuid)
             prop = rep["proposals"][0]
             self.assertEqual(prop["kind"], "promote_from_staging")
             self.assertTrue(prop["applied"])
             self.assertEqual(prop["provenance"]["promoted_document_id"], promoted_uuid)
 
-            # Callback error -> 503
-            should_fail["flag"] = True
+            # A wrong-width provider receipt aborts before supersession.
+            provider._dims = 3
             st_err, err_data = self._http_req(
                 port,
                 "POST",
@@ -940,6 +896,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 {"bank": "staging-bank", "target_bank": "prod-bank", "as_of_date": "2026-04-15", "dry_run": False},
             )
             self.assertEqual(st_err, 503)
-            self.assertIn("embedder unavailable", err_data["error"])
+            self.assertIn("embedding failed", err_data["error"])
+            self.assertEqual(len([sql for sql, _ in pg.extended_queries if "INSERT INTO recall_feedback" in sql]), 1)
         finally:
             self._stop_stack(pg, pool, srv)

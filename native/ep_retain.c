@@ -48,28 +48,22 @@ void prospecta_ep_handle_retain(const prospecta_http_request_t *req, prospecta_h
     engine_http(&h, "notes.retain", ctx_default_bank(ctx), req->body, req->body_len, res);
 }
 
-/* Bridge the two existing in-process callers to the same command wire. */
-static char *retain_id(void *data, PGconn *conn, const char *bank, const char *source,
-                       const char *content, const char *tags, const char *metadata,
-                       int *status, char **error) {
+char *prospecta_ep_retain_note(void *data, const char *bank, const char *text, const char *source,
+                               int *status, char **error) {
     const prospecta_ep_retain_banks_ctx_t *ctx = data;
     if (error) *error = NULL;
     if (status) *status = 503;
     if (!ctx || !ctx->pool) return NULL;
-    engine_host_t h = host(ctx, conn);
+    engine_host_t h = host(ctx, NULL);
     jmin_sb_t request;
     jmin_sb_init(&request);
     jmin_sb_append(&request, "{\"source\":");
     jmin_sb_append_json_str_or_null(&request, source);
     jmin_sb_append(&request, ",\"content\":");
-    jmin_sb_append_json_str_or_null(&request, content);
-    jmin_sb_append(&request, ",\"tags\":");
-    jmin_sb_append(&request, tags);
-    jmin_sb_append(&request, ",\"metadata\":");
-    jmin_sb_append(&request, metadata);
-    jmin_sb_append(&request, conn ? "}" : ",\"create\":true}");
+    jmin_sb_append_json_str_or_null(&request, text);
+    jmin_sb_append(&request, ",\"create\":true}");
     char *reply = NULL;
-    int rc = request.oom ? 503 : prospecta_engine_run(&h, conn ? "notes.promote" : "notes.retain",
+    int rc = request.oom ? 503 : prospecta_engine_run(&h, "notes.retain",
         bank ? bank : "", request.data, request.len, &reply);
     jmin_sb_free(&request);
     if (rc != 200) {
@@ -85,24 +79,6 @@ static char *retain_id(void *data, PGconn *conn, const char *bank, const char *s
     if (id && status) *status = 0;
     return id;
 }
-
-char *prospecta_promote_in_transaction(
-    void *data, const char *target, const char *origin_bank, const char *origin_id,
-    const char *source, const char *content, const char *tags, const char *metadata,
-    char **error, PGconn *conn) {
-    (void)origin_bank; (void)origin_id; /* Already bound by the locked promotion claim. */
-    if (!conn || !tags || !metadata) return NULL;
-    return retain_id(data, conn, target, source, content, tags, metadata, NULL, error);
-}
-
-char *prospecta_ep_retain_note(void *data, const char *bank, const char *text, const char *source,
-                               int *status, char **error) {
-    return retain_id(data, NULL, bank, source, text, "[]", "{}", status, error);
-}
-
-/* =========================================================================
- * Route registration
- * ========================================================================= */
 
 int prospecta_ep_retain_banks_register(
     prospecta_http_server_t *srv,

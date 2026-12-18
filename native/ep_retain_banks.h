@@ -83,14 +83,8 @@ void prospecta_ep_handle_retain(
     void *user_data
 );
 
-/* Uses the caller-owned dream transaction. */
-char *prospecta_promote_in_transaction(
-    void *user_data, const char *target, const char *origin_bank, const char *origin_id,
-    const char *source, const char *content, const char *tags_json, const char *metadata_json,
-    char **out_err, PGconn *conn);
-
 /**
- * Programmatic retain callback (used e.g. by dream promote_from_staging).
+ * Programmatic note-retain client.
  *
  * Retains `text` under `(bank_id, source)` (creating `bank_id` if missing).
  *

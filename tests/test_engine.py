@@ -148,6 +148,47 @@ def test_standalone_documents(fresh_db, client):
         provider.close()
 
 
+def test_standalone_dream(fresh_db, client):
+    from tests.test_native_ep_lookup import _MockEmbedServer
+
+    provider = _MockEmbedServer(dims=3)
+    env = {'ENGINE_FIXTURE_DB': fresh_db, 'ENGINE_FIXTURE_EMBED_URL': provider.base_url}
+
+    def call(op, status=200, **payload):
+        raw = subprocess.check_output([client, op, 'inbox', json.dumps(payload)], env=env, text=True)
+        code, body = raw.split('\n', 1)
+        assert int(code) == status, body
+        return json.loads(body) if status == 200 else body
+
+    try:
+        call('banks.create', bank_id='archive', embedding_dim=3)
+        call('banks.create', bank_id='inbox', embedding_dim=3, profile='staging',
+             profile_config={'promote_to': 'archive'})
+        key = call('notes.retain', content='Copper lantern', source='lamp', tags=['amber'])['document_id']
+        call('feedback.record', document_id=key, signal='verified')
+        preview = call('dream.run')
+        assert preview['summary']['promote_from_staging'] == 1 and preview['summary']['applied_total'] == 0
+        assert len(provider.requests) == 1
+        with psycopg.connect(fresh_db, autocommit=True) as db:
+            db.execute("ALTER TABLE recall_feedback ADD CONSTRAINT deny_apply CHECK (signal <> 'superseded')")
+            call('dream.run', 500, dry_run=False)
+            assert db.execute("SELECT count(*) FROM documents WHERE bank_id='archive'").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM memory_items WHERE bank_id='archive'").fetchone() == (0,)
+            assert db.execute('SELECT verification_status FROM note_accounting').fetchone() == ('verified',)
+            db.execute('ALTER TABLE recall_feedback DROP CONSTRAINT deny_apply')
+            applied = call('dream.run', dry_run=False)
+            prop, = applied['proposals']
+            assert prop['applied'] and prop['proposal_id'] == preview['proposals'][0]['proposal_id']
+            receipt = prop['provenance']['promoted_document_id']
+            assert db.execute("""SELECT document_id::text, context->>'promoted_document_id'
+                                 FROM recall_feedback WHERE signal='superseded'""").fetchall() == [(key, receipt)]
+            hit, = call('notes.lookup', bank='archive', questions=['lantern'])['results'][0]['results']
+            assert hit['document_id'] == receipt and hit['content'] == 'Copper lantern'
+            assert call('dream.run', dry_run=False)['summary']['applied_total'] == 0
+    finally:
+        provider.close()
+
+
 def test_direct_engine(fresh_db, client):
     def invoke(op, status=200, default_bank='trial', **payload):
         result = subprocess.run([client, op, default_bank, json.dumps(payload)], check=True,

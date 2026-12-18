@@ -3,6 +3,7 @@ public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Search
 public import ProspectaSpec.Engine.Documents
+public import ProspectaSpec.Engine.Dreaming
 public import VbmLlm.Wire
 public import LeanJson.Parse
 public import LeanJson.PrintBytes
@@ -12,6 +13,7 @@ open LeanJson VbmLlm ProfilePolicy
 @[expose] public section
 
 inductive Command where
+  | dream (bank : String) (body : Value)
   | docs (request : Documents.Request)
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
@@ -19,6 +21,7 @@ inductive Command where
   | ledger (fallback : String) (operation : Ledger.Command)
 
 def execute (env : Banks.Environment) : Command → Program
+  | .dream bank body => Dreaming.run bank body
   | .docs request => Documents.run request
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
@@ -94,8 +97,8 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
   | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
   | "notes.retain" => return .retain (← Notes.decode (body ()) bank false)
-  | "notes.promote" => return .retain (← Notes.decode (body ()) bank true)
   | "notes.lookup" => return .lookup (← Search.decode (body ()) bank)
+  | "dream.run" => return .dream bank (body ())
   | "docs.get" => return .docs (← Documents.decode .get bank (body ()))
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))

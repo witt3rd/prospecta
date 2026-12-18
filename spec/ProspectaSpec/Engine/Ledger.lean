@@ -56,15 +56,19 @@ def checked (fallback : String) (bank : Option String) (missing : String) (next 
       query "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" [id]
         "failed to check bank" fun r => if r.rows.isEmpty then .done (failure missing 404) else next
 
+def recordWith (bank id signal context : String) (finish : Finish) : Program :=
+  let err := "feedback failed"
+  query (FFI.Feedback.sql false) [bank, id, signal, context, FFI.Feedback.delta signal] err (fun r =>
+    match r.rows with
+    | #[] => finish (failure "no such document" 404)
+    | #[row] =>
+      let body := if row.size == 10 then FFI.Feedback.reply row else ""
+      finish (if body.isEmpty then failure err else ⟨200, body⟩)
+    | _ => finish (failure err)) finish
+
 def run (fallback : String) : Command → Program
   | .record bank id signal context =>
-    let err := "feedback failed"
-    checked fallback bank "no such bank" <|
-      query (FFI.Feedback.sql false) [bank, id, signal, context, FFI.Feedback.delta signal] err fun r =>
-        match r.rows with
-        | #[] => .done (failure "no such document" 404)
-        | #[row] => if row.size == 10 then render (FFI.Feedback.reply row) err else .done (failure err)
-        | _ => .done (failure err)
+    checked fallback bank "no such bank" (recordWith bank id signal context .done)
   | .summary bank limit =>
     let err := "failed to query accounting summary"
     checked fallback bank ("no such bank: " ++ bank.getD "") <|

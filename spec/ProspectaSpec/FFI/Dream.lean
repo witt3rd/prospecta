@@ -10,7 +10,7 @@ import ProspectaSpec.FFI.ProfilePolicy
 public import ProspectaSpec.DreamCluster.Types
 import ProspectaSpec.FFI.Codec
 import ProspectaSpec.FFI.Digest
-import Std.Data.HashMap
+public import Std.Data.HashMap
 
 section
 
@@ -412,25 +412,31 @@ private def render (r : Request) (profile : String) (dates : Std.HashMap String 
     ("blocked_reason", optStrJson (p.blockedReason?.map DreamBlockReason.toString)),
     ("evidence", evidence r i dates), ("provenance", provenance i profile)]
 
-private def annotationSql (python : Bool) : String :=
+public def annotationSql (python : Bool) : String :=
   let slot := fun (n : Nat) => if python then "%s" else "$" ++ toString n
   "UPDATE documents SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || " ++
     slot 1 ++ "::jsonb, updated_at = now() WHERE bank_id = " ++ slot 2 ++ " AND id = " ++
     slot 3 ++ "::uuid AND NOT versioned"
 
-private def steps (python : Bool) (profile : String) (r : Request) (i : Item) : List Json :=
+public def mergeMetadata (ds : List NoteView) : Json :=
+  Json.mkObj [("merged_from_ids", strings (ds.map (·.documentId))),
+    ("merged_from_sources", strings (ds.map (·.source)))]
+
+public def feedbackContext (python : Bool) (profile : String) (r : Request) (i : Item) : Json :=
   let id := identifier i
   let context := Json.mkObj [("dream_action", .str i.decision.kind.toString), ("proposal_id", .str id)]
   let context := if python then context.setObjVal! "provenance" (provenance i profile) else context
-  let payload := match i.decision.kind with
+  match i.decision.kind with
     | .merge => context.mergeObj (Json.mkObj [("canonical_document_id", .str i.note.documentId),
         ("canonical_source", .str i.note.source)])
     | .retire => context.setObjVal! "reason" (.str (actionReason i.decision).2)
     | .promoteFromStaging => context.setObjVal! "target_bank_id" (optStrJson r.target)
+
+private def steps (python : Bool) (profile : String) (r : Request) (i : Item) : List Json :=
+  let payload := feedbackContext python profile r i
   (effects r.dry i).map fun e => match e with
     | .annotate n ds =>
-      let patch := Json.mkObj [("merged_from_ids", strings (ds.map (·.documentId))),
-        ("merged_from_sources", strings (ds.map (·.source)))]
+      let patch := mergeMetadata ds
       Json.mkObj [("op", .str "annotate"), ("document_id", .str n.documentId), ("metadata", .str patch.compress),
         ("sql", .str (annotationSql python))]
     | .promote n target => Json.mkObj [("op", .str "promote"), ("document_id", .str n.documentId),
@@ -470,8 +476,7 @@ private def wireEffects (preview python : Bool) (profile : String) (r : Request)
 private theorem preview_no_effects (profile : String) (r : Request) (items : List Item) :
     wireEffects true true profile r items = #[] := rfl
 
-private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String)
-    (python := false) (preview := false) : Except String Json := do
+public def decodeRun (req : Json) : Except String Request := do
   let profile ← (← getRequiredField req "profile").getStr?
   let r : Request := {
     bank := ← (← getRequiredField req "bank_id").getStr?
@@ -485,7 +490,11 @@ private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.Has
     harmful := ← (← getRequiredField req "include_harmful").getBool?
     cosine := ← decodeExactRat (← getRequiredField req "cosine_threshold")
     jaccard := ← decodeExactRat (← getRequiredField req "jaccard_threshold") }
-  let items := if preview then propose r notes else plan r notes
+  return r
+
+public def report (r : Request) (notes : List ClusterNoteView) (dates : Std.HashMap String String)
+    (items : List Item) : Json :=
+  let profile := r.profile.toString
   let ps := items.map (·.decision)
   let counts := proposalCounts ps
   let sup := notes.countP (·.isSuperseded)
@@ -496,10 +505,17 @@ private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.Has
     ("notes_harmful", countJson harm), ("superseded_excluded", countJson (if r.superseded then 0 else sup)),
     ("harmful_excluded", countJson (if r.harmful then 0 else harm))])
   let summary := summary.mergeObj counts
-  let report := Json.mkObj (base ++ [("status", .str "ok"), ("bank_id", .str r.bank), ("profile", .str profile),
+  Json.mkObj (base ++ [("status", .str "ok"), ("bank_id", .str r.bank), ("profile", .str profile),
     ("target_bank_id", optStrJson r.target), ("dry_run", .bool r.dry), ("include_superseded", .bool r.superseded),
     ("include_harmful", .bool r.harmful), ("summary", summary),
     ("proposals", .arr (items.map (render r profile dates)).toArray)])
+
+private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String)
+    (python := false) (preview := false) : Except String Json := do
+  let r ← decodeRun req
+  let profile := r.profile.toString
+  let items := if preview then propose r notes else plan r notes
+  let report := report r notes dates items
   return Json.mkObj [("status", .str "ok"), ("report", .str report.compress),
     ("steps", .arr (wireEffects preview python profile r items))]
 
@@ -516,18 +532,21 @@ public def request (body : NativeJson.View) (fallback today : String) : NativeJs
 
 /-- Bind the request to the source bank before acquiring the target. Invalid
     stored policy is an error; never discard a malformed auto_retire override. -/
+public def bindConfig (req : Json) (profile config : String) : Except String Json := do
+  let p ← decodeBankProfile profile
+  let .ok cfg := FFI.ProfilePolicy.decodeStoredProfileConfig config | throw "invalid bank profile config"
+  let target := (← decodeOptStr req "target_bank_id").or (effectiveProfileConfig p cfg).promoteTo
+  if let some t := target then
+    unless SourceContract.isValidBankId t do throw "invalid target_bank_id"
+    if t == (← (req.getObjValD "bank_id").getStr?) then throw "target_bank_id must differ from bank_id"
+  return req.mergeObj (Json.mkObj [("profile", .str profile), ("stored", FFI.ProfilePolicy.profileConfigJson cfg),
+    ("target_bank_id", optStrJson target)])
+
 @[export prospecta_lean_dream_bind]
 public def bindProfile (raw profile config : String) : String :=
   let result : Except String Json := do
     let req ← Json.parse raw
-    let p ← decodeBankProfile profile
-    let .ok cfg := FFI.ProfilePolicy.decodeStoredProfileConfig config | throw "invalid bank profile config"
-    let target := (← decodeOptStr req "target_bank_id").or (effectiveProfileConfig p cfg).promoteTo
-    if let some t := target then
-      unless SourceContract.isValidBankId t do throw "invalid target_bank_id"
-      if t == (← (req.getObjValD "bank_id").getStr?) then throw "target_bank_id must differ from bank_id"
-    return req.mergeObj (Json.mkObj [("profile", .str profile), ("stored", FFI.ProfilePolicy.profileConfigJson cfg),
-      ("target_bank_id", optStrJson target)])
+    bindConfig req profile config
   match result with
   | .error e => errJson e
   | .ok obj => obj.compress
@@ -542,7 +561,7 @@ private def counter (r : Row) (i : Nat) : Except String Nat := do
   let some n := (← cell r i).toNat? | throw "invalid dream counter"
   return n
 
-private def readRow (r : Row) : Except String (ClusterNoteView × Option String) := do
+public def readRow (r : Array (Option String)) : Except String (ClusterNoteView × Option String) := do
   let id ← cell r 0
   let date := r[12]?.join.or r[13]?.join
   let day ← match date with
@@ -596,7 +615,7 @@ public def runJson (raw : String) : String :=
   | .ok j => j.compress
   | .error e => errJson e
 
-private def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_document_id" (.str id)
+public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_document_id" (.str id)
 
 @[export prospecta_lean_dream_context]
 public def contextJson (raw id : String) : String :=
@@ -614,7 +633,7 @@ public def contextJson (raw id : String) : String :=
 
 /-- Finalize before COMMIT. Every applied promotion needs exactly one receipt,
     in plan order. Never return a partial success after a missing receipt. -/
-private def finish (report : Json) (ids : List String) : Except String Json := do
+public def finish (report : Json) (ids : List String) : Except String Json := do
   let mut rest := ids
   let mut out := #[]
   for p in ← (report.getObjValD "proposals").getArr? do
