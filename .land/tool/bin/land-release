@@ -20,8 +20,24 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd); . "$here/../lib/verify.sh"; . "$here/../lib/areas.sh"
 root=$(git -C "$here" rev-parse --show-toplevel); cd "$root"
 push=0; rc_only=0; declare=0; area=""; scratch=""; d=""; trap 'rm -rf "$scratch" "$d"' EXIT
-usage() { echo "usage: land-release [--area NAME] [--declare] [--rc] [--push]" >&2; exit 2; }
-while [ $# -gt 0 ]; do case $1 in --push) push=1;; --rc) rc_only=1;; --declare) declare=1;; --area) [ $# -ge 2 ] || usage; area=$2; shift;; *) usage;; esac; shift; done
+members=(); refs=(); created=(); revision=$(git rev-parse HEAD)
+cleanup_release() {
+  local i
+  for i in "${!created[@]}"; do
+    git update-ref -d "${refs[i]}" "${created[i]}" || echo "check local ${refs[i]}" >&2
+  done
+  rm -rf "$scratch" "$d"
+}
+usage() { echo "usage: land-release [--area NAME]... [--declare] [--rc] [--push]" >&2; exit 2; }
+while [ $# -gt 0 ]; do case $1 in --push) push=1;; --rc) rc_only=1;; --declare) declare=1;; --area) [ $# -ge 2 ] || usage; members+=("$2"); shift;; *) usage;; esac; shift; done
+for member in "${members[@]}"; do
+  [[ $member =~ ^[a-z0-9][a-z0-9_-]*$ ]] || usage
+done
+area=${members[0]:-}
+if (( ${#members[@]} > 1 )); then
+  (( declare == 0 )) || usage
+  [[ $(printf '%s\n' "${members[@]}" | sort -u | wc -l) == ${#members[@]} ]] || usage
+fi
 [ -z "$area" ] || [[ "$area" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "land-release: '$area' is not a library name ([a-z0-9][a-z0-9_-]*)" >&2; exit 2; }
 [ -n "$area" ] || [ "$rc_only" = 1 ] || [ "$declare" = 1 ] || ! git cat-file -e HEAD:registry 2>/dev/null || { echo "land-release: this repository has registry/: a tag of the whole repository has no meaning; release one library with --area NAME" >&2; exit 2; }   # [guard:registry]
 vf=VERSION; [ -z "$area" ] || vf=lib/$area/VERSION
@@ -57,6 +73,23 @@ fi
 # ---- --area: what a release of ONE library must satisfy before its candidate runs (docs/family-repo.md section 3), all read from HEAD, which is what main (or the declared candidate) is
 if [ -n "$area" ] && [ "$rc_only" = 0 ]; then
   scratch=$(mktemp -d); . "$here/../lib/subtree.sh"
+  for area in "${members[@]}"; do
+  ver=$(git show "$revision:lib/$area/VERSION")
+  [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+  tag=$area/v$ver
+  closure=$(st_closure_at . "$revision" "$area")
+  if (( ${#members[@]} > 1 )); then
+    for dep in $closure; do
+      case " ${members[*]} " in *" $dep "*) continue;; esac
+      depver=$(git show "$revision:lib/$dep/VERSION")
+      [[ $depver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+      git fetch -q origin "refs/tags/$dep/v$depver:refs/tags/$dep/v$depver"
+      git show "$revision:$LAND_SIGNERS_FILE" > "$scratch/signers"
+      src_tag_signed . "$dep/v$depver" "$scratch/signers"
+      hash=$(st_hash_at . "$revision" "lib/$dep")
+      git tag -l --format='%(contents)' "$dep/v$depver" | grep -Fx "tree_sha256=$hash" >/dev/null || { echo "include $dep in this release" >&2; exit 1; }
+    done
+  fi
   existing=$( { git tag -l "$area/v*"; git ls-remote --tags origin "refs/tags/$area/v*" | sed -e 's|^.*refs/tags/||' -e 's|\^{}$||'; } | sort -u )
   last=$(sed -n -E "s|^$area/v([0-9]+\.[0-9]+\.[0-9]+)\$|\1|p" <<<"$existing" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
   ! grep -qxF "$tag" <<<"$existing" || { echo "land-release: $tag already exists (tags are never moved): lib/$area/VERSION did not change since the last tag of $area" >&2; exit 1; }
@@ -67,6 +100,8 @@ if [ -n "$area" ] && [ "$rc_only" = 0 ]; then
     rv=$(git show "HEAD:registry/$area.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null || true)
     [ "$rv" = "$ver" ] || { echo "land-release: registry/$area.json says version '$rv', lib/$area/VERSION says $ver" >&2; exit 1; }
   fi
+  done
+  area=${members[0]}
   git show "origin/$base:$LAND_SIGNERS_FILE" > "$scratch/signers" 2>/dev/null || { echo "land-release: origin/$base has no $LAND_SIGNERS_FILE: a library tag is verified against it" >&2; exit 2; }
 fi
 # ---- the release candidate: the project's full suite on the exact HEAD, before anything is signed. The config is read from the branch being released (origin/main or the candidate; data, never expanded), like the lander reads it.
@@ -77,7 +112,7 @@ rc_to=$(printf '%s\n' "$rcconf" | sed -n 's/^[[:space:]]*LAND_RC_TIMEOUT=//p' | 
 # areas (docs/areas.md rule 7): the candidate runs EVERY step of EVERY area, then LAND_RC_CMD (the extra checks areas do not carry)
 has_areas=0; if git cat-file -e "origin/$base:$LAND_AREAS_FILE" 2>/dev/null; then
   has_areas=1; echo "land-release: release candidate $(git rev-parse --short HEAD): ${area:+the steps of area $area and of every area that depends on it}${area:-every step of every area} (LAND_RC=1)"
-  rc=0; areas_candidate "$root" "origin/$base" "$rc_to" "$area" || rc=$?
+  rc=0; areas_candidate "$root" "origin/$base" "$rc_to" "${members[@]}" || rc=$?
   [ "$rc" != 2 ] || [ -z "$area" ] || exit 2
   [ "$rc" = 0 ] || { echo "land-release: the release candidate is RED in an area (exit $rc): no tag. Fix it on $base$([ "$base" = main ] || echo " and on main") and run this again." >&2; exit 1; }
 elif [ -n "$area" ]; then echo "land-release: origin/$base has no $LAND_AREAS_FILE: --area needs the area of lib/$area" >&2; exit 2
@@ -93,6 +128,10 @@ elif [ "$has_areas" = 0 ]; then
   echo "land-release: no LAND_RC_CMD in ${LAND_CONF_FILE:-.land/land.conf}: this release candidate is NOT verified by a full suite" >&2
 fi
 [ "$rc_only" = 0 ] || exit 0
+[[ $(git rev-parse HEAD) == "$revision" ]] || exit 1
+if (( ${#members[@]} > 1 )); then trap cleanup_release EXIT; fi
+for area in "${members[@]:-}"; do
+if [ -n "$area" ]; then tag=$area/v$(git show "$revision:lib/$area/VERSION"); fi
 name=$(basename "$(git remote get-url origin)" .git); msgs=(-m "$name $tag")
 if [ -z "$area" ] && [ -f MANIFEST.sha256 ]; then
   bin/land-manifest --check >/dev/null || { echo "land-release: MANIFEST.sha256 is stale" >&2; exit 1; }
@@ -109,9 +148,17 @@ else
   th=$(tree_hash "$d" 2>&1) || { echo "land-release: the tree cannot be hashed: $th" >&2; exit 1; }
   msgs+=(-m "tree_sha256=$th")
 fi
-git -c gpg.format=ssh -c "user.signingkey=$key" tag -s "$tag" "${msgs[@]}"
+git -c gpg.format=ssh -c "user.signingkey=$key" tag -s "$tag" "${msgs[@]}" "$revision"
 if [ -n "$area" ]; then src_tag_signed . "$tag" "$scratch/signers" || { git tag -d "$tag" >/dev/null; echo "land-release: $tag is not signed by a key of $LAND_SIGNERS_FILE: the tag is removed, nothing was pushed" >&2; exit 1; }; fi   # [guard:signed]
 echo "land-release: signed tag $tag on $(git rev-parse --short HEAD)"
+refs+=("refs/tags/$tag")
+created+=("$(git rev-parse "refs/tags/$tag")")
+done
+if (( ${#refs[@]} > 1 )); then
+  if (( push )); then git push --atomic -q origin "${refs[@]}"; else printf 'land-release: local tag %s\n' "${refs[@]}"; fi
+  created=()
+  exit 0
+fi
 if [ "$push" = 1 ]; then git push -q origin "refs/tags/$tag"; echo "land-release: pushed $tag"
   # The candidate branch has done its job once its commits are in the pushed tag: delete it, so a release leaves no branch behind. A candidate that holds a commit the tag does not (a fix not released) is KEPT, and said so.
   if has_cand; then

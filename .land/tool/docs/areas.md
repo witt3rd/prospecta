@@ -123,7 +123,7 @@ A landing's verdict depends only on the areas it touches. Two consequences:
 
    - my change is *full-suite* (an unmapped or gate-defining path of mine): nothing is reused;
    - an area of mine that ran and **passed** in the attempt validated against `B1`, has steps, and is **not** in the areas of `moved` is **reused**; every other area of mine with steps runs again;
-   - `moved` is full-suite (it holds an unmapped or gate-defining path: the areas file, `land.conf`, a hook, the vendored tool, `LAND_PROTECTED`) touches every area, so everything of mine runs again;
+   - if `moved` is full-suite or contains any gate-defining path, every selected area of mine with steps runs again. `gate_areas` can narrow what validates a judge edit, never which previous verdicts the edit invalidates;
    - an area with no steps ran nothing: it is neither re-run nor reused;
    - all the refusals `LAND_REUSE` already has stand (the base is not a descendant, the settings or hooks moved, a regenerated file, a provider that fails): reuse only ever fails toward running.
 

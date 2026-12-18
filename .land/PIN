@@ -1,5 +1,5 @@
 source=witt3rd/vbm-land
-version=v0.28.1
-commit=83efc862802d8e88692137e6717aef9f401929d6
-manifest_sha256=a3388d9d519cbded9392b49828308f50a11840f50c352feea0cfa40830bcfa47
+version=v0.29.1
+commit=c4b2fcc089d58d1b26468be7cfa9d4883f630f29
+manifest_sha256=0004074ed34e608183f0d9ee8b6dd06420f0a65743b0676d334c248472889176
 signature=verified

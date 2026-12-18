@@ -327,7 +327,9 @@ def main(argv):
         if o["validated"]:
             with open(o["validated"]) as f:
                 ok = set(f.read().split())
-        reused = [n for n in mine if not d["full"] and not moved["full"] and n not in moved["touched"] and (ok is None or n in ok)]
+        # VbmAreas.Reuse.assess: canaries narrow selection, not invalidation.
+        if not moved["gate"]:
+            reused = [n for n in mine if not d["full"] and not moved["full"] and n not in moved["touched"] and (ok is None or n in ok)]
     res = outcome(areas, d, reused)
     if cmd == "reuse":
         sys.stdout.write(json.dumps({"rerun": sorted(n for n in mine if n not in reused), "reused": sorted(reused)}, separators=(",", ":")) + "\n")
