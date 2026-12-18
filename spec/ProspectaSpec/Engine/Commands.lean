@@ -1,0 +1,102 @@
+module
+public import ProspectaSpec.Engine.Banks
+public import VbmLlm.Wire
+public import LeanJson.Parse
+public import LeanJson.PrintBytes
+
+namespace ProspectaSpec.Engine
+open LeanJson VbmLlm ProfilePolicy
+@[expose] public section
+
+inductive Command where
+  | banks (operation : Banks.Command)
+
+def execute (env : Banks.Environment) : Command → Program
+  | .banks operation => Banks.run env operation
+
+def validateBank (s : String) : Except String String := do
+  if s.isEmpty then throw "bank must be a non-empty string"
+  unless SourceContract.isValidBankId s do throw "Invalid bank_id"
+  return s
+
+def optionalText (v : Value) (key : String) : Except String Cell := do
+  let field := get v key
+  if isNull field then return none
+  let some s := str? field | throw (key ++ " must be a string")
+  if s.contains '\x00' then throw (key ++ " contains a null byte")
+  return some s
+
+def decodeProfile (v : Value) : Except String BankProfile := do
+  let some name := str? v | throw "profile must be a string"
+  let some profile := BankProfile.ofString? name | throw "Invalid bank profile"
+  return profile
+
+def raw : Value → RawValue
+  | .bool b => .boolVal b
+  | .str s => .strVal s
+  | v => match nat? v with
+    | some n => .intVal n
+    | none => .otherVal
+
+def config (value : Value) (p : Option BankProfile) : Except String (Option ProfileConfig) := do
+  if isNull value then return none
+  let .obj fields := value | throw "profile_config must be a JSON object"
+  let entries := fields.map (fun (k,v) => (k, raw v))
+  match parseRawProfileConfig entries p with
+  | .error e => throw e.toString
+  | .ok c => return some c
+
+def create (body : Value) : Except String Banks.Command := do
+  let .obj fields := body | throw "request body must be a JSON object"
+  let bank := (str? (get body "bank_id")).getD ""
+  if bank.isEmpty then throw "bank_id is required"
+  let id ← validateBank bank
+  let p ← if fields.any (·.1 == "profile") then decodeProfile (get body "profile") else pure .taskDomain
+  let cfg ← config (get body "profile_config") (some p)
+  let model ← optionalText body "embedding_model_id"
+  let mission ← optionalText body "mission"
+  let retain ← optionalText body "retain_mission"
+  let d := get body "embedding_dim"
+  let dim := nat? d
+  unless isNull d || dim.any (fun n => n > 0 && n ≤ 2147483647) do
+    throw "embedding_dim must be a positive integer"
+  return .create ⟨id, dim, model, mission, retain, p, cfg.getD {}⟩
+
+def update (body : Value) (fallback : String) : Except String Banks.Command := do
+  let .obj fields := body | throw "request body must be a JSON object"
+  let a := get body "bank_id"
+  let b := get body "bank"
+  if fields.any (·.1 == "bank_id") && fields.any (·.1 == "bank") && printBytes a != printBytes b then
+    throw "bank and bank_id cannot differ"
+  let field := if isNull a then b else a
+  let id ← validateBank (if isNull field then fallback else (str? field).getD "")
+  let name := get body "profile"
+  let value := get body "profile_config"
+  if isNull name && isNull value then throw "profile or profile_config is required"
+  let profile ← if isNull name then pure none else some <$> decodeProfile name
+  let cfg ← config value profile
+  return .update ⟨id, profile, cfg⟩
+
+def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
+  let body := fun _ => (parseFast bytes).toOption.getD .null
+  match op with
+  | "banks.list" => return .banks .list
+  | "banks.create" => return .banks (← create (body ()))
+  | "banks.profile" => return .banks (.profile (← validateBank bank))
+  | "banks.change" => return .banks (← update (body ()) bank)
+  | "banks.ensure" => return .banks (.ensure (← validateBank bank) true)
+  | "banks.require" => return .banks (.ensure (← validateBank bank) false)
+  | _ => throw "unknown command"
+
+def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray) : Program :=
+  match decode op bank bytes with
+  | .error msg => .done (failure msg 400)
+  | .ok cmd => execute env cmd
+
+/-- Rejected input must terminate before the host receives any effects. -/
+theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)
+    (h : decode op bank b = .error msg) : start env op bank b = .done (failure msg 400) := by
+  simp [start, h]
+
+end
+end ProspectaSpec.Engine

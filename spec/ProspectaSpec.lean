@@ -1,6 +1,7 @@
 module
 
 public import ProspectaSpec.Basic
+public import ProspectaSpec.Engine.Proofs
 public import ProspectaSpec.ExactRat
 public import ProspectaSpec.SortText
 public import ProspectaSpec.Scorecut.Types
