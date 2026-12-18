@@ -160,6 +160,8 @@ char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint6
  */
 char *prospecta_doc_get(const char *req_json);
 /* Ten nullable text columns per row, owned by the caller. */
+char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
+                            uint32_t limit, uint8_t explain);
 char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
                               uint8_t history, uint64_t offset);
 char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,

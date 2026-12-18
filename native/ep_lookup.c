@@ -191,51 +191,6 @@ static void append_vec_literal(jmin_sb_t *sb, const float *vec, size_t dims) {
  * Stage 1 hybrid_chunk retrieval in C23 (matching queries.py stage1_search)
  * ========================================================================= */
 
-typedef struct stage1_hit {
-    char *item_id;
-    char *document_id;
-    char *source;
-    char *content;
-    char *original_chunk;
-    char *metadata_json;
-    char *created_on;
-    bool has_sem;
-    int64_t sem_rank;
-    bool has_stem;
-    int64_t stem_rank;
-    bool has_exact;
-    int64_t exact_rank;
-    bool has_date;
-    int64_t date_rank;
-    double rrf_score;
-    char *exact_snippet;
-    char *match_kind;
-    char *md_kind;
-    char *md_record_id;
-    bool has_md_revision;
-    int64_t md_revision;
-    char *md_project;
-} stage1_hit_t;
-
-static void free_stage1_hits(stage1_hit_t *hits, size_t n) {
-    if (!hits) return;
-    for (size_t i = 0; i < n; i++) {
-        free(hits[i].item_id);
-        free(hits[i].document_id);
-        free(hits[i].source);
-        free(hits[i].content);
-        free(hits[i].original_chunk);
-        free(hits[i].metadata_json);
-        free(hits[i].created_on);
-        free(hits[i].exact_snippet);
-        free(hits[i].match_kind);
-        free(hits[i].md_kind);
-        free(hits[i].md_record_id);
-        free(hits[i].md_project);
-    }
-    free(hits);
-}
-
 static bool has_websearch_operators(const char *q) {
     if (!q) return false;
     for (size_t i = 0; q[i]; i++) {
@@ -253,34 +208,6 @@ static bool has_websearch_operators(const char *q) {
     return false;
 }
 
-static char *compute_match_kind_str(bool exact, bool lexical, bool semantic, bool date) {
-    if (prospecta_core_init() == 0) {
-        char *raw = prospecta_cited_match_kind(
-            exact ? 1u : 0u,
-            lexical ? 1u : 0u,
-            semantic ? 1u : 0u,
-            date ? 1u : 0u
-        );
-        if (raw) {
-            jmin_val_t *dom = jmin_parse_cstr(raw, NULL);
-            prospecta_core_free(raw);
-            if (dom) {
-                const jmin_val_t *v = jmin_obj_get(dom, "match_kind");
-                const char *mk = jmin_as_str(v, NULL);
-                char *res = mk ? dup_str(mk) : NULL;
-                jmin_free(dom);
-                return res;
-            }
-        }
-    }
-    if (exact && semantic) return dup_str("exact+semantic");
-    if (exact) return dup_str("exact");
-    if (lexical) return dup_str("lexical");
-    if (semantic) return dup_str("semantic");
-    if (date) return dup_str("date");
-    return NULL;
-}
-
 static bool run_stage1_search(
     PGconn *conn,
     prospecta_embed_client_t *embed_client,
@@ -293,12 +220,10 @@ static bool run_stage1_search(
     bool include_superseded,
     const char *meta_filter_json,
     int fused_limit,
-    stage1_hit_t **out_hits,
-    size_t *out_n,
+    PGresult **out_rows,
     char **out_err
 ) {
-    *out_hits = NULL;
-    *out_n = 0;
+    *out_rows = NULL;
 
     PGresult *begin_res = PQexec(conn, "BEGIN");
     if (!begin_res || PQresultStatus(begin_res) != PGRES_COMMAND_OK) {
@@ -512,68 +437,8 @@ static bool run_stage1_search(
         return false;
     }
 
-    int nrows = PQntuples(pg);
-    stage1_hit_t *hits = nrows > 0 ? calloc((size_t)nrows, sizeof(stage1_hit_t)) : NULL;
-    if (nrows > 0 && !hits) {
-        PQclear(pg);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        if (out_err) *out_err = dup_str("out of memory");
-        return false;
-    }
-
-    for (int i = 0; i < nrows; i++) {
-        stage1_hit_t *h = &hits[i];
-        h->item_id = dup_str(PQgetvalue(pg, i, 0));
-        h->document_id = dup_str(PQgetvalue(pg, i, 1));
-        h->source = dup_str(PQgetvalue(pg, i, 2));
-        h->content = dup_str(PQgetvalue(pg, i, 3));
-        h->original_chunk = dup_str(PQgetvalue(pg, i, 4));
-        h->metadata_json = dup_str(PQgetisnull(pg, i, 5) ? "{}" : PQgetvalue(pg, i, 5));
-        h->created_on = PQgetisnull(pg, i, 6) ? NULL : dup_str(PQgetvalue(pg, i, 6));
-        if (!PQgetisnull(pg, i, 7)) {
-            h->has_sem = true;
-            h->sem_rank = strtoll(PQgetvalue(pg, i, 7), NULL, 10);
-        }
-        if (!PQgetisnull(pg, i, 8)) {
-            h->has_stem = true;
-            h->stem_rank = strtoll(PQgetvalue(pg, i, 8), NULL, 10);
-        }
-        if (!PQgetisnull(pg, i, 9)) {
-            h->has_exact = true;
-            h->exact_rank = strtoll(PQgetvalue(pg, i, 9), NULL, 10);
-        }
-        h->rrf_score = strtod(PQgetvalue(pg, i, 10), NULL);
-        h->exact_snippet = PQgetisnull(pg, i, 11) ? NULL : dup_str(PQgetvalue(pg, i, 11));
-        if (!PQgetisnull(pg, i, 12)) {
-            h->has_date = true;
-            h->date_rank = strtoll(PQgetvalue(pg, i, 12), NULL, 10);
-        }
-        h->match_kind = compute_match_kind_str(h->has_exact, h->has_stem, h->has_sem, h->has_date);
-
-        jmin_val_t *md = jmin_parse_cstr(h->metadata_json, NULL);
-        if (md && jmin_type(md) == JMIN_OBJ) {
-            const char *k = jmin_as_str(jmin_obj_get(md, "kind"), NULL);
-            const char *rid = jmin_as_str(jmin_obj_get(md, "record_id"), NULL);
-            const char *proj = jmin_as_str(jmin_obj_get(md, "project"), NULL);
-            int64_t rev = 0;
-            if (k) h->md_kind = dup_str(k);
-            if (rid) h->md_record_id = dup_str(rid);
-            if (proj) h->md_project = dup_str(proj);
-            if (is_strict_int_val(jmin_obj_get(md, "revision"), &rev)) {
-                h->has_md_revision = true;
-                h->md_revision = rev;
-            }
-        }
-        jmin_free(md);
-    }
-
-    PQclear(pg);
-    PGresult *rb = PQexec(conn, "ROLLBACK");
-    if (rb) PQclear(rb);
-
-    *out_hits = hits;
-    *out_n = (size_t)nrows;
+    PQclear(PQexec(conn, "ROLLBACK"));
+    *out_rows = pg;
     return true;
 }
 
@@ -621,181 +486,17 @@ static bool pg_get_bank_info(PGconn *conn, const char *bank_id, bank_info_t *out
  * POST /lookup
  * ========================================================================= */
 
-typedef struct lookup_ranked_item {
-    bool is_chunk;
-    char *kind;
-    char *record_id;
-    bool has_revision;
-    int64_t revision;
-    char *source;
-    char *document_id;
-    char *content;
-    double score;
-    char *created_on;
-    char *match_kind;
-    char *exact_snippet;
-    char *project;
-} lookup_ranked_item_t;
-
-static void free_lookup_ranked(lookup_ranked_item_t *items, size_t n) {
-    if (!items) return;
-    for (size_t i = 0; i < n; i++) {
-        free(items[i].kind);
-        free(items[i].record_id);
-        free(items[i].source);
-        free(items[i].document_id);
-        free(items[i].content);
-        free(items[i].created_on);
-        free(items[i].match_kind);
-        free(items[i].exact_snippet);
-        free(items[i].project);
-    }
-    free(items);
-}
-
-static int cmp_lookup_ranked_desc(const void *a, const void *b) {
-    const lookup_ranked_item_t *ia = (const lookup_ranked_item_t *)a;
-    const lookup_ranked_item_t *ib = (const lookup_ranked_item_t *)b;
-    if (ib->score > ia->score) return 1;
-    if (ib->score < ia->score) return -1;
-    return 0;
-}
-
-static bool dedupe_stage1_for_lookup(
-    const stage1_hit_t *hits,
-    size_t n_hits,
-    int limit,
-    lookup_ranked_item_t **out_items,
-    size_t *out_n
-) {
-    *out_items = NULL;
-    *out_n = 0;
-    if (n_hits == 0) return true;
-
-    lookup_ranked_item_t *items = calloc(n_hits, sizeof(lookup_ranked_item_t));
-    if (!items) return false;
-    size_t count = 0;
-
-    for (size_t i = 0; i < n_hits; i++) {
-        const stage1_hit_t *h = &hits[i];
-        bool is_chunk = (!h->md_record_id || !h->md_kind);
-        ssize_t match_idx = -1;
-        for (size_t j = 0; j < count; j++) {
-            if (is_chunk) {
-                if (items[j].is_chunk && strcmp(items[j].document_id, h->document_id) == 0) {
-                    match_idx = (ssize_t)j;
-                    break;
-                }
-            } else {
-                if (!items[j].is_chunk &&
-                    strcmp(items[j].kind, h->md_kind) == 0 &&
-                    strcmp(items[j].record_id, h->md_record_id) == 0 &&
-                    items[j].has_revision == h->has_md_revision &&
-                    (!items[j].has_revision || items[j].revision == h->md_revision)) {
-                    match_idx = (ssize_t)j;
-                    break;
-                }
-            }
-        }
-
-        if (match_idx >= 0) {
-            if (h->rrf_score <= items[match_idx].score) {
-                continue;
-            }
-            lookup_ranked_item_t *dst = &items[match_idx];
-            free(dst->kind); free(dst->record_id); free(dst->source);
-            free(dst->document_id); free(dst->content); free(dst->created_on);
-            free(dst->match_kind); free(dst->exact_snippet); free(dst->project);
-            memset(dst, 0, sizeof(*dst));
-            dst->is_chunk = is_chunk;
-            dst->kind = dup_str(is_chunk ? "chunk" : h->md_kind);
-            dst->record_id = is_chunk ? NULL : dup_str(h->md_record_id);
-            dst->has_revision = !is_chunk && h->has_md_revision;
-            dst->revision = h->md_revision;
-            dst->source = dup_str(h->source);
-            dst->document_id = dup_str(h->document_id);
-            dst->content = dup_str(h->original_chunk);
-            dst->score = h->rrf_score;
-            dst->created_on = h->created_on ? dup_str(h->created_on) : NULL;
-            dst->match_kind = h->match_kind ? dup_str(h->match_kind) : NULL;
-            dst->exact_snippet = h->exact_snippet ? dup_str(h->exact_snippet) : NULL;
-            dst->project = h->md_project ? dup_str(h->md_project) : NULL;
-        } else {
-            lookup_ranked_item_t *dst = &items[count++];
-            dst->is_chunk = is_chunk;
-            dst->kind = dup_str(is_chunk ? "chunk" : h->md_kind);
-            dst->record_id = is_chunk ? NULL : dup_str(h->md_record_id);
-            dst->has_revision = !is_chunk && h->has_md_revision;
-            dst->revision = h->md_revision;
-            dst->source = dup_str(h->source);
-            dst->document_id = dup_str(h->document_id);
-            dst->content = dup_str(h->original_chunk);
-            dst->score = h->rrf_score;
-            dst->created_on = h->created_on ? dup_str(h->created_on) : NULL;
-            dst->match_kind = h->match_kind ? dup_str(h->match_kind) : NULL;
-            dst->exact_snippet = h->exact_snippet ? dup_str(h->exact_snippet) : NULL;
-            dst->project = h->md_project ? dup_str(h->md_project) : NULL;
-        }
-    }
-
-    qsort(items, count, sizeof(lookup_ranked_item_t), cmp_lookup_ranked_desc);
-    if (limit > 0 && count > (size_t)limit) {
-        for (size_t i = (size_t)limit; i < count; i++) {
-            free(items[i].kind); free(items[i].record_id); free(items[i].source);
-            free(items[i].document_id); free(items[i].content); free(items[i].created_on);
-            free(items[i].match_kind); free(items[i].exact_snippet); free(items[i].project);
-        }
-        count = (size_t)limit;
-    }
-
-    *out_items = items;
-    *out_n = count;
-    return true;
-}
-
-static void append_cited_rag_block(
-    jmin_sb_t *sb,
-    const stage1_hit_t *hits,
-    size_t n_hits,
-    const char *own_project,
-    const char *query_str
-) {
-    if (n_hits == 0) return;
-    jmin_sb_append(sb, "## Recalled Project Context\n\n");
-    jmin_sb_append(sb, "Searches run (an item's header names the searches that found it):\n");
-    jmin_sb_append_fmt(sb, "(1) %s\n\n", query_str);
-    jmin_sb_append(sb, "When you use an item below in your response, cite it as [n], its number.");
-    for (size_t i = 0; i < n_hits; i++) {
-        const stage1_hit_t *h = &hits[i];
-        jmin_sb_append_fmt(
-            sb,
-            "\n\n[%zu] source=%s | date=%s",
-            i + 1u,
-            (h->source && h->source[0]) ? h->source : "",
-            h->created_on ? h->created_on : "unknown"
-        );
-        const char *k = (h->md_kind && h->md_kind[0]) ? h->md_kind : "chunk";
-        jmin_sb_append_fmt(sb, " | kind=%s", k);
-        if (h->match_kind) {
-            jmin_sb_append_fmt(sb, " | match=%s", h->match_kind);
-        }
-        jmin_sb_append(sb, " | found_by=1");
-        if (own_project && own_project[0] && h->md_project && strcmp(h->md_project, own_project) != 0) {
-            jmin_sb_append_fmt(sb, " | project=%s (another project)", h->md_project);
-        }
-        if (h->exact_snippet && h->exact_snippet[0]) {
-            jmin_sb_append_fmt(sb, "\n    Exact match snippet: \"%s\"", h->exact_snippet);
-        }
-        jmin_sb_append_char(sb, '\n');
-        const char *txt = h->original_chunk ? h->original_chunk : "";
-        jmin_sb_append(sb, "    ");
-        for (const char *p = txt; *p; p++) {
-            jmin_sb_append_char(sb, *p);
-            if (*p == '\n') {
-                jmin_sb_append(sb, "    ");
-            }
-        }
-    }
+static char *render_lookup(PGresult *pg, const char *const fields[4], uint32_t limit, bool explain) {
+    if (pg && PQnfields(pg) != 13) return NULL;
+    size_t n = pg ? (size_t)PQntuples(pg) : 0;
+    const char **cells = n ? calloc(n, 13 * sizeof(*cells)) : NULL;
+    if (n && !cells) return NULL;
+    for (size_t i = 0; i < n; ++i)
+        for (int j = 0; j < 13; ++j)
+            if (!PQgetisnull(pg, (int)i, j)) cells[13*i+j] = PQgetvalue(pg, (int)i, j);
+    char *reply = prospecta_lookup_reply(cells, n, fields, limit, explain);
+    free(cells);
+    return reply;
 }
 
 void prospecta_ep_handle_lookup(
@@ -1118,189 +819,56 @@ void prospecta_ep_handle_lookup(
     jmin_sb_t out;
     jmin_sb_init(&out);
 
+    const jmin_val_t *questions = jmin_obj_get(body, "questions");
+    size_t count = is_task ? 1 : jmin_arr_len(questions);
+    if (!is_task) jmin_sb_append(&out, "{\"results\":[");
+    char *task_q = NULL;
     if (is_task) {
-        jmin_sb_t qsb;
-        jmin_sb_init(&qsb);
-        jmin_sb_append(&qsb, task_title);
-        jmin_sb_append_char(&qsb, '\n');
-        jmin_sb_append(&qsb, task_ask);
-        if (task_done && task_done[0]) {
-            jmin_sb_append(&qsb, "\nDone when: ");
-            jmin_sb_append(&qsb, task_done);
-        }
-        if (task_project && task_project[0]) {
-            jmin_sb_append(&qsb, "\nProject: ");
-            jmin_sb_append(&qsb, task_project);
-        }
-        char *task_q = jmin_sb_take(&qsb);
-
-        stage1_hit_t *hits = NULL;
-        size_t n_hits = 0;
-        char *err = NULL;
-        bool ok = run_stage1_search(
-            conn, ctx->embed_client, bank_id, emb_dim,
-            task_q ? task_q : task_ask,
-            date_from, date_to, excluded_pg, include_superseded, NULL,
-            25, &hits, &n_hits, &err
-        );
-        prospecta_pg_pool_release(ctx->pool, conn);
-
-        if (!ok) {
-            free(task_q);
-            free(meta_filter_json);
-            free(excluded_pg);
-            jmin_free(body);
-            jmin_sb_free(&out);
-            prospecta_http_res_set_error(res, 500, err ? err : "task lookup failed");
-            free(err);
-            return;
-        }
-
-        jmin_sb_t ctx_sb;
-        jmin_sb_init(&ctx_sb);
-        append_cited_rag_block(&ctx_sb, hits, n_hits, task_project, task_q ? task_q : task_ask);
-        char *ctx_block = jmin_sb_take(&ctx_sb);
-
-        jmin_sb_append(&out, "{\"task\":{\"queries\":[");
-        jmin_sb_append_json_str(&out, task_q ? task_q : task_ask);
-        jmin_sb_append(&out, "],\"context\":");
-        jmin_sb_append_json_str(&out, ctx_block ? ctx_block : "");
-        jmin_sb_append(&out, ",\"searches\":[{\"query\":");
-        jmin_sb_append_json_str(&out, task_q ? task_q : task_ask);
-        jmin_sb_append(&out, ",\"terms\":[],\"date_from\":");
-        jmin_sb_append_json_str_or_null(&out, date_from);
-        jmin_sb_append(&out, ",\"date_to\":");
-        jmin_sb_append_json_str_or_null(&out, date_to);
-        jmin_sb_append(&out, "}],\"results\":[");
-        for (size_t i = 0; i < n_hits; i++) {
-            const stage1_hit_t *h = &hits[i];
-            if (i > 0) jmin_sb_append_char(&out, ',');
-            jmin_sb_append(&out, "{\"source\":");
-            jmin_sb_append_json_str(&out, h->source ? h->source : "");
-            jmin_sb_append(&out, ",\"created_on\":");
-            jmin_sb_append_json_str_or_null(&out, h->created_on);
-            jmin_sb_append(&out, ",\"kind\":");
-            jmin_sb_append_json_str(&out, (h->md_kind && h->md_kind[0]) ? h->md_kind : "chunk");
-            jmin_sb_append(&out, ",\"record_id\":");
-            jmin_sb_append_json_str_or_null(&out, h->md_record_id);
-            jmin_sb_append(&out, ",\"revision\":");
-            if (h->has_md_revision) {
-                jmin_sb_append_json_i64(&out, h->md_revision);
-            } else {
-                jmin_sb_append(&out, "null");
-            }
-            jmin_sb_append(&out, ",\"project\":");
-            jmin_sb_append_json_str_or_null(&out, h->md_project);
-            jmin_sb_append(&out, ",\"match_kind\":");
-            jmin_sb_append_json_str_or_null(&out, h->match_kind);
-            jmin_sb_append(&out, ",\"exact_snippet\":");
-            jmin_sb_append_json_str_or_null(&out, h->exact_snippet);
-            jmin_sb_append(&out, ",\"relevance_score\":");
-            jmin_sb_append_json_f64(&out, h->rrf_score);
-            jmin_sb_append(&out, ",\"found_by\":[1]}");
-        }
-        jmin_sb_append(&out, "],\"fallbacks\":[],\"error\":null}}");
-
-        free(ctx_block);
-        free(task_q);
-        free_stage1_hits(hits, n_hits);
-    } else {
-        const jmin_val_t *v_qs = jmin_obj_get(body, "questions");
-        size_t nqs = jmin_arr_len(v_qs);
-        jmin_sb_append(&out, "{\"results\":[");
-
-        for (size_t qi = 0; qi < nqs; qi++) {
-            const char *q = jmin_as_str(jmin_arr_get(v_qs, qi), NULL);
-            stage1_hit_t *hits = NULL;
-            size_t n_hits = 0;
-            char *err = NULL;
-            if (!run_stage1_search(
-                    conn, ctx->embed_client, bank_id, emb_dim,
-                    q, date_from, date_to, excluded_pg, include_superseded,
-                    meta_filter_json, (int)(limit * 3), &hits, &n_hits, &err)) {
-                prospecta_pg_pool_release(ctx->pool, conn);
-                free(meta_filter_json);
-                free(excluded_pg);
-                jmin_free(body);
-                jmin_sb_free(&out);
-                prospecta_http_res_set_error(res, 500, err ? err : "lookup query failed");
-                free(err);
-                return;
-            }
-
-            lookup_ranked_item_t *ranked = NULL;
-            size_t n_ranked = 0;
-            if (!dedupe_stage1_for_lookup(hits, n_hits, (int)limit, &ranked, &n_ranked)) {
-                free_stage1_hits(hits, n_hits);
-                prospecta_pg_pool_release(ctx->pool, conn);
-                free(meta_filter_json);
-                free(excluded_pg);
-                jmin_free(body);
-                jmin_sb_free(&out);
-                prospecta_http_res_set_error(res, 500, "out of memory");
-                return;
-            }
-
-            if (qi > 0) jmin_sb_append_char(&out, ',');
-            jmin_sb_append(&out, "{\"question\":");
-            jmin_sb_append_json_str(&out, q);
-            if (explain) {
-                jmin_sb_append(&out, ",\"channels_run\":[\"hybrid_chunk\"],\"channels_failed\":[]");
-            }
-            jmin_sb_append(&out, ",\"results\":[");
-            for (size_t ri = 0; ri < n_ranked; ri++) {
-                const lookup_ranked_item_t *r = &ranked[ri];
-                if (ri > 0) jmin_sb_append_char(&out, ',');
-                jmin_sb_append(&out, "{\"kind\":");
-                jmin_sb_append_json_str(&out, r->kind);
-                jmin_sb_append(&out, ",\"record_id\":");
-                jmin_sb_append_json_str_or_null(&out, r->record_id);
-                jmin_sb_append(&out, ",\"revision\":");
-                if (r->has_revision) {
-                    jmin_sb_append_json_i64(&out, r->revision);
-                } else {
-                    jmin_sb_append(&out, "null");
-                }
-                if (r->is_chunk) {
-                    jmin_sb_append(&out, ",\"source\":");
-                    jmin_sb_append_json_str(&out, r->source ? r->source : "");
-                    jmin_sb_append(&out, ",\"document_id\":");
-                    jmin_sb_append_json_str(&out, r->document_id ? r->document_id : "");
-                    jmin_sb_append(&out, ",\"content\":");
-                    jmin_sb_append_json_str(&out, r->content ? r->content : "");
-                }
-                jmin_sb_append(&out, ",\"score\":");
-                jmin_sb_append_json_f64(&out, r->score);
-                jmin_sb_append(&out, ",\"created_on\":");
-                jmin_sb_append_json_str_or_null(&out, r->created_on);
-                jmin_sb_append(&out, ",\"match_kind\":");
-                jmin_sb_append_json_str_or_null(&out, r->match_kind);
-                jmin_sb_append(&out, ",\"exact_snippet\":");
-                jmin_sb_append_json_str_or_null(&out, r->exact_snippet);
-                jmin_sb_append(&out, ",\"relevance_score\":");
-                jmin_sb_append_json_f64(&out, r->score);
-                if (explain) {
-                    jmin_sb_append(&out, ",\"channels\":[{\"channel\":\"hybrid_chunk\",\"rank\":");
-                    jmin_sb_append_json_i64(&out, (int64_t)(ri + 1u));
-                    jmin_sb_append(&out, ",\"score\":");
-                    jmin_sb_append_json_f64(&out, r->score);
-                    jmin_sb_append(&out, ",\"weight\":1}]");
-                }
-                jmin_sb_append_char(&out, '}');
-            }
-            jmin_sb_append(&out, "]}");
-
-            free_lookup_ranked(ranked, n_ranked);
-            free_stage1_hits(hits, n_hits);
-        }
-        prospecta_pg_pool_release(ctx->pool, conn);
-        jmin_sb_append(&out, "]}");
+        jmin_sb_t q;
+        jmin_sb_init(&q);
+        jmin_sb_append_fmt(&q, "%s\n%s", task_title, task_ask);
+        if (task_done && *task_done) jmin_sb_append_fmt(&q, "\nDone when: %s", task_done);
+        if (task_project && *task_project) jmin_sb_append_fmt(&q, "\nProject: %s", task_project);
+        task_q = jmin_sb_take(&q);
+        if (!task_q) out.oom = true;
     }
-
+    char *err = NULL;
+    for (size_t i = 0; i < count && !out.oom; ++i) {
+        const char *query = is_task ? task_q : jmin_as_str(jmin_arr_get(questions, i), NULL);
+        PGresult *pg = NULL;
+        if (!run_stage1_search(conn, ctx->embed_client, bank_id, emb_dim, query,
+                               date_from, date_to, excluded_pg, include_superseded,
+                               is_task ? NULL : meta_filter_json, is_task ? 25 : (int)(limit * 3), &pg, &err)) {
+            if (!err) err = dup_str("lookup query failed");
+            if (!err) out.oom = true;
+            break;
+        }
+        const char *fields[] = {query, task_project ? task_project : "",
+                                date_from ? date_from : "", date_to ? date_to : ""};
+        char *reply = render_lookup(pg, fields, is_task ? 0 : (uint32_t)limit, explain);
+        PQclear(pg);
+        if (!reply || !*reply) {
+            prospecta_core_free(reply);
+            err = dup_str("invalid retrieval result");
+            if (!err) out.oom = true;
+            break;
+        }
+        if (i) jmin_sb_append_char(&out, ',');
+        jmin_sb_append(&out, reply);
+        prospecta_core_free(reply);
+    }
+    if (!is_task) jmin_sb_append(&out, "]}");
+    free(task_q);
+    prospecta_pg_pool_release(ctx->pool, conn);
     free(meta_filter_json);
     free(excluded_pg);
     jmin_free(body);
-
+    if (err) {
+        jmin_sb_free(&out);
+        prospecta_http_res_set_error(res, 500, err);
+        free(err);
+        return;
+    }
     if (out.oom) {
         jmin_sb_free(&out);
         prospecta_http_res_set_error(res, 500, "out of memory");

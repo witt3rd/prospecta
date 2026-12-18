@@ -12,6 +12,8 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Retain(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Lookup(uint8_t);
+extern lean_object *prospecta_lean_lookup_reply(lean_object *, lean_object *, uint32_t, uint8_t);
 extern lean_object *prospecta_lean_retain_reply(lean_object *, lean_object *);
 extern lean_object *prospecta_lean_doc_page_reply(lean_object *, lean_object *, uint8_t, uint64_t);
 extern lean_object *prospecta_lean_doc_read_reply(lean_object *, lean_object *, uint64_t, uint64_t, uint64_t);
@@ -176,6 +178,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Retain,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Lookup,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -454,13 +457,11 @@ char *prospecta_doc_read_reply(const char *const head[13], const char *const *ro
     return dup_and_dec_lean_str(prospecta_lean_doc_read_reply(string_array(head, 13), history, rev, offset, limit));
 }
 
-char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
-                              uint8_t history, uint64_t offset) {
-    if (prospecta_core_init() != 0) return NULL;
+static lean_object *nullable_rows(const char *const *cells, size_t count, size_t width) {
     lean_object *rows = lean_mk_empty_array_with_capacity(lean_box(count));
     for (size_t i = 0; i < count; i++) {
-        lean_object *row = lean_mk_empty_array_with_capacity(lean_box(10));
-        for (int j = 0; j < 10; j++, cells++) {
+        lean_object *row = lean_mk_empty_array_with_capacity(lean_box(width));
+        for (size_t j = 0; j < width; j++, cells++) {
             lean_object *cell = lean_box(0);
             if (*cells) {
                 cell = lean_alloc_ctor(1, 1, 0);
@@ -470,7 +471,21 @@ char *prospecta_doc_page_reply(const char *const *cells, size_t count, const cha
         }
         rows = lean_array_push(rows, row);
     }
-    return dup_and_dec_lean_str(prospecta_lean_doc_page_reply(rows, lean_mk_string(retention), history, offset));
+    return rows;
+}
+
+char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
+                            uint32_t limit, uint8_t explain) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_lookup_reply(nullable_rows(cells, count, 13),
+        string_array(fields, 4), limit, explain));
+}
+
+char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
+                              uint8_t history, uint64_t offset) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_doc_page_reply(nullable_rows(cells, count, 10),
+        lean_mk_string(retention), history, offset));
 }
 
 char *prospecta_doc_get(const char *req_json) {

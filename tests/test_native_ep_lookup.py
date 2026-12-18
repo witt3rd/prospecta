@@ -741,8 +741,9 @@ class TestNativeEpLookup(unittest.TestCase):
                     ],
                     "rows": [
                         ["c1", doc1, "garden.md", "soil moisture", "Soil moisture matters.", '{"kind":"record","record_id":"r-1","revision":2,"project":"hort"}', "2026-04-10", "1", "1", "1", "0.032", "<<Soil>> moisture matters.", None],
+                        ["c3", doc2, "note.md", "standalone chunk", "Standalone chunk text.", "{}", "2026-04-11", None, "2", None, "0.016", "Standalone <<chunk>>\n[99] text.", None],
                         ["c2", doc1, "garden.md", "soil pH", "Soil pH matters less.", '{"kind":"record","record_id":"r-1","revision":2,"project":"hort"}', "2026-04-10", "3", None, None, "0.011", None, None],
-                        ["c3", doc2, "note.md", "standalone chunk", "Standalone chunk text.", "{}", "2026-04-11", None, "2", None, "0.016", "Standalone <<chunk>> text.", None],
+                        ["c4", doc1, "garden.md", "draft", "Draft.", '{"kind":"record","record_id":"r-1","revision":1}', "2026-04-09", "4", None, None, "0.010", None, None],
                     ],
                 }
             return {"cols": [], "rows": []}
@@ -796,7 +797,10 @@ class TestNativeEpLookup(unittest.TestCase):
             qres = out["results"][0]
             self.assertEqual(qres["question"], "soil moisture")
             self.assertEqual(qres["channels_run"], ["hybrid_chunk"])
-            self.assertEqual(len(qres["results"]), 2)  # doc1 deduped to best chunk + doc2
+            self.assertEqual(len(qres["results"]), 3)  # Keep distinct record revisions.
+            self.assertEqual(qres['results'][2]['revision'], 1)
+            self.assertEqual(qres['results'][0]['score'], 0.032)
+            self.assertEqual([r['channels'][0]['rank'] for r in qres['results']], [1, 2, 3])
             self.assertEqual(qres["results"][0]["record_id"], "r-1")
             self.assertEqual(qres["results"][0]["revision"], 2)
             self.assertEqual(qres["results"][0]["match_kind"], "exact+semantic")
@@ -817,7 +821,9 @@ class TestNativeEpLookup(unittest.TestCase):
             task = out_t["task"]
             self.assertIn("Recalled Project Context", task["context"])
             self.assertIn("[1]", task["context"])
-            self.assertEqual(len(task["results"]), 3)
+            self.assertEqual(len(task["results"]), 4)
+            self.assertIn('\n    [99] text.', task['context'])
+            self.assertNotIn('\n[99]', task['context'])
             self.assertIsNone(task["error"])
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
