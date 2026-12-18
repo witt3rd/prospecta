@@ -12,7 +12,6 @@ SRCS=(
   "${NATIVE_DIR}/pg_migrate_post.c"
   "${NATIVE_DIR}/http_server.c"
   "${NATIVE_DIR}/ep_dream_feedback.c"
-  "${NATIVE_DIR}/ep_retain_crypto.c"
   "${NATIVE_DIR}/ep_retain_db.c"
   "${NATIVE_DIR}/ep_banks.c"
   "${NATIVE_DIR}/ep_retain.c"

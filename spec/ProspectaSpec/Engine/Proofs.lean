@@ -37,3 +37,41 @@ theorem explicit_no_probe (env : Environment) (n : Nat) (h : 0 < n) (next : Nat 
 
 end
 end ProspectaSpec.Engine.Banks
+
+namespace ProspectaSpec.Engine
+public section
+
+-- native/ep_retain_db.c at c3f3914: `eres.count != chunk_count` and
+-- `eres.dims != input->expected_dim` refuse a write. These laws start at the
+-- effect receipt, assuming truthful count/width from the provider adapter.
+theorem incomplete_batch (count width actual : Nat) (success : Bool) (rows : Array Row)
+    (h : rows.size ≠ count) : batch count width actual success rows = none := by
+  simp [batch, h, guard]
+
+theorem wrong_width (count width actual : Nat) (success : Bool) (rows : Array Row)
+    (specified : width ≠ 0) (h : actual ≠ width) : batch count width actual success rows = none := by
+  simp [batch, specified, h, guard]
+
+example : batch 1 2 2 true #[#[some "[1,0]"]] = some ["[1,0]"] := by rfl
+example : batch 1 2 3 true #[#[some "[1,0,0]"]] = none := by rfl
+example : batch 2 2 2 true #[#[some "[1,0]"]] = none := by rfl
+
+-- `ep_retain.c:execute_retain_flow` at c3f3914: embedding failure must
+-- ROLLBACK. The engine cannot issue even the first chunk insert or resume
+-- a success continuation on this branch. Host rollback is tested separately.
+theorem missing_vectors_rollback (note : Notes.Note) (id : String)
+    (chunks : List ChunkerRegistry.ParagraphChunk) (next : Program) :
+    Notes.insertChunks note id chunks closeTransaction next none =
+      .sql "ROLLBACK" [] (fun _ => .done (failure "embedding failed" 503)) := by rfl
+
+-- `ep_lookup.c:prospecta_ep_handle_lookup` at c3f3914: a denied profile
+-- returns 403 before stage 1. The only permitted effect here is closing
+-- the read transaction, not an embedding call or a memory_items query.
+theorem denied_closes_only (r : Search.Request) (profile config : String) (dim : Nat)
+    (deny : FFI.ProfilePolicy.recallAllowed profile config = false) :
+    ∃ msg, Search.authorize r profile config dim = Search.finish (failure msg 403) := by
+  simp [Search.authorize, deny]
+  exact ⟨_, rfl⟩
+
+end
+end ProspectaSpec.Engine

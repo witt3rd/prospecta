@@ -14,11 +14,6 @@ _SERVE_MAIN_C = _REPO_ROOT / "native" / "prospecta_serve_main.c"
 _BUILD_SERVE_SH = _REPO_ROOT / "scripts" / "build_serve.sh"
 _DOCKERFILE_BARE = _REPO_ROOT / "deploy" / "Dockerfile.bare"
 
-_LEAN_CANDIDATES = (
-    Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.36.0/bin",
-    Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-    Path.home() / ".elan/toolchains/leanprover--lean4---4.36.0/bin",
-)
 
 
 def _find_c_compiler() -> str | None:
@@ -29,16 +24,7 @@ def _find_c_compiler() -> str | None:
     return None
 
 
-def _find_lean_bin() -> Path | None:
-    lean_cmd = shutil.which("lean")
-    if lean_cmd:
-        resolved = Path(lean_cmd).resolve()
-        if "/shims/" not in lean_cmd and resolved.name != "mise":
-            return Path(lean_cmd).parent
-    for cand in _LEAN_CANDIDATES:
-        if (cand / "lean").is_file() and (cand / "lake").is_file():
-            return cand
-    return None
+from tests.lean_tools import lean_bin as _find_lean_bin
 
 
 def _has_native_deps() -> bool:
@@ -77,7 +63,6 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
             "pg_migrate.c",
             "pg_migrate_post.c",
             "ep_dream_feedback.c",
-            "ep_retain_crypto.c",
             "ep_retain_db.c",
             "ep_banks.c",
             "ep_retain.c",

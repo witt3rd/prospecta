@@ -3,8 +3,8 @@ public import ProspectaSpec.FFI.NativeJson
 import ProspectaSpec.Expand.Types
 import ProspectaSpec.SourceContract.Types
 import VbmLlm.Wire
-import ProspectaSpec.Retain.Types
-import ProspectaSpec.FFI.Codec
+public import ProspectaSpec.Retain.Types
+public import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Retain
 open LeanJson NativeJson
@@ -29,7 +29,7 @@ private def validateMeta (v : Value) : Except String Unit := do
 
 /-- Preserve the HTTP distinction between absent tags/create and explicit null.
     Use the same last-binding rule as the native view. -/
-private def normalize (v : Value) (fallback : String) : Except String Value := do
+public def normalize (v : Value) (fallback : String) (promotion := false) : Except String Value := do
   let .obj fields := v | throw "request body must be a JSON object"
   let content := (safeString (VbmLlm.get v "content")).getD ""
   if content.toList.all (fun c => c == ' ' || (9 ≤ c.toNat && c.toNat ≤ 13)) then
@@ -37,7 +37,7 @@ private def normalize (v : Value) (fallback : String) : Except String Value := d
   let source := (safeString (VbmLlm.get v "source")).getD ""
   if source.isEmpty then throw "source is required (non-empty string): it is the note's key"
   let metadata := VbmLlm.get v "metadata"
-  unless VbmLlm.isNull metadata do validateMeta metadata
+  unless promotion || VbmLlm.isNull metadata do validateMeta metadata
   let tags := VbmLlm.go fields "tags" (.arr [])
   let tagsError := "tags must be a list of strings"
   let .arr xs := tags | throw tagsError
@@ -81,22 +81,24 @@ public def locks (driver : String) : String :=
   "WITH source_lock AS MATERIALIZED (SELECT " ++ lock "retain-source" source ++
     ") SELECT " ++ lock "retain" digest ++ " FROM source_lock"
 
-private def encodeEffect : Effect → Json
-  | .insert => statement
-    "INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text"
-    [.bank,.source,.content,.digest,.tags,.meta,.createdOn,.today,.person,.sourceKind] "id"
-  | .update => statement
-    "UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned"
-    [.docId,.content,.tags,.meta,.createdOn,.today,.person,.sourceKind,.bank,.source]
-  | .clearItems => statement "DELETE FROM memory_items WHERE document_id=$1::uuid AND bank_id=$2" [.docId,.bank] "many"
-  | .pruneSource => statement
-    "DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned"
-    [.bank,.source,.docId] "many"
-  | .embed => Json.mkObj [("op", .str "embed")]
+public def sqlStep : Effect → Option (String × List Param × String)
+  | .insert => some ("INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text",
+    [.bank,.source,.content,.digest,.tags,.meta,.createdOn,.today,.person,.sourceKind], "id")
+  | .update => some ("UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned",
+    [.docId,.content,.tags,.meta,.createdOn,.today,.person,.sourceKind,.bank,.source], "one")
+  | .clearItems => some ("DELETE FROM memory_items WHERE document_id=$1::uuid AND bank_id=$2", [.docId,.bank], "many")
+  | .pruneSource => some ("DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned",
+    [.bank,.source,.docId], "many")
+  | .embed => none
+
+private def encodeEffect (e : Effect) : Json :=
+  match sqlStep e with
+  | some (sql, params, op) => statement sql params op
+  | none => Json.mkObj [("op", .str "embed")]
 
 /-- Tags are ordered. Only caller-supplied metadata is compared; derived fields
     may also be present in storage. -/
-private def existing (a : Array String) : Option Existing := do
+public def existing (a : Array String) : Option Existing := do
   let .ok (.arr tags) := parseFast a[2]!.toUTF8 | none
   let .ok (.obj wanted) := parseFast a[3]!.toUTF8 | none
   let .ok (.arr stored) := parseFast a[7]!.toUTF8 | none

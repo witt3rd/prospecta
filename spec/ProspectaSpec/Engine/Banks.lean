@@ -134,18 +134,19 @@ def withDimension (env : Environment) (explicit : Option Nat) (message : String)
 
 def dimensionReply (dim : Nat) : Program := .done (ok (.num ⟨dim, 0⟩))
 
-def ensure (env : Environment) (bank : String) (create : Bool) : Program :=
+def ensure (env : Environment) (bank : String) (create : Bool) (next : Nat → Program := dimensionReply) : Program :=
   query checkSql [bank] "failed to check bank" fun r => Id.run do
     if r.rows.isEmpty && !create then return .done (missing bank)
     if !env.canEmbed then return .done (failure "no embedder available; configure PROSPECTA_EMBEDDER" 503)
     if r.rows.isEmpty then
       return withDimension env none "no embedder available to create a bank" fun d =>
-        insert {bank} d (dimensionReply d)
+        insert {bank} d (next d)
     let #[#[some raw]] := r.rows | return .done (failure "invalid bank dimension")
     let some d := raw.toNat? | return .done (failure "invalid bank dimension")
     if env.dimension > 0 && env.dimension != d then
       return .done (failure s!"bank {bank} has embedding_dim {d}; the service's embedder makes {env.dimension}" 409)
-    return dimensionReply d
+    if d == 0 || d > 2147483647 then return .done (failure "invalid bank dimension")
+    return next d
 
 def run (env : Environment) : Command → Program
   | .list => query (selectBanks ++ " ORDER BY bank_id") [] "failed to list banks" fun r =>

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ep_lookup.h"
+#include "engine_http.h"
 #include "ep_retain_db.h"
 #include "json_min.h"
 #include "prospecta_core.h"
@@ -94,90 +95,6 @@ static void append_pg_text_array_literal(jmin_sb_t *sb, const jmin_val_t *arr) {
     jmin_sb_append_char(sb, '}');
 }
 
-static bool run_stage1_search(
-    PGconn *conn,
-    prospecta_embed_client_t *embed_client,
-    const char *bank_id,
-    int embedding_dim,
-    const char *query_text,
-    const char *date_from,
-    const char *date_to,
-    const char *excluded_pg_arr,
-    bool include_superseded,
-    const char *meta_filter_json,
-    uint32_t limit,
-    PGresult **out_rows,
-    char **out_err
-) {
-    *out_rows = NULL;
-
-    PGresult *begin_res = PQexec(conn, "BEGIN");
-    if (!begin_res || PQresultStatus(begin_res) != PGRES_COMMAND_OK) {
-        if (begin_res) PQclear(begin_res);
-        if (out_err) *out_err = dup_str("failed to begin stage1 transaction");
-        return false;
-    }
-    PQclear(begin_res);
-
-    const char *mode_params[2] = { query_text, query_text };
-    PGresult *mode_res = PQexecParams(
-        conn,
-        "SELECT numnode(websearch_to_tsquery('english', $1)) = 0, "
-        "       numnode(websearch_to_tsquery('simple', $2)) = 0",
-        2, NULL, mode_params, NULL, NULL, 0
-    );
-    if (!mode_res || PQresultStatus(mode_res) != PGRES_TUPLES_OK || PQntuples(mode_res) == 0) {
-        if (mode_res) PQclear(mode_res);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        if (out_err) *out_err = dup_str("failed to classify stage1 query");
-        return false;
-    }
-    bool no_stem = (strcmp(PQgetvalue(mode_res, 0, 0), "t") == 0);
-    bool no_simple = (strcmp(PQgetvalue(mode_res, 0, 1), "t") == 0);
-    PQclear(mode_res);
-
-    uint8_t mode = prospecta_lean_lookup_mode(no_stem, no_simple, date_from || date_to);
-    if (mode == LOOKUP_SKIP) {
-        PQclear(PQexec(conn, "ROLLBACK"));
-        return true;
-    }
-    char *vector = NULL;
-    uint32_t width = 0;
-    if (mode == LOOKUP_TEXT && embed_client) {
-        prospecta_embed_result_t result;
-        if (prospecta_embed_texts_at_width(embed_client, &query_text, 1, (uint32_t)embedding_dim, &result)
-            == PROSPECTA_EMBED_OK) {
-            vector = prospecta_retain_vec_literal(result.vectors, result.dims);
-            if (vector) width = (uint32_t)result.dims;
-        }
-        prospecta_embed_result_free(&result);
-    }
-    if (vector) {
-        PQclear(PQexec(conn, "SET LOCAL hnsw.iterative_scan = relaxed_order"));
-        PQclear(PQexec(conn, "SET LOCAL hnsw.ef_search = 100"));
-    }
-    char limit_buf[32];
-    snprintf(limit_buf, sizeof(limit_buf), "%u", prospecta_lean_lookup_pool(limit));
-    const char *params[] = {bank_id, query_text, date_from, date_to, excluded_pg_arr,
-                           include_superseded ? "true" : "false", meta_filter_json, limit_buf, vector};
-    char *sql = prospecta_lookup_sql(query_text, mode == LOOKUP_WINDOW, width);
-    PGresult *pg = sql ? PQexecParams(conn, sql, vector ? 9 : 8, NULL, params, NULL, NULL, 0) : NULL;
-    prospecta_core_free(sql);
-    free(vector);
-    if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
-        if (out_err) *out_err = dup_str(PQerrorMessage(conn));
-        if (pg) PQclear(pg);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        return false;
-    }
-
-    PQclear(PQexec(conn, "ROLLBACK"));
-    *out_rows = pg;
-    return true;
-}
-
 /* =========================================================================
  * Bank lookup & recall-allowed checks
  * ========================================================================= */
@@ -221,166 +138,16 @@ static bool pg_get_bank_info(PGconn *conn, const char *bank_id, bank_info_t *out
  * POST /lookup
  * ========================================================================= */
 
-static char *render_lookup(PGresult *pg, const char *const fields[4], uint32_t limit, bool explain) {
-    if (pg && PQnfields(pg) != 13) return NULL;
-    size_t n = pg ? (size_t)PQntuples(pg) : 0;
-    const char **cells = n ? calloc(n, 13 * sizeof(*cells)) : NULL;
-    if (n && !cells) return NULL;
-    for (size_t i = 0; i < n; ++i)
-        for (int j = 0; j < 13; ++j)
-            if (!PQgetisnull(pg, (int)i, j)) cells[13*i+j] = PQgetvalue(pg, (int)i, j);
-    char *reply = prospecta_lookup_reply(cells, n, fields, limit, explain);
-    free(cells);
-    return reply;
-}
-
-void prospecta_ep_handle_lookup(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
+void prospecta_ep_handle_lookup(const prospecta_http_request_t *req, prospecta_http_response_t *res,
+                                 void *user_data) {
+    const prospecta_ep_lookup_ctx_t *ctx = user_data;
     if (!req || !res) return;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 503, "database pool not configured");
         return;
     }
-
-    jmin_err_t jerr;
-    jmin_val_t *body = jmin_parse(req->body ? req->body : "", req->body_len, &jerr);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "request body must be a JSON object");
-        return;
-    }
-
-    const char *def_bank = ctx_default_bank(ctx);
-    jmin_val_t *raw = body;
-    body = prospecta_lookup_request(raw, def_bank);
-    jmin_free(raw);
-    const char *error = jmin_as_str(body, NULL);
-    if (error) {
-        prospecta_http_res_set_error(res, 400, error);
-        jmin_free(body);
-        return;
-    }
-    const char *bank_id = jmin_obj_get_str(body, "bank", NULL);
-    const char *date_from = jmin_obj_get_str(body, "date_from", NULL);
-    const char *date_to = jmin_obj_get_str(body, "date_to", NULL);
-    const char *task_project = jmin_obj_get_str(body, "own", NULL);
-    bool include_superseded = jmin_obj_get_bool(body, "include_superseded", false);
-    bool explain = jmin_obj_get_bool(body, "explain", false);
-    uint32_t limit = (uint32_t)jmin_obj_get_i64(body, "limit", 0);
-    bool is_task = limit == 0;
-    const jmin_val_t *scope = jmin_obj_get(body, "scope");
-    char *meta_filter_json = jmin_is_null(scope) ? NULL : jmin_serialize(scope);
-    const jmin_val_t *excluded = jmin_obj_get(body, "excluded_sources");
-    char *excluded_pg = NULL;
-    if (!jmin_is_null(excluded)) {
-        jmin_sb_t buf;
-        jmin_sb_init(&buf);
-        append_pg_text_array_literal(&buf, excluded);
-        excluded_pg = jmin_sb_take(&buf);
-    }
-    if ((!jmin_is_null(scope) && !meta_filter_json) || (!jmin_is_null(excluded) && !excluded_pg)) {
-        free(meta_filter_json);
-        free(excluded_pg);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 500, "cannot bind lookup filters");
-        return;
-    }
-
-    PGconn *conn = NULL;
-    prospecta_pg_pool_status_t pst = prospecta_pg_pool_acquire(ctx->pool, &conn);
-    if (pst != PROSPECTA_PG_POOL_OK || !conn) {
-        free(meta_filter_json);
-        free(excluded_pg);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 503, "database busy, try again");
-        return;
-    }
-
-    bank_info_t bi;
-    bool bank_found = pg_get_bank_info(conn, bank_id, &bi);
-    if (bi.query_failed || (!bank_found && strcmp(bank_id, def_bank) != 0)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        char errbuf[192];
-        snprintf(errbuf, sizeof(errbuf), "no such bank: %.128s", bank_id);
-        free(meta_filter_json);
-        free(excluded_pg);
-        jmin_free(body);
-        if (bi.query_failed) prospecta_http_res_set_error(res, 503, "bank configuration unavailable");
-        else prospecta_http_res_set_error(res, 404, errbuf);
-        return;
-    }
-
-    if (bank_found) {
-        char *refusal = NULL;
-        if (!check_bank_recall_allowed(bank_id, bi.profile, bi.profile_config, &refusal, "queried")) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            free_bank_info(&bi);
-            free(meta_filter_json);
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 403, refusal ? refusal : "recall_allowed=false");
-            free(refusal);
-            return;
-        }
-    }
-
-    int emb_dim = bank_found ? bi.embedding_dim : 0;
-    free_bank_info(&bi);
-
-    jmin_sb_t out;
-    jmin_sb_init(&out);
-
-    const jmin_val_t *questions = jmin_obj_get(body, "questions");
-    size_t count = is_task ? 1 : jmin_arr_len(questions);
-    if (!is_task) jmin_sb_append(&out, "{\"results\":[");
-    char *err = NULL;
-    for (size_t i = 0; i < count && !out.oom; ++i) {
-        const char *query = jmin_as_str(jmin_arr_get(questions, i), NULL);
-        PGresult *pg = NULL;
-        if (!run_stage1_search(conn, ctx->embed_client, bank_id, emb_dim, query,
-                               date_from, date_to, excluded_pg, include_superseded,
-                               meta_filter_json, limit, &pg, &err)) {
-            if (!err) err = dup_str("lookup query failed");
-            if (!err) out.oom = true;
-            break;
-        }
-        const char *fields[] = {query, task_project ? task_project : "",
-                                date_from ? date_from : "", date_to ? date_to : ""};
-        char *reply = render_lookup(pg, fields, limit, explain);
-        PQclear(pg);
-        if (!reply || !*reply) {
-            prospecta_core_free(reply);
-            err = dup_str("invalid retrieval result");
-            if (!err) out.oom = true;
-            break;
-        }
-        if (i) jmin_sb_append_char(&out, ',');
-        jmin_sb_append(&out, reply);
-        prospecta_core_free(reply);
-    }
-    if (!is_task) jmin_sb_append(&out, "]}");
-    prospecta_pg_pool_release(ctx->pool, conn);
-    free(meta_filter_json);
-    free(excluded_pg);
-    jmin_free(body);
-    if (err) {
-        jmin_sb_free(&out);
-        prospecta_http_res_set_error(res, 500, err);
-        free(err);
-        return;
-    }
-    if (out.oom) {
-        jmin_sb_free(&out);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    size_t rlen = out.len;
-    char *rjson = jmin_sb_take(&out);
-    prospecta_http_res_set_json_owned(res, 200, rjson, rlen);
+    engine_host_t host = {.pool = ctx->pool, .embed = ctx->embed_client};
+    engine_http(&host, "notes.lookup", ctx_default_bank(ctx), req->body, req->body_len, res);
 }
 
 /* =========================================================================

@@ -32,7 +32,7 @@ typedef enum prospecta_retain_db_status {
 /**
  * Caller-supplied inputs for retaining a single document within an open PG transaction.
  *
- * All string fields are borrowed for the duration of `prospecta_retain_db_execute()`.
+ * All string fields are borrowed for the duration of document persistence.
  */
 typedef struct prospecta_retain_db_input {
     const char *bank_id;          /* Required non-empty bank identifier */
@@ -56,7 +56,7 @@ typedef struct prospecta_retain_db_input {
 } prospecta_retain_db_input_t;
 
 /**
- * Result populated by `prospecta_retain_db_execute()`.
+ * Result populated by document persistence.
  * Caller must release `error_message` with `prospecta_retain_db_result_free()`.
  */
 typedef struct prospecta_retain_db_result {
@@ -101,32 +101,6 @@ prospecta_retain_db_status_t prospecta_retain_chunk_body(
  * Free an array of chunks returned by `prospecta_retain_chunk_body()`. Passing NULL is a no-op.
  */
 void prospecta_retain_chunks_free(prospecta_retain_chunk_t *chunks, size_t count);
-
-/**
- * Format `dim` floats from `vec` into a pgvector text literal `[x0,x1,...]`.
- * Returns a newly allocated NUL-terminated string (freed via free()), or NULL on invalid arg / OOM.
- */
-char *prospecta_retain_vec_literal(const float *vec, size_t dim);
-
-/**
- * Format a Postgres TEXT[] array literal from a JSON array of strings (or NULL -> "{}").
- * Returns a newly allocated NUL-terminated string (freed via free()), or NULL on invalid input / OOM.
- */
-char *prospecta_retain_pg_text_array_from_json(const char *tags_json);
-
-/**
- * Execute the retain DB pipeline on an open, caller-managed transaction (`conn`):
- * Lock source then digest, read the unversioned match, execute ProspectaSpec.Retain's
- * ordered effects. A conflict or exact replay issues no write or embedding operation.
- *
- * Note: This function does NOT issue BEGIN/COMMIT/ROLLBACK; the caller owns the transaction boundary.
- */
-prospecta_retain_db_status_t prospecta_retain_db_execute(
-    PGconn *conn,
-    prospecta_embed_client_t *embed_client,
-    const prospecta_retain_db_input_t *input,
-    prospecta_retain_db_result_t *out_result
-);
 
 /**
  * Free heap fields owned by `result` and zero it. Passing NULL is a no-op.

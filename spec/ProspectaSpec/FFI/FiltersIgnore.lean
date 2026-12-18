@@ -42,7 +42,7 @@ private def jsonToFilterValue : Json → FilterValue
   | .arr arr => .list (arr.toList.map jsonToScalarValue)
   | other => .scalar (jsonToScalarValue other)
 
-private def decodeFilterSource (j : Json) : Except String FilterSource :=
+public def decodeFilterSource (j : Json) : Except String FilterSource :=
   match j with
   | .null => .ok []
   | .obj m =>
@@ -68,7 +68,7 @@ private def filterValueToJson : FilterValue → Json
   | .scalar v => scalarValueToJson v
   | .list xs => Json.arr (xs.map scalarValueToJson).toArray
 
-private def filterSourceToJson (src : FilterSource) : Json :=
+public def filterSourceToJson (src : FilterSource) : Json :=
   Json.mkObj (src.map fun (k, v) => (k, filterValueToJson v))
 
 /-! ## Exported C23 ABI entry points -/

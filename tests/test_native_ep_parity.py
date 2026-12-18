@@ -122,14 +122,9 @@ int main(int argc, char **argv) {
     if Path("/usr/include/postgresql").is_dir() and not Path("/usr/include/libpq-fe.h").exists():
         pg_inc = ["-I/usr/include/postgresql"]
 
-    lean_rpath = []
-    for cand in (
-        Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.36.0/lib/lean",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/lib/lean"),
-    ):
-        if cand.is_dir():
-            lean_rpath = [f"-Wl,-rpath,{cand}"]
-            break
+    from tests.lean_tools import lean_bin
+    tools = lean_bin()
+    lean_rpath = [f"-Wl,-rpath,{tools.parent / 'lib/lean'}"] if tools else []
 
     cmd = [
         cc,
@@ -146,6 +141,7 @@ int main(int argc, char **argv) {
         str(NATIVE / "http_server.c"),
         str(NATIVE / "pg_pool.c"),
         str(NATIVE / "embed_client.c"),
+        str(NATIVE / "engine.c"),
         str(NATIVE / "ep_retain_crypto.c"),
         str(NATIVE / "ep_retain_db.c"),
         str(NATIVE / "ep_lookup.c"),

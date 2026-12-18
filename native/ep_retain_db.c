@@ -6,7 +6,7 @@
 
 #include <ctype.h>
 #include <inttypes.h>
-#include <math.h>
+#include "pg_vector.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -237,90 +237,11 @@ prospecta_retain_db_status_t prospecta_retain_chunk_body(
     return PROSPECTA_RETAIN_DB_OK;
 }
 
-char *prospecta_retain_vec_literal(const float *vec, size_t dim) {
-    if (vec == NULL || dim == 0u) {
-        return NULL;
-    }
-    jmin_sb_t sb;
-    jmin_sb_init_cap(&sb, dim * 12u + 4u);
-    if (!jmin_sb_append_char(&sb, '[')) {
-        jmin_sb_free(&sb);
-        return NULL;
-    }
-    for (size_t i = 0u; i < dim; i++) {
-        if (i > 0u && !jmin_sb_append_char(&sb, ',')) {
-            jmin_sb_free(&sb);
-            return NULL;
-        }
-        float v = vec[i];
-        if (!isfinite((double)v)) {
-            jmin_sb_free(&sb);
-            return NULL;
-        }
-        if (v == 0.0f) {
-            if (!jmin_sb_append_char(&sb, '0')) {
-                jmin_sb_free(&sb);
-                return NULL;
-            }
-        } else {
-            if (!jmin_sb_append_fmt(&sb, "%.9g", (double)v)) {
-                jmin_sb_free(&sb);
-                return NULL;
-            }
-        }
-    }
-    if (!jmin_sb_append_char(&sb, ']')) {
-        jmin_sb_free(&sb);
-        return NULL;
-    }
-    return jmin_sb_take(&sb);
-}
-
-char *prospecta_retain_pg_text_array_from_json(const char *tags_json) {
-    if (tags_json == NULL || tags_json[0] == '\0') {
-        return dup_str("{}");
-    }
-    jmin_val_t *dom = jmin_parse_cstr(tags_json, NULL);
-    if (dom == NULL || jmin_type(dom) != JMIN_ARR) {
-        jmin_free(dom);
-        return NULL;
-    }
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append_char(&sb, '{');
-    size_t n = jmin_arr_len(dom);
-    for (size_t i = 0u; i < n; i++) {
-        const jmin_val_t *elem = jmin_arr_get(dom, i);
-        size_t slen = 0u;
-        const char *s = jmin_as_str(elem, &slen);
-        if (s == NULL) {
-            jmin_sb_free(&sb);
-            jmin_free(dom);
-            return NULL;
-        }
-        if (i > 0u) {
-            jmin_sb_append_char(&sb, ',');
-        }
-        jmin_sb_append_char(&sb, '"');
-        for (size_t j = 0u; j < slen; j++) {
-            char c = s[j];
-            if (c == '"' || c == '\\') {
-                jmin_sb_append_char(&sb, '\\');
-            }
-            jmin_sb_append_char(&sb, c);
-        }
-        jmin_sb_append_char(&sb, '"');
-    }
-    jmin_sb_append_char(&sb, '}');
-    jmin_free(dom);
-    return jmin_sb_take(&sb);
-}
-
 /* =========================================================================
  * Pipeline execution
  * ========================================================================= */
 
-/* Both write paths consume the same ordered effects. The statement and slot
+/* Versioned document writes consume the same ordered effects. The statement and slot
  * numbers come only from compiled Lean; values are always bound by libpq. */
 prospecta_retain_db_status_t prospecta_execute_write_steps(
     PGconn *conn, prospecta_embed_client_t *client, const jmin_val_t *steps,
@@ -369,94 +290,6 @@ prospecta_retain_db_status_t prospecta_execute_write_steps(
 failed:
     set_result_error(out, PROSPECTA_RETAIN_DB_ERR_PG, "write effect failed");
     return out->status;
-}
-
-prospecta_retain_db_status_t prospecta_retain_db_execute(
-    PGconn *conn,
-    prospecta_embed_client_t *embed_client,
-    const prospecta_retain_db_input_t *input,
-    prospecta_retain_db_result_t *out_result
-) {
-    if (out_result == NULL) {
-        return PROSPECTA_RETAIN_DB_ERR_INVALID_ARG;
-    }
-    memset(out_result, 0, sizeof(*out_result));
-
-    if (conn == NULL || input == NULL ||
-        input->bank_id == NULL || input->bank_id[0] == '\0' ||
-        input->source == NULL || input->source[0] == '\0' ||
-        input->content == NULL || is_blank(input->content) ||
-        input->content_hash == NULL || input->content_hash[0] == '\0' ||
-        input->today == NULL || input->today[0] == '\0') {
-        set_result_error(
-            out_result,
-            PROSPECTA_RETAIN_DB_ERR_INVALID_ARG,
-            "conn, bank_id, source, content, content_hash, and today are required"
-        );
-        return out_result->status;
-    }
-
-    const char *doc_meta = (input->doc_metadata_json != NULL && input->doc_metadata_json[0] != '\0')
-        ? input->doc_metadata_json
-        : "{}";
-    char *owned_tags_arr = NULL;
-    const char *tags_arr = input->tags_pg_array;
-    if (tags_arr == NULL || tags_arr[0] == '\0') {
-        owned_tags_arr = prospecta_retain_pg_text_array_from_json(input->tags_json);
-        if (owned_tags_arr == NULL) {
-            set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_INVALID_ARG, "invalid tags_json array");
-            return out_result->status;
-        }
-        tags_arr = owned_tags_arr;
-    }
-
-    /* Lock the source before the digest. Two different new digests at the same
-     * source must not both observe an empty source and commit two rows. */
-    const char *params[] = {input->bank_id, input->source, input->content_hash};
-    char *locks = prospecta_retain_locks();
-    PGresult *row = locks ? PQexecParams(conn, locks, 3, NULL, params, NULL, NULL, 0) : NULL;
-    prospecta_core_free(locks);
-    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
-    PQclear(row);
-    row = PQexecParams(conn,
-        "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), "
-        "COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned "
-        "AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE",
-        3, NULL, params, NULL, NULL, 0);
-    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
-    bool found = PQntuples(row) > 0;
-    const char *fields[] = {input->source, input->content_hash,
-        input->tags_json ? input->tags_json : "[]", input->item_metadata_json ? input->item_metadata_json : "{}",
-        found ? PQgetvalue(row, 0, 0) : "", found ? PQgetvalue(row, 0, 2) : "",
-        found ? PQgetvalue(row, 0, 1) : "", found ? PQgetvalue(row, 0, 3) : "[]",
-        found ? PQgetvalue(row, 0, 4) : "{}"};
-    char *json = prospecta_retain_plan(fields);
-    jmin_val_t *plan = jmin_parse_cstr(json, NULL);
-    prospecta_core_free(json);
-    const char *status = jmin_obj_get_str(plan, "status", NULL);
-    if (!status) {
-        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_CORE, "invalid retain plan");
-    } else if (!strcmp(status, "conflict")) {
-        out_result->conflict_source = dup_str(fields[5]);
-        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_CONFLICT, "content belongs to another source");
-    } else {
-        out_result->replaced = !strcmp(status, "replaced");
-        out_result->unchanged = !strcmp(status, "unchanged");
-        snprintf(out_result->document_id, sizeof(out_result->document_id), "%s", jmin_obj_get_str(plan, "id", ""));
-        prospecta_retain_db_input_t bound = *input;
-        bound.tags_pg_array = tags_arr;
-        bound.doc_metadata_json = doc_meta;
-        prospecta_execute_write_steps(conn, embed_client, jmin_obj_get(plan, "steps"), &bound, NULL, out_result);
-    }
-    jmin_free(plan);
-    PQclear(row);
-    free(owned_tags_arr);
-    return out_result->status;
-failed:
-    PQclear(row);
-    free(owned_tags_arr);
-    set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, "failed to lock or read retain state");
-    return out_result->status;
 }
 
 prospecta_retain_db_status_t prospecta_insert_document_chunks(
@@ -552,7 +385,7 @@ prospecta_retain_db_status_t prospecta_insert_document_chunks(
 
     /* 6. Insert memory_items rows (kind='chunk') */
     for (size_t i = 0u; i < chunk_count; i++) {
-        char *vec_lit = prospecta_retain_vec_literal(eres.vectors + i * eres.dims, eres.dims);
+        char *vec_lit = pg_vector_literal(eres.vectors + i * eres.dims, eres.dims);
         if (vec_lit == NULL) {
             prospecta_embed_result_free(&eres);
             prospecta_retain_chunks_free(chunks, chunk_count);

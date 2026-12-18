@@ -11,12 +11,16 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     PGconn *db = url ? PQconnectdb(url) : NULL;
     if (url && (!db || PQstatus(db) != CONNECTION_OK)) return 3;
-    engine_host_t host = {.borrowed = db};
+    const char *provider = getenv("ENGINE_FIXTURE_EMBED_URL");
+    prospecta_embed_config_t config = {.base_url = provider, .model = "fixture"};
+    engine_host_t host = {.borrowed = db, .embed = provider ? prospecta_embed_client_create(&config) : NULL};
+    if (provider && !host.embed) return 5;
     char *body = NULL;
     int status = prospecta_engine_run(&host, argv[1], argv[2], argv[3], strlen(argv[3]), &body);
     if (!body || (db && PQtransactionStatus(db) != PQTRANS_IDLE)) return 4;
     printf("%d\n%s\n", status, body);
     free(body);
+    if (host.embed) prospecta_embed_client_destroy(host.embed);
     if (db) PQfinish(db);
     return 0;
 }

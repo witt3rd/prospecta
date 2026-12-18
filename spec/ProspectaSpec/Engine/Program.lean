@@ -25,7 +25,18 @@ def failure (msg : String) (status := 500) : Reply := ⟨status, msg⟩
 inductive Program where
   | done (reply : Reply)
   | sql (text : String) (params : List Cell) (next : Option Result → Program)
+  | today (next : Option String → Program)
+  | embed (texts : List String) (width : Nat) (next : Option (List String) → Program)
   | dimension (sample : String) (next : Option Nat → Program)
+
+/-- A batch receipt has exactly one vector per requested input, in provider
+    order. The vector codec is responsible for finite elements and row width.
+    Reject inconsistent dimensions and shape before resuming the command. -/
+def batch (count width actual : Nat) (success : Bool) (rows : Array Row) : Option (List String) := do
+  guard (success && actual > 0 && (width == 0 || actual == width) && rows.size == count)
+  rows.toList.mapM fun row => do
+    guard (row.size == 1)
+    row[0]?.join
 
 abbrev Finish := Reply → Program
 

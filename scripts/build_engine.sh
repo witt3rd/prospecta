@@ -10,30 +10,8 @@ OUT_DIR="$(dirname "$ENGINE_OBJ")"
 CORE_SO="${PROSPECTA_CORE_SO:-${OUT_DIR}/libprospecta_core.so}"
 OBJ_DIR="${OUT_DIR}/.engine_obj"
 
-# Resolve pinned Lean toolchain so rpath includes Lean runtime libs when invoked outside mise shell.
-_resolve_lean_bin() {
-  local lean_cmd
-  lean_cmd="$(command -v lean 2>/dev/null || true)"
-  if [ -n "${lean_cmd}" ]; then
-    local resolved
-    resolved="$(readlink -f "${lean_cmd}" 2>/dev/null || echo "${lean_cmd}")"
-    if [[ "${lean_cmd}" != *"/shims/"* ]] && [ "$(basename "${resolved}")" != "mise" ]; then
-      return 0
-    fi
-  fi
-
-  local lean_ver
-  lean_ver="$(sed -n 's#^leanprover/lean4:v\?##p' "${ROOT_DIR}/spec/lean-toolchain" | tr -d '[:space:]')"
-  local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---${lean_ver}/bin"; do
-    if [ -x "${candidate}/lean" ]; then
-      export PATH="${candidate}:${PATH}"
-      return 0
-    fi
-  done
-}
-
-_resolve_lean_bin
+LEAN_BIN="$(bash "${ROOT_DIR}/scripts/lean_bin.sh")"
+export PATH="${LEAN_BIN}:${PATH}"
 
 if [ ! -f "${CORE_SO%.so}.o" ]; then
   bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
@@ -86,7 +64,7 @@ CFLAGS=(
 )
 
 ENGINE_PARTS=()
-for unit in json_min pg_pool embed_client engine; do
+for unit in json_min pg_pool embed_client ep_retain_crypto engine; do
   "${CC_BIN}" -c "${CFLAGS[@]}" -o "${OBJ_DIR}/${unit}.o" "${NATIVE_DIR}/${unit}.c"
   ENGINE_PARTS+=("${OBJ_DIR}/${unit}.o")
 done

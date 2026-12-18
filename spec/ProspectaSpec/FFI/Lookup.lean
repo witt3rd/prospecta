@@ -1,4 +1,5 @@
 module
+public import LeanJson.Value
 import ProspectaSpec.Lookup.Types
 import ProspectaSpec.Lookup.Postgres
 import VbmLlm.OpenAI.Request
@@ -61,13 +62,19 @@ private def task (q project lo hi : String) (hits : List Hit) : Value :=
     ("searches", .arr [.obj [("query", .str q), ("terms", .arr []), ("date_from", optional lo),
       ("date_to", optional hi)]]), ("results", .arr results), ("fallbacks", .arr []), ("error", .null)])]
 
+public def renderValue (rows : Array (Array (Option String))) (fields : Array String)
+    (limit : Nat) (explain : Bool) : Option Value := do
+  guard (fields.size == 4 && rows.all (·.size == 13))
+  let hits ← rows.toList.mapM hit
+  return if limit == 0 then task fields[0]! fields[1]! fields[2]! fields[3]! hits
+         else question fields[0]! hits limit explain
+
 @[export prospecta_lean_lookup_reply]
 public def reply (rows : Array (Array (Option String))) (fields : Array String)
-    (limit : UInt32) (explain : Bool) : String := Id.run do
-  let some hits := rows.toList.mapM hit | return ""
-  let output := if limit == 0 then task fields[0]! fields[1]! fields[2]! fields[3]! hits
-                else question fields[0]! hits limit.toNat explain
-  return String.fromUTF8! (printBytes output)
+    (limit : UInt32) (explain : Bool) : String :=
+  match renderValue rows fields limit.toNat explain with
+  | none => ""
+  | some output => String.fromUTF8! (printBytes output)
 
 @[export prospecta_lean_lookup_mode]
 public def mode (noStem noSimple window : Bool) : UInt8 :=

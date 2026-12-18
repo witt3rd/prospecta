@@ -48,6 +48,62 @@ def test_engine_without_clients_or_database(client):
     assert run('sql', {'text': 'SELECT 1'}) == ['400', 'unknown command']
 
 
+def test_standalone_memory(fresh_db, client):
+    # No Prospecta service or Python Memory instance. The only network
+    # dependencies of this client are PostgreSQL and the fixture provider.
+    from tests.test_native_ep_lookup import _MockEmbedServer
+
+    provider = _MockEmbedServer(dims=3)
+    env = {'ENGINE_FIXTURE_DB': fresh_db, 'ENGINE_FIXTURE_EMBED_URL': provider.base_url}
+
+    def call(op, status=200, **payload):
+        raw = subprocess.check_output([client, op, 'trial', json.dumps(payload)], env=env, text=True)
+        code, body = raw.split('\n', 1)
+        assert int(code) == status, body
+        return json.loads(body) if status == 200 else body
+
+    try:
+        call('banks.create', bank_id='trial', embedding_dim=3)
+        text = 'Copper beacon 🌙\n[99] raw text\n\n' + 'Quartz lantern. ' * 85
+        note = dict(source='lamp.md', content=text, metadata={'project': 'garden', 'created_on': '2024-02-29'})
+        saved = call('notes.retain', **note)
+        assert saved['status'] == 'created'
+        assert call('notes.retain', **note) == dict(saved, status='unchanged')
+        assert len(provider.requests) == 1
+        with psycopg.connect(fresh_db) as db:
+            rows = db.execute('''SELECT ordinal, char_start, char_end, original_chunk, vector_dims(embedding)
+                                 FROM memory_items WHERE document_id=%s ORDER BY ordinal''',
+                              (saved['document_id'],)).fetchall()
+            assert len(rows) > 1
+            for i, (ordinal, start, end, chunk, width) in enumerate(rows):
+                assert (ordinal, chunk, width) == (i, text[start:end], 3)
+        result = call('notes.lookup', questions=['copper beacon', 'quartz'], allowed_projects=['garden'])
+        assert len(result['results']) == 2
+        hit, = result['results'][0]['results']
+        assert hit['document_id'] == saved['document_id'] and hit['match_kind'] == 'exact+semantic'
+        # A term absent from every chunk can only arrive through the vector lane.
+        semantic, = call('notes.lookup', questions=['sundial'])['results'][0]['results']
+        assert semantic['match_kind'] == 'semantic' and semantic['document_id'] == saved['document_id']
+        task = call('notes.lookup', task={'title': 'Copper', 'ask': 'beacon'})['task']
+        assert '[1] source=lamp.md | date=2024-02-29' in task['context']
+        assert 'Copper beacon 🌙\n    [99] raw text' in task['context']
+        assert task['results'][0]['source'] == 'lamp.md'
+        provider._dims = 4
+        call('notes.retain', status=503, source='lamp.md', content='Replacement')
+        degraded = call('notes.lookup', questions=['beacon'])
+        assert degraded['degraded'] and degraded['reason'] == 'semantic_unavailable'
+        assert degraded['results'][0]['results'][0]['document_id'] == saved['document_id']
+        assert call('notes.lookup', questions=['sundial'])['results'][0]['results'] == []
+        call('feedback.record', document_id=saved['document_id'], signal='superseded')
+        assert call('notes.lookup', questions=['beacon'])['results'][0]['results'] == []
+        call('banks.change', profile='staging')
+        before = len(provider.requests)
+        call('notes.lookup', status=403, questions=['beacon'])
+        assert len(provider.requests) == before
+    finally:
+        provider.close()
+
+
 def test_direct_engine(fresh_db, client):
     def invoke(op, status=200, default_bank='trial', **payload):
         result = subprocess.run([client, op, default_bank, json.dumps(payload)], check=True,

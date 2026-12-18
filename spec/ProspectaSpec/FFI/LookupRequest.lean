@@ -69,7 +69,7 @@ private def questionFields (fields : List (String × Value)) : Except String (Li
   let .bool explain := go fields "explain" (.bool false) | throw "explain must be true or false"
   return [("questions", .arr qs), ("limit", lim), ("explain", .bool explain)]
 
-private def normalize (v : Value) (fallback : String) : Except String Value := do
+public def normalize (v : Value) (fallback : String) : Except String Value := do
   let .obj fields := v | throw "request body must be a JSON object"
   let b := get v "bank"
   let bank := if isNull b then fallback else (text b).getD ""

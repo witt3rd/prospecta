@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "engine.h"
+#include "ep_retain_crypto.h"
+#include "pg_vector.h"
 #include "pg_pool.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -43,6 +45,35 @@ static program_t *sql_step(program_t *p, PGconn *conn, const char *sql, const jm
     return next;
 }
 
+/* The provider client already validates batch ordering and vector shape.
+ * Return one pgvector literal per row; the Lean continuation chooses whether
+ * a missing batch means rollback (write) or lexical fallback (lookup). */
+static program_t *embed_step(program_t *p, prospecta_embed_client_t *client, const jmin_val_t *effect) {
+    const jmin_val_t *texts = jmin_obj_get(effect, "texts");
+    size_t n = jmin_arr_len(texts);
+    uint32_t width = (uint32_t)jmin_obj_get_i64(effect, "width", 0);
+    const char **inputs = calloc(n, sizeof(*inputs));
+    const char **cells = calloc(n, sizeof(*cells));
+    bool ok = client && n && inputs && cells;
+    for (size_t i = 0; ok && i < n; ++i) {
+        inputs[i] = jmin_as_str(jmin_arr_get(texts, i), NULL);
+        ok = inputs[i] != NULL;
+    }
+    prospecta_embed_result_t batch = {0};
+    ok = ok && prospecta_embed_texts_at_width(client, inputs, n, width, &batch) == PROSPECTA_EMBED_OK
+            && batch.count == n && batch.vectors && batch.dims && batch.dims <= UINT32_MAX;
+    free(inputs);
+    for (size_t i = 0; ok && i < n; ++i) {
+        cells[i] = pg_vector_literal(batch.vectors + i * batch.dims, batch.dims);
+        ok = cells[i] != NULL;
+    }
+    program_t *next = engine_advance(p, ok, "", cells, ok ? n : 0, 1, ok ? (uint32_t)batch.dims : 0);
+    prospecta_embed_result_free(&batch);
+    if (cells) for (size_t i = 0; i < n; ++i) free((void *)cells[i]);
+    free(cells);
+    return next;
+}
+
 int prospecta_engine_run(const engine_host_t *host, const char *op, const char *bank,
                          const void *bytes, size_t length, char **body) {
     *body = NULL;
@@ -64,6 +95,12 @@ int prospecta_engine_run(const engine_host_t *host, const char *op, const char *
                 *body = strdup("database busy, try again");
                 stop = true;
             } else p = sql_step(p, conn, text, jmin_obj_get(effect, "params"));
+        } else if (!strcmp(kind, "today")) {
+            char date[11] = {0};
+            prospecta_ep_retain_today_iso(date);
+            p = engine_advance(p, date[0] != 0, date, NULL, 0, 0, 0);
+        } else if (!strcmp(kind, "embed")) {
+            p = embed_step(p, host->embed, effect);
         } else if (!strcmp(kind, "dimension")) {
             prospecta_embed_result_t r = {0};
             bool ok = host->embed && text && prospecta_embed_texts(host->embed, &text, 1, &r) == PROSPECTA_EMBED_OK

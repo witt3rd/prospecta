@@ -1,6 +1,7 @@
 module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Ledger
+public import ProspectaSpec.Engine.Search
 public import VbmLlm.Wire
 public import LeanJson.Parse
 public import LeanJson.PrintBytes
@@ -10,10 +11,14 @@ open LeanJson VbmLlm ProfilePolicy
 @[expose] public section
 
 inductive Command where
+  | retain (note : Notes.Note)
+  | lookup (request : Search.Request)
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
 
 def execute (env : Banks.Environment) : Command → Program
+  | .retain note => Notes.run env note
+  | .lookup request => Search.run request
   | .banks operation => Banks.run env operation
   | .ledger fallback operation => Ledger.run fallback operation
 
@@ -85,6 +90,9 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   match op with
   | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
   | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
+  | "notes.retain" => return .retain (← Notes.decode (body ()) bank false)
+  | "notes.promote" => return .retain (← Notes.decode (body ()) bank true)
+  | "notes.lookup" => return .lookup (← Search.decode (body ()) bank)
   | "banks.list" => return .banks .list
   | "banks.create" => return .banks (← create (body ()))
   | "banks.profile" => return .banks (.profile (← validateBank bank))

@@ -17,6 +17,9 @@ private def instruction : Program → Value
                      ("body", .str r.body)]
   | .sql s params _ => .obj [("op", .str "sql"), ("text", .str s),
       ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
+  | .today _ => .obj [("op", .str "today")]
+  | .embed texts width _ => .obj [("op", .str "embed"), ("texts", .arr (texts.map Value.str)),
+      ("width", .num (VbmLlm.OpenAI.natNumber width))]
   | .dimension s _ => .obj [("op", .str "dimension"), ("text", .str s)]
 
 @[export prospecta_lean_engine_inspect]
@@ -27,6 +30,9 @@ public def inspectCommand (p : Program) : View :=
 public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bool) (dim : UInt32) : Program :=
   match p with
   | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
+  | .today next => next (if success then some tag else none)
+  | .embed texts width next =>
+    next (batch texts.length width dim.toNat success rows)
   | .dimension _ next => next (if success then some dim.toNat else none)
   | .done r => .done r
 
