@@ -26,7 +26,8 @@ Logo: docs/assets/prospecta-logo.png
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
 
-- **Lean 4.36.0 VBM skill (load first):** Before authoring, refactoring, or debugging Lean 4.36.0 specs or proofs, load `.agents/skills/lean4-vbm/SKILL.md` (line-1 `module` / `.olean.private` RAM hygiene, `#min_imports`, ~150–250 LOC `Types`/`Proofs` splits, zero-sorry/axiom & non-vacuity rules, dual-kernel `nl-fast` checks, `bwrap` worktree discipline, and Lean 4.36.0 gotchas like `String.<` / `trimAscii` / `Std.lt_irrefl`).
+- **Formal work (VBM 5312c4e):** Read [ETHOS.md](ETHOS.md) and `.agents/skills/lean4-vbm/SKILL.md` first. Keep `lean4-vbm/local-practice.md` for supplementary build notes; the repository toolchain pin governs. Independent reviewers use `lean4-spec-auditor` for claims and `vbm-system-auditor` for execution.
+- For each claim and each objection, put the source passage and locator beside the Lean declaration. Identify changed assumptions and scope. Report reconstruction fidelity, argument validity and conclusion status separately. A failed reconstruction or argument does not refute the conclusion. Preserve corrections. A high retrieval score does not establish that a passage supports a claim. Compare the original passage and provenance with the claim; check visibility and retraction through the serving path.
 
 ## Tests & Builds
 
