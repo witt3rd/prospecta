@@ -105,7 +105,9 @@ fi
 VBM_JSON_IR_DIR="${ROOT_DIR}/vendor/vbm-json/.lake/build/ir"
 VBM_LLM_IR_DIR="${ROOT_DIR}/vendor/vbm-llm/.lake/build/ir"
 # Only the transitive production imports of the embedding codec, never proofs.
-C_FILES=("${VBM_JSON_IR_DIR}/LeanJson/"{Policy,Value,Print,Grammar,Reference,Parse,Tape,PrintBytes}.c
+C_FILES=("${ROOT_DIR}/vendor/vbm-memory/.lake/build/ir/VbmMemory/Scope.c"
+         "${ROOT_DIR}/vendor/vbm-docstore/.lake/build/ir/VbmDocstore/"{Types,Delta}.c
+         "${VBM_JSON_IR_DIR}/LeanJson/"{Policy,Value,Print,Grammar,Reference,Parse,Tape,PrintBytes}.c
          "${VBM_LLM_IR_DIR}/VbmLlm/"{Fault,Wire,OpenAI/Response,OpenAI/Request,OpenAI/Embeddings}.c)
 if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
   C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
@@ -146,6 +148,8 @@ for c_file in "${C_FILES[@]}"; do
     rel_c="vbm_json/${c_file#${VBM_JSON_IR_DIR}/}"
   elif [[ "${c_file}" == "${VBM_LLM_IR_DIR}/"* ]]; then
     rel_c="vbm_llm/${c_file#${VBM_LLM_IR_DIR}/}"
+  elif [[ "${c_file}" == "${ROOT_DIR}/vendor/"* ]]; then
+    rel_c="${c_file#${ROOT_DIR}/vendor/}"
   else
     rel_c="${c_file#${SPEC_DIR}/.lake/build/ir/}"
   fi

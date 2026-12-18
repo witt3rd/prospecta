@@ -883,6 +883,26 @@ class TestNativeEpRetainBanks(unittest.TestCase):
         finally:
             self._stop_stack(pg, pool, embed_client, srv)
 
+    def test_vbm_digest_and_proposal_abi(self):
+        for name, size in [('bytes', 32), ('hex', 64)]:
+            fn = getattr(self._lib, 'prospecta_ep_retain_sha256_' + name)
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
+            fn.restype = ctypes.c_bool
+            for n in (0, 1, 55, 56, 63, 64, 65, 1024, 1600000):
+                payload = (bytes(range(256)) * (n // 256 + 1))[:n]
+                buf = ctypes.create_string_buffer(size + 1)
+                self.assertTrue(fn(payload, n, buf))
+                digest = hashlib.sha256(payload)
+                expected = digest.digest() if size == 32 else digest.hexdigest().encode()
+                self.assertEqual(buf.raw[:size], expected)
+        proposal = self._lib.prospecta_proposal_id
+        proposal.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_char_p),
+                             ctypes.c_size_t, ctypes.c_char_p]
+        proposal.restype = None
+        out = ctypes.create_string_buffer(17)
+        proposal(b'merge', b'trial', (ctypes.c_char_p * 2)(b'b', b'a'), 2, out)
+        self.assertEqual(out.value.decode(), hashlib.sha256(b'merge:trial:a,b').hexdigest()[:16])
+
     def test_post_retain_and_retain_note(self) -> None:
         banks: dict[str, int] = {"work-bank": 3, "mismatch-bank": 768}
         docs: dict[tuple[str, str], dict[str, Any]] = {}

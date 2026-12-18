@@ -387,7 +387,13 @@ static void handle_epoch_put(
         token_estimate = 1;
     }
     char sha256_hex[65];
-    prospecta_ep_retain_sha256_hex(skeletal_text, skeletal_len, sha256_hex);
+    if (!prospecta_ep_retain_sha256_hex(skeletal_text, skeletal_len, sha256_hex)) {
+        free(skeletal_text);
+        jmin_free(skel);
+        jmin_free(root);
+        prospecta_http_res_set_error(res, 500, "digest unavailable");
+        return;
+    }
 
     const jmin_val_t *esc_v = jmin_obj_get(skel, "escape_pointers");
     char *esc_json = esc_v != NULL ? jmin_serialize(esc_v) : strdup("[]");

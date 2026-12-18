@@ -625,7 +625,11 @@ static int execute_retain_flow(
     }
 
     char content_hash[65];
-    prospecta_ep_retain_sha256_hex(content, content_len, content_hash);
+    if (!prospecta_ep_retain_sha256_hex(content, content_len, content_hash)) {
+        prospecta_pg_pool_release(ctx->pool, conn);
+        snprintf(errbuf, errcap, "digest unavailable");
+        return 500;
+    }
 
     /* Check prior documents at (bank_id, source) for unchanged short-circuit and replaced status */
     const char *prior_params[2] = {bank_id, source};

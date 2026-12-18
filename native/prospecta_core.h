@@ -14,6 +14,10 @@ extern "C" {
  */
 #define PROSPECTA_CORE_ABI_VERSION 1u
 
+uint8_t prospecta_lean_accept_revision(uint8_t present, uint64_t expected, uint64_t actual);
+void prospecta_proposal_id(const char *kind, const char *bank, const char *const *ids,
+                           size_t count, char out[17]);
+
 /* Internal embedding transport bridge. Validated non-null batch arguments only.
  * Free request and successful row-major float buffer with prospecta_core_free. */
 char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,

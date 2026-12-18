@@ -4,6 +4,12 @@
 #include <lean/lean.h>
 #include <math.h>
 #include "embed_client.h"
+#include "ep_retain_crypto.h"
+
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Digest(uint8_t);
+extern lean_object *prospecta_lean_digest_bytes(lean_object *);
+extern lean_object *prospecta_lean_digest_hex(lean_object *);
+extern lean_object *prospecta_lean_proposal_id(lean_object *, lean_object *, lean_object *);
 
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings(uint8_t);
 extern lean_object *prospecta_lean_embed_request(lean_object *, lean_object *, lean_object *, uint32_t);
@@ -154,6 +160,7 @@ int32_t prospecta_core_init(void) {
     static const lean_mod_init_fn initializers[] = {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Runtime,
         initialize_ProspectaSpec_ProspectaSpec_FFI_NativeJson,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Digest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -235,17 +242,47 @@ static char *dup_and_dec_lean_str(lean_object *out_str) {
     return copy;
 }
 
-static lean_object *embed_inputs(const char *const *texts, size_t count) {
+static lean_object *string_array(const char *const *texts, size_t count) {
     lean_object *a = lean_mk_empty_array_with_capacity(lean_box(count));
     for (size_t i = 0; i < count; ++i) a = lean_array_push(a, lean_mk_string(texts[i]));
     return a;
+}
+
+static bool digest_into(const void *bytes, size_t n, void *out, size_t width,
+                        lean_object *(*fn)(lean_object *)) {
+    if (!out || (!bytes && n) || prospecta_core_init() != 0) return false;
+    lean_object *input = lean_alloc_sarray(1, n, n);
+    if (n) memcpy(lean_sarray_cptr(input), bytes, n);
+    lean_object *result = fn(input);
+    bool ok = lean_sarray_size(result) == width;
+    if (ok) memcpy(out, lean_sarray_cptr(result), width);
+    lean_dec(result);
+    return ok;
+}
+
+bool prospecta_ep_retain_sha256_bytes(const uint8_t *data, size_t len, uint8_t out[32]) {
+    return digest_into(data, len, out, 32, prospecta_lean_digest_bytes);
+}
+
+bool prospecta_ep_retain_sha256_hex(const char *text, size_t len, char out[65]) {
+    if (!digest_into(text, len, out, 64, prospecta_lean_digest_hex)) return false;
+    out[64] = 0;
+    return true;
+}
+
+void prospecta_proposal_id(const char *kind, const char *bank, const char *const *ids,
+                           size_t count, char out[17]) {
+    lean_object *id = prospecta_lean_proposal_id(lean_mk_string(kind), lean_mk_string(bank),
+        string_array(ids, count));
+    memcpy(out, lean_string_cstr(id), 17);
+    lean_dec(id);
 }
 
 char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,
                               size_t count, uint32_t width) {
     if (prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_embed_request(lean_mk_string(url),
-        lean_mk_string(model), embed_inputs(texts, count), width));
+        lean_mk_string(model), string_array(texts, count), width));
 }
 
 int prospecta_embed_response(const char *bytes, size_t len, const char *model, const char *const *texts,
@@ -254,7 +291,7 @@ int prospecta_embed_response(const char *bytes, size_t len, const char *model, c
     lean_object *raw = lean_alloc_sarray(1, len, len);
     memcpy(lean_sarray_cptr(raw), bytes, len);
     lean_object *result = prospecta_lean_embed_response(raw, lean_mk_string(model),
-        embed_inputs(texts, count), (uint32_t)*width);
+        string_array(texts, count), (uint32_t)*width);
     lean_object *value = lean_ctor_get(result, 0);
     int status;
     if (lean_obj_tag(result) == 0) {
