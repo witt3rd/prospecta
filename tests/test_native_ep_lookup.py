@@ -708,12 +708,12 @@ class TestNativeEpLookup(unittest.TestCase):
         def pg_handler(sql: str, params: list[str | None]) -> dict[str, Any]:
             if "FROM banks WHERE bank_id" in sql:
                 if params[0] == "default":
-                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [["default", "3", "task_domain", "{}"]]}
+                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config", "recall_config"], "rows": [["default", "3", "task_domain", "{}", "{}"]]}
                 if params[0] == "stage-bank":
-                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [["stage-bank", "3", "staging", "{}"]]}
+                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config", "recall_config"], "rows": [["stage-bank", "3", "staging", "{}", "{}"]]}
                 if params[0] == "stage-allowed":
-                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": [["stage-allowed", "3", "staging", '{"recall_allowed":true}']]}
-                return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config"], "rows": []}
+                    return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config", "recall_config"], "rows": [["stage-allowed", "3", "staging", '{"recall_allowed":true}', "{}"]]}
+                return {"cols": ["bank_id", "embedding_dim", "profile", "profile_config", "recall_config"], "rows": []}
             if "numnode(websearch_to_tsquery" in sql:
                 q = (params[0] or "").strip()
                 empty = "t" if not q else "f"

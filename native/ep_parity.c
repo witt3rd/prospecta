@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ep_parity.h"
+#include "engine_http.h"
 #include "ep_retain_crypto.h"
 #include "json_min.h"
 #include "prospecta_core.h"
@@ -153,94 +154,31 @@ static void handle_coverage(
 
 /* =========================================================================
  * Retrieval convenience routes: POST /search, POST /recall, POST /ask
- * Delegates directly to prospecta_ep_handle_lookup (zero duplicate policy logic).
+ * Transport only. The engine validates input, resolves scope and runs providers.
  * ========================================================================= */
-
-static void delegate_to_lookup(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    prospecta_ep_parity_ctx_t *ctx,
-    const char *single_key
-) {
-    if (ctx == NULL || ctx->lookup_ctx == NULL) {
+static void retrieval(const prospecta_http_request_t *req, prospecta_http_response_t *res,
+                      void *user_data, const char *command) {
+    prospecta_ep_parity_ctx_t *ctx = user_data;
+    if (!ctx || !ctx->lookup_ctx) {
         prospecta_http_res_set_error(res, 500, "lookup context not configured");
         return;
     }
-    jmin_val_t *root = parse_json_object_body(req, res);
-    if (root == NULL) {
-        return;
-    }
-    if (jmin_obj_get(root, "questions") != NULL || jmin_obj_get(root, "task") != NULL) {
-        jmin_free(root);
-        prospecta_ep_handle_lookup(req, res, ctx->lookup_ctx);
-        return;
-    }
-    const char *q = jmin_obj_get_str(root, single_key, NULL);
-    if (q == NULL && strcmp(single_key, "query") != 0) {
-        q = jmin_obj_get_str(root, "query", NULL);
-    }
-    if (q == NULL || q[0] == '\0') {
-        jmin_free(root);
-        prospecta_http_res_set_error(res, 400, "query/question or questions is required");
-        return;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"questions\":[");
-    jmin_sb_append_json_str(&sb, q);
-    jmin_sb_append(&sb, "]");
-    size_t n = jmin_obj_len(root);
-    for (size_t i = 0; i < n; i++) {
-        size_t klen = 0;
-        const char *k = jmin_obj_key_at(root, i, &klen);
-        const jmin_val_t *v = jmin_obj_val_at(root, i);
-        if (strcmp(k, "query") == 0 || strcmp(k, "question") == 0) {
-            continue;
-        }
-        jmin_sb_append_char(&sb, ',');
-        jmin_sb_append_json_str_n(&sb, k, klen);
-        jmin_sb_append_char(&sb, ':');
-        jmin_serialize_sb(v, &sb);
-    }
-    jmin_sb_append_char(&sb, '}');
-    jmin_free(root);
-
-    size_t body_len = sb.len;
-    char *rewritten = jmin_sb_take(&sb);
-    if (rewritten == NULL) {
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    prospecta_http_request_t sub_req = *req;
-    sub_req.body = rewritten;
-    sub_req.body_len = body_len;
-    prospecta_ep_handle_lookup(&sub_req, res, ctx->lookup_ctx);
-    free(rewritten);
+    const prospecta_ep_lookup_ctx_t *lookup = ctx->lookup_ctx;
+    engine_host_t host = {.pool = lookup->pool, .embed = lookup->embed_client};
+    const char *bank = lookup->default_bank_id;
+    engine_http(&host, command, bank && *bank ? bank : "default", req->body, req->body_len, res);
 }
 
-static void handle_search(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    delegate_to_lookup(req, res, (prospecta_ep_parity_ctx_t *)user_data, "query");
+static void handle_search(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {
+    retrieval(req, res, data, "notes.search");
 }
 
-static void handle_recall(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    delegate_to_lookup(req, res, (prospecta_ep_parity_ctx_t *)user_data, "query");
+static void handle_recall(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {
+    retrieval(req, res, data, "notes.recall");
 }
 
-static void handle_ask(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    delegate_to_lookup(req, res, (prospecta_ep_parity_ctx_t *)user_data, "question");
+static void handle_ask(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {
+    retrieval(req, res, data, "notes.ask");
 }
 
 /* =========================================================================

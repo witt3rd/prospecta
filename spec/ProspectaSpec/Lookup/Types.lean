@@ -23,6 +23,8 @@ structure Hit where
   why : Option Cited.MatchKind
   snippet : Option String
   score : LeanJson.Number
+  relevance : Option LeanJson.Number := none
+  person : Option String := none
 
 def Hit.key (h : Hit) : Key :=
   match h.kind, h.recordId with

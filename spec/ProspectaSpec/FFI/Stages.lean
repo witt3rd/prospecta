@@ -145,7 +145,7 @@ private def parseExpansionSection (j : Json) : Except RecallConfigError Expansio
     }
   | _ => .error (.invalidSection "expansion")
 
-private def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig := do
+public def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig := do
   match j with
   | .null => .ok {}
   | .obj m =>

@@ -1,6 +1,6 @@
 module
 public import LeanJson.Value
-import ProspectaSpec.Lookup.Types
+public import ProspectaSpec.Lookup.Types
 import ProspectaSpec.Lookup.Postgres
 import VbmLlm.OpenAI.Request
 import LeanJson.Parse
@@ -31,13 +31,13 @@ private def hit (r : Row) : Option Hit := do
   let field := fun k => VbmLlm.str? (VbmLlm.get md k)
   return {
     document := ← r[1]!, source := r[2]!.getD "", content := ← r[4]!, date := r[6]!,
-    kind := field "kind", recordId := field "record_id", project := field "project",
+    person := field "person", kind := field "kind", recordId := field "record_id", project := field "project",
     revision := revision (VbmLlm.get md "revision"), score, snippet := r[11]!,
     why := Cited.matchKind r[9]!.isSome r[8]!.isSome r[7]!.isSome r[12]!.isSome }
 
 private def common (h : Hit) : List (String × Value) :=
   [("created_on", opt h.date), ("match_kind", opt (h.why.map Cited.MatchKind.toString)),
-   ("exact_snippet", opt h.snippet), ("relevance_score", .num h.score)]
+   ("exact_snippet", opt h.snippet), ("relevance_score", .num (h.relevance.getD h.score))]
 
 private def ranked (h : Hit) (rank : Nat) (explain : Bool) : Value :=
   let identity : List (String × Value) := match h.key with
@@ -48,13 +48,13 @@ private def ranked (h : Hit) (rank : Nat) (explain : Bool) : Value :=
     ("channel", .str "hybrid_chunk"), ("rank", number rank), ("score", .num h.score), ("weight", number 1)]])]
   .obj (identity ++ [("score", .num h.score)] ++ common h ++ trace)
 
-private def question (q : String) (hits : List Hit) (limit : Nat) (explain : Bool) : Value :=
+public def question (q : String) (hits : List Hit) (limit : Nat) (explain : Bool) : Value :=
   let results := (select hits limit).zipIdx.map fun (h,i) => ranked h (i+1) explain
   let trace := if !explain then [] else [("channels_run", Value.arr [.str "hybrid_chunk"]),
                                          ("channels_failed", Value.arr [])]
   .obj ([("question", .str q)] ++ trace ++ [("results", .arr results)])
 
-private def task (q project lo hi : String) (hits : List Hit) : Value :=
+public def task (q project lo hi : String) (hits : List Hit) : Value :=
   let results := hits.map fun h => Value.obj ([("source", .str h.source), ("kind", .str h.kindLabel),
     ("record_id", opt h.recordId), ("revision", revJson h.revision), ("project", opt h.project),
     ("found_by", .arr [number 1])] ++ common h)
@@ -62,10 +62,14 @@ private def task (q project lo hi : String) (hits : List Hit) : Value :=
     ("searches", .arr [.obj [("query", .str q), ("terms", .arr []), ("date_from", optional lo),
       ("date_to", optional hi)]]), ("results", .arr results), ("fallbacks", .arr []), ("error", .null)])]
 
+public def hits (rows : Array (Array (Option String))) : Option (List Hit) := do
+  guard (rows.all (·.size == 13))
+  rows.toList.mapM hit
+
 public def renderValue (rows : Array (Array (Option String))) (fields : Array String)
     (limit : Nat) (explain : Bool) : Option Value := do
-  guard (fields.size == 4 && rows.all (·.size == 13))
-  let hits ← rows.toList.mapM hit
+  guard (fields.size == 4)
+  let hits ← hits rows
   return if limit == 0 then task fields[0]! fields[1]! fields[2]! fields[3]! hits
          else question fields[0]! hits limit explain
 

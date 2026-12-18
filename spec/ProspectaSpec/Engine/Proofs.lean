@@ -101,5 +101,42 @@ theorem invalid_receipts_abort (s : Dreaming.Snapshot) (ids : List String) (msg 
   simp only [Dreaming.complete, bad]
   rfl
 
+-- skills/search-and-ask/SKILL.md, Stage 3: "ONE broadened retry" drops
+-- the date window. It does not relax visibility or supersession filters.
+theorem broaden_preserves_scope (r : Search.Request) :
+    (Search.broaden r).bank = r.bank ∧ (Search.broaden r).scope = r.scope ∧
+    (Search.broaden r).excluded = r.excluded ∧ (Search.broaden r).superseded = r.superseded ∧
+    (Search.broaden r).lo = none ∧ (Search.broaden r).hi = none ∧
+    (Search.broaden r).depth = some .deep ∧ (Search.broaden r).limit = 2 * r.limit := by
+  simp [Search.broaden]
+
+private theorem every_decoded {α β : Type} (f : α → Option β) (xs : List α) (ys : List β)
+    (ok : xs.mapM f = some ys) (y : β) (member : y ∈ ys) : ∃ x, f x = some y := by
+  induction xs generalizing ys with
+  | nil => simp at ok; subst ys; contradiction
+  | cons x xs ih =>
+    rw [List.mapM_cons] at ok
+    obtain ⟨v, hv, rest⟩ := Option.bind_eq_some_iff.mp ok
+    obtain ⟨vs, hvs, eq⟩ := Option.bind_eq_some_iff.mp rest
+    change some (v :: vs) = some ys at eq
+    cases Option.some.inj eq
+    rcases List.mem_cons.mp member with h | h
+    · exact ⟨x, h ▸ hv⟩
+    · exact ih vs hvs h
+
+-- Memory.ask: each citation ties a statement to its verbatim passage.
+-- This covers every accepted claim after the complete response decoder,
+-- not logical entailment, truth, or the database supplying correct rows.
+theorem accepted_claim_has_passage (hits : List Lookup.Hit) (raw : String) (claims : List Answer.Claim)
+    (accepted : Answer.decode hits raw = some claims) (c : Answer.Claim) (member : c ∈ claims) :
+    c.number > 0 ∧ hits[c.number - 1]? = some c.hit ∧ c.hit.content.contains c.quote = true := by
+  obtain ⟨xs, _, decoded⟩ := Option.bind_eq_some_iff.mp accepted
+  obtain ⟨v, parsed⟩ := every_decoded (Answer.parseClaim hits) xs claims decoded c member
+  unfold Answer.parseClaim at parsed
+  obtain ⟨text, _, p⟩ := Option.bind_eq_some_iff.mp parsed
+  obtain ⟨quote, _, p⟩ := Option.bind_eq_some_iff.mp p
+  obtain ⟨n, _, bound⟩ := Option.bind_eq_some_iff.mp p
+  exact Answer.bound_quote hits text quote n c bound
+
 end
 end ProspectaSpec.Engine

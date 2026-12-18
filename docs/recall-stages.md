@@ -58,6 +58,30 @@ all three retrievers: `date_from` / `date_to` (the note's date, inclusive), `exc
 (the anti-echo list of `documents.source` values) and `metadata_filter`; they apply to every bank.
 Needs pgvector 0.8 or newer (`docs/deployment.md`).
 
+## Standalone engine: explicit search and answers
+
+`notes.search`, `notes.recall`, and `notes.lookup` (question form) run explicit retrieval. `notes.ask` and
+`POST /ask` take **one** `question` (also `query` or a one-element `questions` array). They do not run the
+automatic chat gate or expansion writer. Task lookup is separate. The direct engine and HTTP service use the
+same commands. These model transports are opt-in: configuring them allows authorized note excerpts to leave
+PostgreSQL for the specified providers. Use full HTTPS URLs and a separate credential per endpoint; the engine
+never copies an embedding credential. Local fixtures may use keyless `http://127.0.0.1:PORT/path`.
+
+| Full endpoint environment variable | Protocol | Optional bearer key | Model setting |
+|---|---|---|---|
+| `PROSPECTA_RERANK_URL` | cross-encoder `/rerank` | `PROSPECTA_RERANK_API_KEY` | `PROSPECTA_RERANKER_MODEL` |
+| `PROSPECTA_DECISION_URL` | System One score, optional Stage 3 | `PROSPECTA_DECISION_API_KEY` | `PROSPECTA_DECISION_MODEL` |
+| `PROSPECTA_SYNTH_URL` | non-streaming OpenAI chat completions | `PROSPECTA_SYNTH_API_KEY` | `PROSPECTA_SYNTH_MODEL` (required for synthesis) |
+
+The reranker must score every candidate once. `fallback_reason` reports a missing or failed reranker;
+`score` retains the fusion score and `relevance_score` carries the cross-encoder score when available.
+`/ask` also returns `results`, `answer`, `citations`, `rendered`, `sufficient`, `gate`, and `retried`.
+No hits means `not in memory` unless the semantic search failed. Missing synthesis configuration, incomplete
+responses or invalid citation bindings yield `status: unavailable`, a null answer and a reason, not invented
+answers. The engine requests JSON `claims`, each with `text`, a one-based `n`, and a `quote` found verbatim
+in that evidence chunk. It supplies the actual source and document ID. This checks **passage occurrence, not
+entailment**. It rechecks scope and evidence after model calls and rejects changed evidence with HTTP 503.
+
 ## Stage 2: the cross-encoder
 
 `rerank = {"enabled": true, "stage": "cross_encoder", ...}` (`CrossEncoderReranker`). Every
