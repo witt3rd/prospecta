@@ -104,6 +104,13 @@ class _TestableMemory(Memory):
         self._embed = (lambda texts: [[1.0, 0.0] for _ in texts]) if with_embed else None
 
 
+def _make_stub_memory(default_bank_id='harbour-notes', *, with_embed=True):
+    """Shared CLI fixture; use the same transaction-tracking pool as the API tests."""
+    state = _sample_state()
+    mem = _TestableMemory(state, default_bank_id, with_embed=with_embed)
+    return mem, state, mem._pool, []
+
+
 class TestMemoryDream(unittest.TestCase):
     def test_signature_and_defaults(self):
         sig = inspect.signature(Memory.dream)
