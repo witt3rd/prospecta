@@ -20,11 +20,6 @@ _CLI_MIGRATE_C = _NATIVE_DIR / "cli_migrate.c"
 _CLI_MIGRATE_H = _NATIVE_DIR / "cli_migrate.h"
 _BUILD_CLI_SH = _REPO_ROOT / "scripts" / "build_cli.sh"
 
-_LEAN_CANDIDATES = (
-    Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.36.0/bin",
-    Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-    Path.home() / ".elan/toolchains/leanprover--lean4---4.36.0/bin",
-)
 
 
 def _find_c_compiler() -> str | None:
@@ -35,16 +30,7 @@ def _find_c_compiler() -> str | None:
     return None
 
 
-def _find_lean_bin() -> Path | None:
-    lean_cmd = shutil.which("lean")
-    if lean_cmd:
-        resolved = Path(lean_cmd).resolve()
-        if "/shims/" not in lean_cmd and resolved.name != "mise":
-            return Path(lean_cmd).parent
-    for cand in _LEAN_CANDIDATES:
-        if (cand / "lean").is_file() and (cand / "lake").is_file():
-            return cand
-    return None
+from tests.lean_tools import lean_bin as _find_lean_bin
 
 
 def _has_native_deps() -> bool:

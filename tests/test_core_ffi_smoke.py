@@ -34,24 +34,11 @@ _core_ffi = _load_core_ffi_module()
 _BUILD_SCRIPT = _REPO_ROOT / "scripts" / "build_core.sh"
 
 
-def _lean_toolchain_available() -> bool:
-    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
-    if not has_cc:
-        return False
-    if shutil.which("lean") is not None and shutil.which("lake") is not None:
-        return True
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.36.0" / "bin",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.36.0" / "bin",
-    ):
-        if (base / "lean").is_file() and (base / "lake").is_file():
-            return True
-    return False
+from tests.lean_tools import toolchain_available as _lean_toolchain_available
 
 
 class TestCoreFFIScaffold(unittest.TestCase):
-    @unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+    @unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
     def test_build_and_load_core_library(self) -> None:
         _core_ffi.reset_cache_for_tests()
         lib = _core_ffi.load_core_library(auto_build=True, verify_abi=True)
@@ -108,7 +95,7 @@ class TestCoreFFIScaffold(unittest.TestCase):
                 "arg",
             )
 
-    @unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+    @unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
     def test_lean_string_and_json_helpers_roundtrip(self) -> None:
         # Run in a fresh subprocess so `initialize_ProspectaSpec_ProspectaSpec_FFI_*`
         # executes cleanly even if earlier tests in the same process already called
@@ -150,7 +137,7 @@ class TestCoreFFIScaffold(unittest.TestCase):
         self.assertTrue(out["date_resp"]["ok"])
         self.assertEqual(out["date_resp"]["date"], "2026-03-14")
 
-    @unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+    @unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
     def test_build_script_zero_warnings(self) -> None:
         proc = subprocess.run(
             ["bash", str(_BUILD_SCRIPT)],

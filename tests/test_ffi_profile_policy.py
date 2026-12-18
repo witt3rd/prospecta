@@ -61,20 +61,7 @@ def _load_bank_defaults():
 bank_defaults = _load_bank_defaults()
 
 
-def _lean_toolchain_available() -> bool:
-    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
-    if not has_cc:
-        return False
-    if shutil.which("lean") is not None and shutil.which("lake") is not None:
-        return True
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.36.0" / "bin",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.36.0" / "bin",
-    ):
-        if (base / "lean").is_file() and (base / "lake").is_file():
-            return True
-    return False
+from tests.lean_tools import toolchain_available as _lean_toolchain_available
 
 
 class _LeanStringBridge:
@@ -166,7 +153,7 @@ class _LeanStringBridge:
         return int(self.lib.prospecta_lean_retire_block_code(p, s))
 
 
-@unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestFFIProfilePolicyParity(unittest.TestCase):
     bridge: _LeanStringBridge
 

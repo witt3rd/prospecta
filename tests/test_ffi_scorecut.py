@@ -24,20 +24,7 @@ _core_ffi = _load_module("prospecta_core_ffi_for_scorecut", "prospecta/_core_ffi
 _scorecut = _load_module("prospecta_scorecut_ref", "prospecta/_scorecut.py")
 
 
-def _lean_toolchain_available() -> bool:
-    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
-    if not has_cc:
-        return False
-    if shutil.which("lean") is not None and shutil.which("lake") is not None:
-        return True
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.36.0" / "bin",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.36.0" / "bin",
-    ):
-        if (base / "lean").is_file() and (base / "lake").is_file():
-            return True
-    return False
+from tests.lean_tools import toolchain_available as _lean_toolchain_available
 
 
 def _bind_scorecut_symbols(lib: ctypes.CDLL) -> ctypes.CDLL:
@@ -75,7 +62,7 @@ def _rat(value: float | int | Fraction) -> dict[str, int]:
     return {"num": int(f.numerator), "den": int(f.denominator)}
 
 
-@unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestFFIScorecutParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

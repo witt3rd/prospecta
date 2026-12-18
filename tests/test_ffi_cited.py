@@ -46,20 +46,7 @@ _core_ffi = _load_core_ffi_module()
 _cited = _load_local_module("prospecta_cited_mod", "prospecta/cited.py")
 
 
-def _lean_toolchain_available() -> bool:
-    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
-    if not has_cc:
-        return False
-    if shutil.which("lean") is not None and shutil.which("lake") is not None:
-        return True
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.36.0" / "bin",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.36.0" / "bin",
-    ):
-        if (base / "lean").is_file() and (base / "lake").is_file():
-            return True
-    return False
+from tests.lean_tools import toolchain_available as _lean_toolchain_available
 
 
 @dataclass
@@ -196,7 +183,7 @@ class _SubprocessCitedABI:
         return self._call("render_answer", [req])
 
 
-@unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestFFICitedParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

@@ -129,24 +129,9 @@ _BUILT_BIN: Path | None = None
 
 
 def _resolve_lake_cmd() -> tuple[list[str], str | None] | None:
-    lake = shutil.which("lake")
-    if lake is not None:
-        lake_path = Path(lake)
-        if "shims" not in lake_path.parts and lake_path.resolve().name != "mise":
-            return [lake], str(lake_path.parent)
-
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4"),
-    ):
-        candidate = base / "4.36.0" / "bin" / "lake"
-        if candidate.is_file():
-            return [str(candidate)], str(candidate.parent)
-
-    if lake is not None and shutil.which("mise") is not None:
-        return ["mise", "x", "github:leanprover/lean4@4.36.0", "--", "lake"], None
-
-    return None
+    from tests.lean_tools import lean_bin
+    tools = lean_bin()
+    return ([str(tools / 'lake')], str(tools)) if tools else None
 
 
 def _get_check_bin() -> Path:
@@ -2439,7 +2424,7 @@ def _call_c23_json(lib: ctypes.CDLL, fn: Any, payload: Any) -> dict[str, Any]:
     return json.loads(_call_c23_str(lib, fn, json.dumps(payload)))
 
 
-@unittest.skipUnless(_lean_c23_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_c23_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestUnifiedC23ABISymbols(unittest.TestCase):
     """Verify zero-warning build and presence of all C23 + Lean @[export] symbols in `libprospecta_core.so`."""
 
@@ -2510,7 +2495,7 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
         self.assertEqual(missing, [], f"Missing Lean @[export] symbols in libprospecta_core.so: {missing}")
 
 
-@unittest.skipUnless(_lean_c23_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_c23_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
     """End-to-end Lean/Python differential parity via unified C23 ABI symbols across all 12 FFI modules."""
 

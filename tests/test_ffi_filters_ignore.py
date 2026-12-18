@@ -108,20 +108,7 @@ def _encode_json_value(val: Any) -> Any:
     return val
 
 
-def _lean_toolchain_available() -> bool:
-    has_cc = any(shutil.which(c) is not None for c in ("clang", "gcc", "leanc"))
-    if not has_cc:
-        return False
-    if shutil.which("lean") is not None and shutil.which("lake") is not None:
-        return True
-    for base in (
-        Path.home() / ".local" / "share" / "mise" / "installs" / "github-leanprover-lean4" / "4.36.0" / "bin",
-        Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-        Path.home() / ".elan" / "toolchains" / "leanprover--lean4---4.36.0" / "bin",
-    ):
-        if (base / "lean").is_file() and (base / "lake").is_file():
-            return True
-    return False
+from tests.lean_tools import toolchain_available as _lean_toolchain_available
 
 
 class _LeanFiltersIgnoreABI:
@@ -280,7 +267,7 @@ class _SubprocessFiltersIgnoreABI:
         return self._call("resolve_reindex_mode", mode, env_mode)
 
 
-@unittest.skipUnless(_lean_toolchain_available(), "Lean 4.35 + C23 toolchain required")
+@unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestFFIFiltersIgnoreParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

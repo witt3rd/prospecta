@@ -26,11 +26,6 @@ _EP_RETAIN_CRYPTO_C = _NATIVE_DIR / "ep_retain_crypto.c"
 _EP_RETAIN_DB_C = _NATIVE_DIR / "ep_retain_db.c"
 _BUILD_CORE_SH = _REPO_ROOT / "scripts" / "build_core.sh"
 
-_LEAN_CANDIDATES = (
-    Path.home() / ".local/share/mise/installs/github-leanprover-lean4/4.36.0/bin",
-    Path("/home/dt/.local/share/mise/installs/github-leanprover-lean4/4.36.0/bin"),
-    Path.home() / ".elan/toolchains/leanprover--lean4---4.36.0/bin",
-)
 
 _LIBC = ctypes.CDLL(None)
 _LIBC.free.argtypes = [ctypes.c_void_p]
@@ -45,16 +40,7 @@ def _find_c_compiler() -> str | None:
     return None
 
 
-def _find_lean_bin() -> Path | None:
-    lean_cmd = shutil.which("lean")
-    if lean_cmd:
-        resolved = Path(lean_cmd).resolve()
-        if "/shims/" not in lean_cmd and resolved.name != "mise":
-            return Path(lean_cmd).parent
-    for cand in _LEAN_CANDIDATES:
-        if (cand / "lean").is_file() and (cand / "lake").is_file():
-            return cand
-    return None
+from tests.lean_tools import lean_bin as _find_lean_bin
 
 
 def _find_existing_core_so() -> Path | None:

@@ -11,39 +11,8 @@ NATIVE_DIR="${ROOT_DIR}/native"
 OUT_SO="${1:-${NATIVE_DIR}/build/libprospecta_core.so}"
 OUT_DIR="$(dirname "${OUT_SO}")"
 
-# Resolve pinned Lean toolchain even when invoked under mise shims without an active dir config.
-_resolve_lean_bin() {
-  local lean_cmd
-  lean_cmd="$(command -v lean 2>/dev/null || true)"
-  if [ -n "${lean_cmd}" ]; then
-    local resolved
-    resolved="$(readlink -f "${lean_cmd}" 2>/dev/null || echo "${lean_cmd}")"
-    if [[ "${lean_cmd}" != *"/shims/"* ]] && [ "$(basename "${resolved}")" != "mise" ]; then
-      return 0
-    fi
-  fi
-
-  local lean_ver
-  lean_ver="$(sed -n 's#^leanprover/lean4:v\?##p' "${ROOT_DIR}/spec/lean-toolchain" | tr -d '[:space:]')"
-  local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---${lean_ver}/bin"; do
-    if [ -x "${candidate}/lean" ] && [ -x "${candidate}/lake" ]; then
-      export PATH="${candidate}:${PATH}"
-      return 0
-    fi
-  done
-
-  if command -v mise >/dev/null 2>&1; then
-    local mise_dir
-    mise_dir="$(mise where github:leanprover/lean4@${lean_ver} 2>/dev/null || true)"
-    if [ -n "${mise_dir}" ] && [ -x "${mise_dir}/bin/lean" ]; then
-      export PATH="${mise_dir}/bin:${PATH}"
-      return 0
-    fi
-  fi
-}
-
-_resolve_lean_bin
+LEAN_BIN="$(bash "${ROOT_DIR}/scripts/lean_bin.sh")"
+export PATH="${LEAN_BIN}:${PATH}"
 
 if ! command -v lean >/dev/null 2>&1; then
   echo "error: lean not found in PATH" >&2
