@@ -19,6 +19,7 @@ private def instruction : Program → Value
       ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
   | .structured code body => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber code)),
                                     ("json", .bool true), ("body", .str body)]
+  | .archive _ => .obj [("op", .str "archive")]
   | .settings _ => .obj [("op", .str "settings")]
   | .connect _ => .obj [("op", .str "connect")]
   | .utc _ => .obj [("op", .str "utc")]
@@ -49,6 +50,7 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   match p with
   | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
   | .structured code body => .structured code body
+  | .archive next => next (["1", "true", "yes", "on"].contains tag.toLower) ((rows[0]?.bind fun row => row[0]?.join) |>.getD "")
   | .settings next => next tag success
   | .connect next => next success
   | .utc next => next (if success then some tag else none)

@@ -92,6 +92,14 @@ static program_t *provider_step(program_t *p, const jmin_val_t *effect, bool sen
         url = getenv("PROSPECTA_RERANK_URL");
         key = getenv("PROSPECTA_RERANK_API_KEY");
         model = getenv("PROSPECTA_RERANKER_MODEL");
+    } else if (!strcmp(service, "probe")) {
+        url = getenv("PROSPECTA_PROBE_URL");
+        key = getenv("PROSPECTA_PROBE_API_KEY");
+        model = getenv("PROSPECTA_PROBE_MODEL");
+    } else if (!strcmp(service, "witness")) {
+        url = getenv("PROSPECTA_WITNESS_URL");
+        key = getenv("PROSPECTA_WITNESS_API_KEY");
+        model = getenv("PROSPECTA_WITNESS_MODEL");
     } else if (!strcmp(service, "writer")) {
         url = getenv("PROSPECTA_QUERY_WRITER_URL");
         key = getenv("PROSPECTA_QUERY_WRITER_API_KEY");
@@ -240,6 +248,10 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
             }
             p = !strcmp(kind, "parallel") ? parallel_step(p, host, effect)
                                          : provider_step(p, effect, !strcmp(kind, "post"), budget);
+        } else if (!strcmp(kind, "archive")) {
+            const char *flag = getenv("PROSPECTA_QUERYABLE_MEMORY");
+            const char *acl[] = {getenv("PROSPECTA_ARCHIVE_ACL")};
+            p = engine_advance(p, true, flag ? flag : "", acl, 1, 1, 0);
         } else if (!strcmp(kind, "settings")) {
             const char *mode = getenv("PROSPECTA_DOCS_REINDEX_MODE");
             p = engine_advance(p, attested, mode ? mode : "", NULL, 0, 0, 0);
