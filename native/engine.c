@@ -152,7 +152,7 @@ static void *worker(void *data) {
         if (i >= g->count) return NULL;
         char *reply = NULL;
         int status = drive(g->host, g->jobs[i], &reply, false, NULL, g->end);
-        bool expired = monotonic_ms() >= g->end;
+        bool expired = g->end && monotonic_ms() >= g->end;
         g->cells[i*2] = expired ? "late" : status == 200 ? "ok" : "failed";
         if (!expired && status == 200) g->cells[i*2+1] = reply;
         else free(reply);
@@ -162,7 +162,9 @@ static void *worker(void *data) {
 static program_t *parallel_step(program_t *p, const engine_host_t *host, const jmin_val_t *effect) {
     size_t count = jmin_obj_get_i64(effect, "count", 0);
     size_t width = jmin_obj_get_i64(effect, "workers", 1);
-    uint64_t end = monotonic_ms() + jmin_obj_get_i64(effect, "timeout", 0);
+    uint64_t timeout = jmin_obj_get_i64(effect, "timeout", 0);
+    /* Durable jobs must join all commit receipts; only timed reads drop late slots. */
+    uint64_t end = timeout ? monotonic_ms() + timeout : 0;
     prospecta_pg_pool_stats_t stats;
     if (host->borrowed || !host->pool || prospecta_pg_pool_stats(host->pool, &stats) != PROSPECTA_PG_POOL_OK)
         width = 1;
@@ -248,6 +250,10 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
             }
             p = !strcmp(kind, "parallel") ? parallel_step(p, host, effect)
                                          : provider_step(p, effect, !strcmp(kind, "post"), budget);
+        } else if (!strcmp(kind, "sources")) {
+            const char *schema = getenv("PROSPECTA_SOURCE_SCHEMA");
+            const char *args[] = {getenv("PROSPECTA_SOURCE_VIEWS"), getenv("PROSPECTA_INDEX_CONCURRENCY")};
+            p = engine_advance(p, true, schema ? schema : "", args, 1, 2, 0);
         } else if (!strcmp(kind, "archive")) {
             const char *flag = getenv("PROSPECTA_QUERYABLE_MEMORY");
             const char *acl[] = {getenv("PROSPECTA_ARCHIVE_ACL")};

@@ -83,7 +83,7 @@ public def snapshotSql (driver : String) : String :=
     ORDER BY m.ordinal ASC NULLS LAST, m.id ASC LIMIT 1
   ) mi ON true
   LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
-  WHERE NOT d.versioned AND d.bank_id = " ++ bank ++ "
+  WHERE NOT d.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id) AND d.bank_id = " ++ bank ++ "
   ORDER BY d.created_at ASC, d.id ASC LIMIT " ++ count
 
 /-! ## JSON decoding helpers -/

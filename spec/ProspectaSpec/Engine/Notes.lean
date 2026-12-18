@@ -47,7 +47,7 @@ def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String 
   return ⟨bank, source, content, digest, create && !promotion, promotion, pgArray (tags.filterMap str?),
     jsonText (.arr tags), metadata, Frontmatter.project content caller⟩
 
-def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
+def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id) AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
 
 def decide (n : Note) (rows : Array Row) : Option Decision := do
   if rows.isEmpty then return .create
@@ -78,11 +78,14 @@ def insertChunks (n : IndexInput) (id : String) (chunks : List ParagraphChunk) (
       toString c.ordinal, toString (off + c.charStart), toString (off + c.charEnd)] "failed to insert memory_item"
       (fun r => if r.tag == "INSERT 0 1" then tail else finish (failure "chunk insert not confirmed")) finish) next
 
-def index (n : IndexInput) (id : String) (dim : Nat) (finish : Finish) (next : Program) : Program :=
+def indexThen (n : IndexInput) (id : String) (dim : Nat) (finish : Finish) (next : Nat → Program) : Program :=
   match chunkParagraphs n.body with
   | .error _ => finish (failure "chunking failed")
-  | .ok [] => next
-  | .ok chunks => .embed (chunks.map (·.content)) dim (insertChunks n id chunks finish next)
+  | .ok [] => next 0
+  | .ok chunks => .embed (chunks.map (·.content)) dim (insertChunks n id chunks finish (next chunks.length))
+
+def index (n : IndexInput) (id : String) (dim : Nat) (finish : Finish) (next : Program) : Program :=
+  indexThen n id dim finish (fun _ => next)
 
 def bind (n : Note) (today id : String) : Param → Cell
   | .bank => n.bank

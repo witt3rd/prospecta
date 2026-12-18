@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Banks
+public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -21,6 +22,7 @@ inductive Command where
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
+  | sources (request : Sources.Request)
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
 
@@ -35,6 +37,7 @@ def execute (env : Banks.Environment) : Command → Program
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
+  | .sources request => Sources.run request
   | .banks operation => Banks.run env operation
   | .ledger fallback operation => Ledger.run fallback operation
 
@@ -120,6 +123,8 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
   | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
+  | "source.check" | "source.index" | "source.remove" | "source.reconcile" | "source.coverage" =>
+    return .sources (← Sources.decode op bank (body ()))
   | "banks.list" => return .banks .list
   | "banks.create" => return .banks (← create (body ()))
   | "banks.profile" => return .banks (.profile (← validateBank bank))

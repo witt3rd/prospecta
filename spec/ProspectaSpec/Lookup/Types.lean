@@ -8,7 +8,7 @@ namespace ProspectaSpec.Lookup
 /-- Identity namespaces are disjoint even if an external id looks like a document UUID. -/
 inductive Key where
   | chunk (doc : String)
-  | record (kind id : String) (revision : Option Int)
+  | record (kind id : String) (revision : Option (Int ⊕ String))
   deriving DecidableEq, Repr
 
 structure Hit where
@@ -18,7 +18,7 @@ structure Hit where
   date : Option String
   kind : Option String
   recordId : Option String
-  revision : Option Int
+  revision : Option (Int ⊕ String)
   project : Option String
   why : Option Cited.MatchKind
   snippet : Option String

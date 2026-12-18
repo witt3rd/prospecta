@@ -13,16 +13,18 @@ private def number (n : Nat) := Value.num (VbmLlm.OpenAI.natNumber n)
 private def opt (s : Option String) := (s.map Value.str).getD Value.null
 private def optional (s : String) := if s.isEmpty then Value.null else Value.str s
 
-private def revision (v : Value) : Option Int := do
+private def revision (v : Value) : Option (Int ⊕ String) := do
+  if let .str s := v then return .inr s
   let .num n := v | none
   let mag ← VbmLlm.natOf { n with neg := false }
   let i := if n.neg then -(Int.ofNat mag) else Int.ofNat mag
   guard (-9223372036854775808 ≤ i && i ≤ 9223372036854775807)
-  return i
+  return .inl i
 
-private def revJson : Option Int → Value
+private def revJson : Option (Int ⊕ String) → Value
   | none => .null
-  | some i => .num { VbmLlm.OpenAI.natNumber i.natAbs with neg := decide (i < 0) }
+  | some (.inr s) => .str s
+  | some (.inl i) => .num { VbmLlm.OpenAI.natNumber i.natAbs with neg := decide (i < 0) }
 
 /-- The 13-column native Stage 1 projection. Preserve Postgres's score lexeme. -/
 private def hit (r : Row) : Option Hit := do
