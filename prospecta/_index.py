@@ -8,32 +8,20 @@ Public Memory methods (index_directory, index_single_file, search, remove_docume
 from __future__ import annotations
 
 import dataclasses
-import hashlib
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator, Protocol
 
-from prospecta._chunker import chunk_text
+from prospecta._engine import invoke
 from prospecta.cited import document_citations, match_kind
 from prospecta._scorecut import check_depth, resolve_depth
 from prospecta.stages import StageDeps, read_recall_config, run_stages
 from prospecta.channels import QueryPlan, RecallState, read_channel_config, run_channels
-from prospecta._ignore import should_ignore
-from prospecta._filters import filter_fields
-from prospecta._parser import parse_frontmatter
+from prospecta._ignore import should_ignore, clear_ignore_cache
 from prospecta._types import IndexStats, RecalledMemory
-from prospecta.db.queries import (
-    delete_documents_by_source,
-    update_document_source,
-    upsert_document,
-    upsert_memory_items,
-)
-
 if TYPE_CHECKING:
     from prospecta.memory import Memory
 
-logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -51,45 +39,6 @@ class ParserPlugin(Protocol):
     file_patterns: list[str]
 
     def parse(self, path: Path) -> Iterator[ParsedDocument]: ...
-
-
-# ---------------------------------------------------------------------------
-# Bundled markdown parser
-# ---------------------------------------------------------------------------
-
-class _MarkdownParser:
-    """Bundled markdown parser: the body is chunked; frontmatter gives the note's tags, date,
-    person and kind."""
-
-    file_patterns = ["*.md", "*.markdown"]
-
-    def parse(self, path: Path) -> Iterator[ParsedDocument]:
-        try:
-            content = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError) as e:
-            logger.warning("Skipping unreadable file %s: %s", path, e)
-            return
-        parsed = parse_frontmatter(content)
-        fm = parsed.frontmatter or {}
-        # Cast frontmatter values to JSON-safe shapes.
-        metadata: dict = {}
-        if "tags" in fm:
-            t = fm["tags"]
-            if isinstance(t, str):
-                t = [s.strip() for s in t.split(",")]
-            if isinstance(t, list):
-                metadata["frontmatter_tags"] = [str(x) for x in t]
-        # Filter fields (documents.created_on / person / source_kind, 0005)
-        for k, v in filter_fields(fm).items():
-            if v is not None:
-                metadata[k] = v.isoformat() if k == "created_on" else v
-        # Tags surface for documents.tags
-        tags = metadata.get("frontmatter_tags", []) or []
-        yield ParsedDocument(
-            original_text=parsed.body if parsed.body else content,
-            metadata=metadata,
-            tags=tags,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -114,12 +63,8 @@ def _crawl(root: Path) -> Iterator[Path]:
         yield root
         return
     for p in sorted(root.rglob("*")):
-        if p.is_file() and not should_ignore(p, root):
+        if not p.is_symlink() and p.is_file() and not should_ignore(p, root):
             yield p
-
-
-def _hash_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +105,7 @@ def index_single_file(
     P7: this is the single write path for filesystem-derived indexing. Both
     index_directory (loop) and the sweeper (drift detection) call this.
 
-    `root` is used only to compute a relative source string when
+    `root` supplies ignore patterns and the relative source string when
     `source_prefix` is supplied. When `root` is None, `source_prefix` falls
     back to file basename.
     """
@@ -170,183 +115,40 @@ def index_single_file(
             "construct Memory(embed=...)"
         )
     file_path = Path(path)
-    parsers = list(parsers or [])
-    parsers.append(_MarkdownParser())
-
-    parser = _select_parser(file_path, parsers)
-    if parser is None:
-        return SingleFileIndexResult(status="skipped")
-
     try:
-        file_bytes = file_path.read_bytes()
-    except OSError as e:
-        return SingleFileIndexResult(status="error", error=repr(e))
-    content_hash = _hash_bytes(file_bytes)
-
-    # Substrate-opacity: source is caller-supplied opaque string.
-    if source_prefix:
-        try:
-            if root is not None and root.is_dir():
-                rel = file_path.relative_to(root)
-            else:
-                rel = file_path.name
-        except ValueError:
-            rel = file_path
-        source = f"{source_prefix}/{rel}"
-    else:
-        source = str(file_path)
-
-    try:
-        parsed_iter = list(parser.parse(file_path))
-    except Exception as e:
-        logger.warning("Parser failed for %s: %s", file_path, e)
-        return SingleFileIndexResult(status="error", error=repr(e))
-
-    if not parsed_iter:
-        return SingleFileIndexResult(status="skipped")
-
-    return _write_parsed_docs(
-        memory,
-        file_path=file_path,
-        parsed_iter=parsed_iter,
-        content_hash=content_hash,
-        source=source,
-        chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap,
-    )
-
-
-def _write_parsed_docs(
-    memory: "Memory",
-    *,
-    file_path: Path,
-    parsed_iter: list[ParsedDocument],
-    content_hash: str,
-    source: str,
-    chunk_size: int,
-    chunk_overlap: int,
-) -> SingleFileIndexResult:
-    """Inner write-path. Returns aggregated SingleFileIndexResult per file."""
-    bank_id = memory._default_bank_id
-    statuses: list[str] = []
-    document_ids: list[str] = []
-    total_items_added = 0
-
-    for parsed in parsed_iter:
-        if len(parsed_iter) > 1:
-            doc_hash = hashlib.sha256(
-                (content_hash + parsed.original_text).encode("utf-8")
-            ).hexdigest()
+        if file_path.is_symlink():
+            return SingleFileIndexResult(status='skipped')
+        parser = _select_parser(file_path, list(parsers or []))
+        if root is not None and root.is_dir():
+            if should_ignore(file_path, root):
+                return SingleFileIndexResult(status='skipped')
+            relative = str(file_path.relative_to(root)) if file_path.is_relative_to(root) else str(file_path)
         else:
-            doc_hash = content_hash
-
-        with memory._pool.connection() as conn:
-            doc_id, _replaced, prior_source = upsert_document(
-                conn,
-                bank_id=bank_id,
-                source=source,
-                content_hash=doc_hash,
-                original_text=parsed.original_text,
-                metadata=parsed.metadata or {},
-                tags=list(parsed.tags or []),
-            )
-            existed = prior_source is not None or (
-                _replaced is False
-                and _doc_already_had_items(conn, doc_id)
-            )
-
-            if existed:
-                if prior_source != source:
-                    update_document_source(
-                        conn,
-                        document_id=doc_id,
-                        source=source,
-                        original_text=parsed.original_text,
-                        metadata=parsed.metadata or {},
-                        tags=list(parsed.tags or []),
-                    )
-                    statuses.append("replaced")
-                else:
-                    statuses.append("unchanged")
-                document_ids.append(str(doc_id))
-                conn.commit()
-                continue
-
-            replaced_count = _delete_prior_docs_at_source_diff_hash(
-                conn, bank_id=bank_id, source=source, keep_doc_id=doc_id,
-            )
-            if replaced_count > 0:
-                statuses.append("replaced")
-            else:
-                statuses.append("new")
-            document_ids.append(str(doc_id))
-
-            # Chunk + embed
-            if parsed.original_text.strip():
-                chunks = list(
-                    chunk_text(
-                        parsed.original_text,
-                        file_path,
-                        chunk_size=chunk_size,
-                        overlap=chunk_overlap,
-                    )
-                )
-            else:
-                chunks = []
-
-            if not chunks:
-                conn.commit()
-                continue
-
-            texts = [c.content for c in chunks]
-            vectors = memory._embed(texts)
-            if len(vectors) != len(texts):
-                raise RuntimeError(
-                    f"embed() returned {len(vectors)} vectors for {len(texts)} inputs"
-                )
-
-            items = []
-            for c, vec in zip(chunks, vectors):
-                items.append({
-                    "content": c.content,
-                    "original_chunk": c.content,
-                    "embedding": list(vec),
-                    "metadata": {
-                        **(parsed.metadata or {}),
-                        **c.to_metadata(),
-                    },
-                    "tags": list(parsed.tags or []),
-                    "update_mode": "append",
-                    "llm_generated": False,
-                    "kind": "chunk",
-                    "ordinal": c.chunk_index,
-                    "char_start": c.start_char,
-                    "char_end": c.end_char,
-                })
-            upsert_memory_items(
-                conn,
-                bank_id=bank_id,
-                document_id=doc_id,
-                items=items,
-            )
-            total_items_added += len(items)
-            conn.commit()
-
-    # Aggregate per-doc statuses into one file-level status.
-    # Priority: new > replaced > unchanged > skipped.
-    if "new" in statuses:
-        agg = "new"
-    elif "replaced" in statuses:
-        agg = "replaced"
-    elif "unchanged" in statuses:
-        agg = "unchanged"
-    else:
-        agg = "skipped"
-    return SingleFileIndexResult(
-        status=agg,
-        document_ids=tuple(document_ids),
-        items_added=total_items_added,
-    )
+            relative = file_path.name
+        request = dict(path=str(file_path), relative=relative, source_prefix=source_prefix,
+                       chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        selected = invoke(memory, 'files.select', dict(request, plugin=parser is not None), ())
+        if not selected['selected']:
+            return SingleFileIndexResult(status='skipped')
+        raw = file_path.read_bytes()
+        if parser is None:
+            request['content'] = raw.decode('utf-8')
+        else:
+            request['documents'] = [dataclasses.asdict(doc) for doc in parser.parse(file_path)]
+            # A plugin receives a path rather than the snapshot. Never bind its
+            # output to a different file version observed during parsing.
+            if raw != file_path.read_bytes():
+                raise RuntimeError('file changed during parsing')
+            request['bytes_hex'] = raw.hex()
+    except UnicodeDecodeError:
+        return SingleFileIndexResult(status='skipped')
+    except Exception as exc:
+        return SingleFileIndexResult(status='error', error=repr(exc))
+    try:
+        result = invoke(memory, 'files.index', request, ())
+    except Exception as exc:
+        return SingleFileIndexResult(status='error', error=str(exc))
+    return SingleFileIndexResult(result['status'], tuple(result['document_ids']), result['items_added'])
 
 
 def index_directory(
@@ -366,16 +168,9 @@ def index_directory(
         )
     root = Path(path)
 
-    docs_added = 0
-    docs_replaced = 0
-    items_added = 0
-    files_scanned = 0
-    files_skipped = 0
-    files_unchanged = 0
-    errors = 0
-
+    clear_ignore_cache()
+    outcomes = []
     for file_path in _crawl(root):
-        files_scanned += 1
         result = index_single_file(
             memory,
             file_path,
@@ -385,71 +180,12 @@ def index_directory(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
         )
-        if result.status == "new":
-            docs_added += 1
-        elif result.status == "replaced":
-            docs_replaced += 1
-        elif result.status == "unchanged":
-            files_unchanged += 1
-        elif result.status == "error":
-            errors += 1
-        else:
-            files_skipped += 1
-        items_added += result.items_added
+        outcomes.append({'status': result.status, 'items_added': result.items_added})
+    return IndexStats(**invoke(memory, 'files.summary', {'files': outcomes}, ()))
 
-    return IndexStats(
-        documents_added=docs_added,
-        documents_replaced=docs_replaced,
-        memory_items_added=items_added,
-        files_scanned=files_scanned,
-        files_skipped=files_skipped,
-        files_unchanged=files_unchanged,
-        errors=errors,
-    )
-
-
-def _doc_already_had_items(conn, doc_id: str) -> bool:
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM memory_items WHERE document_id = %s LIMIT 1",
-            (doc_id,),
-        )
-        return cur.fetchone() is not None
-
-
-def _delete_prior_docs_at_source_diff_hash(
-    conn, *, bank_id: str, source: str, keep_doc_id: str
-) -> int:
-    """Replace-on-source-match: delete any other documents in this bank
-    that share the same source but a *different* content_hash than the one
-    we just inserted. Returns count of deleted documents.
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            DELETE FROM documents
-            WHERE bank_id = %(bank_id)s
-              AND NOT versioned
-              AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)
-              AND source = %(source)s
-              AND id <> %(keep)s
-            """,
-            {"bank_id": bank_id, "source": source, "keep": keep_doc_id},
-        )
-        return cur.rowcount or 0
-
-
-# ---------------------------------------------------------------------------
-# remove_documents
-# ---------------------------------------------------------------------------
 
 def remove_documents(memory: "Memory", sources: list[str]) -> int:
-    with memory._pool.connection() as conn:
-        n = delete_documents_by_source(
-            conn, bank_id=memory._default_bank_id, sources=sources
-        )
-        conn.commit()
-    return n
+    return invoke(memory, 'notes.remove', {'sources': sources}, ())['removed']
 
 
 # ---------------------------------------------------------------------------

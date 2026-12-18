@@ -12,10 +12,8 @@ Core ignore pattern parsing and path matching are implemented in Lean 4.35
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
 
 # Always excluded - never part of the index
 DEFAULT_IGNORE_DIRS = {
@@ -77,11 +75,13 @@ def load_ignore_patterns(root: Path) -> list[str]:
 
     content = ""
     ignore_file = root / ".memoryignore"
-    if ignore_file.exists():
-        try:
-            content = ignore_file.read_text(encoding="utf-8")
-        except Exception as e:
-            logger.debug(f"[memory] failed to read .memoryignore at {ignore_file}: {e}")
+    # Failure to read an existing policy is not permission to index everything.
+    if ignore_file.is_symlink():
+        raise ValueError(".memoryignore must be a regular file")
+    try:
+        content = ignore_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        pass
 
     lib = _filters_ignore_lib()
     resp = json.loads(_call_lean_str(lib, "prospecta_lean_parse_ignore_patterns", content))

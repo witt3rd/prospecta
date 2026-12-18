@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from prospecta._ignore import should_ignore
+from prospecta._ignore import clear_ignore_cache, should_ignore
 
 if TYPE_CHECKING:
     from prospecta.memory import Memory
@@ -82,15 +82,15 @@ def _iter_corpus_files(
             out.append(corpus)
         return out
     for p in sorted(corpus.rglob("*")):
-        if not p.is_file():
+        if p.is_symlink() or not p.is_file():
             continue
         if p.suffix.lower() not in exts:
             continue
         try:
             if should_ignore(p, corpus):
                 continue
-        except Exception:  # pragma: no cover — defensive
-            pass
+        except Exception:  # Never submit a file whose exclusion check failed.
+            continue
         out.append(p)
     return out
 
@@ -119,6 +119,7 @@ def run_one_pass(
         started_at = datetime.now(timezone.utc)
         t0 = time.monotonic()
 
+        clear_ignore_cache()
         files = _iter_corpus_files(corpus, config)
 
         files_scanned = 0

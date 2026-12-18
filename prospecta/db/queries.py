@@ -7,7 +7,6 @@ from __future__ import annotations
 import ctypes
 import re as _re
 from pathlib import Path
-from prospecta._filters import filter_fields
 from prospecta.db.exact_tsv import COLUMN as EXACT_TSV_COLUMN
 
 # ---------------------------------------------------------------------------
@@ -192,71 +191,6 @@ def _vec_literal(vec):
     return "[" + ",".join(repr(float(x)) for x in vec) + "]"
 
 
-def upsert_document(
-    conn,
-    *,
-    bank_id: str,
-    source: str | None,
-    content_hash: str,
-    original_text: str,
-    metadata: dict | None = None,
-    tags: list[str] | None = None,
-) -> tuple[str, bool, str | None]:
-    """Insert or update a documents row.
-
-    Returns (document_id, was_replaced, prior_source).
-    - If (bank_id, content_hash) is new → insert, was_replaced=False.
-    - If exists with matching source (incl. both NULL) → no-op fetch, was_replaced=False.
-    - If exists with divergent source → updates source bookkeeping but still
-      treats it as a replace event for caller's stats.
-
-    Replace-on-source-match (docs/schema.md, "Re-retain"): source-divergence at the
-    document layer is *not* raised here — T9's slice indexes by file path,
-    where content_hash collisions across different source paths are caller
-    error best surfaced higher up. T11's retain() will impose the strict
-    DocumentSourceConflictError contract.
-    """
-    import json as _json
-
-    metadata_json = _json.dumps(metadata or {})
-    tags_arr = list(tags or [])
-
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, source FROM documents "
-            "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s "
-            "AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
-            {"bank_id": bank_id, "content_hash": content_hash},
-        )
-        row = cur.fetchone()
-        if row is not None:
-            doc_id, existing_source = row
-            return str(doc_id), False, existing_source
-
-        cur.execute(
-            """
-            INSERT INTO documents
-                (bank_id, source, original_text, content_hash,
-                 tags, document_metadata, created_on, person, source_kind)
-            VALUES (%(bank_id)s, %(source)s, %(original_text)s, %(content_hash)s,
-                    %(tags)s, %(metadata)s::jsonb,
-                    %(created_on)s, %(person)s, %(source_kind)s)
-            RETURNING id
-            """,
-            {
-                "bank_id": bank_id,
-                "source": source,
-                "original_text": original_text,
-                "content_hash": content_hash,
-                "tags": tags_arr,
-                "metadata": metadata_json,
-                **filter_fields(metadata),
-            },
-        )
-        doc_id = cur.fetchone()[0]
-        return str(doc_id), False, None
-
-
 def delete_memory_items_for_document(conn, *, document_id: str) -> int:
     with conn.cursor() as cur:
         # the items' link and entity rows (tables of the removed linker, still in a bank that
@@ -266,35 +200,6 @@ def delete_memory_items_for_document(conn, *, document_id: str) -> int:
             {"doc": document_id},
         )
         return cur.rowcount or 0
-
-
-def update_document_source(conn, *, document_id: str, source: str | None,
-                           original_text: str, metadata: dict | None,
-                           tags: list[str] | None) -> None:
-    import json as _json
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE documents
-            SET source = %(source)s,
-                original_text = %(original_text)s,
-                document_metadata = %(metadata)s::jsonb,
-                tags = %(tags)s,
-                created_on = %(created_on)s, person = %(person)s,
-                source_kind = %(source_kind)s,
-                updated_at = now()
-            WHERE id = %(id)s AND NOT versioned
-              AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)
-            """,
-            {
-                "id": document_id,
-                "source": source,
-                "original_text": original_text,
-                "metadata": _json.dumps(metadata or {}),
-                "tags": list(tags or []),
-                **filter_fields(metadata),
-            },
-        )
 
 
 def upsert_memory_items(
@@ -668,22 +573,6 @@ def read_sweeper_state(conn, *, bank_id: str, corpus_path: str) -> dict | None:
             "last_pass_duration_ms": row[8],
             "last_error": row[9],
         }
-
-
-def delete_documents_by_source(
-    conn, *, bank_id: str, sources: list[str]
-) -> int:
-    """Delete documents (and cascade memory_items) by source list."""
-    if not sources:
-        return 0
-    with conn.cursor() as cur:
-        cur.execute(
-            "DELETE FROM documents "
-            "WHERE bank_id = %(bank_id)s AND NOT versioned AND source = ANY(%(sources)s) "
-            "AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
-            {"bank_id": bank_id, "sources": list(sources)},
-        )
-        return cur.rowcount or 0
 
 
 def _meta_param(metadata_filter: dict | None) -> str | None:
