@@ -124,6 +124,26 @@ def test_remove_documents(memory_with_bank, tmp_path):
             assert cur.fetchone()[0] == 0
 
 
+def test_file_index_and_retain_cannot_rebind_or_delete_versioned_heads(memory_with_bank, tmp_path):
+    m = memory_with_bank
+    path = tmp_path / 'guide.md'
+    raw = '---\ntags: [guide]\n---\nCopper lantern\n'
+    path.write_text(raw, encoding='utf-8')
+    # Hash collision with another source, and a source collision with different bytes.
+    m.doc_put('archive', raw)
+    m.doc_put(str(path), 'version one')
+    m.doc_put(str(path), 'version two')
+    m.index_directory(tmp_path)
+    assert m.doc_get('archive').content == raw
+    path.write_text('new file content', encoding='utf-8')
+    m.index_directory(tmp_path)
+    m.remove_documents([str(path), 'archive'])
+    m.retain(raw, source='note')
+    assert m.doc_get('archive').content == raw
+    assert m.doc_get(str(path)).content == 'version two'
+    assert m.doc_get(str(path), rev=1).content == 'version one'
+
+
 def test_search_requires_embed(fresh_db):
     """Memory without embed should raise when search/index is called."""
     from prospecta.memory import Memory

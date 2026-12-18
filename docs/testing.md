@@ -15,3 +15,10 @@ PROSPECTA_TEST_PG_URL='postgresql://postgres:@/postgres?host=/tmp/pgdata' \
 container; each test still gets its own fresh database. Stop the server when
 done (`get_server(..., cleanup_mode='stop').cleanup()`). Never point it at a
 live bank's database.
+
+## Read-only document integrity check
+
+With the target connection and schema search path set, run `psql -X -f scripts/audit_docs.sql`.
+It reports counts only and exits nonzero on head binding, byte length, digest, revision-count,
+missing-index or chunk offset/vector-width discrepancies. Missing chunks can be intentional when
+indexing is disabled. This does not replay historical deltas or prove complete semantic coverage.

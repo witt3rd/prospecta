@@ -110,7 +110,7 @@ def retain(
                         (f"retain:{bank_id}:{content_hash}",))
             cur.execute(
                 "SELECT id, source FROM documents "
-                "WHERE bank_id = %(bank_id)s AND content_hash = %(content_hash)s",
+                "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s",
                 {"bank_id": bank_id, "content_hash": content_hash},
             )
             row = cur.fetchone()
@@ -310,7 +310,7 @@ def _refresh_document(
                 created_on = COALESCE(%(created_on)s, created_on, %(today)s),
                 person = %(person)s, source_kind = %(source_kind)s,
                 updated_at = now()
-            WHERE id = %(id)s
+            WHERE id = %(id)s AND NOT versioned
             """,
             {
                 "id": document_id,

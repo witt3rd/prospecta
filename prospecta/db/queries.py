@@ -225,7 +225,7 @@ def upsert_document(
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, source FROM documents "
-            "WHERE bank_id = %(bank_id)s AND content_hash = %(content_hash)s",
+            "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s",
             {"bank_id": bank_id, "content_hash": content_hash},
         )
         row = cur.fetchone()
@@ -283,7 +283,7 @@ def update_document_source(conn, *, document_id: str, source: str | None,
                 created_on = %(created_on)s, person = %(person)s,
                 source_kind = %(source_kind)s,
                 updated_at = now()
-            WHERE id = %(id)s
+            WHERE id = %(id)s AND NOT versioned
             """,
             {
                 "id": document_id,
@@ -678,7 +678,7 @@ def delete_documents_by_source(
     with conn.cursor() as cur:
         cur.execute(
             "DELETE FROM documents "
-            "WHERE bank_id = %(bank_id)s AND source = ANY(%(sources)s)",
+            "WHERE bank_id = %(bank_id)s AND NOT versioned AND source = ANY(%(sources)s)",
             {"bank_id": bank_id, "sources": list(sources)},
         )
         return cur.rowcount or 0
