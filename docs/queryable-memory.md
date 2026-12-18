@@ -1,6 +1,6 @@
 # Queryable Memory: native engine commands
 
-The archive is separate from note retrieval. `epochs.put` (`POST /epochs/put`) skeletonizes turns without a model. Compaction summaries are excluded; tool excerpts can carry escape pointers to external wire data. The engine never dereferences a URI. A repeated write at the same `(bank, agent_id, session_id, epoch_seq)` must match the stored projection, including its visibility and lineage. Otherwise it returns 409. Use a new sequence for new material. This is an engine write rule, not protection against a privileged SQL writer.
+The archive is separate from note retrieval. `epochs.put` (`POST /epochs/put`) skeletonizes turns without a model. Compaction summaries are excluded; tool excerpts can carry escape pointers to external wire data. The engine never dereferences a URI. A repeated write at the same `(bank, agent_id, session_id, epoch_seq)` may replay the stored projection or append complete turns to an active epoch. Send the full epoch, not just the suffix. `tool` is accepted as an alias for `tool_result`. Earlier text, escape pointers, raw URI, visibility, standing and provenance must be preserved. An incompatible rewrite returns 409. This is an engine write rule, not protection against a privileged SQL writer.
 
 `epochs.get` (`POST /epochs/get`) reads by those coordinates. Inaccessible and missing entries both return 404. `ghost.probe` (`POST /ghost-probe`) additionally requires a recall-enabled bank. An inline `epochs` array with entries requests metadata preview, not a search or model call.
 

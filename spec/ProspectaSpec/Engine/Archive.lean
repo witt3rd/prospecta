@@ -3,6 +3,7 @@ public import ProspectaSpec.Engine.Notes
 public import ProspectaSpec.FFI.EpochSkeletal
 public import ProspectaSpec.FFI.GhostProbe
 public import ProspectaSpec.FFI.DocWrite
+public import VbmLlm.OpenAI.Request
 
 namespace ProspectaSpec.Engine.Archive
 open LeanJson.Compat (Json)
@@ -97,9 +98,39 @@ structure Entry where
   wire : Json
   version : String
 
-def insertSql := "INSERT INTO skeletal_epochs (bank_id,agent_id,session_id,epoch_seq,skeletal_text,token_estimate,escape_pointers,raw_wire_uri,content_sha256,visibility_scope,acl_principals,scope_id,standing,provenance_refs)
+def line (t : SkeletalTurn) := s!"[{t.role.toString}#{t.turnIndex}] {t.content}"
+
+/-- LungSpec.QueryableMemory.epochsOfJournal sends the whole growing epoch.
+    Only a complete turn boundary qualifies for extension. Include the pointer
+    count there so a replay cannot replace an old truncated turn's pointer. -/
+def boundaries (ts : List SkeletalTurn) : String := Id.run do
+  let mut size : Nat := 0
+  let mut pointers : Nat := 0
+  let mut out := []
+  for t in ts do
+    out := (toString size, LeanJson.Value.num (VbmLlm.OpenAI.natNumber pointers)) :: out
+    size := size + (if size == 0 then 0 else 1) + (line t).length
+    if t.escapePointer.isSome then pointers := pointers + 1
+  return jsonText (.obj out)
+
+def insertSql := "INSERT INTO skeletal_epochs AS e (bank_id,agent_id,session_id,epoch_seq,skeletal_text,token_estimate,escape_pointers,raw_wire_uri,content_sha256,visibility_scope,acl_principals,scope_id,standing,provenance_refs)
  VALUES ($1,$2,$3,$4::int,$5,$6::int,$7::jsonb,$8,$9,$10,$11::text[],$12,$13,$14::jsonb)
- ON CONFLICT (bank_id,agent_id,session_id,epoch_seq) DO NOTHING"
+ ON CONFLICT (bank_id,agent_id,session_id,epoch_seq) DO UPDATE SET
+   skeletal_text=excluded.skeletal_text, token_estimate=excluded.token_estimate,
+   escape_pointers=excluded.escape_pointers, content_sha256=excluded.content_sha256
+ WHERE e.standing='active' AND
+   (e.raw_wire_uri,e.visibility_scope,e.acl_principals,e.scope_id,e.standing,e.provenance_refs)
+   IS NOT DISTINCT FROM (excluded.raw_wire_uri,excluded.visibility_scope,excluded.acl_principals,
+                        excluded.scope_id,excluded.standing,excluded.provenance_refs)
+   AND e.content_sha256=encode(sha256(convert_to(e.skeletal_text,'UTF8')),'hex')
+   AND starts_with(excluded.skeletal_text,e.skeletal_text)
+   AND length(excluded.skeletal_text)>length(e.skeletal_text)
+   AND ($15::jsonb->>length(e.skeletal_text)::text)::int=jsonb_array_length(e.escape_pointers)
+   AND e.escape_pointers=COALESCE((SELECT jsonb_agg(ptr ORDER BY ord)
+     FROM jsonb_array_elements(excluded.escape_pointers) WITH ORDINALITY AS a(ptr,ord)
+     WHERE ord<=jsonb_array_length(e.escape_pointers)),'[]'::jsonb)
+   AND NOT EXISTS (SELECT FROM retracted_sources x WHERE x.bank_id=e.bank_id
+     AND e.provenance_refs @> jsonb_build_array(jsonb_build_object('source_key',x.source_key)))"
 
 /-- Migration 0025: append-only. An exact replay must not issue an UPDATE
     (which would also invalidate an in-flight probe's version witness). -/
@@ -118,7 +149,7 @@ def put (key : Key) (obj : Json) : Except String Program := do
   unless principals.all safe && (vis != "scoped" || sid.any safe) && !sid.any (·.contains '\x00') && !uri.any (·.contains '\x00') do
     throw "invalid archive scope or pointer"
   let epoch := skeletonizeEpoch maxTool ⟨key.agent,key.session,key.seq⟩ (uri.getD "") turns
-  let body := String.intercalate "\n" (epoch.turns.map fun t => s!"[{t.role.toString}#{t.turnIndex}] {t.content}")
+  let body := String.intercalate "\n" (epoch.turns.map line)
   if body.contains '\x00' then throw "invalid epoch text"
   let digest := FFI.DocWrite.hashText body
   let tokens := (body.utf8ByteSize + 3) / 4
@@ -131,7 +162,7 @@ def put (key : Key) (obj : Json) : Except String Program := do
     ("escape_pointers", pointers),("raw_wire_uri", optStrJson uri),("content_sha256", .str digest),
     ("visibility_scope", .str vis),("standing", .str standing)]))
   return .connect fun ready => if !ready then .done (failure "epoch storage unavailable" 503) else
-    query insertSql args "epoch_put DB error" fun result =>
+    query insertSql (args ++ [some (boundaries epoch.turns)]) "epoch_put DB error" fun result =>
       if result.tag == "INSERT 0 1" then .done reply else
       query replaySql args "epoch replay check failed" fun rows =>
         if rows.rows.size == 1 then .done reply else .done (failure "epoch identity already bound" 409)

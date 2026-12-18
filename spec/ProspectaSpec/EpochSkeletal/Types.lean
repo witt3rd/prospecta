@@ -33,7 +33,7 @@ def ofString? : String → Option TurnRole
   | "user" => some .user
   | "assistant" => some .assistant
   | "tool_call" => some .toolCall
-  | "tool_result" => some .toolResult
+  | "tool_result" | "tool" => some .toolResult
   | "compaction_summary" => some .compactionSummary
   | _ => none
 

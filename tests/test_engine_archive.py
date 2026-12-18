@@ -119,6 +119,27 @@ def test_archive_visibility_and_retraction(archive):
     assert not a.requests
 
 
+def test_growing_journal(archive):
+    a = archive
+    first = dict(role='user', content='Copper 🌙', turn_index=0)
+    tool = dict(role='tool', content='lantern', turn_index=1)
+    ref = dict(**key(0), raw_wire_uri='fixture://wire')
+    saved = a.call('epochs.put', **ref, turns=[first])
+    a.call('epochs.put', 409, **ref, turns=[dict(first, content='Copper 🌙 forged continuation')])
+    extended = a.call('epochs.put', **ref, turns=[first, tool])
+    assert extended['skeletal_text'] == saved['skeletal_text'] + '\n[tool_result#1] lantern'
+    a.call('epochs.put', 409, **ref, turns=[first])
+    a.call('epochs.put', 409, **ref, turns=[dict(first, content='changed'), tool])
+    assert a.call('epochs.get', **key(0))['epoch']['content_sha256'] == extended['content_sha256']
+    assert not a.requests
+    assert a.call('ghost.probe', query='lantern')['citations'][0]['content_sha256'] == extended['content_sha256']
+    ptr = dict(tool, wire_uri='fixture://wire', byte_start=10, byte_end=50, sha256='fixture')
+    saved = a.call('epochs.put', **key(1), max_tool_chars=2, turns=[ptr])
+    assert saved['escape_pointers']
+    a.call('epochs.put', 409, **key(1), max_tool_chars=2, turns=[dict(ptr, byte_start=9), first])
+    a.call('epochs.put', **key(1), max_tool_chars=2, turns=[ptr, first])
+
+
 def test_http_probe_and_index(archive, fresh_db, tmp_path):
     binary = tmp_path / 'prospecta-serve'
     subprocess.run(['bash', 'scripts/build_serve.sh', str(binary)], check=True)
