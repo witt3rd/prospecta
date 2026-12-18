@@ -104,10 +104,7 @@ def retain(
     # ------------------------------------------------------------------
     with memory._pool.connection() as conn:
         with conn.cursor() as cur:
-            # Writers of the same content serialise here (released at commit):
-            # the check-then-insert below must not race the UNIQUE constraint.
-            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                        (f"retain:{bank_id}:{content_hash}",))
+            _lock_note(cur, bank_id, resolved_source, content_hash)
             cur.execute(
                 "SELECT id, source FROM documents "
                 "WHERE bank_id = %(bank_id)s AND NOT versioned AND content_hash = %(content_hash)s",
@@ -149,54 +146,84 @@ def retain(
                 metadata=extra_metadata,
             )
 
-        # ------------------------------------------------------------------
-        # Embed + write the chunks.
-        # ------------------------------------------------------------------
-        body, body_off = _body_and_offset(content)
-        chunks = chunk_paragraphs(body, CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS)
-        vectors = memory._embed([c.content for c in chunks]) if chunks else []
-        if len(vectors) != len(chunks):
-            raise RuntimeError(
-                f"embed() returned {len(vectors)} vectors for {len(chunks)} chunks"
-            )
-        items = [{
-            "content": c.content,
-            "original_chunk": c.content,
-            "embedding": list(vec),
-            "metadata": {**extra_metadata},
-            "tags": tags_list,
-            "update_mode": update_mode,
-            "llm_generated": False,
-            "kind": "chunk",
-            "ordinal": c.ordinal,
-            "char_start": c.char_start + body_off,
-            "char_end": c.char_end + body_off,
-        } for c, vec in zip(chunks, vectors)]
-        upsert_memory_items(
-            conn,
-            bank_id=bank_id,
-            document_id=document_id,
-            items=items,
-        )
-
+        count = _write_chunks(memory, conn, bank_id, document_id, content, tags_list,
+                              extra_metadata, update_mode)
         duration_ms = int((time.monotonic() - t_start) * 1000)
         conn.commit()
+    _trace(memory, bank_id, document_id, resolved_source, count, duration_ms)
+    return document_id
 
-    # T16: tracer dispatch (was direct append_retain_event; default
-    # PostgresSink performs the row write).
+
+def _lock_note(cur, bank, source, digest):
+    sql = call_lean_str(load_core_library(), 'prospecta_lean_retain_locks', 'psycopg')
+    cur.execute(sql, {'bank': bank, 'source': source, 'digest': digest})
+
+
+def promote(memory, conn, note, target, events) -> str:
+    """Retain a fresh target on the caller's dream transaction, never commit here."""
+    start = time.monotonic()
+    digest = hashlib.sha256(note.content.encode('utf-8')).hexdigest()
+    with conn.cursor() as cur:
+        _lock_note(cur, target, note.source, digest)
+        sql = call_lean_str(load_core_library(), 'prospecta_lean_dream_promotion_sql', 'psycopg')
+        cur.execute(sql, {'bank': target, 'origin': note.bank_id, 'id': note.document_id,
+                          'source': note.source, 'content': note.content, 'digest': digest,
+                          'used': note.used, 'harmful': note.harmful, 'status': note.verification_status})
+        row = cur.fetchone()
+        if row is None:
+            raise RuntimeError('promotion target unavailable or staging evidence changed')
+        metadata, tags, dim = row
+    document_id = _insert_document(conn, bank_id=target, source=note.source, original_text=note.content,
+                                   content_hash=digest, tags=tags, metadata=metadata)
+    count = _write_chunks(memory, conn, target, document_id, note.content, tags, metadata,
+                          'append', expected_dim=dim)
+    events.append((target, document_id, note.source, count, int((time.monotonic() - start) * 1000)))
+    return document_id
+
+
+def _write_chunks(memory, conn, bank_id, document_id, content, tags_list, extra_metadata,
+                  update_mode, *, expected_dim=None):
+    body, body_off = _body_and_offset(content)
+    chunks = chunk_paragraphs(body, CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS)
+    vectors = memory._embed([c.content for c in chunks]) if chunks else []
+    if len(vectors) != len(chunks):
+        raise RuntimeError(
+            f"embed() returned {len(vectors)} vectors for {len(chunks)} chunks"
+        )
+    if expected_dim is not None and any(len(vec) != expected_dim for vec in vectors):
+        raise RuntimeError('promotion target embedding dimension mismatch')
+    items = [{
+        "content": c.content,
+        "original_chunk": c.content,
+        "embedding": list(vec),
+        "metadata": {**extra_metadata},
+        "tags": tags_list,
+        "update_mode": update_mode,
+        "llm_generated": False,
+        "kind": "chunk",
+        "ordinal": c.ordinal,
+        "char_start": c.char_start + body_off,
+        "char_end": c.char_end + body_off,
+    } for c, vec in zip(chunks, vectors)]
+    upsert_memory_items(
+        conn,
+        bank_id=bank_id,
+        document_id=document_id,
+        items=items,
+    )
+
+    return len(items)
+
+
+def _trace(memory, bank_id, document_id, source, count, duration_ms):
+    # Emit only once the owning transaction has committed.
     try:
-        memory._tracer("retain", {
-            "bank_id": bank_id,
-            "document_id": document_id,
-            "items_count": len(items),
-            "duration_ms": duration_ms,
-            "error": None,
-            "source": resolved_source,
+        memory._tracer('retain', {
+            'bank_id': bank_id, 'document_id': document_id, 'items_count': count,
+            'duration_ms': duration_ms, 'error': None, 'source': source,
         })
     except Exception:  # pragma: no cover — tracer must not break retain
-        logger.exception("tracer raised; ignoring")
-
-    return document_id
+        logger.exception('tracer raised; ignoring')
 
 
 # ---------------------------------------------------------------------------

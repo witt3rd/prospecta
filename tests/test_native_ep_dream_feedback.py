@@ -899,6 +899,10 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 if params[0] == "prod-bank":
                     return {"cols": ["profile", "profile_config"], "rows": [["task_domain", "{}"]]}
                 return {"cols": ["profile", "profile_config"], "rows": []}
+            if 'pg_advisory_xact_lock' in sql:
+                return {'cols': ['locked'], 'rows': [['']]}
+            if 'FOR UPDATE OF a' in sql:
+                return {'cols': ['metadata', 'tags', 'dim'], 'rows': [['{"k":1}', '["tag1"]', '2']]}
             if "FROM documents d" in sql:
                 return {
                     "cols": [

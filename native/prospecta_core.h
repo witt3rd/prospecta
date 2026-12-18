@@ -213,6 +213,8 @@ char *prospecta_effective_channel_config(const char *stored_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 int32_t prospecta_dream_accept_target(const char *status);
+char *prospecta_retain_locks(void);
+char *prospecta_dream_promotion_sql(void);
 char *prospecta_dream_snapshot_sql(void);
 char *prospecta_dream_bind(const char *request, const char *profile, const char *config);
 int32_t prospecta_dream_target_allowed(const char *profile);

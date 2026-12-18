@@ -4,7 +4,6 @@ set_profile_config, bank_profile, bank_stats, record_feedback, recall_accounting
 docs/postgres-hybrid.md is the design."""
 from __future__ import annotations
 
-import copy
 import datetime as _dt
 import json
 import logging
@@ -519,7 +518,7 @@ class Memory:
 
         Wraps `prospecta.dream.run_dream` with parameter validation, transaction
         commit/rollback, and `promote_fn` wiring (promoting qualified staging notes
-        into `target_bank_id` via `Memory.retain` without requiring callers to
+        into `target_bank_id` on the dream transaction without requiring callers to
         import `prospecta.dream`).
 
         `bank_id` defaults to `default_bank_id`. When `dry_run=True` (default),
@@ -579,25 +578,15 @@ class Memory:
         else:
             raise ValueError(f"as_of_date must be a date or ISO YYYY-MM-DD string, got {as_of_date!r}")
 
+        from prospecta import _retain
+        events = []
+
         def _promote(note: NoteSnapshot, tgt: str) -> str:
             if self._embed is None:
                 raise RuntimeError(
                     "Memory.dream promotion requires an `embed` callable; construct Memory(embed=...)"
                 )
-            target_mem = copy.copy(self)
-            target_mem._default_bank_id = tgt
-            target_mem._shadow_bank_id = None
-            target_mem._shadow_embed = None
-            meta = dict(note.metadata or {})
-            meta["promoted_from_bank"] = note.bank_id
-            meta["promoted_from_document_id"] = note.document_id
-            meta["promoted_from_source"] = note.source
-            return target_mem.retain(
-                note.content,
-                source=note.source,
-                tags=list(note.tags or []),
-                metadata=meta,
-            )
+            return _retain.promote(self, conn, note, tgt, events)
 
         with self._pool.connection() as conn:
             try:
@@ -622,6 +611,8 @@ class Memory:
                 conn.rollback()
             else:
                 conn.commit()
+        for event in events:
+            _retain._trace(self, *event)
         return report
 
     def close(self) -> None:

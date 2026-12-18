@@ -413,14 +413,9 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     /* Lock the source before the digest. Two different new digests at the same
      * source must not both observe an empty source and commit two rows. */
     const char *params[] = {input->bank_id, input->source, input->content_hash};
-    PGresult *row = PQexecParams(conn,
-        "SELECT pg_advisory_xact_lock(hashtextextended('retain-source:' || $1::text || ':' || $2::text, 0))",
-        2, NULL, params, NULL, NULL, 0);
-    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
-    PQclear(row);
-    row = PQexecParams(conn,
-        "SELECT pg_advisory_xact_lock(hashtextextended('retain:' || $1::text || ':' || $2::text, 0))",
-        2, NULL, (const char *[]){input->bank_id, input->content_hash}, NULL, NULL, 0);
+    char *locks = prospecta_retain_locks();
+    PGresult *row = locks ? PQexecParams(conn, locks, 3, NULL, params, NULL, NULL, 0) : NULL;
+    prospecta_core_free(locks);
     if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
     PQclear(row);
     row = PQexecParams(conn,

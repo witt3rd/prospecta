@@ -31,6 +31,34 @@ public def acceptTarget (status : String) : Bool := status == "created"
 public theorem accepted_is_fresh (s : String) (h : acceptTarget s = true) : s = "created" :=
   by simpa [acceptTarget] using h
 
+private def promotedMetadata :=
+  "(COALESCE(d.document_metadata, '{}'::jsonb) ||
+      jsonb_build_object('promoted_from_bank', d.bank_id, 'promoted_from_document_id', d.id,
+        'promoted_from_source', COALESCE(d.source, d.id::text)))"
+
+/-- Promotion, after the target source and digest locks. Bind fresh
+    metadata and tags to the qualifying source, not the callback's copy.
+    An occupied target, changed evidence or changed bank fails closed. -/
+@[export prospecta_lean_dream_promotion_sql]
+public def promotionSql (driver : String) : String :=
+  let tags := if driver == "psycopg" then "d.tags" else "array_to_json(d.tags)::text"
+  let sql := "SELECT " ++ promotedMetadata ++ ", " ++ tags ++ ", t.embedding_dim
+   FROM documents d JOIN banks b ON b.bank_id=d.bank_id
+   JOIN note_accounting a ON a.document_id=d.id AND a.bank_id=d.bank_id
+   JOIN banks t ON t.bank_id=%(bank)s
+   WHERE d.bank_id=%(origin)s AND d.id=%(id)s::uuid AND NOT d.versioned
+     AND b.profile='staging' AND t.profile<>'staging'
+     AND b.embedding_model_id IS NOT DISTINCT FROM t.embedding_model_id
+     AND b.embedding_dim=t.embedding_dim
+     AND COALESCE(d.source,d.id::text)=%(source)s AND d.original_text=%(content)s
+     AND a.used=%(used)s AND a.harmful=%(harmful)s AND a.verification_status=%(status)s
+     AND NOT EXISTS (SELECT 1 FROM documents x WHERE x.bank_id=t.bank_id AND NOT x.versioned
+       AND (x.source=%(source)s OR x.content_hash=%(digest)s))
+   FOR SHARE OF b,t,d FOR UPDATE OF a"
+  if driver == "psycopg" then sql else
+    let slots := ["bank", "source", "digest", "origin", "id", "content", "used", "harmful", "status"]
+    slots.zipIdx.foldl (fun q (name, i) => q.replace ("%(" ++ name ++ ")s") ("$" ++ toString (i+1))) sql
+
 /-- Both clients scan ordinary notes, never versioned document heads. The lateral
     join takes one representative chunk, not one row per chunk. Only the driver
     bindings and the native text wire format differ. -/
@@ -38,9 +66,8 @@ public theorem accepted_is_fresh (s : String) (h : acceptTarget s = true) : s = 
 public def snapshotSql (driver : String) : String :=
   let python := driver == "psycopg"
   let columns := if python then "d.id, d.source, d.original_text, d.document_metadata, d.tags, mi.embedding"
-    else "d.id::text, d.source, d.original_text, (COALESCE(d.document_metadata, '{}'::jsonb) ||
-      jsonb_build_object('promoted_from_bank', d.bank_id, 'promoted_from_document_id', d.id,
-        'promoted_from_source', COALESCE(d.source, d.id::text)))::text, COALESCE(array_to_json(d.tags)::text, '[]'), mi.embedding::text"
+    else "d.id::text, d.source, d.original_text, " ++ promotedMetadata ++
+      "::text, COALESCE(array_to_json(d.tags)::text, '[]'), mi.embedding::text"
   let dates := if python then "d.created_on, d.created_at"
     else "to_char(d.created_on, 'YYYY-MM-DD'), to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
   let lexemes := if python then "mi.exact_tsv::text" else "array_to_json(tsvector_to_array(mi.exact_tsv))::text"

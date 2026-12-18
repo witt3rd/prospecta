@@ -501,6 +501,16 @@ int32_t prospecta_dream_accept_target(const char *status) {
     return prospecta_lean_dream_accept_target(lean_mk_string(status));
 }
 
+extern lean_object *prospecta_lean_dream_promotion_sql(lean_object *);
+char *prospecta_dream_promotion_sql(void) {
+    return call_lean_str1(prospecta_lean_dream_promotion_sql, "libpq");
+}
+
+extern lean_object *prospecta_lean_retain_locks(lean_object *);
+char *prospecta_retain_locks(void) {
+    return call_lean_str1(prospecta_lean_retain_locks, "libpq");
+}
+
 extern lean_object *prospecta_lean_dream_snapshot_sql(lean_object *);
 char *prospecta_dream_snapshot_sql(void) {
     return call_lean_str1(prospecta_lean_dream_snapshot_sql, "libpq");

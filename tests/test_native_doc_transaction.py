@@ -219,6 +219,33 @@ def test_dream_merge_provenance_and_rollback(native_store):
         (key, ids[0], merge['proposal_id']) for key in ids[1:]]
 
 
+def test_dream_promotion_rechecks_after_target_lock(native_store):
+    import time
+
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    db.execute("INSERT INTO banks(bank_id, embedding_dim) VALUES ('target', 3)")
+    db.execute("""UPDATE banks SET profile='staging', profile_config='{"promote_to":"target"}'
+                  WHERE bank_id='trial'""")
+    key = post(port, '/retain', {'source': 'lamp', 'content': 'Amber lantern'})[1]['document_id']
+    assert post(port, '/feedback', {'document_id': key, 'signal': 'verified'})[0] == 200
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with db.transaction():
+            db.execute("SELECT pg_advisory_xact_lock(hashtextextended('retain-source:target:lamp', 0))")
+            dream = pool.submit(post, port, '/dream', {'dry_run': False})
+            deadline = time.monotonic() + 5
+            while not db.execute('''SELECT EXISTS (SELECT 1 FROM pg_locks
+                                   WHERE locktype='advisory' AND NOT granted
+                                   AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))''').fetchone()[0]:
+                assert time.monotonic() < deadline, 'promotion did not wait for the source lock'
+                time.sleep(0.01)
+            assert post(port, '/feedback', {'document_id': key, 'signal': 'harmful'})[0] == 200
+        assert dream.result()[0] == 503
+    assert db.execute("SELECT count(*) FROM documents WHERE bank_id='target'").fetchone() == (0,)
+    assert db.execute("SELECT verification_status FROM note_accounting WHERE document_id=%s",
+                      (key,)).fetchone() == ('harmful',)
+
+
 def test_dream_promotion_is_atomic(native_store):
     db, _, port = native_store
     post = http_fixture.TestNativeEpLookup._http_post
@@ -228,6 +255,10 @@ def test_dream_promotion_is_atomic(native_store):
     note = post(port, '/retain', {'source': 'lamp', 'content': 'Copper lantern', 'tags': ['copper']})[1]
     key = note['document_id']
     assert post(port, '/feedback', {'document_id': key, 'signal': 'verified'})[0] == 200
+    db.execute("UPDATE banks SET embedding_model_id='other-model' WHERE bank_id='target'")
+    assert post(port, '/dream', {'dry_run': False})[0] == 503
+    assert db.execute("SELECT count(*) FROM documents WHERE bank_id='target'").fetchone() == (0,)
+    db.execute("UPDATE banks SET embedding_model_id=NULL WHERE bank_id='target'")
     db.execute("ALTER TABLE recall_feedback ADD CONSTRAINT reject_apply CHECK (signal <> 'superseded')")
     assert post(port, '/dream', {'dry_run': False})[0] == 500
     assert db.execute("SELECT count(*) FROM documents WHERE bank_id='target'").fetchone() == (0,)

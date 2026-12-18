@@ -376,7 +376,7 @@ char *prospecta_promote_in_transaction(
     const char *source, const char *content, const char *tags_json, const char *metadata_json,
     char **out_err, PGconn *conn)
 {
-    (void)origin_bank; (void)origin_id; /* Lean snapshot attached the origin fields. */
+    (void)origin_bank; (void)origin_id; /* Lean promotion claim attached the origin fields. */
     jmin_val_t *tags = jmin_parse_cstr(tags_json, NULL);
     jmin_val_t *meta = jmin_parse_cstr(metadata_json, NULL);
     retain_outcome_t out;

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ep_dream_feedback.h"
+#include "ep_retain_crypto.h"
 #include "json_min.h"
 #include "prospecta_core.h"
 
@@ -287,10 +288,26 @@ static char *execute_dream(prospecta_ep_dream_feedback_ctx_t *ctx, PGconn *conn,
             while (idx < PQntuples(rows) && strcmp(PQgetvalue(rows, idx, 0), id)) ++idx;
             if (!target || idx == PQntuples(rows)) goto done;
             const char *source = dream_cell(rows, idx, 1);
+            const char *content = dream_cell(rows, idx, 2);
+            char digest[65];
+            if (!content || !prospecta_ep_retain_sha256_hex(content, strlen(content), digest)) goto done;
+            const char *params[] = {target, source ? source : id, digest, bank, id, content,
+                dream_cell(rows, idx, 9), dream_cell(rows, idx, 10), dream_cell(rows, idx, 11)};
+            char *locks = prospecta_retain_locks();
+            PGresult *lock = locks ? PQexecParams(conn, locks, 3, NULL, params, NULL, NULL, 0) : NULL;
+            prospecta_core_free(locks);
+            bool locked = lock && PQresultStatus(lock) == PGRES_TUPLES_OK;
+            PQclear(lock);
+            if (!locked) goto done;
+            char *sql = prospecta_dream_promotion_sql();
+            PGresult *claim = sql ? PQexecParams(conn, sql, 9, NULL, params, NULL, NULL, 0) : NULL;
+            prospecta_core_free(sql);
             origin = id;
-            if (ctx->promote_fn) pending = ctx->promote_fn(ctx->promote_user_data, target, bank,
-                id, source ? source : id, dream_cell(rows, idx, 2), dream_cell(rows, idx, 4),
-                dream_cell(rows, idx, 3), error, conn);
+            if (ctx->promote_fn && claim && PQresultStatus(claim) == PGRES_TUPLES_OK &&
+                PQntuples(claim) == 1 && PQnfields(claim) == 3)
+                pending = ctx->promote_fn(ctx->promote_user_data, target, bank, id, params[1],
+                    content, dream_cell(claim, 0, 1), dream_cell(claim, 0, 0), error, conn);
+            PQclear(claim);
             if (!pending || !*pending) {
                 *http = 503;
                 if (!*error) *error = dup_str("promotion returned no document");

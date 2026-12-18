@@ -8,11 +8,9 @@ fakes to verify:
      `include_harmful=True`, `as_of_date=None`).
   2. Dry-run default rolls back the transaction and does not mutate state,
      while `dry_run=False` commits applied proposals and preserves provenance.
-  3. Staging promotion (`promote_from_staging`) wires `promote_fn` through a
-     shallow copy targeting `target_bank_id` (clearing shadow bank settings) and
-     stamps `promoted_from_bank` / `promoted_from_document_id` /
-     `promoted_from_source`; missing `_embed` raises `RuntimeError` and rolls
-     back cleanly.
+  3. Promotion receives the same connection as the source and never retargets
+     the Memory instance. PostgreSQL rollback and origin metadata are covered
+     by test_dream_transaction.py. Missing `_embed` must roll back.
   4. Parameter validation (`bank_id`, `target_bank_id`, `dry_run`,
      `include_superseded`, `include_harmful`, `cosine_threshold`,
      `jaccard_threshold`, `promote_used_min`, `limit`, `as_of_date`) and
@@ -97,36 +95,6 @@ class _FakePool:
         yield conn
 
 
-def _make_stub_memory(
-    default_bank_id: str = "harbour-notes",
-    *,
-    with_embed: bool = True,
-) -> tuple[Memory, dict, _FakePool, list[dict]]:
-    state = _sample_state()
-    pool = _FakePool(state)
-    retained: list[dict] = []
-
-    mem = Memory.__new__(Memory)
-    mem._pool = pool
-    mem._default_bank_id = default_bank_id
-    mem._shadow_bank_id = "shadow-harbour"
-    mem._shadow_embed = (lambda texts: [[0.0, 1.0] for _ in texts])
-    mem._embed = (lambda texts: [[1.0, 0.0] for _ in texts]) if with_embed else None
-
-    def _fake_retain(content: str, **kwargs) -> str:
-        retained.append({
-            "bank_id": mem._default_bank_id,
-            "shadow_bank_id": mem._shadow_bank_id,
-            "content": content,
-            **kwargs,
-        })
-        return f"promoted-{len(retained):04d}"
-
-    # Bind on the instance? Note: copy.copy(self) preserves instance attributes,
-    # so we attach a helper or patch Memory.retain via a subclass in tests.
-    return mem, state, pool, retained
-
-
 class _TestableMemory(Memory):
     def __init__(self, state: dict, default_bank_id: str = "harbour-notes", *, with_embed: bool = True):
         self._pool = _FakePool(state)
@@ -134,17 +102,6 @@ class _TestableMemory(Memory):
         self._shadow_bank_id = "shadow-harbour"
         self._shadow_embed = lambda texts: [[0.0, 1.0] for _ in texts]
         self._embed = (lambda texts: [[1.0, 0.0] for _ in texts]) if with_embed else None
-        self.retained: list[dict] = []
-
-    def retain(self, content: str, **kwargs) -> str:
-        self.retained.append({
-            "bank_id": self._default_bank_id,
-            "shadow_bank_id": self._shadow_bank_id,
-            "shadow_embed": self._shadow_embed,
-            "content": content,
-            **kwargs,
-        })
-        return f"promoted-{len(self.retained):04d}"
 
 
 class TestMemoryDream(unittest.TestCase):
@@ -189,7 +146,9 @@ class TestMemoryDream(unittest.TestCase):
         state = _sample_state()
         mem = _TestableMemory(state, default_bank_id="harbour-notes")
 
-        report = mem.dream("inbox-staging", dry_run=False)
+        from unittest.mock import patch
+        with patch('prospecta._retain.promote', return_value='promoted-0001') as promote:
+            report = mem.dream("inbox-staging", dry_run=False)
         self.assertFalse(report.dry_run)
         self.assertEqual(report.bank_id, "inbox-staging")
         self.assertEqual(report.target_bank_id, "harbour-notes")
@@ -203,17 +162,15 @@ class TestMemoryDream(unittest.TestCase):
         self.assertEqual(mem._pool.conns[-1].commits, 1)
         self.assertEqual(mem._pool.conns[-1].rollbacks, 0)
 
-        # Retained on shallow copy targeting harbour-notes with shadow cleared.
-        self.assertEqual(len(mem.retained), 1)
-        r = mem.retained[0]
-        self.assertEqual(r["bank_id"], "harbour-notes")
-        self.assertIsNone(r["shadow_bank_id"])
-        self.assertIsNone(r["shadow_embed"])
-        self.assertEqual(r["source"], "staging/verified-tip.md")
-        self.assertEqual(r["tags"], ["relay", "verified"])
-        self.assertEqual(r["metadata"]["promoted_from_bank"], "inbox-staging")
-        self.assertEqual(r["metadata"]["promoted_from_document_id"], "66666666-6666-6666-6666-666666666666")
-        self.assertEqual(r["metadata"]["promoted_from_source"], "staging/verified-tip.md")
+        promote.assert_called_once()
+        owner, conn, note, target, _ = promote.call_args.args
+        self.assertIs(owner, mem)
+        self.assertEqual(mem._pool.conns, [conn])
+        self.assertEqual(target, 'harbour-notes')
+        self.assertEqual(note.source, 'staging/verified-tip.md')
+        self.assertEqual(note.tags, ['relay', 'verified'])
+        self.assertEqual(note.bank_id, 'inbox-staging')
+        self.assertEqual(note.document_id, '66666666-6666-6666-6666-666666666666')
 
         # Original Memory instance was not mutated.
         self.assertEqual(mem._default_bank_id, "harbour-notes")

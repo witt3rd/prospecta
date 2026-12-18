@@ -66,6 +66,21 @@ open ProspectaSpec.Retain
 open ProspectaSpec.FFI.Codec.Persistence
 open LeanJson.Compat (Json)
 
+/-- All retain and promotion writers serialize by source before digest (native
+    ep_retain_db.c, "Lock the source before the digest"). The second lock
+    depends on the materialized first row. Check for collisions in a separate
+    statement so READ COMMITTED sees whoever held the locks before us. -/
+@[export prospecta_lean_retain_locks]
+public def locks (driver : String) : String :=
+  let py := driver == "psycopg"
+  let bank := if py then "%(bank)s" else "$1"
+  let source := if py then "%(source)s" else "$2"
+  let digest := if py then "%(digest)s" else "$3"
+  let lock := fun (key arg : String) => "pg_advisory_xact_lock(hashtextextended('" ++ key ++
+    ":' || " ++ bank ++ "::text || ':' || " ++ arg ++ "::text, 0))"
+  "WITH source_lock AS MATERIALIZED (SELECT " ++ lock "retain-source" source ++
+    ") SELECT " ++ lock "retain" digest ++ " FROM source_lock"
+
 private def encodeEffect : Effect → Json
   | .insert => statement
     "INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text"
