@@ -16,3 +16,7 @@ path = "../vendor/vbm-simd"
 [[require]]
 name = "vbm-json"
 path = "../vendor/vbm-json"
+
+[[require]]
+name = "vbm-llm"
+path = "../vendor/vbm-llm"

@@ -1,2 +1,3 @@
 vbm-simd https://github.com/witt3rd/vbm vbm-simd/v0.2.2 98a9a74a707c31b48579e42e41be746ccc42d815 lib/vbm-simd 8021d86dcc9b3ce5f1ea6b2ee58f70d2e40b3c577cda517a5a7d4be5fa80b62e root
 vbm-json https://github.com/witt3rd/vbm vbm-json/v0.2.4 98a9a74a707c31b48579e42e41be746ccc42d815 lib/vbm-json e65ea5df28049649a2af3eee56c3b23a960f59cd949b0edcec433696755dca26 root
+vbm-llm https://github.com/witt3rd/vbm vbm-llm/v0.4.1 6893a25aa49b834658b0f5d8a7dd7fe6b8baa65e lib/vbm-llm 7ac805487c9678bb57e89b2e57399ba433e16c1098868594314726a0e90a5c9e root

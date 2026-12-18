@@ -1,0 +1,4 @@
+# The declared long runners (checked by the vendored `no-build-guard --lint`, vbm-land docs/no-build-host.md). They run under ../../.land/tool/bin/run-scoped.sh NAME MAXSEC CMD... (a bounded transient scope reaped on exit), so an aborted run cannot orphan.
+# `NAME`       a caller must wrap it: any command that runs NAME outside run-scoped.sh fails the lint.
+# `self NAME`  the runner scopes itself: its own file calls ../../.land/tool/bin/no-build-guard before it starts anything (callers may then run it plainly).
+# One basename per entry; "#" starts a comment. vbm-llm has no mutation or other long runner today: add one here when it gets one.
