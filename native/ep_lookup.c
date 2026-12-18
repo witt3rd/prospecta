@@ -17,9 +17,6 @@
 #include <string.h>
 #include <time.h>
 
-#define LOOKUP_MAX_QUESTIONS 50
-#define LOOKUP_MAX_LIMIT 100
-
 /* =========================================================================
  * Internal helpers: strings, UUID, dates, SHA-256, JSON helpers
  * ========================================================================= */
@@ -52,37 +49,6 @@ static const char *ctx_retention(const prospecta_ep_lookup_ctx_t *ctx) {
     return (ctx && ctx->zdr_attested) ? "attested" : "unattested";
 }
 
-static bool is_leap_year(int y) {
-    return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
-}
-
-static int days_in_month(int y, int m) {
-    static const int dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (m == 2 && is_leap_year(y)) return 29;
-    return dm[m - 1];
-}
-
-static bool parse_strict_iso_date(const char *s) {
-    if (!s || strlen(s) != 10) return false;
-    for (int i = 0; i < 10; i++) {
-        if (i == 4 || i == 7) {
-            if (s[i] != '-') return false;
-        } else {
-            if (!isdigit((unsigned char)s[i])) return false;
-        }
-    }
-    int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
-    int m = (s[5] - '0') * 10 + (s[6] - '0');
-    int d = (s[8] - '0') * 10 + (s[9] - '0');
-    if (y < 1 || y > 9999 || m < 1 || m > 12) return false;
-    if (d < 1 || d > days_in_month(y, m)) return false;
-    return true;
-}
-
-/* =========================================================================
- * ProfilePolicy helpers (delegating to libprospecta_core)
- * ========================================================================= */
-
 static bool check_bank_recall_allowed(
     const char *bank_id,
     const char *profile,
@@ -90,45 +56,8 @@ static bool check_bank_recall_allowed(
     char **out_reason,
     const char *action
 ) {
-    const char *prof = (profile && profile[0]) ? profile : "task_domain";
-    const char *cfg = (profile_cfg_json && profile_cfg_json[0]) ? profile_cfg_json : "{}";
-    bool allowed = true;
-
-    if (prospecta_core_init() == 0) {
-        char *eff_json = prospecta_effective_profile_config(prof, cfg);
-        if (eff_json) {
-            jmin_val_t *dom = jmin_parse_cstr(eff_json, NULL);
-            if (dom) {
-                const jmin_val_t *v = jmin_obj_get(dom, "recall_allowed");
-                if (v) {
-                    bool b = true;
-                    if (jmin_as_bool(v, &b)) {
-                        allowed = b;
-                    }
-                }
-                jmin_free(dom);
-            }
-            prospecta_core_free(eff_json);
-        }
-    } else {
-        if (strcmp(prof, "staging") == 0) {
-            allowed = false;
-        }
-        jmin_val_t *dom = jmin_parse_cstr(cfg, NULL);
-        if (dom) {
-            const jmin_val_t *v = jmin_obj_get(dom, "recall_allowed");
-            bool b = allowed;
-            if (v && jmin_as_bool(v, &b)) {
-                allowed = b;
-            }
-            jmin_free(dom);
-        }
-    }
-
-    if (allowed) {
-        return true;
-    }
-
+    if (prospecta_profile_recall_allowed(profile, profile_cfg_json)) return true;
+    const char *prof = profile ? profile : "unknown";
     if (out_reason) {
         jmin_sb_t sb;
         jmin_sb_init(&sb);
@@ -144,19 +73,6 @@ static bool check_bank_recall_allowed(
         *out_reason = jmin_sb_take(&sb);
     }
     return false;
-}
-
-static bool is_strict_int_val(const jmin_val_t *v, int64_t *out) {
-    return jmin_as_strict_i64(v, out);
-}
-
-static bool is_str_array(const jmin_val_t *v) {
-    if (!v || jmin_type(v) != JMIN_ARR) return false;
-    size_t n = jmin_arr_len(v);
-    for (size_t i = 0; i < n; i++) {
-        if (jmin_type(jmin_arr_get(v, i)) != JMIN_STR) return false;
-    }
-    return true;
 }
 
 static void append_pg_text_array_literal(jmin_sb_t *sb, const jmin_val_t *arr) {
@@ -267,7 +183,7 @@ static bool run_stage1_search(
  * ========================================================================= */
 
 typedef struct bank_info {
-    char *bank_id;
+    bool query_failed;
     int embedding_dim;
     char *profile;
     char *profile_config;
@@ -275,7 +191,6 @@ typedef struct bank_info {
 
 static void free_bank_info(bank_info_t *bi) {
     if (!bi) return;
-    free(bi->bank_id);
     free(bi->profile);
     free(bi->profile_config);
     memset(bi, 0, sizeof(*bi));
@@ -290,11 +205,11 @@ static bool pg_get_bank_info(PGconn *conn, const char *bank_id, bank_info_t *out
         "FROM banks WHERE bank_id = $1",
         1, NULL, p, NULL, NULL, 0
     );
-    if (!res || PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) == 0) {
-        if (res) PQclear(res);
+    out->query_failed = !res || PQresultStatus(res) != PGRES_TUPLES_OK;
+    if (out->query_failed || PQntuples(res) == 0) {
+        PQclear(res);
         return false;
     }
-    out->bank_id = dup_str(PQgetvalue(res, 0, 0));
     out->embedding_dim = (int)strtol(PQgetvalue(res, 0, 1), NULL, 10);
     out->profile = dup_str(PQgetvalue(res, 0, 2));
     out->profile_config = dup_str(PQgetvalue(res, 0, 3));
@@ -340,260 +255,39 @@ void prospecta_ep_handle_lookup(
     }
 
     const char *def_bank = ctx_default_bank(ctx);
-    const char *bank_id = def_bank;
-    const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
-    if (v_bank && !jmin_is_null(v_bank)) {
-        const char *b = jmin_as_str(v_bank, NULL);
-        if (!b || b[0] == '\0') {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
-            return;
-        }
-        if (!prospecta_source_is_valid_bank_id(b)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "invalid bank_id");
-            return;
-        }
-        bank_id = b;
+    jmin_val_t *raw = body;
+    body = prospecta_lookup_request(raw, def_bank);
+    jmin_free(raw);
+    const char *error = jmin_as_str(body, NULL);
+    if (error) {
+        prospecta_http_res_set_error(res, 400, error);
+        jmin_free(body);
+        return;
     }
-
-    /* Validate recall options common to questions and task */
-    const char *date_from = NULL;
-    const char *date_to = NULL;
-    const jmin_val_t *v_df = jmin_obj_get(body, "date_from");
-    if (v_df && !jmin_is_null(v_df)) {
-        date_from = jmin_as_str(v_df, NULL);
-        if (!date_from || !parse_strict_iso_date(date_from)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "date_from must be a YYYY-MM-DD date");
-            return;
-        }
-    }
-    const jmin_val_t *v_dt = jmin_obj_get(body, "date_to");
-    if (v_dt && !jmin_is_null(v_dt)) {
-        date_to = jmin_as_str(v_dt, NULL);
-        if (!date_to || !parse_strict_iso_date(date_to)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "date_to must be a YYYY-MM-DD date");
-            return;
-        }
-    }
-
+    const char *bank_id = jmin_obj_get_str(body, "bank", NULL);
+    const char *date_from = jmin_obj_get_str(body, "date_from", NULL);
+    const char *date_to = jmin_obj_get_str(body, "date_to", NULL);
+    const char *task_project = jmin_obj_get_str(body, "own", NULL);
+    bool include_superseded = jmin_obj_get_bool(body, "include_superseded", false);
+    bool explain = jmin_obj_get_bool(body, "explain", false);
+    uint32_t limit = (uint32_t)jmin_obj_get_i64(body, "limit", 0);
+    bool is_task = limit == 0;
+    const jmin_val_t *scope = jmin_obj_get(body, "scope");
+    char *meta_filter_json = jmin_is_null(scope) ? NULL : jmin_serialize(scope);
+    const jmin_val_t *excluded = jmin_obj_get(body, "excluded_sources");
     char *excluded_pg = NULL;
-    const jmin_val_t *v_excl = jmin_obj_get(body, "excluded_sources");
-    if (v_excl && !jmin_is_null(v_excl)) {
-        if (!is_str_array(v_excl)) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "excluded_sources must be a list of strings");
-            return;
-        }
-        jmin_sb_t esb;
-        jmin_sb_init(&esb);
-        append_pg_text_array_literal(&esb, v_excl);
-        excluded_pg = jmin_sb_take(&esb);
+    if (!jmin_is_null(excluded)) {
+        jmin_sb_t buf;
+        jmin_sb_init(&buf);
+        append_pg_text_array_literal(&buf, excluded);
+        excluded_pg = jmin_sb_take(&buf);
     }
-
-    bool include_superseded = false;
-    const jmin_val_t *v_inc = jmin_obj_get(body, "include_superseded");
-    if (v_inc) {
-        if (jmin_type(v_inc) != JMIN_BOOL) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "include_superseded must be true or false");
-            return;
-        }
-        jmin_as_bool(v_inc, &include_superseded);
-    }
-
-    for (int k = 0; k < 2; k++) {
-        const char *mkey = (k == 0) ? "reranker_model" : "decision_model";
-        const jmin_val_t *vm = jmin_obj_get(body, mkey);
-        if (vm && !jmin_is_null(vm)) {
-            const char *ms = jmin_as_str(vm, NULL);
-            if (!ms || ms[0] == '\0') {
-                char errbuf[96];
-                snprintf(errbuf, sizeof(errbuf), "%s must be a non-empty string", mkey);
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, errbuf);
-                return;
-            }
-        }
-    }
-
-    const jmin_val_t *v_task = jmin_obj_get(body, "task");
-    bool is_task = (v_task != NULL && !jmin_is_null(v_task));
-
-    /* Validate task or questions before acquiring DB connection where possible */
-    const char *task_title = NULL;
-    const char *task_ask = NULL;
-    const char *task_done = NULL;
-    const char *task_project = NULL;
-    int64_t limit = 10;
-    bool explain = false;
-    char *meta_filter_json = NULL;
-
-    if (is_task) {
-        if (jmin_type(v_task) != JMIN_OBJ) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "task needs a title and an ask (non-empty strings)");
-            return;
-        }
-        task_title = jmin_as_str(jmin_obj_get(v_task, "title"), NULL);
-        task_ask = jmin_as_str(jmin_obj_get(v_task, "ask"), NULL);
-        if (!task_title || is_blank_str(task_title) || !task_ask || is_blank_str(task_ask)) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "task needs a title and an ask (non-empty strings)");
-            return;
-        }
-        const jmin_val_t *vd = jmin_obj_get(v_task, "done");
-        if (vd && !jmin_is_null(vd)) {
-            task_done = jmin_as_str(vd, NULL);
-            if (!task_done) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "task.done must be a string");
-                return;
-            }
-        }
-        const jmin_val_t *vp = jmin_obj_get(v_task, "project");
-        if (vp && !jmin_is_null(vp)) {
-            task_project = jmin_as_str(vp, NULL);
-            if (!task_project) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "task.project must be a string");
-                return;
-            }
-        }
-        if (jmin_obj_get(body, "limit") != NULL) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(
-                res, 400,
-                "limit does not apply to a task: its block is sized by relevance (max_tokens is the safety valve)"
-            );
-            return;
-        }
-        const jmin_val_t *v_mt = jmin_obj_get(body, "max_tokens");
-        if (v_mt) {
-            int64_t mt = 0;
-            if (!is_strict_int_val(v_mt, &mt) || mt < 0) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "max_tokens must be an integer >= 0 (0: no valve)");
-                return;
-            }
-        }
-    } else {
-        const jmin_val_t *v_qs = jmin_obj_get(body, "questions");
-        if (!v_qs || jmin_type(v_qs) != JMIN_ARR || jmin_arr_len(v_qs) == 0) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "questions must be a non-empty list of strings");
-            return;
-        }
-        size_t nqs = jmin_arr_len(v_qs);
-        for (size_t i = 0; i < nqs; i++) {
-            const char *qs = jmin_as_str(jmin_arr_get(v_qs, i), NULL);
-            if (!qs || is_blank_str(qs)) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "questions must be a non-empty list of strings");
-                return;
-            }
-        }
-        if (nqs > LOOKUP_MAX_QUESTIONS) {
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "at most 50 questions per call");
-            return;
-        }
-
-        const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-        if (v_lim) {
-            if (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > LOOKUP_MAX_LIMIT) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "limit must be an integer 1..100");
-                return;
-            }
-        }
-
-        const jmin_val_t *v_exp = jmin_obj_get(body, "explain");
-        if (v_exp) {
-            if (jmin_type(v_exp) != JMIN_BOOL) {
-                free(excluded_pg);
-                jmin_free(body);
-                prospecta_http_res_set_error(res, 400, "explain must be true or false");
-                return;
-            }
-            jmin_as_bool(v_exp, &explain);
-        }
-
-        static const char *flt_keys[4] = {"kind", "project", "person", "audience_key"};
-        jmin_sb_t msb;
-        jmin_sb_init(&msb);
-        jmin_sb_append_char(&msb, '{');
-        bool mfirst = true;
-        for (int i = 0; i < 4; i++) {
-            const jmin_val_t *fv = jmin_obj_get(body, flt_keys[i]);
-            if (fv && !jmin_is_null(fv)) {
-                const char *fs = jmin_as_str(fv, NULL);
-                if (!fs) {
-                    jmin_sb_free(&msb);
-                    free(excluded_pg);
-                    jmin_free(body);
-                    prospecta_http_res_set_error(res, 400, "filters must be strings");
-                    return;
-                }
-                if (!mfirst) jmin_sb_append_char(&msb, ',');
-                jmin_sb_append_json_str(&msb, flt_keys[i]);
-                jmin_sb_append_char(&msb, ':');
-                jmin_sb_append_json_str(&msb, fs);
-                mfirst = false;
-            }
-        }
-        const jmin_val_t *v_aa = jmin_obj_get(body, "allowed_audience_keys");
-        const jmin_val_t *v_ap = jmin_obj_get(body, "allowed_projects");
-        const bool bad_audience = v_aa && !jmin_is_null(v_aa) && !is_str_array(v_aa);
-        if (bad_audience ||
-            (v_ap && !jmin_is_null(v_ap) && !is_str_array(v_ap))) {
-            jmin_sb_free(&msb);
-            free(excluded_pg);
-            jmin_free(body);
-            prospecta_http_res_set_error(
-                res, 400,
-                bad_audience ? "allowed_audience_keys must be a list of strings"
-                    : "allowed_projects must be a list of strings"
-            );
-            return;
-        }
-        if ((v_aa && !jmin_is_null(v_aa)) || (v_ap && !jmin_is_null(v_ap))) {
-            if (!mfirst) jmin_sb_append_char(&msb, ',');
-            jmin_sb_append(&msb, "\"_allow\":{");
-            bool afirst = true;
-            if (v_aa && !jmin_is_null(v_aa)) {
-                jmin_sb_append(&msb, "\"audience_key\":");
-                jmin_serialize_sb(v_aa, &msb);
-                afirst = false;
-            }
-            if (v_ap && !jmin_is_null(v_ap)) {
-                if (!afirst) jmin_sb_append_char(&msb, ',');
-                jmin_sb_append(&msb, "\"project\":");
-                jmin_serialize_sb(v_ap, &msb);
-            }
-            jmin_sb_append_char(&msb, '}');
-            mfirst = false;
-        }
-        jmin_sb_append_char(&msb, '}');
-        if (!mfirst) {
-            meta_filter_json = jmin_sb_take(&msb);
-        } else {
-            jmin_sb_free(&msb);
-        }
+    if ((!jmin_is_null(scope) && !meta_filter_json) || (!jmin_is_null(excluded) && !excluded_pg)) {
+        free(meta_filter_json);
+        free(excluded_pg);
+        jmin_free(body);
+        prospecta_http_res_set_error(res, 500, "cannot bind lookup filters");
+        return;
     }
 
     PGconn *conn = NULL;
@@ -608,14 +302,15 @@ void prospecta_ep_handle_lookup(
 
     bank_info_t bi;
     bool bank_found = pg_get_bank_info(conn, bank_id, &bi);
-    if (!bank_found && strcmp(bank_id, def_bank) != 0) {
+    if (bi.query_failed || (!bank_found && strcmp(bank_id, def_bank) != 0)) {
         prospecta_pg_pool_release(ctx->pool, conn);
         char errbuf[192];
         snprintf(errbuf, sizeof(errbuf), "no such bank: %.128s", bank_id);
         free(meta_filter_json);
         free(excluded_pg);
         jmin_free(body);
-        prospecta_http_res_set_error(res, 404, errbuf);
+        if (bi.query_failed) prospecta_http_res_set_error(res, 503, "bank configuration unavailable");
+        else prospecta_http_res_set_error(res, 404, errbuf);
         return;
     }
 
@@ -642,30 +337,20 @@ void prospecta_ep_handle_lookup(
     const jmin_val_t *questions = jmin_obj_get(body, "questions");
     size_t count = is_task ? 1 : jmin_arr_len(questions);
     if (!is_task) jmin_sb_append(&out, "{\"results\":[");
-    char *task_q = NULL;
-    if (is_task) {
-        jmin_sb_t q;
-        jmin_sb_init(&q);
-        jmin_sb_append_fmt(&q, "%s\n%s", task_title, task_ask);
-        if (task_done && *task_done) jmin_sb_append_fmt(&q, "\nDone when: %s", task_done);
-        if (task_project && *task_project) jmin_sb_append_fmt(&q, "\nProject: %s", task_project);
-        task_q = jmin_sb_take(&q);
-        if (!task_q) out.oom = true;
-    }
     char *err = NULL;
     for (size_t i = 0; i < count && !out.oom; ++i) {
-        const char *query = is_task ? task_q : jmin_as_str(jmin_arr_get(questions, i), NULL);
+        const char *query = jmin_as_str(jmin_arr_get(questions, i), NULL);
         PGresult *pg = NULL;
         if (!run_stage1_search(conn, ctx->embed_client, bank_id, emb_dim, query,
                                date_from, date_to, excluded_pg, include_superseded,
-                               is_task ? NULL : meta_filter_json, is_task ? 0 : (uint32_t)limit, &pg, &err)) {
+                               meta_filter_json, limit, &pg, &err)) {
             if (!err) err = dup_str("lookup query failed");
             if (!err) out.oom = true;
             break;
         }
         const char *fields[] = {query, task_project ? task_project : "",
                                 date_from ? date_from : "", date_to ? date_to : ""};
-        char *reply = render_lookup(pg, fields, is_task ? 0 : (uint32_t)limit, explain);
+        char *reply = render_lookup(pg, fields, limit, explain);
         PQclear(pg);
         if (!reply || !*reply) {
             prospecta_core_free(reply);
@@ -678,7 +363,6 @@ void prospecta_ep_handle_lookup(
         prospecta_core_free(reply);
     }
     if (!is_task) jmin_sb_append(&out, "]}");
-    free(task_q);
     prospecta_pg_pool_release(ctx->pool, conn);
     free(meta_filter_json);
     free(excluded_pg);

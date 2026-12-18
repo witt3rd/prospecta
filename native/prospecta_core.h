@@ -159,6 +159,7 @@ char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint6
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_get(const char *req_json);
+uint8_t prospecta_profile_recall_allowed(const char *profile, const char *config);
 enum { LOOKUP_SKIP, LOOKUP_WINDOW, LOOKUP_TEXT };
 uint8_t prospecta_lean_lookup_mode(uint8_t no_stem, uint8_t no_simple, uint8_t window);
 uint32_t prospecta_lean_lookup_pool(uint32_t limit);

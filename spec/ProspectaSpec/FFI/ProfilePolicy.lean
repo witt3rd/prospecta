@@ -219,4 +219,11 @@ def leanEffectiveProfileConfig (profileStr : String) (storedJson : String) : Str
 def leanRetireBlockCode (profileStr : String) (storedJson : String) : UInt32 :=
   retireBlockCode profileStr storedJson
 
+/-- Native recall consumes the resolved flag directly. Invalid configuration never grants recall. -/
+@[export prospecta_lean_profile_recall_allowed]
+def recallAllowed (profile stored : String) : Bool :=
+  match decodeProfileReq profile, decodeStoredProfileConfig stored with
+  | .ok p, .ok cfg => (effectiveProfileConfig p cfg).recallAllowed
+  | _, _ => false
+
 end ProspectaSpec.FFI.ProfilePolicy

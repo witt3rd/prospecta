@@ -140,14 +140,28 @@ def test_native_hybrid_sql_variants(native_store):
 
     before = len(embed.requests)
     assert [r['source'] for r in lookup('the', date_from='2024-02-01')] == ['late', 'early']
-    assert lookup('...',) == []
+    assert lookup('...') == []
     assert len(embed.requests) == before
     exact = lookup('"Copper beacon"', allowed_projects=['early'])
     assert [(r['source'], r['match_kind']) for r in exact] == [('early', 'exact+semantic')]
     assert lookup('beacon', allowed_projects=[]) == []
+    for allowed in ([], ['early']):
+        status, reply = post(port, '/lookup', dict(task={'title': 'Copper', 'ask': 'beacon'},
+                                                  allowed_projects=allowed))
+        assert status == 200
+        assert [r['source'] for r in reply['task']['results']] == allowed
+    db.execute("UPDATE banks SET profile='staging' WHERE bank_id='trial'")
+    before = len(embed.requests)
+    assert post(port, '/lookup', {'questions': ['beacon']})[0] == 403
+    assert len(embed.requests) == before
+    db.execute("UPDATE banks SET profile='task_domain' WHERE bank_id='trial'")
     embed._dims = 4  # incompatible vector: lexical retrieval still works
     assert [r['source'] for r in lookup('beacon OR lantern', excluded_sources=['early'])] == ['late']
     assert lookup('unrelated') == []
+    db.execute('ALTER TABLE banks RENAME COLUMN profile TO unavailable_profile')
+    before = len(embed.requests)
+    assert post(port, '/lookup', {'questions': ['beacon']})[0] == 503
+    assert len(embed.requests) == before
 
 
 def test_retain_locked_decisions(native_store):

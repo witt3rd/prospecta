@@ -769,8 +769,10 @@ class TestNativeEpLookup(unittest.TestCase):
                 ({"questions": ["q"], "bank": ""}, 400),
                 ({"questions": ["q"], "bank": "bad bank!"}, 400),
                 ({"questions": ["q"], "bank": "no-such-bank"}, 404),
-                # Note: ep_lookup.c check_bank_recall_allowed reads top-level "recall_allowed"
-                # instead of "effective.recall_allowed" from prospecta_effective_profile_config.
+                ({'questions': ['x'], 'bank': 'stage-bank'}, 403),
+                ({'task': {'title': 't', 'ask': 'x'}, 'bank': 'stage-bank'}, 403),
+                ({'task': {'title': 't', 'ask': 'x'}, 'allowed_projects': 1}, 400),
+                ({'questions': ['x'], 'allowed_projects': ['a\x00b']}, 400),
                 ({"task": {"title": "", "ask": "do x"}}, 400),
                 ({"task": {"title": "t", "ask": "a"}, "limit": 5}, 400),
                 ({"task": {"title": "t", "ask": "a"}, "max_tokens": -1}, 400),

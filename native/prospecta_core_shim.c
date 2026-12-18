@@ -13,6 +13,7 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Retain(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Lookup(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_LookupRequest(uint8_t);
 extern lean_object *prospecta_lean_lookup_reply(lean_object *, lean_object *, uint32_t, uint8_t);
 extern lean_object *prospecta_lean_retain_reply(lean_object *, lean_object *);
 extern lean_object *prospecta_lean_doc_page_reply(lean_object *, lean_object *, uint8_t, uint64_t);
@@ -179,6 +180,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Retain,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Lookup,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_LookupRequest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -472,6 +474,12 @@ static lean_object *nullable_rows(const char *const *cells, size_t count, size_t
         rows = lean_array_push(rows, row);
     }
     return rows;
+}
+
+extern uint8_t prospecta_lean_profile_recall_allowed(lean_object *, lean_object *);
+uint8_t prospecta_profile_recall_allowed(const char *profile, const char *config) {
+    if (!profile || !config || prospecta_core_init() != 0) return 0;
+    return prospecta_lean_profile_recall_allowed(lean_mk_string(profile), lean_mk_string(config));
 }
 
 extern lean_object *prospecta_lean_lookup_sql(lean_object *, uint8_t, uint32_t);
