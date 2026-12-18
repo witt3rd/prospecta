@@ -13,6 +13,10 @@ run_cmd liftCoreM <| addDecl (.thmDecl { name := `lie, levelParams := [], type :
 LEAN
 for m in Good Lie; do lean "$m.lean" -o "out/$m.olean" >/dev/null 2>&1 || { echo "recheck self-test: could not compile $m (the toolchain on PATH?)" >&2; exit 1; }; done
 export LEAN_PATH="$d/out:$(lean --print-libdir)"
-"$checker" --fresh Good >/dev/null 2>&1 || { echo "recheck self-test FAILED: the checker rejected a true theorem" >&2; exit 1; }
-if "$checker" --fresh Lie >/dev/null 2>&1; then echo "recheck self-test FAILED: the checker accepted the false theorem (a gate that cannot reject proves nothing)" >&2; exit 1; fi
+# Separate fresh processes read immutable fixtures. Join both before returning.
+"$checker" --fresh Good >/dev/null 2>&1 & good=$!
+lie_rc=0; "$checker" --fresh Lie >/dev/null 2>&1 || lie_rc=$?
+wait "$good" || { echo "recheck self-test FAILED: the checker rejected a true theorem" >&2; exit 1; }
+if [ "$lie_rc" = 0 ]; then echo "recheck self-test FAILED: the checker accepted the false theorem (a gate that cannot reject proves nothing)" >&2; exit 1; fi
+[ "$lie_rc" = 1 ] || { echo "recheck self-test FAILED: unexpected checker exit $lie_rc" >&2; exit 1; }
 echo "recheck self-test ok (a true theorem is accepted, a false one added with the kernel check skipped is rejected)"

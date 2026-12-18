@@ -3,7 +3,7 @@
 # The Lean gates this tool ships, for a repository that has .land/lean.conf (its presence is the opt-in). The file says WHICH modules to audit, in land.conf's grammar and read by the same parser (lib/conf.sh);
 # the tool owns HOW (lean/AxiomGate.lean). Run from the repository root, or set LAND_LEAN_ROOT.
 #   axiom   every constant of the audited roots depends only on the three standard axioms; --selftest also runs the differential test. Needs LAND_LEAN_AXIOM_IMPORTS and LAND_LEAN_AXIOM_ROOTS.
-#   recheck every proof of the modules in LAND_LEAN_RECHECK_MODULES, and of everything they import, replayed by Lean's own checker in a fresh process (leanchecker --fresh: the same kernel code, so it catches what bypassed the kernel, not a bug in it); --selftest first proves the checker rejects a planted false theorem. LEANCHECKER names another checker (a test seam).
+#   recheck every proof of the modules in LAND_LEAN_RECHECK_MODULES, and of everything they import, replayed by Lean's own checker in a fresh process (leanchecker --fresh: the same kernel code, so it catches what bypassed the kernel, not a bug in it); --selftest also proves the checker rejects a planted false theorem. LEANCHECKER names another checker (a test seam).
 #   ledger  the obligation ledger (docs/proof-ledger.md): renders it from the repository's `def ledger : List Obligation` (lean/LandLedger.lean), checks every named theorem exists, and, as .land/lean.conf asks, which claims are about code that runs (reach), the ratchet, the clause tags and their coverage; --write rewrites the ratchet baseline.
 #   trust   the trust ledger (docs/trust-ledger.md): what cannot be proven is marked as trusted, and what must appear is DERIVED from the tree and the configuration; --count prints the number of entries.
 # Exit: 0 ok | 1 the gate failed | 2 usage or a refused configuration.
@@ -24,12 +24,18 @@ case $cmd in
   recheck)
     [ -n "$LAND_LEAN_RECHECK_MODULES" ] || { echo "land-lean: recheck needs LAND_LEAN_RECHECK_MODULES in $LAND_LEAN_CONF_FILE (the modules to replay; each replays its whole import closure)" >&2; exit 2; }
     checker=${LEANCHECKER:-leanchecker}; cd "$root"
-    if [ "${1:-}" = --selftest ]; then lake env bash "$here/../lean/recheck-selftest.sh" "$checker" || exit 1; fi
+    # Fixtures use their own scratch directory. No replay verdict is accepted until both controls finish.
+    control=
+    if [ "${1:-}" = --selftest ]; then
+      lake env bash "$here/../lean/recheck-selftest.sh" "$checker" & control=$!
+    fi
     echo "recheck: replaying $LAND_LEAN_RECHECK_MODULES (and what they import) with Lean's own checker in a fresh process"
     # leanchecker --fresh takes ONE module per run, and each run replays that module's whole import closure: one run per module, side by side, one verdict per module
     logs=$(mktemp -d "${TMPDIR:-/tmp}/recheck.XXXXXX"); trap 'rm -rf "$logs"' EXIT; pids=(); mods=($LAND_LEAN_RECHECK_MODULES)
     for m in "${mods[@]}"; do ( lake env "$checker" --fresh "$m" > "$logs/$m.log" 2>&1 ) & pids+=($!); done
-    rc=0; for i in "${!mods[@]}"; do
+    rc=0
+    if [ -n "$control" ]; then wait "$control" || rc=1; fi
+    for i in "${!mods[@]}"; do
       if wait "${pids[$i]}"; then echo "recheck: ${mods[$i]} ok"; else echo "recheck: ${mods[$i]} REJECTED"; sed 's/^/  /' "$logs/${mods[$i]}.log"; rc=1; fi; done
     [ "$rc" -ne 0 ] || echo "recheck: ok"; exit "$rc";;
   ledger)
