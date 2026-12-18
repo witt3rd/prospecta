@@ -590,12 +590,19 @@ prospecta_pg_pool_status_t prospecta_pg_pool_acquire(
     prospecta_pg_pool_t *pool,
     PGconn **out_conn
 ) {
+    return prospecta_pg_pool_acquire_for(pool, out_conn, UINT32_MAX);
+}
+
+prospecta_pg_pool_status_t prospecta_pg_pool_acquire_for(
+    prospecta_pg_pool_t *pool, PGconn **out_conn, uint32_t budget_ms) {
     if (pool == NULL || out_conn == NULL) {
         return PROSPECTA_PG_POOL_ERR_INVALID_ARG;
     }
     *out_conn = NULL;
 
-    struct timespec deadline = monotonic_deadline_after_ms(pool->acquire_timeout_ms);
+    uint64_t end = monotonic_ms() + budget_ms;
+    uint32_t wait = pool->acquire_timeout_ms < budget_ms ? pool->acquire_timeout_ms : budget_ms;
+    struct timespec deadline = monotonic_deadline_after_ms(wait);
     bool need_connect = false;
     PGconn *conn = NULL;
 
@@ -641,7 +648,10 @@ prospecta_pg_pool_status_t prospecta_pg_pool_acquire(
     pthread_mutex_unlock(&pool->mu);
 
     if (need_connect) {
-        conn = connect_with_timeout(pool->conninfo, pool->connect_timeout_ms);
+        uint64_t now = monotonic_ms();
+        uint64_t left = end > now ? end - now : 0;
+        if (left) conn = connect_with_timeout(pool->conninfo,
+            left < pool->connect_timeout_ms ? (uint32_t)left : pool->connect_timeout_ms);
         if (conn == NULL) {
             pthread_mutex_lock(&pool->mu);
             pool->open_connections--;

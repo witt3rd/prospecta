@@ -934,6 +934,13 @@ program_t *engine_advance(program_t *p, bool success, const char *tag, const cha
         nullable_rows(cells, count, width), success, dim);
 }
 
+program_t *engine_child(program_t *p, size_t i) {
+    lean_inc((lean_object *)p);
+    lean_object *job = prospecta_lean_engine_child((lean_object *)p, i);
+    lean_mark_mt(job);
+    return (program_t *)job;
+}
+
 void engine_drop(program_t *p) {
     if (p) lean_dec((lean_object *)p);
 }

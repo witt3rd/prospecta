@@ -13,6 +13,7 @@ program_t *engine_start(const char *op, const char *bank, const void *bytes, siz
 jmin_val_t *engine_inspect(program_t *program);
 program_t *engine_advance(program_t *program, bool success, const char *tag,
                           const char *const *cells, size_t count, size_t width, uint32_t dim);
+program_t *engine_child(program_t *p, size_t i);
 void engine_drop(program_t *program);
 
 typedef struct {

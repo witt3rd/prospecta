@@ -21,12 +21,13 @@ def failure (msg : String) (status := 500) : Reply := ⟨status, msg⟩
 
 /-- Capabilities, not URLs. Only the trusted host resolves endpoints and credentials. -/
 inductive Provider where
-  | rerank | synth | decision
+  | rerank | synth | decision | writer
 
 def Provider.name : Provider → String
   | .rerank => "rerank"
   | .synth => "synth"
   | .decision => "decision"
+  | .writer => "writer"
 
 structure Response where
   status : Nat
@@ -47,6 +48,8 @@ inductive Program where
   | embed (texts : List String) (width : Nat) (next : Option (List String) → Program)
   | model (service : Provider) (next : Option String → Program)
   | post (service : Provider) (body : String) (timeoutMs : Nat) (next : Response → Program)
+  | elapsed (next : Nat → Program)
+  | parallel (jobs : Array Program) (workers budgetMs : Nat) (next : Array Row → Program)
   | dimension (sample : String) (next : Option Nat → Program)
 
 abbrev Remote := Provider → String → Nat → (Response → Program) → Program

@@ -329,6 +329,13 @@ prospecta_embed_status_t prospecta_embed_texts(
     return prospecta_embed_texts_at_width(client, texts, count, 0, out_result);
 }
 
+prospecta_embed_status_t prospecta_embed_with_budget(prospecta_embed_client_t *client,
+    const char *const *texts, size_t count, uint32_t width, uint32_t budget, prospecta_embed_result_t *out) {
+    prospecta_embed_client_t local = *client;
+    if (budget < local.timeout_ms) local.timeout_ms = budget;
+    return prospecta_embed_texts_at_width(&local, texts, count, width, out);
+}
+
 prospecta_embed_status_t prospecta_embed_texts_at_width(
     prospecta_embed_client_t *client, const char *const *texts, size_t count,
     uint32_t width, prospecta_embed_result_t *out_result

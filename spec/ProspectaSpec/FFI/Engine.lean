@@ -28,7 +28,17 @@ private def instruction : Program → Value
   | .model service _ => .obj [("op", .str "model"), ("service", .str service.name)]
   | .post service body timeout _ => .obj [("op", .str "post"), ("service", .str service.name),
       ("text", .str body), ("timeout", .num (VbmLlm.OpenAI.natNumber timeout))]
+  | .elapsed _ => .obj [("op", .str "elapsed")]
+  | .parallel jobs workers ms _ => .obj [("op", .str "parallel"),
+      ("count", .num (VbmLlm.OpenAI.natNumber jobs.size)), ("workers", .num (VbmLlm.OpenAI.natNumber workers)),
+      ("timeout", .num (VbmLlm.OpenAI.natNumber ms))]
   | .dimension s _ => .obj [("op", .str "dimension"), ("text", .str s)]
+
+@[export prospecta_lean_engine_child]
+public def child (p : Program) (i : USize) : Program :=
+  match p with
+  | .parallel jobs _ _ _ => jobs[i.toNat]?.getD (.done (failure "missing job"))
+  | _ => .done (failure "not a parallel job")
 
 @[export prospecta_lean_engine_inspect]
 public def inspectCommand (p : Program) : View :=
@@ -49,6 +59,8 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   | .post _ _ timeout next =>
     let elapsed := ((rows[0]?.bind fun r => r[0]?.join).bind String.toNat?).getD timeout
     next ⟨dim.toNat, elapsed, if success then some tag else none⟩
+  | .elapsed next => next dim.toNat
+  | .parallel _ _ _ next => next rows
   | .dimension _ next => next (if success then some dim.toNat else none)
   | .done r => .done r
 

@@ -76,6 +76,8 @@ void prospecta_pg_pool_destroy(prospecta_pg_pool_t *pool);
  * max_size connections are in use.
  * Returns PROSPECTA_PG_POOL_OK and sets *out_conn on success.
  */
+prospecta_pg_pool_status_t prospecta_pg_pool_acquire_for(
+    prospecta_pg_pool_t *pool, PGconn **out_conn, uint32_t budget_ms);
 prospecta_pg_pool_status_t prospecta_pg_pool_acquire(
     prospecta_pg_pool_t *pool,
     PGconn **out_conn
