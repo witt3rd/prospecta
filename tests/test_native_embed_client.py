@@ -124,6 +124,9 @@ class TestNativeEmbedClient(unittest.TestCase):
         assert cc is not None
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="prospecta_embed_test_")
         so_path = Path(cls._tmpdir.name) / "libprospecta_embed.so"
+        core = _REPO_ROOT / 'native/build/libprospecta_core.so'
+        if not core.exists():
+            subprocess.run(['bash', 'scripts/build_core.sh'], cwd=_REPO_ROOT, check=True)
         proc = subprocess.run(
             [
                 cc,
@@ -138,6 +141,7 @@ class TestNativeEmbedClient(unittest.TestCase):
                 "-I",
                 str(_EMBED_H.parent),
                 str(_EMBED_C),
+                str(core),
                 "-lcurl",
                 "-lpthread",
                 "-o",
@@ -254,6 +258,7 @@ class TestNativeEmbedClient(unittest.TestCase):
                 self.assertEqual(res.batches_sent, 3)
                 self.assertEqual(len(srv.requests), 3)
                 self.assertEqual(srv.requests[0]["path"], "/v1/embeddings")
+                self.assertNotIn('dimensions', srv.requests[0]['body'])
                 self.assertEqual(srv.requests[0]["headers"].get("authorization"), "Bearer secret-token")
                 self.assertEqual([len(r["body"]["input"]) for r in srv.requests], [2, 2, 1])
                 self.assertEqual(srv.requests[0]["body"]["input"], ["a", 'b\\"c\\nline'])
@@ -263,6 +268,55 @@ class TestNativeEmbedClient(unittest.TestCase):
                     self.assertAlmostEqual(vecs[idx][2], -1.25, places=5)
             finally:
                 self._lib.prospecta_embed_result_free(ctypes.byref(res))
+        finally:
+            self._lib.prospecta_embed_client_destroy(client)
+            srv.close()
+
+    def test_provider_routing_and_width_at_ffi_boundary(self) -> None:
+        encode = self._lib.prospecta_embed_request
+        encode.restype = ctypes.c_void_p
+        encode.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_char_p),
+                           ctypes.c_size_t, ctypes.c_uint32]
+        release = self._lib.prospecta_core_free
+        release.argtypes = [ctypes.c_void_p]
+        release.restype = None
+        texts = (ctypes.c_char_p * 1)(b"synthetic input")
+        model = 'openai/text-embedding-3-large'
+        routed = 'openrouter/' + model
+        for host, expected in [('openrouter.ai/api', model), ('example.org', routed)]:
+            endpoint = f'https://{host}/v1/embeddings'.encode()
+            ptr = encode(endpoint, routed.encode(), texts, 1, 1536)
+            self.assertTrue(ptr)
+            try:
+                body = json.loads(ctypes.string_at(ptr))
+                self.assertEqual(body['model'], expected)
+                self.assertEqual(body['dimensions'], 1536)
+            finally:
+                release(ptr)
+
+        def handler(req, seq):
+            width = 1536 if seq == 1 else 3072
+            return 200, {'data': [{'index': 0, 'embedding': [-1.2e-5] * width}]}
+
+        srv = _MockEmbedServer(handler)
+        client = self._make_client(srv.base_url)
+        embed = self._lib.prospecta_embed_texts_at_width
+        embed.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t,
+                          ctypes.c_uint32, ctypes.POINTER(_EmbedResult)]
+        embed.restype = ctypes.c_int
+        try:
+            for status in (STATUS_OK, STATUS_ERR_SHAPE):
+                res = _EmbedResult()
+                try:
+                    self.assertEqual(embed(client, texts, 1, 1536, ctypes.byref(res)), status)
+                    self.assertEqual(srv.requests[-1]['body']['dimensions'], 1536)
+                    if status == STATUS_OK:
+                        self.assertEqual(res.dims, 1536)
+                        self.assertAlmostEqual(res.vectors[1535], -1.2e-5)
+                    else:
+                        self.assertFalse(res.vectors)
+                finally:
+                    self._lib.prospecta_embed_result_free(ctypes.byref(res))
         finally:
             self._lib.prospecta_embed_client_destroy(client)
             srv.close()

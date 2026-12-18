@@ -599,7 +599,7 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     }
 
     prospecta_embed_result_t eres;
-    prospecta_embed_status_t est = prospecta_embed_texts(embed_client, texts, chunk_count, &eres);
+    prospecta_embed_status_t est = prospecta_embed_texts_at_width(embed_client, texts, chunk_count, input->expected_dim, &eres);
     free(texts);
 
     if (est != PROSPECTA_EMBED_OK) {

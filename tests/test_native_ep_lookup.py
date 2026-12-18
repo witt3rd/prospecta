@@ -791,6 +791,7 @@ class TestNativeEpLookup(unittest.TestCase):
             )
             self.assertEqual(st, 200, out)
             self.assertEqual(len(embed_srv.requests), 1)
+            self.assertEqual(embed_srv.requests[0]["body"]["dimensions"], 3)
             qres = out["results"][0]
             self.assertEqual(qres["question"], "soil moisture")
             self.assertEqual(qres["channels_run"], ["hybrid_chunk"])
@@ -972,6 +973,7 @@ class TestNativeEpLookup(unittest.TestCase):
             self.assertEqual(dh["history"][0]["rev"], 2)
 
             # Verify POST /docs/put reindexed memory_items for both v1 (created) and v2 (updated)
+            self.assertEqual([r['body']['dimensions'] for r in embed_srv.requests], [3, 3])
             self.assertEqual(state["deleted_chunks"], 2)
             self.assertEqual(len(state["inserted_chunks"]), 2)
             self.assertEqual(state["inserted_chunks"][0]["content"], v1_text.strip())

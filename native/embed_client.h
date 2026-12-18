@@ -63,6 +63,11 @@ const char *prospecta_embed_client_endpoint(const prospecta_embed_client_t *clie
  * Always initializes `*out_result`; caller must free it with `prospecta_embed_result_free()`.
  * Returns `out_result->status`.
  */
+prospecta_embed_status_t prospecta_embed_texts_at_width(
+    prospecta_embed_client_t *client, const char *const *texts, size_t count,
+    uint32_t width, prospecta_embed_result_t *out_result);
+
+/* Provider-default width for bank creation probes and existing ABI callers. */
 prospecta_embed_status_t prospecta_embed_texts(
     prospecta_embed_client_t *client,
     const char *const *texts,

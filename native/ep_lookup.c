@@ -502,7 +502,7 @@ static bool run_stage1_search(
         if (embed_client) {
             prospecta_embed_result_t eres;
             const char *texts[1] = { query_text };
-            if (prospecta_embed_texts(embed_client, texts, 1u, &eres) == PROSPECTA_EMBED_OK &&
+            if (prospecta_embed_texts_at_width(embed_client, texts, 1u, (uint32_t)vec_dim, &eres) == PROSPECTA_EMBED_OK &&
                 eres.count == 1u && eres.dims > 0u && eres.vectors != NULL) {
                 append_vec_literal(&vec_sb, eres.vectors, eres.dims);
                 if (!vec_sb.oom) {
@@ -1874,6 +1874,7 @@ static void handle_doc_get(
  * Best-effort on transient embedder failure so a versioned doc write is never lost. */
 static void reindex_doc_memory_items(
     PGconn *conn,
+    uint32_t width,
     prospecta_embed_client_t *embed_client,
     const char *bank,
     const char *doc_id,
@@ -1943,7 +1944,7 @@ static void reindex_doc_memory_items(
     }
 
     prospecta_embed_result_t eres;
-    prospecta_embed_status_t est = prospecta_embed_texts(embed_client, texts, n_chunks, &eres);
+    prospecta_embed_status_t est = prospecta_embed_texts_at_width(embed_client, texts, n_chunks, width, &eres);
     free(texts);
     if (est != PROSPECTA_EMBED_OK || eres.count != n_chunks || eres.dims == 0u || !eres.vectors) {
         fprintf(
@@ -2086,14 +2087,14 @@ static void handle_doc_put(
         return;
     }
 
-    char *scope_detail = NULL;
-    const char *banks[1] = { bank };
-    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
+    bank_info_t info;
+    if (!pg_get_bank_info(conn, bank, &info)) {
         prospecta_pg_pool_release(ctx->pool, conn);
-        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
-        free(scope_detail);
+        send_doc_unavailable(res, ctx, 200, "scope", "unknown bank");
         return;
     }
+    int width = info.embedding_dim;
+    free_bank_info(&info);
 
     size_t content_len = strlen(content);
     char content_hash[65];
@@ -2398,7 +2399,7 @@ static void handle_doc_put(
     }
 
     if (strcmp(put_status, "created") == 0 || strcmp(put_status, "updated") == 0) {
-        reindex_doc_memory_items(conn, ctx->embed_client, bank, doc_id, content, meta_json, tags_pg);
+        reindex_doc_memory_items(conn, (uint32_t)width, ctx->embed_client, bank, doc_id, content, meta_json, tags_pg);
     }
 
     PGresult *cm = PQexec(conn, "COMMIT");
