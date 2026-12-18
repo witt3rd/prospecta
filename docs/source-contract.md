@@ -109,6 +109,16 @@ Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.b
 `Dockerfile`) is the sole HTTP server (`python -m prospecta.service` unconditionally execs
 `prospecta-serve`). JSON over HTTP.
 
+The native listener passes the complete request head to [Engine.Http](../spec/ProspectaSpec/Engine/Http.lean).
+Lean 4.37 `Std.Http` parses request lines, header fields and URIs, selects framing and connection
+persistence, and encodes response heads. Send origin-form targets (e.g. `/lookup`), UTF-8 headers
+and fixed-length request bodies. Send at most one `Content-Length`; transfer coding is not supported.
+Malformed heads are refused with 400 and a closed connection. The configured header-byte budget
+applies to the whole head; there is no separate 64-field truncation. Query values use form decoding
+(`+` means space; encode a literal plus as `%2B`). JSON bodies still use VBM JSON, not Lean's JSON
+codec. The framing proofs cover the adapter's fixed-length and HEAD decisions, not correctness of
+the standard library parser, sockets or peer behavior.
+
 | call | body / query | answer |
 |---|---|---|
 | `GET /healthz` | | `{"status":"ok"}` (no auth) |

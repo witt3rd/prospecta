@@ -3,6 +3,7 @@
 
 #include <lean/lean.h>
 #include "engine.h"
+#include "http_server.h"
 #include "engine_exports.h"
 #include <math.h>
 #include "embed_client.h"
@@ -912,6 +913,90 @@ char *prospecta_ghost_probe_escalate_json(const char *req_json) {
 
 char *prospecta_ghost_can_see_epoch_json(const char *req_json) {
     return call_lean_str1(prospecta_lean_ghost_can_see_epoch_json, req_json);
+}
+
+typedef struct {
+    lean_object *owner;
+    prospecta_http_header_t fields[];
+} http_head_t;
+
+static char *copy_http_bytes(lean_object *bytes) {
+    size_t n = lean_sarray_size(bytes);
+    char *out = malloc(n + 1);
+    if (out) {
+        memcpy(out, lean_sarray_cptr(bytes), n);
+        out[n] = 0;
+    }
+    return out;
+}
+
+char *prospecta_http_error_json(const char *message) {
+    if (prospecta_core_init() != 0) return NULL;
+    lean_object *bytes = prospecta_lean_engine_http_error(lean_mk_string(message));
+    char *out = copy_http_bytes(bytes);
+    lean_dec(bytes);
+    return out;
+}
+
+char *prospecta_http_reply_head(const prospecta_http_response_t *res, bool keep, bool head, size_t *send_len) {
+    if (prospecta_core_init() != 0) return NULL;
+    lean_object *result = prospecta_lean_engine_http_reply((uint32_t)res->status,
+        lean_mk_string(res->content_type ? res->content_type : ""), res->body_len, keep, head);
+    if (lean_is_scalar(result)) return NULL;
+    lean_object *pair = lean_ctor_get(result, 0);
+    *send_len = lean_usize_of_nat(lean_ctor_get(pair, 0));
+    char *out = copy_http_bytes(lean_ctor_get(pair, 1));
+    lean_dec(result);
+    return out;
+}
+
+void *prospecta_http_head(const void *bytes, size_t length, prospecta_http_request_t *req,
+                          size_t *body_len, bool *keep_alive) {
+    if (prospecta_core_init() != 0) return NULL;
+    lean_object *raw = lean_alloc_sarray(1, length, length);
+    memcpy(lean_sarray_cptr(raw), bytes, length);
+    lean_object *owner = prospecta_lean_engine_http_head(raw);
+    if (lean_is_scalar(owner)) return NULL;
+    lean_object *pair = lean_ctor_get(owner, 0);
+    lean_object *fields = lean_ctor_get(pair, 1);
+    size_t n = (lean_array_size(fields) - 5) / 2;
+    http_head_t *head = malloc(sizeof(*head) + n * sizeof(*head->fields));
+    if (!head) { lean_dec(owner); return NULL; }
+    head->owner = owner;
+    *body_len = lean_usize_of_nat(lean_ctor_get(pair, 0));
+#define FIELD(i) lean_string_cstr(lean_array_uget_borrowed(fields, (i)))
+    req->method = FIELD(0);
+    req->target = FIELD(1);
+    req->path = FIELD(2);
+    req->query = FIELD(3);
+    *keep_alive = FIELD(4)[0] == '1';
+    for (size_t i = 0; i < n; ++i)
+        head->fields[i] = (prospecta_http_header_t){FIELD(5 + i*2), FIELD(6 + i*2)};
+#undef FIELD
+    req->headers = head->fields;
+    req->num_headers = n;
+    return head;
+}
+
+void prospecta_http_head_drop(void *head) {
+    lean_dec(((http_head_t *)head)->owner);
+    free(head);
+}
+
+bool prospecta_http_query_param(const char *query, const char *key, char *out, size_t cap) {
+    if (!query || !key || !out || !cap || prospecta_core_init() != 0) return false;
+    lean_object *result = prospecta_lean_engine_http_param(lean_mk_string(query), lean_mk_string(key));
+    if (lean_is_scalar(result)) return false;
+    lean_object *value = lean_ctor_get(result, 0);
+    size_t n = lean_string_size(value);
+    if (n <= cap) memcpy(out, lean_string_cstr(value), n);
+    lean_dec(result);
+    return n <= cap;
+}
+
+char *prospecta_cli_url_encode(const char *s) {
+    if (!s || prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_engine_http_encode(lean_mk_string(s)));
 }
 
 program_t *engine_start(const char *op, const char *bank, const void *bytes, size_t length,

@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Commands
+import ProspectaSpec.Engine.Http
 public import ProspectaSpec.FFI.NativeJson
 import VbmLlm.OpenAI.Request
 
@@ -73,5 +74,21 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   | .parallel _ _ _ next => next rows
   | .dimension _ next => next (if success then some dim.toNat else none)
   | .done r => .done r
+
+@[export prospecta_lean_engine_http_error]
+public def httpError (message : String) := printBytes (.obj [("error", .str message)])
+
+@[export prospecta_lean_engine_http_reply]
+public def httpReply (code : UInt32) (mime : String) (size : USize) (keep head : Bool) :=
+  Http.reply code mime size keep head
+
+@[export prospecta_lean_engine_http_head]
+public def httpHead (bytes : ByteArray) := Http.receive bytes
+
+@[export prospecta_lean_engine_http_param]
+public def httpParam (raw key : String) := Http.parameter raw key
+
+@[export prospecta_lean_engine_http_encode]
+public def httpEncode (value : String) := Http.encode value
 
 end ProspectaSpec.FFI.Engine

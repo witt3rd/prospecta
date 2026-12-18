@@ -28,7 +28,6 @@
 #define DEFAULT_MAX_BODY_BYTES (1u << 20)
 #define DEFAULT_MAX_HEADER_BYTES (64u << 10)
 #define DEFAULT_READ_TIMEOUT_MS 30000
-#define MAX_HEADERS 64u
 #define INITIAL_ROUTES_CAP 16u
 
 typedef struct {
@@ -114,49 +113,6 @@ static int ascii_strcasecmp(const char *a, const char *b) {
            (int)(unsigned char)tolower((unsigned char)*b);
 }
 
-static bool ascii_strncasecmp_eq(const char *a, const char *b, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        unsigned char ca = (unsigned char)tolower((unsigned char)a[i]);
-        unsigned char cb = (unsigned char)tolower((unsigned char)b[i]);
-        if (ca != cb) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool header_has_token(const char *val, const char *token) {
-    if (val == NULL || token == NULL) {
-        return false;
-    }
-    size_t tlen = strlen(token);
-    const char *p = val;
-    while (*p != '\0') {
-        while (*p == ' ' || *p == '\t' || *p == ',') {
-            p++;
-        }
-        if (*p == '\0') {
-            break;
-        }
-        const char *start = p;
-        while (*p != '\0' && *p != ',') {
-            p++;
-        }
-        const char *end = p;
-        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) {
-            end--;
-        }
-        if ((size_t)(end - start) == tlen && ascii_strncasecmp_eq(start, token, tlen)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* =========================================================================
- * Public Helpers: Loopback, Bearer, Headers, Query, Response Builders
- * ========================================================================= */
-
 bool prospecta_http_is_loopback(const char *host) {
     if (host == NULL || host[0] == '\0') {
         return false;
@@ -214,81 +170,6 @@ const char *prospecta_http_req_header(const prospecta_http_request_t *req, const
         }
     }
     return NULL;
-}
-
-static int hex_val(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-static bool url_decode(const char *src, size_t src_len, char *dst, size_t dst_cap) {
-    if (dst == NULL || dst_cap == 0u) {
-        return false;
-    }
-    size_t out = 0u;
-    for (size_t i = 0; i < src_len; i++) {
-        char ch = src[i];
-        if (ch == '+') {
-            ch = ' ';
-        } else if (ch == '%' && i + 2u < src_len) {
-            int hi = hex_val(src[i + 1u]);
-            int lo = hex_val(src[i + 2u]);
-            if (hi >= 0 && lo >= 0) {
-                ch = (char)((hi << 4) | lo);
-                i += 2u;
-            }
-        }
-        if (out + 1u >= dst_cap) {
-            return false;
-        }
-        dst[out++] = ch;
-    }
-    dst[out] = '\0';
-    return true;
-}
-
-bool prospecta_http_query_param(
-    const char *query,
-    const char *key,
-    char *out_buf,
-    size_t out_cap
-) {
-    if (query == NULL || key == NULL || out_buf == NULL || out_cap == 0u) {
-        return false;
-    }
-    if (query[0] == '?') {
-        query++;
-    }
-    size_t key_len = strlen(key);
-    const char *p = query;
-    while (*p != '\0') {
-        const char *amp = strchr(p, '&');
-        size_t seg_len = amp != NULL ? (size_t)(amp - p) : strlen(p);
-        const char *eq = memchr(p, '=', seg_len);
-        size_t klen = eq != NULL ? (size_t)(eq - p) : seg_len;
-
-        char decoded_key[256];
-        if (klen < sizeof(decoded_key) &&
-            url_decode(p, klen, decoded_key, sizeof(decoded_key)) &&
-            strlen(decoded_key) == key_len &&
-            strcmp(decoded_key, key) == 0) {
-            if (eq == NULL) {
-                out_buf[0] = '\0';
-                return true;
-            }
-            const char *val = eq + 1;
-            size_t vlen = seg_len - klen - 1u;
-            return url_decode(val, vlen, out_buf, out_cap);
-        }
-
-        if (amp == NULL) {
-            break;
-        }
-        p = amp + 1;
-    }
-    return false;
 }
 
 void prospecta_http_res_set_json(
@@ -349,89 +230,9 @@ void prospecta_http_res_set_error(
     if (res == NULL) {
         return;
     }
-    const char *msg = message != NULL ? message : "error";
-    size_t msg_len = strlen(msg);
-    /* Worst case: every char escaped as \u00XX (6 bytes) + {"error":""} + NUL */
-    size_t cap = msg_len * 6u + 32u;
-    char *buf = malloc(cap);
-    if (buf == NULL) {
-        prospecta_http_res_set_json(res, status, "{\"error\":\"internal error\"}");
-        return;
-    }
-    size_t pos = 0u;
-    memcpy(buf + pos, "{\"error\":\"", 10u);
-    pos += 10u;
-    for (size_t i = 0; i < msg_len; i++) {
-        unsigned char c = (unsigned char)msg[i];
-        switch (c) {
-            case '"':
-                memcpy(buf + pos, "\\\"", 2u);
-                pos += 2u;
-                break;
-            case '\\':
-                memcpy(buf + pos, "\\\\", 2u);
-                pos += 2u;
-                break;
-            case '\b':
-                memcpy(buf + pos, "\\b", 2u);
-                pos += 2u;
-                break;
-            case '\f':
-                memcpy(buf + pos, "\\f", 2u);
-                pos += 2u;
-                break;
-            case '\n':
-                memcpy(buf + pos, "\\n", 2u);
-                pos += 2u;
-                break;
-            case '\r':
-                memcpy(buf + pos, "\\r", 2u);
-                pos += 2u;
-                break;
-            case '\t':
-                memcpy(buf + pos, "\\t", 2u);
-                pos += 2u;
-                break;
-            default:
-                if (c < 0x20u) {
-                    int n = snprintf(buf + pos, cap - pos, "\\u%04x", (unsigned int)c);
-                    if (n > 0) {
-                        pos += (size_t)n;
-                    }
-                } else {
-                    buf[pos++] = (char)c;
-                }
-                break;
-        }
-    }
-    memcpy(buf + pos, "\"}", 2u);
-    pos += 2u;
-    buf[pos] = '\0';
-    prospecta_http_res_set_json_owned(res, status, buf, pos);
-}
-
-/* =========================================================================
- * Socket I/O and HTTP/1.1 Parsing / Serialization
- * ========================================================================= */
-
-static const char *reason_phrase(int status) {
-    switch (status) {
-        case 200: return "OK";
-        case 201: return "Created";
-        case 204: return "No Content";
-        case 400: return "Bad Request";
-        case 401: return "Unauthorized";
-        case 403: return "Forbidden";
-        case 404: return "Not Found";
-        case 405: return "Method Not Allowed";
-        case 409: return "Conflict";
-        case 411: return "Length Required";
-        case 413: return "Payload Too Large";
-        case 500: return "Internal Server Error";
-        case 501: return "Not Implemented";
-        case 503: return "Service Unavailable";
-        default:  return "OK";
-    }
+    char *json = prospecta_http_error_json(message ? message : "error");
+    if (json) prospecta_http_res_set_json_owned(res, status, json, strlen(json));
+    else prospecta_http_res_set_json(res, 500, "{\"error\":\"internal error\"}");
 }
 
 static bool write_all(int fd, const char *buf, size_t len) {
@@ -452,35 +253,13 @@ static bool write_all(int fd, const char *buf, size_t len) {
     return true;
 }
 
-static void send_http_response(int fd, const prospecta_http_response_t *res, bool keep_alive) {
-    const char *ctype = (res->content_type != NULL && res->content_type[0] != '\0')
-                        ? res->content_type
-                        : "application/json";
-    const char *conn = keep_alive ? "keep-alive" : "close";
-    char hdr[512];
-    int hlen = snprintf(
-        hdr,
-        sizeof(hdr),
-        "HTTP/1.1 %d %s\r\n"
-        "Content-Type: %s\r\n"
-        "Content-Length: %zu\r\n"
-        "Connection: %s\r\n"
-        "\r\n",
-        res->status,
-        reason_phrase(res->status),
-        ctype,
-        res->body_len,
-        conn
-    );
-    if (hlen <= 0 || (size_t)hlen >= sizeof(hdr)) {
-        return;
-    }
-    if (!write_all(fd, hdr, (size_t)hlen)) {
-        return;
-    }
-    if (res->body != NULL && res->body_len > 0u) {
-        (void)write_all(fd, res->body, res->body_len);
-    }
+static bool send_http_response(int fd, const prospecta_http_response_t *res, bool keep_alive, bool head) {
+    size_t length = 0;
+    char *header = prospecta_http_reply_head(res, keep_alive, head, &length);
+    if (!header) return false;
+    bool ok = write_all(fd, header, strlen(header));
+    free(header);
+    return ok && (!length || (res->body && write_all(fd, res->body, length)));
 }
 
 static void free_response(prospecta_http_response_t *res) {
@@ -490,36 +269,6 @@ static void free_response(prospecta_http_response_t *res) {
     res->body = NULL;
     res->body_len = 0u;
     res->owns_body = false;
-}
-
-static bool parse_content_length(const char *val, size_t *out_len) {
-    if (val == NULL || *val == '\0') {
-        return false;
-    }
-    const char *p = val;
-    while (*p == ' ' || *p == '\t') {
-        p++;
-    }
-    if (*p == '\0' || !isdigit((unsigned char)*p)) {
-        return false;
-    }
-    size_t acc = 0u;
-    while (isdigit((unsigned char)*p)) {
-        size_t d = (size_t)(*p - '0');
-        if (acc > (SIZE_MAX - d) / 10u) {
-            return false;
-        }
-        acc = acc * 10u + d;
-        p++;
-    }
-    while (*p == ' ' || *p == '\t') {
-        p++;
-    }
-    if (*p != '\0') {
-        return false;
-    }
-    *out_len = acc;
-    return true;
 }
 
 /* Returns:
@@ -588,7 +337,7 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
             if (buf_len >= srv->max_header_bytes) {
                 prospecta_http_response_t err_res = {0};
                 prospecta_http_res_set_error(&err_res, 400, "request headers too large");
-                send_http_response(client_fd, &err_res, false);
+                send_http_response(client_fd, &err_res, false, false);
                 free_response(&err_res);
                 goto done;
             }
@@ -600,7 +349,7 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
                 if (new_cap <= buf_cap) {
                     prospecta_http_response_t err_res = {0};
                     prospecta_http_res_set_error(&err_res, 400, "request headers too large");
-                    send_http_response(client_fd, &err_res, false);
+                    send_http_response(client_fd, &err_res, false, false);
                     free_response(&err_res);
                     goto done;
                 }
@@ -625,149 +374,20 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
             got_hdr = find_header_end(buf, buf_len, &hdr_end);
         }
 
-        /* Duplicate header block for in-place NUL-termination while keeping leftover bytes intact. */
-        char *hdr_copy = malloc(hdr_end + 1u);
-        if (hdr_copy == NULL) {
-            goto done;
-        }
-        memcpy(hdr_copy, buf, hdr_end);
-        hdr_copy[hdr_end] = '\0';
-
-        /* Parse request line: METHOD SP TARGET SP HTTP/1.x CRLF */
-        char *line_end = strstr(hdr_copy, "\r\n");
-        if (line_end == NULL) {
-            free(hdr_copy);
-            goto done;
-        }
-        *line_end = '\0';
-
-        char *sp1 = strchr(hdr_copy, ' ');
-        char *sp2 = sp1 != NULL ? strchr(sp1 + 1, ' ') : NULL;
-        if (sp1 == NULL || sp2 == NULL || sp1 == hdr_copy || sp2 == sp1 + 1) {
-            free(hdr_copy);
+        prospecta_http_request_t req = {.body = ""};
+        bool keep_alive = false;
+        size_t content_length = 0;
+        void *head = prospecta_http_head(buf, hdr_end, &req, &content_length, &keep_alive);
+        if (!head) {
             prospecta_http_response_t err_res = {0};
-            prospecta_http_res_set_error(&err_res, 400, "malformed request line");
-            send_http_response(client_fd, &err_res, false);
+            prospecta_http_res_set_error(&err_res, 400, "malformed HTTP request");
+            send_http_response(client_fd, &err_res, false, false);
             free_response(&err_res);
             goto done;
         }
-        *sp1 = '\0';
-        *sp2 = '\0';
-        const char *method = hdr_copy;
-        const char *target = sp1 + 1;
-        const char *version = sp2 + 1;
-
-        bool is_http10 = (strcmp(version, "HTTP/1.0") == 0);
-        bool is_http11 = (strcmp(version, "HTTP/1.1") == 0);
-        if (!is_http10 && !is_http11) {
-            free(hdr_copy);
-            prospecta_http_response_t err_res = {0};
-            prospecta_http_res_set_error(&err_res, 400, "unsupported HTTP version");
-            send_http_response(client_fd, &err_res, false);
-            free_response(&err_res);
-            goto done;
-        }
-
-        /* Parse headers */
-        prospecta_http_header_t headers[MAX_HEADERS];
-        size_t num_headers = 0u;
-        bool bad_header = false;
-        char *cur = line_end + 2;
-        while (*cur != '\0') {
-            char *next = strstr(cur, "\r\n");
-            if (next == NULL) {
-                break;
-            }
-            *next = '\0';
-            if (cur == next) {
-                break;
-            }
-            char *colon = strchr(cur, ':');
-            if (colon == NULL || colon == cur) {
-                bad_header = true;
-                break;
-            }
-            *colon = '\0';
-            char *val = colon + 1;
-            while (*val == ' ' || *val == '\t') {
-                val++;
-            }
-            char *vend = next;
-            while (vend > val && (vend[-1] == ' ' || vend[-1] == '\t')) {
-                vend--;
-            }
-            *vend = '\0';
-            if (num_headers < MAX_HEADERS) {
-                headers[num_headers].name = cur;
-                headers[num_headers].value = val;
-                num_headers++;
-            }
-            cur = next + 2;
-        }
-
-        if (bad_header) {
-            free(hdr_copy);
-            prospecta_http_response_t err_res = {0};
-            prospecta_http_res_set_error(&err_res, 400, "malformed header");
-            send_http_response(client_fd, &err_res, false);
-            free_response(&err_res);
-            goto done;
-        }
-
-        /* Split target into path and query */
-        char *target_copy = xstrdup(target);
-        if (target_copy == NULL) {
-            free(hdr_copy);
-            goto done;
-        }
-        char *qmark = strchr(target_copy, '?');
-        const char *path = target_copy;
-        const char *query = "";
-        if (qmark != NULL) {
-            *qmark = '\0';
-            query = qmark + 1;
-        }
-
-        /* Build partial request for header lookups */
-        prospecta_http_request_t req = {
-            .method = method,
-            .target = target,
-            .path = path,
-            .query = query,
-            .headers = headers,
-            .num_headers = num_headers,
-            .body = "",
-            .body_len = 0u,
-        };
-
-        const char *conn_hdr = prospecta_http_req_header(&req, "Connection");
-        bool keep_alive = is_http11 ? !header_has_token(conn_hdr, "close")
-                                    : header_has_token(conn_hdr, "keep-alive");
-
-        const char *te_hdr = prospecta_http_req_header(&req, "Transfer-Encoding");
-        if (te_hdr != NULL && *te_hdr != '\0') {
-            free(target_copy);
-            free(hdr_copy);
-            prospecta_http_response_t err_res = {0};
-            prospecta_http_res_set_error(&err_res, 400, "Transfer-Encoding is not supported");
-            send_http_response(client_fd, &err_res, false);
-            free_response(&err_res);
-            goto done;
-        }
-
-        size_t content_length = 0u;
-        const char *cl_hdr = prospecta_http_req_header(&req, "Content-Length");
-        if (cl_hdr != NULL) {
-            if (!parse_content_length(cl_hdr, &content_length)) {
-                free(target_copy);
-                free(hdr_copy);
-                prospecta_http_response_t err_res = {0};
-                prospecta_http_res_set_error(&err_res, 400, "invalid Content-Length");
-                send_http_response(client_fd, &err_res, false);
-                free_response(&err_res);
-                goto done;
-            }
-        }
+        bool head_only = !strcmp(req.method, "HEAD");
+        const char *method = req.method;
+        const char *path = req.path;
 
         /* Shift leftover body bytes to the front of buf */
         size_t remaining = buf_len - hdr_end;
@@ -780,20 +400,18 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
         if (strcmp(method, "GET") == 0 && strcmp(path, "/healthz") == 0) {
             /* Drain any unexpected body if Content-Length == 0 (otherwise reject) */
             if (content_length > 0u) {
-                free(target_copy);
-                free(hdr_copy);
+                prospecta_http_head_drop(head);
                 prospecta_http_response_t err_res = {0};
                 prospecta_http_res_set_error(&err_res, 400, "GET /healthz must not have a body");
-                send_http_response(client_fd, &err_res, false);
+                send_http_response(client_fd, &err_res, false, head_only);
                 free_response(&err_res);
                 goto done;
             }
             prospecta_http_response_t res = {0};
             prospecta_http_res_set_json(&res, 200, "{\"status\":\"ok\"}");
-            send_http_response(client_fd, &res, keep_alive);
+            if (!send_http_response(client_fd, &res, keep_alive, head_only)) keep_alive = false;
             free_response(&res);
-            free(target_copy);
-            free(hdr_copy);
+            prospecta_http_head_drop(head);
             if (!keep_alive) {
                 goto done;
             }
@@ -803,11 +421,10 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
         /* 2. Bearer authentication check */
         const char *auth_hdr = prospecta_http_req_header(&req, "Authorization");
         if (!prospecta_http_check_bearer(auth_hdr, srv->bearer_token)) {
-            free(target_copy);
-            free(hdr_copy);
+            prospecta_http_head_drop(head);
             prospecta_http_response_t err_res = {0};
             prospecta_http_res_set_error(&err_res, 401, "unauthorized");
-            send_http_response(client_fd, &err_res, false);
+            send_http_response(client_fd, &err_res, false, head_only);
             free_response(&err_res);
             goto done;
         }
@@ -827,11 +444,10 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
         }
 
         if (!unlimited_body && content_length > effective_max_body) {
-            free(target_copy);
-            free(hdr_copy);
+            prospecta_http_head_drop(head);
             prospecta_http_response_t err_res = {0};
             prospecta_http_res_set_error(&err_res, 413, "body too large");
-            send_http_response(client_fd, &err_res, false);
+            send_http_response(client_fd, &err_res, false, head_only);
             free_response(&err_res);
             goto done;
         }
@@ -841,11 +457,10 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
         if (content_length > 0u) {
             body_buf = malloc(content_length + 1u);
             if (body_buf == NULL) {
-                free(target_copy);
-                free(hdr_copy);
+                prospecta_http_head_drop(head);
                 prospecta_http_response_t err_res = {0};
                 prospecta_http_res_set_error(&err_res, 500, "out of memory");
-                send_http_response(client_fd, &err_res, false);
+                send_http_response(client_fd, &err_res, false, head_only);
                 free_response(&err_res);
                 goto done;
             }
@@ -865,14 +480,12 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
                         continue;
                     }
                     free(body_buf);
-                    free(target_copy);
-                    free(hdr_copy);
+                    prospecta_http_head_drop(head);
                     goto done;
                 }
                 if (n == 0) {
                     free(body_buf);
-                    free(target_copy);
-                    free(hdr_copy);
+                    prospecta_http_head_drop(head);
                     goto done;
                 }
                 got += (size_t)n;
@@ -895,11 +508,10 @@ static void handle_client_connection(prospecta_http_server_t *srv, int client_fd
             prospecta_http_res_set_error(&res, 500, "internal error");
         }
 
-        send_http_response(client_fd, &res, keep_alive);
+        if (!send_http_response(client_fd, &res, keep_alive, head_only)) keep_alive = false;
         free_response(&res);
         free(body_buf);
-        free(target_copy);
-        free(hdr_copy);
+        prospecta_http_head_drop(head);
 
         if (!keep_alive) {
             goto done;

@@ -493,37 +493,6 @@ bool prospecta_cli_parse_f64(const char *s, double min_val, double max_val, doub
     return true;
 }
 
-static bool is_unreserved(unsigned char c) {
-    return (c >= 'A' && c <= 'Z') ||
-           (c >= 'a' && c <= 'z') ||
-           (c >= '0' && c <= '9') ||
-           c == '-' || c == '_' || c == '.' || c == '~';
-}
-
-char *prospecta_cli_url_encode(const char *s) {
-    if (s == nullptr) {
-        return nullptr;
-    }
-    static const char hex[] = "0123456789ABCDEF";
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
-        if (is_unreserved(*p)) {
-            if (!jmin_sb_append_char(&sb, (char)*p)) {
-                jmin_sb_free(&sb);
-                return nullptr;
-            }
-        } else {
-            char enc[3] = {'%', hex[(*p >> 4u) & 0x0Fu], hex[*p & 0x0Fu]};
-            if (!jmin_sb_append_n(&sb, enc, 3u)) {
-                jmin_sb_free(&sb);
-                return nullptr;
-            }
-        }
-    }
-    return jmin_sb_take(&sb);
-}
-
 char *prospecta_cli_read_file(const char *path, size_t *out_len) {
     if (out_len != nullptr) {
         *out_len = 0u;

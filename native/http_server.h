@@ -31,6 +31,11 @@ typedef struct {
     size_t body_len;
 } prospecta_http_request_t;
 
+/* The compiled HTTP parser owns the borrowed request strings. */
+void *prospecta_http_head(const void *bytes, size_t length, prospecta_http_request_t *req,
+                          size_t *body_len, bool *keep_alive);
+void prospecta_http_head_drop(void *head);
+
 /**
  * Outgoing HTTP/1.x response populated by route handlers.
  */
@@ -41,6 +46,9 @@ typedef struct {
     size_t body_len;
     bool owns_body;
 } prospecta_http_response_t;
+
+char *prospecta_http_error_json(const char *message);
+char *prospecta_http_reply_head(const prospecta_http_response_t *res, bool keep, bool head, size_t *send_len);
 
 /**
  * Route handler callback.
