@@ -1,0 +1,9 @@
+name = "vbm-docstore"
+scope = "Reverse-delta versioned document store algebra with CAS expected_rev conflict safety and sha256 integrity."
+kind = "library"
+status = "incubating"
+license = "Apache-2.0"
+consumers = ["prospecta"]
+
+[links]
+docs = "lib/vbm-docstore/docs"

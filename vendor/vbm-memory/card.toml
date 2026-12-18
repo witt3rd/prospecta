@@ -1,0 +1,21 @@
+name = "vbm-memory"
+scope = "Verified agent memory: scopes, append-only notes, cited recall, supersession; pure Lean specifications and proofs with a reference model and conformance vectors."
+kind = "library"
+status = "live"
+license = "Apache-2.0"
+consumers = []
+
+[links]
+docs = "lib/vbm-memory/docs"
+
+[scores]
+spec_lines = 0
+proof_lines = 313
+code_lines = 99
+trusted_native_lines = 0
+unproved_escapes = 0
+trust_ledger_entries = 2
+
+[scores.provenance]
+commit = "b4ae78bab0e4da0e06f9ecd6ca244be62a19932c"
+tool_version = "0.1.0"

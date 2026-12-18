@@ -1,0 +1,2 @@
+axiom-gate axiom gate: ([0-9]+) constants checked
+ledger-gate ^ledger: [0-9]+ proved,.* of ([0-9]+)$
