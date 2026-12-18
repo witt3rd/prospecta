@@ -151,8 +151,15 @@ def test_rerun_changes_nothing_and_repairs_an_interrupted_index_build(fresh_db):
 def test_rollback_then_migrate_again_round_trips(fresh_db):
     with psycopg.connect(fresh_db, autocommit=True) as conn:
         put(conn, "b", TEXTS)
+    # 0020 is not the tip. Verify the ledger hole, not a stale MAX(version).
+    def ledger():
+        with psycopg.connect(fresh_db) as db:
+            return {v for v, in db.execute('SELECT version FROM prospecta_schema_version')}
+
+    before = ledger()
+    assert 20 in before
     roll_back_0020(fresh_db)
-    assert get_schema_version(fresh_db) == 19
+    assert ledger() == before - {20}
     with psycopg.connect(fresh_db, autocommit=True) as conn:
         # the previous release's expression form still answers on the rolled-back schema
         expr = indexed_expression().replace("original_chunk", "m.original_chunk")
@@ -160,7 +167,7 @@ def test_rollback_then_migrate_again_round_trips(fresh_db):
             f"SELECT count(*) FROM memory_items m WHERE {expr} @@ websearch_to_tsquery('simple', 'main.rs')"
         ).fetchone()[0] == 1
     assert run_migrations(fresh_db)["applied"] == [20]
-    assert get_schema_version(fresh_db) == 20
+    assert ledger() == before
 
 
 def test_building_the_index_polls_for_its_lock_and_never_blocks_on_it(fresh_db):

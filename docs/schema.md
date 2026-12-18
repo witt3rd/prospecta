@@ -45,6 +45,14 @@ index, had one too; it is no longer built.) `0020` also has a placeholder,
 `{{EXACT_TSV_EXPRESSION}}`, that the runner fills from
 `prospecta/db/exact_tsv.py:indexed_expression()` so the word rule is defined once.
 
+The post-commit jobs are compiled engine commands (`build.chunks`, `build.filters`,
+`build.exact`, `build.lexical`) in [Builders.lean](../spec/ProspectaSpec/Engine/Builders.lean).
+Both migration clients run them on dedicated autocommit sessions, never as HTTP routes. They
+poll the same four advisory keys in order, sleeping outside PostgreSQL on contention, and
+release in reverse order. A ledger row means the transactional migration committed, **not**
+that the concurrent index build finished. Rerun after interruption, including when all SQL
+versions were skipped. Chunk batches skip locked rows, so a later run may still find work.
+
 **Shared-database mode.** With `PROSPECTA_SCHEMA` (or `Memory(schema=...)`) every connection
 pins `search_path` to that schema, every object lands in it, the migration ledger included,
 and no extension is created (`vector` must exist; `pg_search` is used only if already

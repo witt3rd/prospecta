@@ -81,6 +81,27 @@ def _sql(conn, step):
         [r.get_value(i, j) for j in range(r.nfields)] for i in range(r.ntuples)])
 
 
+def session(database_url, command, **payload):
+    """Run a SQL-only command on one dedicated autocommit session."""
+    import time
+    import psycopg
+
+    with psycopg.connect(database_url, autocommit=True) as conn, Program(command, payload, '') as program:
+        while True:
+            step = program.inspect()
+            if step['op'] == 'reply':
+                if step['status'] != 200:
+                    raise RuntimeError(step['body'])
+                return json.loads(step['body'])
+            if step['op'] == 'sleep':
+                time.sleep(step['ms'] / 1000)
+                program.resume()
+            elif step['op'] == 'sql':
+                program.resume(**_sql(conn, step))
+            else:
+                raise RuntimeError('unsupported session effect')
+
+
 def _drive(program, memory, settings):
     from .db.queries import _vec_literal
     with ExitStack() as stack:

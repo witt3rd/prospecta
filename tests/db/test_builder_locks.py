@@ -19,7 +19,7 @@ import time
 import psycopg
 import pytest
 
-from prospecta.db.builder_locks import hold_builder_locks
+from tests.db.previous_builder_locks import hold_builder_locks
 from prospecta.db.exact_tsv import ensure_exact_tsv_index
 from prospecta.db.migrate import MIGRATE_LOCK_KEY, finish_0004, finish_0005, run_migrations
 
@@ -43,7 +43,7 @@ BUILDERS = {
 
 
 def test_the_keys_are_the_migrate_keys_in_ascending_order():
-    from prospecta.db.builder_locks import BASE_KEY, BUILDER_KEYS as KEYS
+    from tests.db.previous_builder_locks import BASE_KEY, BUILDER_KEYS as KEYS
     from prospecta.db.exact_tsv import LOCK_KEY
     assert BASE_KEY == MIGRATE_LOCK_KEY
     assert list(KEYS) == BUILDER_KEYS == sorted(BUILDER_KEYS)

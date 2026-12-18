@@ -18,7 +18,7 @@ extern "C" {
 
 /**
  * Post-commit index-builder advisory keys (taken in ascending order, polled via pg_try_advisory_lock).
- * Matches prospecta.db.builder_locks.BUILDER_KEYS.
+ * Matches ProspectaSpec.Engine.Builders.keys.
  */
 #define PROSPECTA_BUILDER_LOCK_0004 (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(1))
 #define PROSPECTA_BUILDER_LOCK_0005 (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(2))

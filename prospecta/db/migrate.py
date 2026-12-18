@@ -12,7 +12,7 @@ from pathlib import Path
 
 import psycopg
 
-from prospecta.db.builder_locks import hold_builder_locks
+from prospecta._engine import session
 from prospecta.db.schema import (
     check_schema_writable, ensure_schema, resolve_schema, scoped_url,
 )
@@ -126,179 +126,18 @@ def run_migrations(database_url: str, schema: str | None = None) -> dict:
 
 
 def ensure_bank_lexical_indexes(database_url: str) -> dict:
-    """Every bank has its two partial GIN indexes (docs/bank-isolation.md); idempotent.
-
-    A bank created before they existed, or inserted by raw SQL, gets them here, and an invalid
-    leftover of an interrupted build is dropped and rebuilt (the repair of finish_0004). The usual
-    case (nothing missing) is one catalog query and no lock. The build holds every index builder's
-    advisory key (builder_locks.py), like the exact_tsv index.
-    """
-    from prospecta.db.queries import (
-        KIND_INDEX_KINDS, LEXICAL_INDEX_COLUMNS, ensure_kind_lexical_indexes, lexical_kind_index_name,
-    )
-
-    built = 0
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        bank_ids = [r[0] for r in conn.execute("SELECT bank_id FROM banks ORDER BY bank_id")]
-        wanted = {lexical_kind_index_name(stem, b, k): b
-                  for b in bank_ids for k in KIND_INDEX_KINDS for stem, _ in LEXICAL_INDEX_COLUMNS}
-
-        def valid_names() -> set[str]:
-            return {r[0] for r in conn.execute(
-                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                "WHERE i.indrelid = to_regclass('memory_items') AND i.indisvalid AND i.indisready "
-                "AND c.relname = ANY(%s)", (list(wanted),))}
-
-        if not (set(wanted) - valid_names()):
-            return {"banks": len(bank_ids), "built": 0}
-        with hold_builder_locks(conn):
-            have = valid_names()
-            for (name,) in conn.execute(
-                    "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                    "WHERE i.indrelid = to_regclass('memory_items') AND NOT i.indisvalid "
-                    "AND c.relname = ANY(%s)", (list(wanted),)).fetchall():
-                conn.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"')
-            for bank_id in sorted({b for n, b in wanted.items() if n not in have}):
-                ensure_kind_lexical_indexes(conn, bank_id)
-                built += 1
-    return {"banks": len(bank_ids), "built": built}
+    return session(database_url, 'build.lexical')
 
 
 BACKFILL_BATCH = 5000
 
 
 def finish_0004(database_url: str, *, batch_size: int = BACKFILL_BATCH) -> dict:
-    """Post-commit half of migration 0004; idempotent, safe to re-run.
-
-    1. Batched backfill (one short transaction per batch): rows the
-       directory-index path wrote carry chunk_index/start_char/end_char in
-       their metadata (Chunk.to_metadata); they become kind='chunk' with
-       ordinal/char_start/char_end filled. Everything else stays 'question'.
-    2. CREATE INDEX CONCURRENTLY on (bank_id, kind).
-    3. Per bank and per kind, a partial HNSW index (embedding::vector(N)).
-    """
-    from prospecta.db.queries import (
-        KIND_INDEX_KINDS,
-        ensure_kind_hnsw_indexes,
-        hnsw_kind_index_name,
-    )
-
-    backfilled = 0
-    # Every index builder's advisory key, in the one ascending order, polled with try-lock
-    # rather than blocked on (CREATE INDEX CONCURRENTLY waits on every running
-    # statement/transaction, so a peer blocked inside pg_advisory_lock, or queued on
-    # MIGRATE_LOCK_KEY, would deadlock it): see prospecta/db/builder_locks.py.
-    with psycopg.connect(database_url, autocommit=True) as conn, hold_builder_locks(conn):
-        while True:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    WITH batch AS (
-                        SELECT id FROM memory_items
-                        WHERE kind = 'question'
-                          AND created_at <= (SELECT applied_at FROM prospecta_schema_version
-                                             WHERE version = 4)
-                          AND metadata->>'chunk_index' ~ '^[0-9]{1,9}$'
-                          AND metadata->>'start_char' ~ '^[0-9]{1,9}$'
-                          AND metadata->>'end_char' ~ '^[0-9]{1,9}$'
-                        LIMIT %s
-                        FOR UPDATE SKIP LOCKED
-                    )
-                    UPDATE memory_items m
-                    SET kind = 'chunk',
-                        ordinal = (m.metadata->>'chunk_index')::integer,
-                        char_start = (m.metadata->>'start_char')::integer,
-                        char_end = (m.metadata->>'end_char')::integer
-                    FROM batch WHERE m.id = batch.id
-                    """,
-                    (batch_size,),
-                )
-                n = cur.rowcount
-            backfilled += n
-            if n == 0:
-                break
-        with conn.cursor() as cur:
-            cur.execute("SELECT bank_id, embedding_dim FROM banks")
-            banks = cur.fetchall()
-        ours = ["memory_items_bank_kind_idx"] + [
-            hnsw_kind_index_name(b, k) for b, _ in banks for k in KIND_INDEX_KINDS
-        ]
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                "WHERE i.indrelid = 'memory_items'::regclass AND NOT i.indisvalid "
-                "AND c.relname = ANY(%s)",
-                (ours,),
-            )
-            for (name,) in cur.fetchall():
-                cur.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"')
-            cur.execute(
-                "CREATE INDEX CONCURRENTLY IF NOT EXISTS memory_items_bank_kind_idx "
-                "ON memory_items (bank_id, kind)"
-            )
-        for bank_id, dim in banks:
-            ensure_kind_hnsw_indexes(conn, bank_id, dim)
-    return {"backfilled": backfilled, "banks": len(banks), "kinds": list(KIND_INDEX_KINDS)}
+    return session(database_url, 'build.chunks', batch=batch_size)
 
 
 def finish_0005(database_url: str, *, batch_size: int = BACKFILL_BATCH) -> dict:
-    """Post-commit half of migration 0005; idempotent, safe to re-run.
-
-    1. Keyset-batched backfill (one short transaction per batch, by document
-       id) of created_on / person / source_kind from document_metadata where
-       those keys exist and the column is still NULL. Never overwrites.
-    2. CREATE INDEX CONCURRENTLY on (bank_id, created_on) and (bank_id, person).
-    """
-    from prospecta._filters import filter_fields
-
-    backfilled = 0
-    after = None
-    with psycopg.connect(database_url, autocommit=True) as conn, hold_builder_locks(conn):
-        while True:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id, document_metadata FROM documents "
-                    "WHERE (%(after)s::uuid IS NULL OR id > %(after)s::uuid) "
-                    "AND created_on IS NULL AND person IS NULL AND source_kind IS NULL "
-                    "AND document_metadata ?| ARRAY['created_on','created','date',"
-                    "'person','source_kind','type'] "
-                    "ORDER BY id LIMIT %(n)s",
-                    {"after": after, "n": batch_size},
-                )
-                rows = cur.fetchall()
-                for doc_id, meta in rows:
-                    f = filter_fields(meta)
-                    if any(v is not None for v in f.values()):
-                        cur.execute(
-                            "UPDATE documents SET created_on = %(created_on)s, "
-                            "person = %(person)s, source_kind = %(source_kind)s "
-                            "WHERE id = %(id)s AND created_on IS NULL AND person IS NULL "
-                            "AND source_kind IS NULL",
-                            {**f, "id": doc_id},
-                        )
-                        backfilled += cur.rowcount
-            if len(rows) < batch_size:
-                break
-            after = str(rows[-1][0])
-        ours = ["documents_bank_created_on_idx", "documents_bank_person_idx"]
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                "WHERE i.indrelid = 'documents'::regclass AND NOT i.indisvalid "
-                "AND c.relname = ANY(%s)",
-                (ours,),
-            )
-            for (name,) in cur.fetchall():
-                cur.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"')
-            cur.execute(
-                "CREATE INDEX CONCURRENTLY IF NOT EXISTS documents_bank_created_on_idx "
-                "ON documents (bank_id, created_on)"
-            )
-            cur.execute(
-                "CREATE INDEX CONCURRENTLY IF NOT EXISTS documents_bank_person_idx "
-                "ON documents (bank_id, person)"
-            )
-    return {"backfilled": backfilled}
+    return session(database_url, 'build.filters', batch=batch_size)
 
 
 def get_schema_version(database_url: str, schema: str | None = None) -> int | None:

@@ -191,5 +191,5 @@ text-search configuration, stemming off, plus path pieces split at slashes): the
   nothing of the previous library still runs (`DROP INDEX CONCURRENTLY memory_items_keyword_gin`):
   that is a decision for the operator, not a step of any upgrade.
 - **A new database does not get it.**
-- Its advisory key (`MIGRATE_LOCK_KEY + 3`) stays reserved (`prospecta/db/builder_locks.py`), so a
+- Its advisory key (`MIGRATE_LOCK_KEY + 3`) stays reserved (`spec/ProspectaSpec/Engine/Builders.lean`), so a
   process still running the previous library, which builds the index, takes turns with this one.

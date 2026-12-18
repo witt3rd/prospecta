@@ -2,6 +2,7 @@ module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Files
+public import ProspectaSpec.Engine.Builders
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -23,6 +24,7 @@ inductive Command where
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
+  | builder (p : Program)
   | localReply (reply : Reply)
   | file (snapshot : Files.Snapshot)
   | remove (bank : String) (sources : List String) (onlyFiles : Bool)
@@ -41,6 +43,7 @@ def execute (env : Banks.Environment) : Command → Program
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
+  | .builder p => p
   | .localReply reply => .done reply
   | .file snapshot => Files.index snapshot
   | .remove bank sources onlyFiles => Files.remove bank sources onlyFiles
@@ -130,6 +133,13 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
   | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
+  | "build.chunks" | "build.filters" =>
+    let some n := nat? (get (body ()) "batch") | throw "invalid batch size"
+    let size := if n == 0 then 5000 else n
+    return .builder (Builders.locked (if op == "build.chunks" then Builders.chunks size 0
+      else Builders.documents size 0 none))
+  | "build.lexical" => return .builder Builders.lexical
+  | "build.exact" => return .builder (Builders.exact (get (body ()) "rebuild" == .bool true))
   | "files.select" => return .localReply (← Files.selectFile (body ()))
   | "files.summary" => return .localReply (← Files.summary (body ()))
   | "files.index" => return .file (← Files.decode bank (body ()))

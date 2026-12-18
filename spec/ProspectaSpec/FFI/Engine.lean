@@ -30,6 +30,7 @@ private def instruction : Program → Value
   | .model service _ => .obj [("op", .str "model"), ("service", .str service.name)]
   | .post service body timeout _ => .obj [("op", .str "post"), ("service", .str service.name),
       ("text", .str body), ("timeout", .num (VbmLlm.OpenAI.natNumber timeout))]
+  | .sleep ms _ => .obj [("op",.str "sleep"),("ms",.num (VbmLlm.OpenAI.natNumber ms))]
   | .elapsed _ => .obj [("op", .str "elapsed")]
   | .parallel jobs workers ms _ => .obj [("op", .str "parallel"),
       ("count", .num (VbmLlm.OpenAI.natNumber jobs.size)), ("workers", .num (VbmLlm.OpenAI.natNumber workers)),
@@ -65,6 +66,7 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   | .post _ _ timeout next =>
     let elapsed := ((rows[0]?.bind fun r => r[0]?.join).bind String.toNat?).getD timeout
     next ⟨dim.toNat, elapsed, if success then some tag else none⟩
+  | .sleep _ next => next ()
   | .elapsed next => next dim.toNat
   | .parallel _ _ _ next => next rows
   | .dimension _ next => next (if success then some dim.toNat else none)

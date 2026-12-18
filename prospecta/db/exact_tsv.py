@@ -27,12 +27,12 @@ from __future__ import annotations
 
 import psycopg
 
-from prospecta.db.builder_locks import hold_builder_locks
+from prospecta._engine import session
 
 COLUMN = "exact_tsv"
 INDEX_NAME = "memory_items_exact_tsv_gin"
 # This build's own advisory key (MIGRATE_LOCK_KEY + 4); it takes every builder's key, this one
-# included, in ascending order (prospecta/db/builder_locks.py).
+# included, in ascending order (spec/ProspectaSpec/Engine/Builders.lean).
 LOCK_KEY = 0x70726F73706563 + 4
 
 
@@ -84,25 +84,7 @@ def ensure_exact_tsv_index(database_url: str, *, rebuild: bool = False) -> dict:
     one ascending order and polled with pg_try_advisory_lock, never waited on: CREATE INDEX
     CONCURRENTLY waits on every running statement and transaction, so a peer blocked inside
     pg_advisory_lock would deadlock it (the 0004/0018 caveat), and no two CREATE INDEX
-    CONCURRENTLY run on the table at once (prospecta/db/builder_locks.py; a builder that
+    CONCURRENTLY run on the table at once (spec/ProspectaSpec/Engine/Builders.lean; a builder that
     held only its own key while polling the others' livelocked against a peer doing the same).
     """
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        if not rebuild and has_exact_tsv_index(conn):      # the usual case: nothing to take locks for
-            return {"index": INDEX_NAME, "created": False, "rebuilt": False}
-        with hold_builder_locks(conn):
-            existed = has_exact_tsv_index(conn)
-            if existed and not rebuild:
-                return {"index": INDEX_NAME, "created": False, "rebuilt": False}
-            if existed:
-                tmp = INDEX_NAME + "_new"
-                conn.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{tmp}"')
-                conn.execute(f'CREATE INDEX CONCURRENTLY "{tmp}" '
-                             f"ON memory_items USING GIN ({COLUMN})")
-                conn.execute(f'DROP INDEX CONCURRENTLY "{INDEX_NAME}"')
-                conn.execute(f'ALTER INDEX "{tmp}" RENAME TO "{INDEX_NAME}"')
-                return {"index": INDEX_NAME, "created": False, "rebuilt": True}
-            conn.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{INDEX_NAME}"')  # invalid leftover
-            conn.execute(f'CREATE INDEX CONCURRENTLY "{INDEX_NAME}" '
-                         f"ON memory_items USING GIN ({COLUMN})")
-            return {"index": INDEX_NAME, "created": True, "rebuilt": False}
+    return session(database_url, 'build.exact', rebuild=rebuild)

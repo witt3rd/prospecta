@@ -52,6 +52,7 @@ inductive Program where
   | embed (texts : List String) (width : Nat) (next : Option (List String) → Program)
   | model (service : Provider) (next : Option String → Program)
   | post (service : Provider) (body : String) (timeoutMs : Nat) (next : Response → Program)
+  | sleep (ms : Nat) (next : Unit → Program)
   | elapsed (next : Nat → Program)
   | parallel (jobs : Array Program) (workers budgetMs : Nat) (next : Array Row → Program)
   | dimension (sample : String) (next : Option Nat → Program)
