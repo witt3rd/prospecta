@@ -354,6 +354,12 @@ def doc_put(
                 bank_id, source, expected_rev=expected_rev, actual_rev=head_rev
             )
 
+        # A delta against corrupt bytes makes the old revision unrecoverable.
+        actual_sha = sha256_text(prev_text)
+        if prev_hash != actual_sha:
+            raise RevisionIntegrityError(
+                bank_id, source, head_rev, expected_sha256=prev_hash, actual_sha256=actual_sha
+            )
         prev_meta = _norm_meta(prev_meta_raw)
         prev_tags = list(prev_tags_raw or [])
         if prev_hash == content_hash and prev_meta == meta_dict and prev_tags == tags_list:

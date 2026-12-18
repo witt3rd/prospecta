@@ -3,6 +3,9 @@ import subprocess
 from pathlib import Path
 
 import psycopg
+import pytest
+
+from prospecta.docs_store import RevisionIntegrityError, doc_put
 
 from tests import test_native_ep_lookup as http_fixture
 
@@ -44,6 +47,14 @@ def test_doc_index_transaction(fresh_db, tmp_path):
             assert state() == [(2, 'second', 'second', 2)]
             assert put('', 2) == 200
             assert state() == [(3, '', None, 3)]
+            # Simulate a non-versioned writer changing the head behind the ledger.
+            db.execute("UPDATE documents SET original_text='damaged' WHERE versioned")
+            for text in ('', 'next'):
+                assert put(text, 3) == 500
+                with pytest.raises(RevisionIntegrityError), db.transaction():
+                    doc_put(db, bank_id='trial', source='guide', content=text, expected_rev=3)
+                assert state() == [(3, 'damaged', None, 3)]
+                assert db.execute('SELECT reverse_delta FROM document_revisions WHERE rev=3').fetchone() == ('',)
         finally:
             proc.terminate()
             proc.wait(timeout=10)

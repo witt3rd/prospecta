@@ -2106,6 +2106,17 @@ static void handle_doc_put(
             return;
         }
 
+        /* Never derive history from bytes that disagree with the recorded head. */
+        char actual_sha[65];
+        if (prev_text) sha256_hex(prev_text, strlen(prev_text), actual_sha);
+        if (!prev_hash || !prev_text || strcmp(prev_hash, actual_sha) != 0) {
+            PQclear(PQexec(conn, "ROLLBACK"));
+            free(doc_id); free(prev_hash); free(prev_text);
+            free(meta_json); free(tags_pg);
+            prospecta_pg_pool_release(ctx->pool, conn);
+            send_doc_unavailable(res, ctx, 500, "provider", "head integrity check failed");
+            return;
+        }
         if (strcmp(prev_hash, content_hash) == 0 && !v_meta && !v_tags) {
             out_rev = head_rev;
             put_status = "unchanged";
