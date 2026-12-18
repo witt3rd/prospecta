@@ -54,7 +54,7 @@ private def putFields (obj : Value) : Except String (List (String × Value)) := 
   unless stringVal content do throw "source and content are required"
   return ("content", content) :: result
 
-private def normalize (obj : Value) (path defaultBank : String) : Except String Value := do
+public def normalize (obj : Value) (path defaultBank : String) : Except String Value := do
   let .obj _ := obj | throw "body must be a JSON object"
   let b := VbmLlm.get obj "bank"
   let bank := if VbmLlm.isNull b then defaultBank else (VbmLlm.str? b).getD ""

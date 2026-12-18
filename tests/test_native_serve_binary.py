@@ -63,7 +63,6 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
             "pg_migrate.c",
             "pg_migrate_post.c",
             "ep_dream_feedback.c",
-            "ep_retain_db.c",
             "ep_banks.c",
             "ep_retain.c",
             "ep_lookup.c",

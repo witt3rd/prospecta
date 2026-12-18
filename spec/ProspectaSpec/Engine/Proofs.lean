@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Commands
+import ProspectaSpec.DocsStore.WriteProofs
 
 namespace ProspectaSpec.Engine.Banks
 open ProfilePolicy
@@ -59,7 +60,7 @@ example : batch 2 2 2 true #[#[some "[1,0]"]] = none := by rfl
 -- `ep_retain.c:execute_retain_flow` at c3f3914: embedding failure must
 -- ROLLBACK. The engine cannot issue even the first chunk insert or resume
 -- a success continuation on this branch. Host rollback is tested separately.
-theorem missing_vectors_rollback (note : Notes.Note) (id : String)
+theorem missing_vectors_rollback (note : Notes.IndexInput) (id : String)
     (chunks : List ChunkerRegistry.ParagraphChunk) (next : Program) :
     Notes.insertChunks note id chunks closeTransaction next none =
       .sql "ROLLBACK" [] (fun _ => .done (failure "embedding failed" 503)) := by rfl
@@ -72,6 +73,17 @@ theorem denied_closes_only (r : Search.Request) (profile config : String) (dim :
     ∃ msg, Search.authorize r profile config dim = Search.finish (failure msg 403) := by
   simp [Search.authorize, deny]
   exact ⟨_, rfl⟩
+
+-- native/ep_lookup.c:handle_doc_put at 4d5c00e: a revision conflict
+-- takes the rollback branch. After the lock/read, no DML or embedding
+-- may be requested for a stale expected revision, regardless of content.
+theorem stale_revision_rolls_back (c : Documents.Context) (width actual expected : Nat)
+    (id hash text : String) (cas : VbmLlm.nat? (VbmLlm.get c.fields "expected_rev") = some expected)
+    (stale : expected ≠ actual) :
+    Documents.choose c width actual id hash text =
+      .sql "ROLLBACK" [] (fun _ => .done (ok (FFI.DocWrite.conflict c.bank c.source c.retention expected actual))) := by
+  simp only [Documents.choose, cas, DocsStore.Write.mismatch_has_no_effects _ _ _ _ _ _ _ _ stale]
+  rfl
 
 end
 end ProspectaSpec.Engine

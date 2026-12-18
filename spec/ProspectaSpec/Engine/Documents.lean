@@ -1,0 +1,191 @@
+module
+public import ProspectaSpec.Engine.Notes
+public import ProspectaSpec.FFI.DocRequest
+public import ProspectaSpec.FFI.DocRead
+public import ProspectaSpec.FFI.DocPage
+public import ProspectaSpec.FFI.DocWrite
+public import ProspectaSpec.FFI.DocsChunker
+
+namespace ProspectaSpec.Engine.Documents
+open LeanJson VbmLlm DocsStore.Write FFI.Codec.Persistence
+@[expose] public section
+
+inductive Operation where
+  | get | put | history | list
+  deriving BEq
+
+def Operation.route : Operation → String
+  | .get => "/docs/get"
+  | .put => "/docs/put"
+  | .history => "/docs/history"
+  | .list => "/docs/list"
+
+structure Request where
+  op : Operation
+  bank : String
+  source : String
+  fields : Value
+
+def decode (op : Operation) (fallback : String) (body : Value) : Except String Request := do
+  let v ← FFI.DocRequest.normalize body op.route fallback
+  let some bank := str? (get v "bank") | throw "missing bank"
+  let key := if op == .list then "prefix" else "source"
+  return ⟨op, bank, (str? (get v key)).getD "", v⟩
+
+structure Context extends Request where
+  retention : String
+  mode : String
+
+def unavailable (c : Context) (reason : String := "provider") (detail : Cell := none) (code := 200) : Program :=
+  let extra := match detail with | some d => [("detail", Value.str d)] | none => []
+  .structured code (jsonText (.obj ([("status", .str "unavailable"), ("reason", .str reason),
+    ("retention", .str c.retention)] ++ extra)))
+
+def count (c : Context) (key : String) := (nat? (get c.fields key)).getD 0
+
+def stamp (column : String) := "to_char(" ++ column ++ r#" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')"#
+
+def page (c : Context) : Program :=
+  let history := c.op == .history
+  let sql := if history then
+    "SELECT bank_id, source, rev, document_id::text, content_sha256, size_bytes, author, message, COALESCE(metadata::text, '{}'), " ++
+    stamp "created_at" ++ " FROM document_revisions WHERE bank_id = $1 AND source = $2 ORDER BY rev DESC LIMIT $3::int OFFSET $4::bigint"
+    else "SELECT bank_id, source, document_id::text, head_rev, content_hash, size_bytes, COALESCE(metadata::text, '{}'), COALESCE(array_to_json(tags)::text, '[]'), " ++
+    stamp "created_at" ++ ", " ++ stamp "updated_at" ++ " FROM doc_heads WHERE bank_id = $1 AND starts_with(source, $2) ORDER BY source ASC LIMIT $3::int OFFSET $4::bigint"
+  let offset := count c "offset"
+  .sql sql [c.bank, c.source, toString (count c "limit"), toString offset] fun result =>
+    match result with
+    | some r => if r.rows.all (·.size == 10) then
+        .done ⟨200, FFI.DocPage.reply r.rows c.retention history offset.toUInt64⟩ else unavailable c
+    | none => unavailable c
+
+def boundHead := " FROM doc_heads h JOIN documents d ON d.id = h.document_id WHERE h.bank_id = $1 AND h.source = $2 AND d.bank_id=h.bank_id AND d.source=h.source AND d.versioned"
+
+def readSql := "SELECT h.document_id::text, h.head_rev, h.content_hash, h.size_bytes, COALESCE(h.metadata::text, '{}'), COALESCE(array_to_json(h.tags)::text, '[]'), " ++
+  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", d.original_text, d.versioned" ++ boundHead
+
+def revisions := "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESCE(metadata::text, '{}'), " ++ stamp "created_at" ++
+  " FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int AND rev < $4::int AND document_id=$5::uuid ORDER BY rev DESC"
+
+def strings (r : Row) := r.map (·.getD "")
+
+def read (c : Context) : Program := .sql readSql [c.bank, c.source] fun result => Id.run do
+  let some r := result | return unavailable c
+  if r.rows.isEmpty then return unavailable c "scope" "document not found"
+  let #[row] := r.rows | return unavailable c
+  if row.size != 10 then return unavailable c
+  let h := strings row ++ #[c.bank, c.source, c.retention]
+  let some actual := h[1]!.toNat? | return unavailable c
+  let rev := count c "rev"
+  let render := fun rows => Program.done ⟨200, FFI.DocRead.reply h rows rev.toUInt64
+    (count c "offset").toUInt64 (count c "limit").toUInt64⟩
+  if rev == 0 || rev ≥ actual then return render #[]
+  return .sql revisions [c.bank, c.source, toString rev, h[1]!, h[0]!] fun receipt =>
+    match receipt with
+    | some rows => if rows.rows.all (·.size == 6) then render (rows.rows.map strings) else unavailable c
+    | none => unavailable c
+
+structure Write extends Context where
+  content : String
+  metadata : String
+  tags : String
+  width : Nat
+  previous : Nat
+  plan : Plan
+  delta : Cell
+
+def bind (w : Write) (id : String) : Param → Cell
+  | .bank => w.bank
+  | .source => w.source
+  | .content => w.content
+  | .digest => w.plan.digest
+  | .tags => w.tags
+  | .meta => w.metadata
+  | .docId => id
+  | .size => toString w.content.utf8ByteSize
+  | .rev => toString w.plan.rev
+  | .author => str? (get w.fields "author")
+  | .message => str? (get w.fields "message")
+  | .prev => toString w.previous
+  | .delta => w.delta
+  | _ => none
+
+def abort (result : Program) : Program := .sql "ROLLBACK" [] fun _ => result
+
+def indexingFailed (c : Context) := unavailable c "provider" "document indexing failed; retry the write" 503
+
+def commit (w : Write) (id : String) : Program := .utc fun stamp => Id.run do
+  let some time := stamp | return abort (unavailable w.toContext)
+  let fields := #[w.bank, w.source, id, time, (bind w id .author).getD "", w.plan.digest,
+    w.plan.status.toString, w.retention]
+  let reply := FFI.DocWrite.reply fields w.plan.rev.toUInt64 w.content.utf8ByteSize.toUInt64
+  return .sql "COMMIT" [] fun receipt =>
+    if receipt.any (·.tag == "COMMIT") then .done ⟨200, reply⟩ else unavailable w.toContext
+
+def persist (w : Write) (initial : String) : Program :=
+  let failed := abort (unavailable w.toContext)
+  let onIndexError := fun (r : Reply) => if r.status == 503 then abort (indexingFailed w.toContext) else failed
+  let run := w.plan.effects.foldr (fun e next id =>
+    match FFI.DocWrite.sqlStep e with
+    | none => Notes.index ⟨w.bank, w.content, 0, w.metadata, w.tags⟩ id w.width onIndexError (next id)
+    | some (sql, args, mode) => Program.sql sql (args.map (bind w id)) fun result => Id.run do
+      let some r := result | return failed
+      if mode == "id" then
+        let #[#[some key]] := r.rows | return failed
+        return next key
+      if mode == "one" && r.tag != "UPDATE 1" && r.tag != "INSERT 0 1" then return failed
+      return next id) (commit w)
+  run initial
+
+def choose (c : Context) (width actual : Nat) (id hash text : String) : Program :=
+  let content := (str? (get c.fields "content")).getD ""
+  let md := get c.fields "metadata"
+  let tags := get c.fields "tags"
+  let explicitFields := !isNull md || !isNull tags
+  match decideWrite FFI.DocWrite.hashText actual (nat? (get c.fields "expected_rev")) hash text content explicitFields c.mode with
+  | .corrupt => abort (unavailable c "provider" "head integrity check failed" 500)
+  | .invalidMode => abort (indexingFailed c)
+  | .conflict e a => abort (.done (ok (FFI.DocWrite.conflict c.bank c.source c.retention e a)))
+  | .execute p =>
+    let delta := p.delta.map fun d => (FFI.DocsChunker.reverseDeltaJson d).compress
+    let tagArray := match tags with | .arr xs => pgArray (xs.filterMap str?) | _ => "{}"
+    persist ⟨c, content, if isNull md then "{}" else jsonText md, tagArray, width, actual, p, delta⟩ id
+
+def put (c : Context) (width : Nat) : Program :=
+  let key : List Cell := [c.bank, c.source]
+  let failed := abort (unavailable c)
+  .sql "BEGIN" [] fun begun =>
+    if !begun.any (·.tag == "BEGIN") then failed else
+    .sql "SELECT pg_advisory_xact_lock(hashtextextended('doc_put:' || $1::text || ':' || $2::text, 0))" key fun lock =>
+      if lock.isNone then failed else
+      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, d.original_text" ++ boundHead ++ " FOR UPDATE OF h,d") key fun result =>
+        match result.map (·.rows) with
+        | some #[] => choose c width 0 "" "" ""
+        | some #[#[some id, some rev, some hash, some text]] =>
+          match rev.toNat? with
+          | some n => if n > 0 then choose c width n id hash text else failed
+          | none => failed
+        | _ => failed
+
+def run (request : Request) : Program := .settings fun mode attested => Id.run do
+  let c : Context := ⟨request, if attested then "attested" else "unattested", mode⟩
+  let unknown := "unknown bank: " ++ c.bank
+  unless SourceContract.isValidBankId c.bank do return unavailable c "scope" unknown
+  if c.op != .list && c.source.trimAscii.isEmpty then
+    return unavailable c "malformed" "source must be a non-empty string"
+  return .connect fun ready => if !ready then unavailable c "timeout" else
+    .sql "SELECT bank_id, embedding_dim, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1" [c.bank] fun result => Id.run do
+      let some info := result | return unavailable c
+      if info.rows.isEmpty then return unavailable c "scope" (if c.op == .put then "unknown bank" else unknown)
+      let #[#[some bank, some dim, _, _]] := info.rows | return unavailable c
+      if bank != c.bank then return unavailable c
+      match c.op with
+      | .get => return read c
+      | .history | .list => return page c
+      | .put =>
+        let some n := dim.toNat? | return unavailable c
+        if n == 0 || n > 2147483647 then return unavailable c
+        return put c n
+
+end
+end ProspectaSpec.Engine.Documents

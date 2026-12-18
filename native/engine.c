@@ -4,6 +4,7 @@
 #include "pg_vector.h"
 #include "pg_pool.h"
 #include <limits.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,6 +77,12 @@ static program_t *embed_step(program_t *p, prospecta_embed_client_t *client, con
 
 int prospecta_engine_run(const engine_host_t *host, const char *op, const char *bank,
                          const void *bytes, size_t length, char **body) {
+    return prospecta_engine_run_ex(host, op, bank, bytes, length, body, false, NULL);
+}
+
+int prospecta_engine_run_ex(const engine_host_t *host, const char *op, const char *bank,
+                            const void *bytes, size_t length, char **body, bool attested, bool *structured) {
+    if (structured) *structured = false;
     *body = NULL;
     int code = 500;
     PGconn *conn = host->borrowed;
@@ -86,6 +93,7 @@ int prospecta_engine_run(const engine_host_t *host, const char *op, const char *
         const char *text = jmin_obj_get_str(effect, "text", NULL);
         bool stop = false;
         if (!strcmp(kind, "reply")) {
+            if (structured) *structured = jmin_obj_get_bool(effect, "json", false);
             const char *result = jmin_obj_get_str(effect, "body", NULL);
             if (result && (*body = strdup(result))) code = (int)jmin_obj_get_i64(effect, "status", 500);
             stop = true;
@@ -95,6 +103,19 @@ int prospecta_engine_run(const engine_host_t *host, const char *op, const char *
                 *body = strdup("database busy, try again");
                 stop = true;
             } else p = sql_step(p, conn, text, jmin_obj_get(effect, "params"));
+        } else if (!strcmp(kind, "connect")) {
+            bool ready = conn || (host->pool && prospecta_pg_pool_acquire(host->pool, &conn) == PROSPECTA_PG_POOL_OK && conn);
+            p = engine_advance(p, ready, "", NULL, 0, 0, 0);
+        } else if (!strcmp(kind, "settings")) {
+            const char *mode = getenv("PROSPECTA_DOCS_REINDEX_MODE");
+            p = engine_advance(p, attested, mode ? mode : "", NULL, 0, 0, 0);
+        } else if (!strcmp(kind, "utc")) {
+            char stamp[40] = {0};
+            time_t now = time(NULL);
+            struct tm utc;
+            bool ok = now != (time_t)-1 && gmtime_r(&now, &utc) &&
+                      strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S+00:00", &utc);
+            p = engine_advance(p, ok, ok ? stamp : "", NULL, 0, 0, 0);
         } else if (!strcmp(kind, "today")) {
             char date[11] = {0};
             prospecta_ep_retain_today_iso(date);

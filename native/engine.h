@@ -22,7 +22,12 @@ typedef struct {
     uint32_t dimension;
 } engine_host_t;
 
-/* Non-HTTP entry point. The caller owns *body (JSON on success, text on
+/* Trusted service attestation is supplied by the host, never command data.
+ * A structured failure has a JSON body even when the status is not 200. */
+int prospecta_engine_run_ex(const engine_host_t *host, const char *op, const char *bank,
+                            const void *bytes, size_t length, char **body, bool attested, bool *structured);
+
+/* Non-HTTP entry point. The caller owns *body (JSON on success or structured failure, otherwise text on
  * failure), and retains ownership of a supplied connection and its transaction. */
 int prospecta_engine_run(const engine_host_t *host, const char *op, const char *bank,
                          const void *bytes, size_t length, char **body);

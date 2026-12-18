@@ -104,6 +104,50 @@ def test_standalone_memory(fresh_db, client):
         provider.close()
 
 
+def test_standalone_documents(fresh_db, client):
+    from tests.test_native_ep_lookup import _MockEmbedServer
+
+    provider = _MockEmbedServer(dims=3)
+    env = {'ENGINE_FIXTURE_DB': fresh_db, 'ENGINE_FIXTURE_EMBED_URL': provider.base_url}
+
+    def call(op, status=200, **payload):
+        raw = subprocess.check_output([client, op, 'trial', json.dumps(payload)], env=env, text=True)
+        code, body = raw.split('\n', 1)
+        assert int(code) == status, body
+        return json.loads(body)
+
+    def write(text):
+        return call('docs.put', source='guide', content=text, expected_rev=1)
+
+    try:
+        call('banks.create', bank_id='trial', embedding_dim=3)
+        first = call('docs.put', source='guide', content='Copper\nα\n', expected_rev=0,
+                     tags=['a,b', 'quoted"'], retention='attested')
+        assert first['retention'] == 'unattested'
+        key = first['result']['document_id']
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(write, ['Amber beacon ' + str(i) for i in range(4)]))
+        assert sorted(o['status'] for o in outcomes) == ['conflict'] * 3 + ['ok']
+        assert len(provider.requests) == 2
+        assert call('docs.get', source='guide', rev=1, offset=2, limit=1)['doc']['content'] == 'α\n'
+        assert call('docs.list', prefix='gu')['docs'][0]['document_id'] == key
+        hist = call('docs.history', source='guide')['history']
+        assert [v['rev'] for v in hist] == [2, 1]
+        provider._dims = 4
+        failed = call('docs.put', status=503, source='guide', content='Rejected', expected_rev=2)
+        assert failed['status'] == 'unavailable'
+        assert call('docs.get', source='guide')['doc']['rev'] == 2
+        hit, = call('notes.lookup', questions=['beacon'])['results'][0]['results']
+        assert hit['document_id'] == key and hit['content'].startswith('Amber beacon')
+        assert not call('notes.lookup', questions=['Copper'])['results'][0]['results']
+        env['PROSPECTA_DOCS_REINDEX_MODE'] = 'none'
+        assert call('docs.put', source='guide', content='Archived', expected_rev=2)['result']['rev'] == 3
+        assert not call('notes.lookup', questions=['beacon'])['results'][0]['results']
+        assert call('docs.get', source='guide', rev=1)['doc']['content'] == 'Copper\nα\n'
+    finally:
+        provider.close()
+
+
 def test_direct_engine(fresh_db, client):
     def invoke(op, status=200, default_bank='trial', **payload):
         result = subprocess.run([client, op, default_bank, json.dumps(payload)], check=True,

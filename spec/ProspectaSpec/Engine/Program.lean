@@ -25,6 +25,10 @@ def failure (msg : String) (status := 500) : Reply := ⟨status, msg⟩
 inductive Program where
   | done (reply : Reply)
   | sql (text : String) (params : List Cell) (next : Option Result → Program)
+  | structured (status : Nat) (json : String)
+  | settings (next : String → Bool → Program)
+  | connect (next : Bool → Program)
+  | utc (next : Option String → Program)
   | today (next : Option String → Program)
   | embed (texts : List String) (width : Nat) (next : Option (List String) → Program)
   | dimension (sample : String) (next : Option Nat → Program)

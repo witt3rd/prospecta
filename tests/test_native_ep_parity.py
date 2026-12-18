@@ -143,7 +143,6 @@ int main(int argc, char **argv) {
         str(NATIVE / "embed_client.c"),
         str(NATIVE / "engine.c"),
         str(NATIVE / "ep_retain_crypto.c"),
-        str(NATIVE / "ep_retain_db.c"),
         str(NATIVE / "ep_lookup.c"),
         str(NATIVE / "ep_parity.c"),
         f"-L{CORE_SO.parent}",

@@ -56,21 +56,30 @@ def decide (n : Note) (rows : Array Row) : Option Decision := do
     source.getD "", hash, tags, md]
   return decideRetain n.source n.digest (some row)
 
+/-- Documents index verbatim text. Notes index the projected body, with its
+    offset in the original text. The insertion and receipt checks are shared. -/
+structure IndexInput where
+  bank : String
+  body : String
+  offset : Nat
+  metadata : String
+  tags : String
+
 def chunkSql := "INSERT INTO memory_items (bank_id, document_id, content, original_chunk, embedding, metadata, tags, update_mode, llm_generated, kind, ordinal, char_start, char_end) VALUES ($1, $2::uuid, $3, $4, $5::vector, $6::jsonb, $7::text[], $8, FALSE, 'chunk', $9::int, $10::int, $11::int)"
 
-def insertChunks (n : Note) (id : String) (chunks : List ParagraphChunk) (finish : Finish)
+def insertChunks (n : IndexInput) (id : String) (chunks : List ParagraphChunk) (finish : Finish)
     (next : Program) (vectors : Option (List String)) : Program := Id.run do
   let err := finish (failure "embedding failed" 503)
   let some vs := vectors | return err
   unless vs.length == chunks.length do return err
-  let off := n.projection.offset
+  let off := n.offset
   return (chunks.zip vs).foldr (fun (c, v) tail =>
     query chunkSql [n.bank, id, c.content, c.content, v, n.metadata, n.tags, "append",
       toString c.ordinal, toString (off + c.charStart), toString (off + c.charEnd)] "failed to insert memory_item"
       (fun r => if r.tag == "INSERT 0 1" then tail else finish (failure "chunk insert not confirmed")) finish) next
 
-def index (n : Note) (id : String) (dim : Nat) (finish : Finish) (next : Program) : Program :=
-  match chunkParagraphs n.projection.body with
+def index (n : IndexInput) (id : String) (dim : Nat) (finish : Finish) (next : Program) : Program :=
+  match chunkParagraphs n.body with
   | .error _ => finish (failure "chunking failed")
   | .ok [] => next
   | .ok chunks => .embed (chunks.map (·.content)) dim (insertChunks n id chunks finish next)
@@ -96,7 +105,7 @@ def persist (n : Note) (dim : Nat) (today : String) (finish : Finish) (d : Decis
   let success := fun id => finish ⟨200, FFI.Retain.reply id d.status⟩
   let run := d.effects.foldr (fun effect next id =>
     match FFI.Retain.sqlStep effect with
-    | none => index n id dim finish (next id)
+    | none => index ⟨n.bank, n.projection.body, n.projection.offset, n.metadata, n.tags⟩ id dim finish (next id)
     | some (sql, args, mode) => query sql (args.map (bind n today id)) "failed to persist note" (fun r =>
         if mode == "id" then match r.rows with
           | #[#[some key]] => next key

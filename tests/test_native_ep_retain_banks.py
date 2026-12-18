@@ -23,7 +23,6 @@ _EP_H = _NATIVE_DIR / "ep_retain_banks.h"
 _EP_BANKS_C = _NATIVE_DIR / "ep_banks.c"
 _EP_RETAIN_C = _NATIVE_DIR / "ep_retain.c"
 _EP_RETAIN_CRYPTO_C = _NATIVE_DIR / "ep_retain_crypto.c"
-_EP_RETAIN_DB_C = _NATIVE_DIR / "ep_retain_db.c"
 _BUILD_CORE_SH = _REPO_ROOT / "scripts" / "build_core.sh"
 
 
@@ -427,7 +426,7 @@ class _MockEmbedServer:
 
 class TestNativeEpRetainBanksArtifacts(unittest.TestCase):
     def test_required_sources_exist(self) -> None:
-        for path in (_EP_H, _EP_BANKS_C, _EP_RETAIN_C, _EP_RETAIN_CRYPTO_C, _EP_RETAIN_DB_C):
+        for path in (_EP_H, _EP_BANKS_C, _EP_RETAIN_C, _EP_RETAIN_CRYPTO_C):
             self.assertTrue(path.is_file(), f"missing {path}")
 
 
@@ -487,7 +486,6 @@ class TestNativeEpRetainBanks(unittest.TestCase):
             str(_NATIVE_DIR / "embed_client.c"),
             str(_NATIVE_DIR / "http_server.c"),
             str(_EP_RETAIN_CRYPTO_C),
-            str(_EP_RETAIN_DB_C),
             str(_NATIVE_DIR / "engine.c"),
             str(_EP_BANKS_C),
             str(_EP_RETAIN_C),

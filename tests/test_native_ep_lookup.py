@@ -535,7 +535,6 @@ class TestNativeEpLookup(unittest.TestCase):
             str(_NATIVE_DIR / "engine.c"),
             str(_NATIVE_DIR / "ep_retain_crypto.c"),
             str(_NATIVE_DIR / "http_server.c"),
-            str(_NATIVE_DIR / "ep_retain_db.c"),
             str(_EP_C),
             f"-Wl,-rpath,{core_dir}",
             f"-L{core_dir}",
@@ -852,7 +851,7 @@ class TestNativeEpLookup(unittest.TestCase):
             if "FROM doc_heads h JOIN documents d" in sql:
                 if not state["exists"]:
                     return {"cols": ["document_id", "head_rev", "content_hash", "size_bytes", "metadata", "tags", "created_at", "updated_at", "original_text", "versioned"], "rows": []}
-                if "d.versioned" in sql:
+                if "FOR UPDATE" not in sql:
                     return {
                         "cols": ["document_id", "head_rev", "content_hash", "size_bytes", "metadata", "tags", "created_at", "updated_at", "original_text", "versioned"],
                         "rows": [[
