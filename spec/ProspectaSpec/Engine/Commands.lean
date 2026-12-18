@@ -1,7 +1,7 @@
 module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Ledger
-public import ProspectaSpec.Engine.Search
+public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Documents
 public import ProspectaSpec.Engine.Dreaming
 public import VbmLlm.Wire
@@ -17,6 +17,7 @@ inductive Command where
   | docs (request : Documents.Request)
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
+  | expand (input : Expansion.Input)
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
 
@@ -25,6 +26,7 @@ def execute (env : Banks.Environment) : Command → Program
   | .docs request => Documents.run request
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
+  | .expand input => Expansion.run input
   | .banks operation => Banks.run env operation
   | .ledger fallback operation => Ledger.run fallback operation
 
@@ -97,6 +99,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
   | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
   | "notes.retain" => return .retain (← Notes.decode (body ()) bank false)
+  | "notes.expand" => return .expand (← Expansion.decode (body ()) bank)
   | "notes.ask" => return .lookup (← Search.decode (← Search.alias (body ()) true) bank true)
   | "notes.search" | "notes.recall" => return .lookup (← Search.decode (← Search.alias (body ()) false) bank)
   | "notes.lookup" => return .lookup (← Search.decode (body ()) bank)

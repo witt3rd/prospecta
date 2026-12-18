@@ -177,6 +177,10 @@ static void handle_recall(const prospecta_http_request_t *req, prospecta_http_re
     retrieval(req, res, data, "notes.recall");
 }
 
+static void handle_expand(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {
+    retrieval(req, res, data, "notes.expand");
+}
+
 static void handle_ask(const prospecta_http_request_t *req, prospecta_http_response_t *res, void *data) {
     retrieval(req, res, data, "notes.ask");
 }
@@ -800,6 +804,7 @@ int prospecta_ep_parity_register(
     if (prospecta_http_server_route(srv, "POST", "/search", handle_search, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/recall", handle_recall, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/ask", handle_ask, ctx) != 0) return -1;
+    if (prospecta_http_server_route(srv, "POST", "/expand", handle_expand, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/epochs/put", handle_epoch_put, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/epochs/get", handle_epoch_get, ctx) != 0) return -1;
     if (prospecta_http_server_route(srv, "POST", "/ghost-probe", handle_ghost_probe, ctx) != 0) return -1;

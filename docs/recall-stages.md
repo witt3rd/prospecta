@@ -156,6 +156,28 @@ All configurable; the first that applies:
   `openrouter/deepseek/deepseek-v4-flash-0731`, or any model on a non-zero-data-retention key, set
   `PROSPECTA_QUERY_WRITER_MODEL`; Prospecta does not enforce zero data retention, the deployment's key does.
 
+## Standalone engine: automatic recall
+
+`notes.expand` and `POST /expand` accept `{"prompt":"check AX77","agent_last":"..."}` for chat or
+`{"task":{"title":"Check AX77","ask":"Locate the decision","project":"garden"}}` for a task.
+Use `bank`, `allowed_projects`, `allowed_audience_keys`, `metadata_filter`, `excluded_sources`,
+`include_superseded`, `date_from` and `date_to` to constrain retrieval. The top-level `project` sets
+ordering, not authorization. This command returns `searches`, `queries`, `items` and a numbered `block`;
+it never synthesizes an answer. `notes.lookup` retains its existing direct task-lookup semantics.
+
+Chat gating uses the opt-in `PROSPECTA_DECISION_URL`. Tasks bypass the gate. For query generation set
+`PROSPECTA_QUERY_WRITER_URL` (full chat-completions URL), `PROSPECTA_QUERY_WRITER_MODEL` and optionally
+`PROSPECTA_QUERY_WRITER_API_KEY`. Enabling these transports sends the prompt and, for chat, the previous
+assistant turn to the configured providers. A missing or failed gate allows expansion. A missing or failed
+writer uses one prompt search; a reply filtered down to no usable terms or queries skips recall. Inspect
+`skipped_reason`, `fallbacks`, `late` and `deadline_hit`. Provider errors are not proof of no matches.
+
+The server runs child searches concurrently up to the configured concurrency and pool size. A caller
+supplying only a borrowed connection runs them serially. `deadline` is in seconds; the default is 7.
+The engine budgets provider calls and drops late searches. Cleanup and final authorization checks can
+extend elapsed time beyond that budget. It rechecks bank settings and selected rows after joining;
+stale evidence is refused rather than returned. These checks establish source identity, not claim support.
+
 ## Mode 1 settings (`expansion`, `stage0_gate`)
 
 `Memory.expand_and_recall(prompt, kind="chat" | "task", ...)` and `Memory.recall_for_task(...)`

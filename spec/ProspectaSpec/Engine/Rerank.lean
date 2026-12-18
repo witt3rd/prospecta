@@ -21,9 +21,9 @@ def request (model q : String) (texts : List String) : String :=
   jsonText (.obj [("model", .str model), ("query", .str q), ("documents", .arr (texts.map Value.str)),
     ("top_n", .num (OpenAI.natNumber texts.length))])
 
-/-- Calibrated scores are decimal values in [0,1]. Refuse exponents outside
+/-- Decode a nonnegative decimal exactly. Refuse exponents outside
     the finite binary64 wire range before constructing a power of ten. -/
-def score (n : Number) (divisor : Nat := 1) : Option ExactRat := do
+def decimal (n : Number) : Option ExactRat := do
   guard (!n.neg)
   let exponent := match n.exp with
     | none => 0
@@ -31,7 +31,10 @@ def score (n : Number) (divisor : Nat := 1) : Option ExactRat := do
   guard (exponent ≤ 340)
   let .ok j := Compat.Json.parse (jsonText (.num n)) | none
   let .ok s := FFI.Codec.decodeExactRat j | none
-  let normalized := ExactRat.divNat s divisor
+  return s
+
+def score (n : Number) (divisor : Nat := 1) : Option ExactRat := do
+  let normalized := ExactRat.divNat (← decimal n) divisor
   guard (inUnitInterval normalized)
   return normalized
 
@@ -67,10 +70,10 @@ def batches (post : Remote) (cfg : RerankConfig) (model q : String) (failed : Pr
       | none => failed
       | some part => batches post cfg model q failed next rest (scores ++ part)) (cfg.retries.getD 1).toNat
 
-def cut (cfg : RerankConfig) (hits : List Hit) (scores : Scores) : List Hit :=
+def cut (cfg : RerankConfig) (hits : List Hit) (scores : Scores) (automatic : Bool) : List Hit :=
   let indexed := scores.zipIdx.map fun (s,i) => (i,s.1)
   let out := rerankCut (hits.map stageItem) indexed (cfg.minScore.getD defaultRerankMinScore)
-    (cfg.topN.getD defaultRerankTopN).toNat cfg.deduplicateNearCopies
+    (if automatic then hits.length else (cfg.topN.getD defaultRerankTopN).toNat) cfg.deduplicateNearCopies
   out.order.filterMap fun i => do
     let h ← hits[i]?
     let (_, n) ← scores[i]?
@@ -79,7 +82,7 @@ def cut (cfg : RerankConfig) (hits : List Hit) (scores : Scores) : List Hit :=
 abbrev Ranked := List Hit → Option String → Program
 
 def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (depth : Option RecallDepth) (query : String) (hits : List Hit)
-    (next : Ranked) : Program := Id.run do
+    (next : Ranked) (automatic := false) : Program := Id.run do
   if hits.isEmpty || isDateOnly (hits.map stageItem) then return next hits none
   let .ok cfg := FFI.Stages.parseRerankSection (config.getObjValD "rerank")
     | return next hits (some "invalid_rerank_config")
@@ -93,7 +96,7 @@ def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (
       (poolMinRel depth cfg.minRelScore bankDepth) hits
     let texts := (pool.map stageItem).map fun it => it.header ++ "\n" ++ it.evidence
     let parts := splitBatches estimateTokens (rerankBatchTokens - estimateTokens q) texts
-    return batches post cfg model q (next hits (some "reranker_failed")) (fun scores => next (cut cfg pool scores) none) parts []
+    return batches post cfg model q (next hits (some "reranker_failed")) (fun scores => next (cut cfg pool scores automatic) none) parts []
 
 end
 end ProspectaSpec.Engine.Rerank

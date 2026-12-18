@@ -30,12 +30,12 @@ private def hit (r : Row) : Option Hit := do
   let .ok md := parseFast (r[5]!.getD "{}").toUTF8 | none
   let field := fun k => VbmLlm.str? (VbmLlm.get md k)
   return {
-    document := ← r[1]!, source := r[2]!.getD "", content := ← r[4]!, date := r[6]!,
+    itemId := ← r[0]!, document := ← r[1]!, source := r[2]!.getD "", content := ← r[4]!, date := r[6]!,
     person := field "person", kind := field "kind", recordId := field "record_id", project := field "project",
     revision := revision (VbmLlm.get md "revision"), score, snippet := r[11]!,
     why := Cited.matchKind r[9]!.isSome r[8]!.isSome r[7]!.isSome r[12]!.isSome }
 
-private def common (h : Hit) : List (String × Value) :=
+public def common (h : Hit) : List (String × Value) :=
   [("created_on", opt h.date), ("match_kind", opt (h.why.map Cited.MatchKind.toString)),
    ("exact_snippet", opt h.snippet), ("relevance_score", .num (h.relevance.getD h.score))]
 

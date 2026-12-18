@@ -45,7 +45,7 @@ theorem bound_quote (hits : List Hit) (text quote : String) (number : Nat) (c : 
 def parseClaim (hits : List Hit) (v : Value) : Option Claim := do
   bind hits (← str? (get v "text")) (← str? (get v "quote")) (← nat? (get v "n"))
 
-def completion (body : String) : Option (List Value) := do
+def completedJson (body : String) : Option Value := do
   let .ok raw := parseFast body.toUTF8 | none
   guard (isNull (get raw "error"))
   let .ok response := OpenAI.decode raw | none
@@ -54,7 +54,10 @@ def completion (body : String) : Option (List Value) := do
   guard (choice.finishReason == some "stop" && choice.message.refusal.isNone && choice.message.toolCalls.isEmpty)
   let content ← choice.message.content
   let .ok value := parseFast content.toUTF8 | none
-  let .arr claims := get value "claims" | none
+  return value
+
+def completion (body : String) : Option (List Value) := do
+  let .arr claims := get (← completedJson body) "claims" | none
   return claims
 
 def decode (hits : List Hit) (body : String) : Option (List Claim) :=

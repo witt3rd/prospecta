@@ -29,6 +29,8 @@ structure Request where
   depth : Option RecallDepth
   config : Compat.Json := .null
   authorization : Array Row := #[]
+  exact : Cell := none
+  automatic : Bool := false
 
 def alias (raw : Value) (answer : Bool) : Except String Value := do
   let .obj fields := raw | throw "request body must be a JSON object"
@@ -74,7 +76,7 @@ def decode (raw : Value) (fallback : String) (answer := false) : Except String R
     str? (get v "date_from"), str? (get v "date_to"), excluded,
     get v "include_superseded" == .bool true, if isNull scope then none else some (jsonText scope),
     get v "explain" == .bool true, answer, str? (get raw "reranker_model"), gate, threshold,
-    str? (get raw "decision_model"), depth, .null, #[]⟩
+    str? (get raw "decision_model"), depth, .null, #[], none, false⟩
 
 def finish (r : Reply) : Program :=
   query "ROLLBACK" [] "failed to close lookup" fun _ => .done r
@@ -112,8 +114,12 @@ def guarded (r : Request) (rows : Array Row) : Remote := fun service payload tim
 def search (r : Request) (q : String) (window : Bool) (dim : Nat) (vector : Cell)
     (next : Array Row → Program) : Program :=
   let params : List Cell := [some r.bank, some q, r.lo, r.hi, r.excluded, some (toString r.superseded), r.scope,
-    some (toString (if r.answer then max 50 (candidatePool r.limit) else candidatePool r.limit))] ++ (if vector.isSome then [vector] else [])
-  let sql := Postgres.render (makePlan window q (if vector.isSome then dim else 0))
+    some (toString (if r.automatic then 50 else if r.answer then max 50 (candidatePool r.limit) else candidatePool r.limit))] ++ (if vector.isSome then [vector] else [])
+  let plan := makePlan window q (if vector.isSome then dim else 0)
+  let (sql, params) := match r.exact with
+    | some terms => if window then (Postgres.render plan, params) else
+        (Postgres.renderWithExact plan (if vector.isSome then "$10" else "$9"), params ++ [some terms])
+    | none => (Postgres.render plan, params)
   let run := query sql params "lookup query failed" (fun rows => next rows.rows) finish
   if vector.isNone then run else
     query "SET LOCAL hnsw.iterative_scan = relaxed_order" [] "failed to configure search" (fun _ =>
@@ -122,18 +128,30 @@ def search (r : Request) (q : String) (window : Bool) (dim : Nat) (vector : Cell
 def classifySql := "SELECT numnode(websearch_to_tsquery('english', $1)) = 0, numnode(websearch_to_tsquery('simple', $2)) = 0"
 
 def askOne (r : Request) (dim : Nat) (q : String) (next : Array Row → Bool → Program) : Program :=
-  query classifySql [q, q] "failed to classify stage1 query" (fun result => Id.run do
-    let #[#[some stem, some simple]] := result.rows | return finish (failure "invalid query classification")
-    unless ["t", "f"].contains stem && ["t", "f"].contains simple do
+  let sql := if r.exact.isSome then classifySql ++ ", numnode(websearch_to_tsquery('simple', $3)) = 0" else classifySql
+  let args : List Cell := [some q, some q] ++ (if r.exact.isSome then [r.exact] else [])
+  query sql args "failed to classify stage1 query" (fun result => Id.run do
+    let #[row] := result.rows | return finish (failure "invalid query classification")
+    unless row.size == args.length && row.all (fun x => x == some "t" || x == some "f") do
       return finish (failure "invalid query classification")
-    let mode := classify (stem == "t") (simple == "t") (r.lo.isSome || r.hi.isSome)
+    -- db/queries.py:_stage1_mode: exact terms can carry searchable words even
+    -- when the natural-language query itself is a stop word or punctuation.
+    let mode := if row[2]?.join == some "f" then Mode.text else
+      classify (row[0]?.join == some "t") (row[1]?.join == some "t") (r.lo.isSome || r.hi.isSome)
     match mode with
     | .skip => return next #[] false
     | .window => return search r q true dim none (fun v => next v false)
     | .text =>
-      return .embed [q] dim (fun vectors =>
+      let resume := fun (vectors : Option (List String)) =>
         let vector := vectors.bind List.head?
-        search r q false dim vector (fun v => next v vector.isNone))) finish
+        search r q false dim vector (fun v => next v vector.isNone)
+      if !r.automatic then return .embed [q] dim resume
+      return query "ROLLBACK" [] "failed to close classification" fun _ =>
+        .embed [q] dim fun vectors =>
+          query "BEGIN" [] "failed to reopen search" fun _ =>
+            .sql bankSql [r.bank] fun info =>
+              if info.map (·.rows) == some r.authorization then resume vectors
+              else finish (failure "bank policy changed" 503)) finish
 
 structure Selection where
   hits : List Hit

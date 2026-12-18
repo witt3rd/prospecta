@@ -138,5 +138,24 @@ theorem accepted_claim_has_passage (hits : List Lookup.Hit) (raw : String) (clai
   obtain ⟨n, _, bound⟩ := Option.bind_eq_some_iff.mp p
   exact Answer.bound_quote hits text quote n c bound
 
+-- skills/recall/SKILL.md §1: "A task is never gated". This is the actual
+-- dispatch branch, not only the interpretation of a hypothetical verdict.
+theorem task_bypasses_gate (p : Expansion.Plan) (task : p.input.task = true) :
+    Expansion.gate p = Expansion.write p [] := by simp [Expansion.gate, task]
+
+-- docs/postgres-hybrid.md, Mode 1 point 4: every search has the same
+-- metadata scope and exclusions. Dates may differ, never the bank or ACL.
+theorem child_scope (p : Expansion.Plan) (s : Expand.SearchSpec) :
+    let r := Expansion.restrict p s
+    r.bank = p.base.bank ∧ r.scope = p.base.scope ∧ r.excluded = p.base.excluded ∧
+    r.superseded = p.base.superseded ∧ r.authorization = p.base.authorization := by
+  simp [Expansion.restrict]
+
+-- A failed or malformed join must not become an authoritative empty result.
+theorem missing_results_degrade (p : Expansion.Plan) (specs : List Expand.SearchSpec)
+    (issues : List String) (rows : Array Row) (h : rows.size ≠ specs.length) :
+    Expansion.joined p specs issues rows = Expansion.degraded "parallel_search_unavailable" := by
+  simp [Expansion.joined, h]
+
 end
 end ProspectaSpec.Engine

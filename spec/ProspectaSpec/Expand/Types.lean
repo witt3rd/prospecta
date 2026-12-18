@@ -402,10 +402,10 @@ def applyCollapses (ordered : List MergedAcc) (collapses : List (Nat × Nat)) :
     | _, _ => acc) ordered
 
 /-- Pure specification of `prospecta/_expand.py:merge_records`. -/
-def mergeRecords (perSearch : List (Nat × List MergeRecordInput))
+def mergeWinners (perSearch : List (Nat × List MergeRecordInput))
     (nearCopyJaccard : ExactRat := defaultNearCopyJaccard)
     (vectors : Option (List (String × List Int)) := none)
-    (nearCopyCosine : ExactRat := defaultNearCopyCosine) : List MergedOutput :=
+    (nearCopyCosine : ExactRat := defaultNearCopyCosine) : List MergedAcc :=
   let sortedSearches := SortText.sortBy (fun a b => a.1 < b.1) perSearch
   let best := sortedSearches.foldl (fun acc (n, items) =>
     items.foldl (fun acc' it => upsertMerged n it acc') acc) []
@@ -437,18 +437,21 @@ def mergeRecords (perSearch : List (Nat × List MergeRecordInput))
       else
         (survivors0, ordered1)
     | none => (survivors0, ordered1)
-  survivors.filterMap (fun idx =>
-    match (ordered2[idx]? : Option MergedAcc) with
-    | none => none
-    | some (m : MergedAcc) =>
-      some {
+  survivors.filterMap (fun idx => ordered2[idx]?)
+
+def mergeRecords (perSearch : List (Nat × List MergeRecordInput))
+    (nearCopyJaccard : ExactRat := defaultNearCopyJaccard)
+    (vectors : Option (List (String × List Int)) := none)
+    (nearCopyCosine : ExactRat := defaultNearCopyCosine) : List MergedOutput :=
+  (mergeWinners perSearch nearCopyJaccard vectors nearCopyCosine).map fun m =>
+      {
         documentId := m.item.documentId
         source := m.item.source
         relevanceScore := m.score
         foundBy := m.foundBy
         collapsedIds := m.collapsed.map Prod.fst
         collapsedSources := (m.collapsed.map Prod.snd).eraseDups
-      })
+      }
 
 end ProspectaSpec.Expand
 

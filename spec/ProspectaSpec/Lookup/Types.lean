@@ -25,6 +25,7 @@ structure Hit where
   score : LeanJson.Number
   relevance : Option LeanJson.Number := none
   person : Option String := none
+  itemId : String := ""
 
 def Hit.key (h : Hit) : Key :=
   match h.kind, h.recordId with
@@ -47,10 +48,11 @@ def header (s : String) := (s.replace "\r" " ").replace "\n" " "
 
 def indent (s : String) : String := "    " ++ s.replace "\n" "\n    "
 
-def evidence (h : Hit) (own : String) (n : Nat) : String := Id.run do
+def evidence (h : Hit) (own : String) (n : Nat) (found := "1") (similar := 0) : String := Id.run do
   let mut line := s!"[{n}] source={header h.source} | date={h.date.getD "unknown"} | kind={header h.kindLabel}"
   if let some m := h.why then line := line ++ " | match=" ++ m.toString
-  line := line ++ " | found_by=1"
+  line := line ++ " | found_by=" ++ found
+  if similar > 0 then line := line ++ s!" | similar={similar}"
   if let some project := h.project then
     if !own.isEmpty && project != own then line := line ++ s!" | project={header project} (another project)"
   if let some snippet := h.snippet then

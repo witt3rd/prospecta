@@ -66,11 +66,13 @@ def fusion := r#"fused AS (
  NULL::bigint AS date_rank FROM fused f JOIN memory_items c ON c.id = f.id JOIN documents d ON d.id = c.document_id
  ORDER BY f.rrf_score DESC, c.id"#
 
-def render (p : Plan) :=
+def renderWithExact (p : Plan) (exactParam : String) :=
   if p.window then windowSql else
-  "WITH q AS (SELECT " ++ stem p.web ++ " AS stem, websearch_to_tsquery('simple', $2) AS exact), " ++
+  "WITH q AS (SELECT " ++ stem p.web ++ " AS stem, websearch_to_tsquery('simple', " ++ exactParam ++ ") AS exact), " ++
   "semantic_hits AS (" ++ semantic p.width ++ "), stemmed_hits AS (" ++ lexical false ++
   "), exact_hits AS (" ++ lexical true ++ "), " ++ fusion
+
+def render (p : Plan) := renderWithExact p "$2"
 
 end
 end ProspectaSpec.Lookup.Postgres
