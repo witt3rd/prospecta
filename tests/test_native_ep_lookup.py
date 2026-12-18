@@ -547,6 +547,7 @@ class TestNativeEpLookup(unittest.TestCase):
             str(_NATIVE_DIR / "pg_pool.c"),
             str(_NATIVE_DIR / "embed_client.c"),
             str(_NATIVE_DIR / "http_server.c"),
+            str(_NATIVE_DIR / "ep_retain_db.c"),
             str(_EP_C),
             f"-Wl,-rpath,{core_dir}",
             f"-L{core_dir}",
@@ -903,6 +904,16 @@ class TestNativeEpLookup(unittest.TestCase):
         embed_srv = _MockEmbedServer(dims=3)
         pg, pool, embed_client, srv, _ctx, port = self._start_stack(pg_handler, embed_url=embed_srv.base_url)
         try:
+            # An invalid vector width must fail the write, not report an indexed head.
+            embed_srv._dims = 4
+            st, failed = self._http_post(port, '/docs/put', {
+                'bank': 'docs-bank', 'source': 'guide.md', 'content': v1_text, 'expected_rev': 0})
+            self.assertEqual((st, failed['status']), (503, 'unavailable'))
+            self.assertEqual(state['inserted_chunks'], [])
+            # The mock PG protocol does not implement transactional storage.
+            state.update(exists=False, head_rev=0, deleted_chunks=0)
+            embed_srv._dims = 3
+            embed_srv.requests.clear()
             # POST /docs/put v1 (created)
             st, p1 = self._http_post(
                 port,

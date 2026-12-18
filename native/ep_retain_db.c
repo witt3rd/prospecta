@@ -382,13 +382,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     const char *doc_meta = (input->doc_metadata_json != NULL && input->doc_metadata_json[0] != '\0')
         ? input->doc_metadata_json
         : "{}";
-    const char *item_meta = (input->item_metadata_json != NULL && input->item_metadata_json[0] != '\0')
-        ? input->item_metadata_json
-        : "{}";
-    const char *update_mode = (input->update_mode != NULL && input->update_mode[0] != '\0')
-        ? input->update_mode
-        : "append";
-
     char *owned_tags_arr = NULL;
     const char *tags_arr = input->tags_pg_array;
     if (tags_arr == NULL || tags_arr[0] == '\0') {
@@ -413,7 +406,7 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     const char *chk_params[2] = {input->bank_id, input->content_hash};
     PGresult *chk = PQexecParams(
         conn,
-        "SELECT id::text, source FROM documents WHERE bank_id = $1 AND content_hash = $2",
+        "SELECT id::text, source FROM documents WHERE bank_id = $1 AND content_hash = $2 AND NOT versioned",
         2, NULL, chk_params, NULL, NULL, 0
     );
     if (!exec_pg_ok(chk, PGRES_TUPLES_OK)) {
@@ -532,7 +525,7 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     const char *del_prior_params[3] = {input->bank_id, input->source, out_result->document_id};
     PGresult *del_prior = PQexecParams(
         conn,
-        "DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid",
+        "DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned",
         3, NULL, del_prior_params, NULL, NULL, 0
     );
     if (!exec_pg_ok(del_prior, PGRES_COMMAND_OK)) {
@@ -548,6 +541,24 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         out_result->replaced = true;
     }
     PQclear(del_prior);
+
+    prospecta_retain_db_status_t status = prospecta_insert_document_chunks(
+        conn, embed_client, input, tags_arr, out_result);
+    free(owned_tags_arr);
+    return status;
+}
+
+prospecta_retain_db_status_t prospecta_insert_document_chunks(
+    PGconn *conn, prospecta_embed_client_t *embed_client,
+    const prospecta_retain_db_input_t *input, const char *tags_arr,
+    prospecta_retain_db_result_t *out_result
+) {
+    const char *item_meta = (input->item_metadata_json != NULL && input->item_metadata_json[0] != '\0')
+        ? input->item_metadata_json
+        : "{}";
+    const char *update_mode = (input->update_mode != NULL && input->update_mode[0] != '\0')
+        ? input->update_mode
+        : "append";
 
     /* 4. Chunk body via Lean DocsChunker */
     const char *body = input->body != NULL ? input->body : input->content;
@@ -566,7 +577,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         &chunk_err
     );
     if (cst != PROSPECTA_RETAIN_DB_OK) {
-        free(owned_tags_arr);
         set_result_error(out_result, cst, chunk_err ? chunk_err : "chunking failed");
         free(chunk_err);
         return out_result->status;
@@ -574,7 +584,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     free(chunk_err);
 
     if (chunk_count == 0u) {
-        free(owned_tags_arr);
         out_result->status = PROSPECTA_RETAIN_DB_OK;
         return PROSPECTA_RETAIN_DB_OK;
     }
@@ -582,7 +591,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     /* 5. Batch-embed chunks */
     if (embed_client == NULL) {
         prospecta_retain_chunks_free(chunks, chunk_count);
-        free(owned_tags_arr);
         set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_EMBED, "embed_client is required to embed chunks");
         return out_result->status;
     }
@@ -590,7 +598,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     const char **texts = calloc(chunk_count, sizeof(*texts));
     if (texts == NULL) {
         prospecta_retain_chunks_free(chunks, chunk_count);
-        free(owned_tags_arr);
         set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_OOM, "out of memory allocating text array");
         return out_result->status;
     }
@@ -606,7 +613,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         char *msg = dup_fmt("embedding failed: ", eres.error_message ? eres.error_message : prospecta_embed_status_str(est));
         prospecta_embed_result_free(&eres);
         prospecta_retain_chunks_free(chunks, chunk_count);
-        free(owned_tags_arr);
         set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_EMBED, msg ? msg : "embedding failed");
         free(msg);
         return out_result->status;
@@ -615,7 +621,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
     if (eres.count != chunk_count || eres.dims == 0u || eres.vectors == NULL) {
         prospecta_embed_result_free(&eres);
         prospecta_retain_chunks_free(chunks, chunk_count);
-        free(owned_tags_arr);
         set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_EMBED, "embedder returned mismatched vector count or zero dims");
         return out_result->status;
     }
@@ -628,7 +633,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         );
         prospecta_embed_result_free(&eres);
         prospecta_retain_chunks_free(chunks, chunk_count);
-        free(owned_tags_arr);
         set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_EMBED, errbuf);
         return out_result->status;
     }
@@ -641,7 +645,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         if (vec_lit == NULL) {
             prospecta_embed_result_free(&eres);
             prospecta_retain_chunks_free(chunks, chunk_count);
-            free(owned_tags_arr);
             set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_OOM, "failed to format embedding vector");
             return out_result->status;
         }
@@ -685,7 +688,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
             if (ins_item != NULL) PQclear(ins_item);
             prospecta_embed_result_free(&eres);
             prospecta_retain_chunks_free(chunks, chunk_count);
-            free(owned_tags_arr);
             set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to insert memory_item");
             free(msg);
             return out_result->status;
@@ -696,7 +698,6 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
 
     prospecta_embed_result_free(&eres);
     prospecta_retain_chunks_free(chunks, chunk_count);
-    free(owned_tags_arr);
     out_result->status = PROSPECTA_RETAIN_DB_OK;
     return PROSPECTA_RETAIN_DB_OK;
 }

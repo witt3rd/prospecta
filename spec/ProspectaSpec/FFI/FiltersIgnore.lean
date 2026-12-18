@@ -203,4 +203,12 @@ public def leanResolveReindexMode (reqJson : String) : String :=
     | .ok j => j.compress
     | .error err => errJson err
 
+@[export prospecta_lean_index_action]
+public def leanIndexAction (mode : String) (changed : Bool) : UInt8 :=
+  match indexAction (resolveReindexMode none (some mode)) changed with
+  | .reject => 0
+  | .keep => 1
+  | .clear => 2
+  | .replace => 3
+
 end ProspectaSpec.FFI.FiltersIgnore

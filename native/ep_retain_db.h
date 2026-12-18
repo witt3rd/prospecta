@@ -139,6 +139,12 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
  */
 void prospecta_retain_db_result_free(prospecta_retain_db_result_t *result);
 
+/* Caller owns the transaction and initializes result.document_id. Roll back on failure. */
+prospecta_retain_db_status_t prospecta_insert_document_chunks(
+    PGconn *conn, prospecta_embed_client_t *embed_client,
+    const prospecta_retain_db_input_t *input, const char *tags_arr,
+    prospecta_retain_db_result_t *out_result);
+
 /**
  * Return a static human-readable name for a `prospecta_retain_db_status_t` code.
  */

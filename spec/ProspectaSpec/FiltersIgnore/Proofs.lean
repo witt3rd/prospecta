@@ -402,6 +402,17 @@ theorem resolveReindexMode_witness :
     (resolveReindexMode (some "invalid") none).isOk = false :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+theorem indexAction_replace_iff (m : ReindexMode) (changed : Bool) :
+    indexAction (.ok m) changed = .replace ↔ changed = true ∧ m ≠ .none := by
+  cases m <;> cases changed <;> decide
+
+example : indexAction (resolveReindexMode none none) true = .replace := rfl
+
+theorem indexAction_disabled : indexAction (.ok .none) true = .clear := rfl
+
+theorem indexAction_invalid (msg : String) (changed : Bool) :
+    indexAction (.error msg) changed = .reject := rfl
+
 end ProspectaSpec.FiltersIgnore
 
 end

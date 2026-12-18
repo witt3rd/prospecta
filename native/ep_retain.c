@@ -634,7 +634,7 @@ static int execute_retain_flow(
         "SELECT id::text, content_hash, "
         "       COALESCE(array_to_json(tags)::text, '[]'), "
         "       COALESCE(document_metadata::text, '{}') "
-        "FROM documents WHERE bank_id = $1 AND source = $2",
+        "FROM documents WHERE bank_id = $1 AND source = $2 AND NOT versioned",
         2, NULL, prior_params, NULL, NULL, 0
     );
     if (prior == NULL || PQresultStatus(prior) != PGRES_TUPLES_OK) {

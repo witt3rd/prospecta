@@ -337,6 +337,8 @@ char *prospecta_should_ignore(const char *req_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_resolve_reindex_mode(const char *req_json);
+enum { INDEX_REJECT, INDEX_KEEP, INDEX_CLEAR, INDEX_REPLACE };
+uint8_t prospecta_index_action(const char *mode, uint8_t changed);
 
 /* =========================================================================
  * Fusion (ProspectaSpec.FFI.Fusion)

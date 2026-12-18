@@ -244,7 +244,8 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
   `RevisionConflictError` in Python and returning `{"status":"conflict","expected_rev","actual_rev",...}`
   over HTTP). Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
   `content_sha256` checks return `{"status":"unavailable","reason":"provider",...}`.
-- Chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
+- In the native server a changed `/docs/put` commits the head, history and replacement chunks together. A failed index returns HTTP 503 (`status: unavailable`); retry the original `expected_rev`. The previous head and chunks remain intact. The native server runs both `sync` (default) and `async` inline. Explicit `PROSPECTA_DOCS_REINDEX_MODE=none` clears stale chunks without embedding. Unchanged writes do not repair historical gaps. No background retry is scheduled.
+- In Python, chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
   `PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`), `Memory(..., docs_reindex_mode=...)`, or
   per-call `Memory.doc_put(..., reindex="sync"|"async"|"none")`:
   - `"sync"`: chunks, embeds, and replaces `memory_items` inline in the same transaction (zero LLM calls).

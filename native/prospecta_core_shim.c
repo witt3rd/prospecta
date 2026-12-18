@@ -515,6 +515,12 @@ char *prospecta_should_ignore(const char *req_json) {
     return call_lean_str1(prospecta_lean_should_ignore, req_json);
 }
 
+extern uint8_t prospecta_lean_index_action(lean_object *, uint8_t);
+uint8_t prospecta_index_action(const char *mode, uint8_t changed) {
+    if (prospecta_core_init() != 0) return INDEX_REJECT;
+    return prospecta_lean_index_action(lean_mk_string(mode ? mode : ""), changed);
+}
+
 char *prospecta_resolve_reindex_mode(const char *req_json) {
     return call_lean_str1(prospecta_lean_resolve_reindex_mode, req_json);
 }

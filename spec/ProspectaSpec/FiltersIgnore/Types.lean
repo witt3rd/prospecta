@@ -286,6 +286,19 @@ def resolveReindexMode (mode envMode : Option String) : Except String ReindexMod
       | Option.none =>
         .error s!"Invalid reindex mode '{s}'; expected one of ('sync', 'async', 'none')"
 
+/-- Native writes have no background worker: even async requests must finish
+    before commit. Explicitly disabled indexing only removes stale chunks. -/
+inductive IndexAction where
+  | reject | keep | clear | replace
+  deriving DecidableEq
+
+def indexAction (mode : Except String ReindexMode) (changed : Bool) : IndexAction :=
+  match mode, changed with
+  | .error _, _ => .reject
+  | .ok _, false => .keep
+  | .ok .none, true => .clear
+  | .ok _, true => .replace
+
 end ProspectaSpec.FiltersIgnore
 
 end
