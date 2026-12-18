@@ -66,7 +66,7 @@ def _curl_available() -> bool:
 
 
 class _MockEmbedServer:
-    def __init__(self, handler_fn):
+    def __init__(self, handler_fn, *, backlog=None):
         self.requests: list[dict] = []
         self._handler_fn = handler_fn
 
@@ -98,7 +98,11 @@ class _MockEmbedServer:
             def log_message(self, format, *args):
                 pass
 
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        class _Server(http.server.ThreadingHTTPServer):
+            # The barrier releases the entire burst together; Python 3.13 queues only five.
+            request_queue_size = max(backlog or 0, http.server.ThreadingHTTPServer.request_queue_size)
+
+        self._server = _Server(("127.0.0.1", 0), _Handler)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -419,9 +423,9 @@ class TestNativeEmbedClient(unittest.TestCase):
                 data.append({"index": idx, "embedding": [tid * 100.0 + it, sub + 0.5]})
             return 200, {"data": data}
 
-        srv = _MockEmbedServer(concurrent_handler)
-        client = self._make_client(srv.base_url, batch_size=2, timeout_ms=5000, connect_timeout_ms=2000)
         num_threads = 16
+        srv = _MockEmbedServer(concurrent_handler, backlog=num_threads)
+        client = self._make_client(srv.base_url, batch_size=2, timeout_ms=5000, connect_timeout_ms=2000)
         iters_per_thread = 6
         barrier = threading.Barrier(num_threads)
         errors: list[str] = []
