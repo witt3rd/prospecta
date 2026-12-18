@@ -111,12 +111,6 @@ prospecta_pg_pool_status_t prospecta_pg_pool_stats(
 );
 
 /**
- * Return the effective libpq conninfo string (including search_path options if configured),
- * owned by `pool`, or NULL if `pool` is NULL.
- */
-const char *prospecta_pg_pool_conninfo(const prospecta_pg_pool_t *pool);
-
-/**
  * Return the configured schema name owned by `pool`, or NULL if none / `pool` is NULL.
  */
 const char *prospecta_pg_pool_schema(const prospecta_pg_pool_t *pool);

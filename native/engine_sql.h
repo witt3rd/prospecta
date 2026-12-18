@@ -3,6 +3,7 @@
 #include <libpq-fe.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 #include <errno.h>
 #include <time.h>
 
@@ -15,7 +16,7 @@ static inline program_t *sleep_step(program_t *p, const jmin_val_t *effect) {
 
 /* Synchronous effect interpreter. No routes, table names or application
  * decisions live here. Parameters and cells are borrowed until advance. */
-static program_t *sql_step(program_t *p, PGconn *conn, const char *sql, const jmin_val_t *args) {
+static program_t *sql_step(program_t *p, PGconn *conn, const char *sql, const jmin_val_t *args, char **error) {
     size_t n = jmin_arr_len(args);
     PGresult *r = NULL;
     const char **cells = NULL;
@@ -45,6 +46,7 @@ static program_t *sql_step(program_t *p, PGconn *conn, const char *sql, const jm
             for (size_t j = 0; j < width; ++j)
                 if (!PQgetisnull(r, (int)i, (int)j)) cells[i * width + j] = PQgetvalue(r, (int)i, (int)j);
     }
+    if (!ok && error && !*error) *error = strdup(PQerrorMessage(conn));
     program_t *next = engine_advance(p, ok, ok ? PQcmdStatus(r) : "", cells, ok ? rows : 0, width, 0);
     free(cells);
     PQclear(r);

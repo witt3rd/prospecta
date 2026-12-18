@@ -11,10 +11,10 @@ verification, growing linearly with the bank. Migration 0020 stores the vector:
 - `memory_items_exact_tsv_gin`, a GIN index on it, built `CREATE INDEX CONCURRENTLY` (writes are never
   blocked) right after the migration commits.
 
-**One definition of the word rule.** `indexed_expression()` in `prospecta/db/exact_tsv.py` (the
-`simple` configuration plus the pieces of a path split at slashes) is the expression migration 0018 once
-indexed for the removed `keyword` channel. The migration file carries only the placeholder
-`{{EXACT_TSV_EXPRESSION}}`, which `migrate.run_migrations` fills from that function; the query names only
+**One definition of the word rule.** `render` in [Migrations.lean](../spec/ProspectaSpec/Engine/Migrations.lean)
+uses the `simple` configuration plus the pieces of a path split at slashes. Migration 0018 once
+indexed this expression for the removed `keyword` channel. The migration file carries only the placeholder
+`{{EXACT_TSV_EXPRESSION}}`, which the compiled engine fills; the query names only
 the column. `tests/test_exact_tsv.py` checks that every row's column equals the expression, and that the
 Stage 1 results equal the old expression form row for row.
 
@@ -182,7 +182,7 @@ the words per OR stay few there.
 Not part of Stage 1, and **no longer used by any code**. Migration 0018 owed a GIN expression
 index, `memory_items_keyword_gin`, over the word rule of the `keyword` channel (the `simple`
 text-search configuration, stemming off, plus path pieces split at slashes): the same rule
-`exact_tsv` is generated from (`indexed_expression()` in `prospecta/db/exact_tsv.py`). The
+`exact_tsv` is generated from (`Engine.Migrations.render`). The
 `keyword` channel and `prospecta keyword-index` were removed, and
 `prospecta migrate` no longer builds the index.
 

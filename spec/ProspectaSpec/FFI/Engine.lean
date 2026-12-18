@@ -19,6 +19,7 @@ private def instruction : Program → Value
       ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
   | .structured code body => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber code)),
                                     ("json", .bool true), ("body", .str body)]
+  | .migrations _ => .obj [("op",.str "migrations")]
   | .sources _ => .obj [("op", .str "sources")]
   | .archive _ => .obj [("op", .str "archive")]
   | .settings _ => .obj [("op", .str "settings")]
@@ -50,6 +51,7 @@ public def inspectCommand (p : Program) : View :=
 @[export prospecta_lean_engine_advance]
 public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bool) (dim : UInt32) : Program :=
   match p with
+  | .migrations next => next (if success then some rows else none)
   | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
   | .structured code body => .structured code body
   | .sources next =>

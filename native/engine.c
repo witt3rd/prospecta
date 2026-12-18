@@ -199,7 +199,7 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
                     stop = !set || PQresultStatus(set) != PGRES_COMMAND_OK;
                     PQclear(set);
                 }
-                if (!stop) p = sql_step(p, conn, text, jmin_obj_get(effect, "params"));
+                if (!stop) p = sql_step(p, conn, text, jmin_obj_get(effect, "params"), NULL);
             }
         } else if (!strcmp(kind, "sleep")) {
             p = sleep_step(p, effect);

@@ -44,17 +44,7 @@ struct prospecta_pg_pool {
     pthread_t reaper_thread;
 };
 
-typedef struct strbuf {
-    char *data;
-    size_t len;
-    size_t cap;
-} strbuf_t;
-
-static uint64_t monotonic_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000ull);
-}
+#include "pg_session.h"
 
 static struct timespec monotonic_deadline_after_ms(uint32_t delta_ms) {
     struct timespec ts;
@@ -82,234 +72,8 @@ static char *dup_cstr(const char *s) {
     return out;
 }
 
-static bool strbuf_reserve(strbuf_t *sb, size_t extra) {
-    if (extra > SIZE_MAX - sb->len - 1u) {
-        return false;
-    }
-    size_t needed = sb->len + extra + 1u;
-    if (needed <= sb->cap) {
-        return true;
-    }
-    size_t new_cap = sb->cap == 0u ? 128u : sb->cap;
-    while (new_cap < needed) {
-        if (new_cap > SIZE_MAX / 2u) {
-            new_cap = needed;
-            break;
-        }
-        new_cap *= 2u;
-    }
-    char *next = realloc(sb->data, new_cap);
-    if (next == NULL) {
-        return false;
-    }
-    sb->data = next;
-    sb->cap = new_cap;
-    return true;
-}
-
-static bool strbuf_append_n(strbuf_t *sb, const char *s, size_t n) {
-    if (!strbuf_reserve(sb, n)) {
-        return false;
-    }
-    if (n > 0u) {
-        memcpy(sb->data + sb->len, s, n);
-        sb->len += n;
-    }
-    sb->data[sb->len] = '\0';
-    return true;
-}
-
-static bool strbuf_append_c(strbuf_t *sb, char c) {
-    return strbuf_append_n(sb, &c, 1u);
-}
-
-static bool strbuf_append_uri_encoded(strbuf_t *sb, const char *s) {
-    static const char hex[] = "0123456789ABCDEF";
-    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
-        unsigned char c = *p;
-        bool unreserved =
-            (c >= 'A' && c <= 'Z') ||
-            (c >= 'a' && c <= 'z') ||
-            (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~';
-        if (unreserved) {
-            if (!strbuf_append_c(sb, (char)c)) {
-                return false;
-            }
-        } else {
-            char esc[3] = {'%', hex[(c >> 4) & 0x0Fu], hex[c & 0x0Fu]};
-            if (!strbuf_append_n(sb, esc, 3u)) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-static bool strbuf_append_kv_escaped(strbuf_t *sb, const char *s) {
-    if (!strbuf_append_c(sb, '\'')) {
-        return false;
-    }
-    for (const char *p = s; *p != '\0'; p++) {
-        if (*p == '\\' || *p == '\'') {
-            if (!strbuf_append_c(sb, '\\')) {
-                return false;
-            }
-        }
-        if (!strbuf_append_c(sb, *p)) {
-            return false;
-        }
-    }
-    return strbuf_append_c(sb, '\'');
-}
-
 bool prospecta_pg_pool_validate_schema_name(const char *schema) {
-    if (schema == NULL || schema[0] == '\0') {
-        return false;
-    }
-    size_t len = strlen(schema);
-    if (len > 63u) {
-        return false;
-    }
-    char c0 = schema[0];
-    if (!((c0 >= 'a' && c0 <= 'z') || c0 == '_')) {
-        return false;
-    }
-    for (size_t i = 1u; i < len; i++) {
-        char c = schema[i];
-        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-        if (!ok) {
-            return false;
-        }
-    }
-    if (strncmp(schema, "pg_", 3u) == 0) {
-        return false;
-    }
-    if (strcmp(schema, "information_schema") == 0 || strcmp(schema, "public") == 0) {
-        return false;
-    }
-    return true;
-}
-
-static bool build_effective_conninfo(
-    const char *raw_conninfo,
-    const char *schema,
-    uint32_t connect_timeout_ms,
-    uint32_t statement_timeout_ms,
-    char **out_conninfo
-) {
-    *out_conninfo = NULL;
-
-    strbuf_t opts = {0};
-    if (schema != NULL && schema[0] != '\0') {
-        if (!strbuf_append_n(&opts, "-c search_path=\"", 16u) ||
-            !strbuf_append_n(&opts, schema, strlen(schema)) ||
-            !strbuf_append_n(&opts, "\",public -c prospecta.shared=on", 31u)) {
-            free(opts.data);
-            return false;
-        }
-    }
-    if (statement_timeout_ms > 0u) {
-        char st_buf[64];
-        int st_len = snprintf(st_buf, sizeof(st_buf), "-c statement_timeout=%" PRIu32, statement_timeout_ms);
-        if (st_len <= 0 || (size_t)st_len >= sizeof(st_buf)) {
-            free(opts.data);
-            return false;
-        }
-        if (opts.len > 0u && !strbuf_append_c(&opts, ' ')) {
-            free(opts.data);
-            return false;
-        }
-        if (!strbuf_append_n(&opts, st_buf, (size_t)st_len)) {
-            free(opts.data);
-            return false;
-        }
-    }
-
-    uint32_t connect_timeout_s = (connect_timeout_ms + 999u) / 1000u;
-    if (connect_timeout_s == 0u) {
-        connect_timeout_s = 1u;
-    }
-
-    strbuf_t res = {0};
-    bool is_uri = (strstr(raw_conninfo, "://") != NULL);
-    if (is_uri) {
-        const char *q = strchr(raw_conninfo, '?');
-        bool has_query = (q != NULL);
-        bool ends_with_sep = has_query && (q[1] == '\0' || raw_conninfo[strlen(raw_conninfo) - 1u] == '&');
-        if (!strbuf_append_n(&res, raw_conninfo, strlen(raw_conninfo))) {
-            free(opts.data);
-            free(res.data);
-            return false;
-        }
-        if (!has_query) {
-            if (!strbuf_append_c(&res, '?')) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-            ends_with_sep = true;
-        }
-
-        if (strstr(raw_conninfo, "connect_timeout=") == NULL) {
-            if (!ends_with_sep && !strbuf_append_c(&res, '&')) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-            char ct_buf[48];
-            int ct_len = snprintf(ct_buf, sizeof(ct_buf), "connect_timeout=%" PRIu32, connect_timeout_s);
-            if (ct_len <= 0 || (size_t)ct_len >= sizeof(ct_buf) ||
-                !strbuf_append_n(&res, ct_buf, (size_t)ct_len)) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-            ends_with_sep = false;
-        }
-
-        if (opts.len > 0u) {
-            if (!ends_with_sep && !strbuf_append_c(&res, '&')) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-            if (!strbuf_append_n(&res, "options=", 8u) ||
-                !strbuf_append_uri_encoded(&res, opts.data)) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-        }
-    } else {
-        if (!strbuf_append_n(&res, raw_conninfo, strlen(raw_conninfo))) {
-            free(opts.data);
-            free(res.data);
-            return false;
-        }
-        if (strstr(raw_conninfo, "connect_timeout=") == NULL) {
-            char ct_buf[48];
-            int ct_len = snprintf(ct_buf, sizeof(ct_buf), " connect_timeout=%" PRIu32, connect_timeout_s);
-            if (ct_len <= 0 || (size_t)ct_len >= sizeof(ct_buf) ||
-                !strbuf_append_n(&res, ct_buf, (size_t)ct_len)) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-        }
-        if (opts.len > 0u) {
-            if (!strbuf_append_n(&res, " options=", 9u) ||
-                !strbuf_append_kv_escaped(&res, opts.data)) {
-                free(opts.data);
-                free(res.data);
-                return false;
-            }
-        }
-    }
-
-    free(opts.data);
-    *out_conninfo = res.data;
-    return true;
+    return validate_schema_name(schema);
 }
 
 static size_t reap_idle_locked(prospecta_pg_pool_t *pool, PGconn **stale_conns) {
@@ -383,64 +147,6 @@ static void start_reaper_locked(prospecta_pg_pool_t *pool) {
     }
 }
 
-static PGconn *connect_with_timeout(const char *conninfo, uint32_t timeout_ms) {
-    PGconn *conn = PQconnectStart(conninfo);
-    if (conn == NULL) {
-        return NULL;
-    }
-    if (PQstatus(conn) == CONNECTION_BAD) {
-        PQfinish(conn);
-        return NULL;
-    }
-
-    uint64_t deadline = monotonic_ms() + (uint64_t)timeout_ms;
-    PostgresPollingStatusType poll_status = PGRES_POLLING_WRITING;
-
-    for (;;) {
-        ConnStatusType st = PQstatus(conn);
-        if (st == CONNECTION_OK) {
-            return conn;
-        }
-        if (st == CONNECTION_BAD) {
-            PQfinish(conn);
-            return NULL;
-        }
-
-        uint64_t now = monotonic_ms();
-        if (now >= deadline) {
-            PQfinish(conn);
-            return NULL;
-        }
-        uint64_t rem_ms = deadline - now;
-
-        int sock = PQsocket(conn);
-        if (sock < 0) {
-            PQfinish(conn);
-            return NULL;
-        }
-
-        int for_read = (poll_status == PGRES_POLLING_READING) ? 1 : 0;
-        int for_write = (poll_status == PGRES_POLLING_WRITING) ? 1 : 0;
-        if (for_read || for_write) {
-            pg_usec_time_t end_usec = PQgetCurrentTimeUSec() + (pg_usec_time_t)(rem_ms * 1000ull);
-            int pr = PQsocketPoll(sock, for_read, for_write, end_usec);
-            if (pr <= 0) {
-                PQfinish(conn);
-                return NULL;
-            }
-        }
-
-        poll_status = PQconnectPoll(conn);
-        if (poll_status == PGRES_POLLING_OK) {
-            return conn;
-        }
-        if (poll_status == PGRES_POLLING_FAILED) {
-            PQfinish(conn);
-            return NULL;
-        }
-    }
-}
-
 prospecta_pg_pool_status_t prospecta_pg_pool_create(
     const prospecta_pg_pool_config_t *config,
     prospecta_pg_pool_t **out_pool
@@ -487,12 +193,8 @@ prospecta_pg_pool_status_t prospecta_pg_pool_create(
         }
     }
 
-    if (!build_effective_conninfo(
-            config->conninfo,
-            pool->schema,
-            pool->connect_timeout_ms,
-            pool->statement_timeout_ms,
-            &pool->conninfo)) {
+    pool->conninfo = dup_cstr(config->conninfo);
+    if (!pool->conninfo) {
         prospecta_pg_pool_destroy(pool);
         return PROSPECTA_PG_POOL_ERR_OOM;
     }
@@ -650,8 +352,8 @@ prospecta_pg_pool_status_t prospecta_pg_pool_acquire_for(
     if (need_connect) {
         uint64_t now = monotonic_ms();
         uint64_t left = end > now ? end - now : 0;
-        if (left) conn = connect_with_timeout(pool->conninfo,
-            left < pool->connect_timeout_ms ? (uint32_t)left : pool->connect_timeout_ms);
+        if (left) conn = connect_with_timeout(pool->conninfo, pool->schema, pool->statement_timeout_ms,
+            left < pool->connect_timeout_ms ? (uint32_t)left : pool->connect_timeout_ms, NULL);
         if (conn == NULL) {
             pthread_mutex_lock(&pool->mu);
             pool->open_connections--;
@@ -776,10 +478,6 @@ prospecta_pg_pool_status_t prospecta_pg_pool_stats(
     out_stats->closed = pool->closed;
     pthread_mutex_unlock(&pool->mu);
     return PROSPECTA_PG_POOL_OK;
-}
-
-const char *prospecta_pg_pool_conninfo(const prospecta_pg_pool_t *pool) {
-    return pool != NULL ? pool->conninfo : NULL;
 }
 
 const char *prospecta_pg_pool_schema(const prospecta_pg_pool_t *pool) {

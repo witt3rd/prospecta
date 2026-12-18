@@ -12,13 +12,13 @@ With no schema configured nothing changes: the standalone behaviour is kept.
 from __future__ import annotations
 
 import os
-import re
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 import psycopg
 
+from prospecta._engine import Program, session
+
 SCHEMA_ENV = "PROSPECTA_SCHEMA"
-_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
 class SchemaError(RuntimeError):
@@ -27,11 +27,11 @@ class SchemaError(RuntimeError):
 
 def validate_schema_name(name: str) -> str:
     """Lower-case SQL identifier, <= 63 bytes, not a system schema."""
-    if not isinstance(name, str) or not _NAME_RE.match(name):
-        raise SchemaError(
-            f"invalid schema name {name!r}: use lower-case letters, digits, underscore")
-    if name.startswith("pg_") or name in ("information_schema", "public"):
-        raise SchemaError(f"schema name {name!r} is reserved; choose a dedicated schema")
+    if not isinstance(name, str) or '\x00' in name:
+        raise SchemaError('invalid schema name')
+    with Program('schema.validate', {}, name) as p:
+        if p.inspect()['status'] != 200:
+            raise SchemaError('invalid schema name')
     return name
 
 
@@ -61,58 +61,9 @@ def scoped_url(database_url: str, schema: str | None) -> str:
     return f"{database_url} options='{esc}'"
 
 
-def schema_exists(conn: psycopg.Connection, schema: str) -> bool:
-    return conn.execute(
-        "SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone() is not None
-
-
-def ensure_schema(database_url: str, schema: str) -> bool:
-    """Create the schema if missing (needs CREATE on the database). Returns
-    True when it was created. An existing schema is left alone."""
-    validate_schema_name(schema)
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        if schema_exists(conn, schema):
-            return False
-        try:
-            conn.execute(f'CREATE SCHEMA "{schema}"')
-        except psycopg.errors.InsufficientPrivilege as e:
-            raise SchemaError(
-                f"schema {schema!r} does not exist and this role may not create it; "
-                f"ask the database owner to create it and grant USAGE, CREATE: {e}") from e
-    return True
-
-
 def check_schema_writable(database_url: str, schema: str, *, need_vector: bool = True) -> None:
-    """Refuse (SchemaError) unless the role can create objects in `schema`.
-
-    Probes with a real CREATE TABLE inside a transaction that is rolled back,
-    so nothing remains. Also requires the vector extension to be present
-    (it is never created here).
-    """
-    validate_schema_name(schema)
+    """Run the engine's non-creating, rollback-only write probe."""
     try:
-        conn = psycopg.connect(database_url, autocommit=False, connect_timeout=10)
-    except psycopg.Error as e:
-        raise SchemaError(f"cannot connect to the database: {e}") from e
-    with conn:
-        if not schema_exists(conn, schema):
-            raise SchemaError(f"schema {schema!r} does not exist")
-        usage, create = conn.execute(
-            "SELECT has_schema_privilege(%s, 'USAGE'), has_schema_privilege(%s, 'CREATE')",
-            (schema, schema)).fetchone()
-        if not (usage and create):
-            raise SchemaError(
-                f"schema {schema!r} is not writable by this role (USAGE={usage}, CREATE={create})")
-        try:
-            conn.execute(f'CREATE TABLE "{schema}"._prospecta_write_probe (x int)')
-            conn.execute(f'INSERT INTO "{schema}"._prospecta_write_probe VALUES (1)')
-        except psycopg.Error as e:
-            raise SchemaError(f"schema {schema!r} is not writable: {e}") from e
-        finally:
-            conn.rollback()
-        if need_vector and conn.execute(
-                "SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone() is None:
-            raise SchemaError(
-                "the vector extension is not installed in this database; in shared "
-                "mode Prospecta does not create extensions (ask the database owner: "
-                "CREATE EXTENSION vector)")
+        session(database_url, 'schema.check', scope=validate_schema_name(schema), vector=need_vector)
+    except psycopg.Error as exc:
+        raise SchemaError('cannot connect to the database') from exc

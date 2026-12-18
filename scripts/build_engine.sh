@@ -64,7 +64,7 @@ CFLAGS=(
 )
 
 ENGINE_PARTS=()
-for unit in json_min pg_pool embed_client ep_retain_crypto engine; do
+for unit in json_min pg_pool pg_migrate embed_client ep_retain_crypto engine; do
   "${CC_BIN}" -c "${CFLAGS[@]}" -o "${OBJ_DIR}/${unit}.o" "${NATIVE_DIR}/${unit}.c"
   ENGINE_PARTS+=("${OBJ_DIR}/${unit}.o")
 done

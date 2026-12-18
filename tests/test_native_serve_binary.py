@@ -59,9 +59,9 @@ class TestNativeServeBinaryArtifacts(unittest.TestCase):
         self.assertNotIn(".promote_fn", serve_src)
         self.assertIn("prospecta_pg_migrate_run", serve_src)
 
+        self.assertIn('build_engine.sh', build_sh)
+        self.assertIn('pg_migrate', (_BUILD_SERVE_SH.parent / 'build_engine.sh').read_text())
         for unit in (
-            "pg_migrate.c",
-            "pg_migrate_post.c",
             "ep_dream_feedback.c",
             "ep_banks.c",
             "ep_retain.c",

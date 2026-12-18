@@ -8,8 +8,6 @@ OBJ_DIR="${OUT_DIR}/.serve_obj"
 mkdir -p "$OBJ_DIR"
 
 SRCS=(
-  "${NATIVE_DIR}/pg_migrate.c"
-  "${NATIVE_DIR}/pg_migrate_post.c"
   "${NATIVE_DIR}/http_server.c"
   "${NATIVE_DIR}/ep_dream_feedback.c"
   "${NATIVE_DIR}/ep_banks.c"

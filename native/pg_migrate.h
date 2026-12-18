@@ -25,15 +25,6 @@ extern "C" {
 #define PROSPECTA_BUILDER_LOCK_KW   (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(3))
 #define PROSPECTA_BUILDER_LOCK_ETSV (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(4))
 
-/**
- * Placeholder token in migration 0020_exact_tsv.sql and its canonical SQL expansion.
- * Matches prospecta.db.exact_tsv.column_expression() byte-for-byte.
- */
-#define PROSPECTA_EXACT_TSV_PLACEHOLDER "{{EXACT_TSV_EXPRESSION}}"
-#define PROSPECTA_EXACT_TSV_EXPRESSION \
-    "(to_tsvector('simple'::regconfig, original_chunk) || " \
-    "to_tsvector('simple'::regconfig, translate(original_chunk, '/\\', '  ')))"
-
 typedef enum prospecta_pg_migrate_status {
     PROSPECTA_PG_MIGRATE_OK = 0,
     PROSPECTA_PG_MIGRATE_ERR_INVALID_ARG = 1,
@@ -74,7 +65,7 @@ typedef struct prospecta_pg_migrate_result {
 
 /**
  * Render a migration SQL template by substituting every occurrence of
- * {{EXACT_TSV_EXPRESSION}} with PROSPECTA_EXACT_TSV_EXPRESSION.
+ * {{EXACT_TSV_EXPRESSION}} with the compiled engine expression.
  * Caller must free() the returned NUL-terminated string. Returns NULL on
  * invalid argument (sql == NULL) or out-of-memory.
  */

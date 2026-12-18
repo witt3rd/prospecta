@@ -6,11 +6,10 @@ every chunk holding a query word, so a question made only of very common words (
 about 0.15 ms per matching chunk. It is now a STORED generated column, filled by the database
 on every write, with its own GIN index; the query reads the column and nothing is tokenized.
 
-One definition: the column is generated from `indexed_expression()` below: Postgres's 'simple'
+The engine defines the generated column expression: Postgres's 'simple'
 text-search parser (stemming off; versions, paths and ids stay whole words) plus the pieces of a
-path split at slashes. Migration 0020's SQL carries a placeholder that `migrate.run_migrations`
-fills from `column_expression()`, so the migration and the column cannot drift, and the query
-names only the column.
+path split at slashes. Migration 0020 carries a placeholder rendered by Engine.Migrations.
+The query names only the column.
 
 Migration 0018 once built a GIN index (`memory_items_keyword_gin`) over the same expression for
 the `keyword` channel. That channel was removed: no code reads or builds the index
@@ -18,8 +17,8 @@ any more. A database that has it keeps it (it is not dropped); a new database do
 
 Adding the column REWRITES `memory_items` (every row, every index of the table), once, inside
 the migration. The GIN index is then built without blocking writes (CREATE INDEX
-CONCURRENTLY, which cannot run in the migration's transaction) by `ensure_exact_tsv_index`,
-which `run_migrations` calls after migration 0020 and on every later run (so re-running
+CONCURRENTLY, which cannot run in the migration's transaction) by the engine
+after migration 0020 and on every later run (so re-running
 `prospecta migrate` repairs an interrupted build). See docs/exact-tsv.md for the operator
 runbook.
 """
@@ -36,14 +35,9 @@ INDEX_NAME = "memory_items_exact_tsv_gin"
 LOCK_KEY = 0x70726F73706563 + 4
 
 
-def word_vector(cfg: str, expr: str) -> str:
-    """The one word rule. `cfg` is a SQL expression for the regconfig."""
-    return (f"(to_tsvector({cfg}::regconfig, {expr}) || "
-            f"to_tsvector({cfg}::regconfig, translate({expr}, '/\\', '  ')))")
-
-
 def indexed_expression() -> str:
-    return word_vector("'simple'", "original_chunk")
+    from prospecta.db.migrate import _render
+    return _render('{{EXACT_TSV_EXPRESSION}}')
 
 
 def has_index(conn: psycopg.Connection, name: str) -> bool:

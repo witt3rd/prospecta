@@ -31,7 +31,7 @@ class Program:
             fn.restype = None
         lib.jmin_serialize.argtypes = [ptr]
         lib.jmin_serialize.restype = ptr
-        raw = json.dumps(payload).encode()
+        raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
         self.program = lib.engine_start(command.encode(), bank.encode(), raw, len(raw), 0, False)
         if not self.program:
             raise RuntimeError('engine initialization failed')
@@ -69,35 +69,41 @@ class Program:
         self.program = self.lib.engine_advance(self.program, success, tag.encode(), cells, len(rows), width, value)
 
 
-def _sql(conn, step):
+def _sql(conn, step, *, scripts=False):
     # Use libpq's native $n placeholders and text format. No SQL substitution,
     # implicit Python transactions or type coercion of opaque host revisions.
     from psycopg.pq import ExecStatus
     args = [None if v is None else v.encode() for v in step['params']]
-    r = conn.pgconn.exec_params(step['text'].encode(), args)
+    sql = step['text'].encode()
+    r = conn.pgconn.exec_(sql) if scripts and not args else conn.pgconn.exec_params(sql, args)
     if r.status not in (ExecStatus.COMMAND_OK, ExecStatus.TUPLES_OK):
         return {'success': False}
     return dict(tag=r.command_status.decode(), rows=[
         [r.get_value(i, j) for j in range(r.nfields)] for i in range(r.ntuples)])
 
 
-def session(database_url, command, **payload):
+def session(database_url, command, *, catalog=None, scope=None, **payload):
     """Run a SQL-only command on one dedicated autocommit session."""
     import time
     import psycopg
 
-    with psycopg.connect(database_url, autocommit=True) as conn, Program(command, payload, '') as program:
+    with psycopg.connect(database_url, autocommit=True) as conn, Program(command, payload, scope or '') as program:
         while True:
             step = program.inspect()
             if step['op'] == 'reply':
+                if step['status'] == 403:
+                    from prospecta.db.schema import SchemaError
+                    raise SchemaError(step['body'])
                 if step['status'] != 200:
                     raise RuntimeError(step['body'])
                 return json.loads(step['body'])
-            if step['op'] == 'sleep':
+            if step['op'] == 'migrations' and catalog is not None:
+                program.resume(rows=catalog)
+            elif step['op'] == 'sleep':
                 time.sleep(step['ms'] / 1000)
                 program.resume()
             elif step['op'] == 'sql':
-                program.resume(**_sql(conn, step))
+                program.resume(**_sql(conn, step, scripts=catalog is not None))
             else:
                 raise RuntimeError('unsupported session effect')
 

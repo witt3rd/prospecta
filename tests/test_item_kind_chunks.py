@@ -114,15 +114,9 @@ def _vec(i):
 
 
 def _apply_upto(url, upto, start=1):
-    with psycopg.connect(url) as conn:
-        migrate._ensure_version_table(conn)
-        for v, path in migrate._list_migrations():
-            if start <= v <= upto:
-                conn.execute(path.read_text())
-                conn.execute(
-                    "INSERT INTO prospecta_schema_version (version, description) "
-                    "VALUES (%s, %s)", (v, path.stem))
-        conn.commit()
+    from prospecta._engine import session
+    rows = [row for row in migrate._catalog() if start <= int(row[0]) <= upto]
+    session(url, 'schema.migrate', catalog=rows, skip=True)
 
 
 @pytest.fixture

@@ -14,9 +14,9 @@ def keys : List Nat := [1,2,3,4].map (0x70726F73706563 + ·)
 def lockError := failure "builder lock failed" 503
 local instance : Inhabited Program := ⟨.done lockError⟩
 
-def release (held : List Nat) (reply : Reply) : Program :=
+def release (done : Finish) (held : List Nat) (reply : Reply) : Program :=
   held.foldr (fun k rest next => .sql "SELECT pg_advisory_unlock($1::bigint)" [toString k] fun r =>
-    rest (if r.any (·.rows == #[#[some "t"]]) then next else lockError)) Program.done reply
+    rest (if r.any (·.rows == #[#[some "t"]]) then next else lockError)) done reply
 
 -- Waiting for another session is unbounded. Separate the one-step
 -- decision from the polling loop so the lock gate is kernel reducible.
@@ -26,14 +26,15 @@ def acquired (r : Option Result) (yes retry failed : Unit → Program) : Program
   | some #[#[some "f"]] => .sleep 50 retry
   | _ => failed ()
 
-partial def acquire (todo held : List Nat) (body : Finish → Program) : Program :=
+partial def acquire (done : Finish) (todo held : List Nat) (body : Finish → Program) : Program :=
   match todo with
-  | [] => body (release held)
+  | [] => body (release done held)
   | k :: ks => .sql "SELECT pg_try_advisory_lock($1::bigint)" [toString k] fun r =>
-    acquired r (fun _ => acquire ks (k :: held) body) (fun _ => acquire todo held body)
-      (fun _ => release held lockError)
+    acquired r (fun _ => acquire done ks (k :: held) body) (fun _ => acquire done todo held body)
+      (fun _ => release done held lockError)
 
-def locked := acquire keys []
+def lockedWith (body : Finish → Program) (done : Finish) := acquire done keys [] body
+def locked := acquire .done keys []
 
 def ddlReceipt (finish : Finish) (next : Program) : Option Result → Program
   | some _ => next
@@ -76,9 +77,11 @@ def buildExact (rebuild : Bool) (finish : Finish) : Program :=
       s!"ALTER INDEX \"{tmp}\" RENAME TO \"{exactName}\""] finish (exactResult false true)
     else finish (exactResult false false)) finish
 
-def exact (rebuild : Bool) : Program :=
-  if rebuild then locked (buildExact true) else
-  checkExact (fun present => if present then .done (exactResult false false) else locked (buildExact false)) .done
+def exactWith (rebuild : Bool) (done : Finish) : Program :=
+  if rebuild then lockedWith (buildExact true) done else
+  checkExact (fun present => if present then done (exactResult false false) else lockedWith (buildExact false) done) done
+
+def exact (rebuild : Bool) := exactWith rebuild .done
 
 structure Bank where
   id : String
@@ -113,9 +116,11 @@ def lexicalCheck (bs : List Bank) (finish : Finish) (missing : List Bank → Rep
       let reply := ok (.mkObj [("banks",count bs.length),("built",count todo.length)])
       if todo.isEmpty then finish reply else missing todo reply) finish
 
-def lexical : Program := banks true .done fun bs =>
-  lexicalCheck bs .done fun _ _ => locked fun finish =>
+def lexicalWith (done : Finish) : Program := banks true done fun bs =>
+  lexicalCheck bs done fun _ _ => acquire done keys [] fun finish =>
     lexicalCheck bs finish fun todo => repair "memory_items" (todo.flatMap Bank.indexes) finish
+
+def lexical := lexicalWith .done
 
 def chunksSql := "WITH batch AS (SELECT id FROM memory_items WHERE kind = 'question'
  AND created_at <= (SELECT applied_at FROM prospecta_schema_version WHERE version = 4)

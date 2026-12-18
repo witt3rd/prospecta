@@ -2,7 +2,7 @@ module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Files
-public import ProspectaSpec.Engine.Builders
+public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -133,6 +133,19 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
   | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
+  | "schema.discover" => return .builder Migrations.discover
+  | "schema.validate" =>
+    unless Schema.valid bank do throw "invalid schema"
+    return .localReply (ok (.str bank))
+  | "schema.version" => return .builder (Schema.version bank)
+  | "schema.check" => return .builder (Schema.prepare bank false
+      (get (body ()) "vector" != .bool false) (.done (ok .null)))
+  | "schema.migrate" =>
+    let n := (nat? (get (body ()) "batch")).getD 0
+    return .builder (Migrations.run bank (if n == 0 then 5000 else n) (get (body ()) "skip" == .bool true))
+  | "schema.render" =>
+    let some sql := String.fromUTF8? bytes | throw "invalid script encoding"
+    return .localReply ⟨200,Migrations.render sql⟩
   | "build.chunks" | "build.filters" =>
     let some n := nat? (get (body ()) "batch") | throw "invalid batch size"
     let size := if n == 0 then 5000 else n

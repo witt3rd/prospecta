@@ -248,6 +248,9 @@ class TestNativePgPool(unittest.TestCase):
         assert cc is not None
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="prospecta_pg_pool_test_")
         so_path = Path(cls._tmpdir.name) / "libprospecta_pg_pool.so"
+        core = _POOL_H.parent / 'build/libprospecta_core.so'
+        if not core.exists():
+            subprocess.run(['bash', 'scripts/build_core.sh'], cwd=_REPO_ROOT, check=True)
         inc_flags = _find_libpq_include_flags()
         cmd = [
             cc,
@@ -262,7 +265,7 @@ class TestNativePgPool(unittest.TestCase):
             "-I",
             str(_POOL_H.parent),
             *inc_flags,
-            str(_POOL_C),
+            str(_POOL_C), str(_POOL_H.parent / 'json_min.c'), str(core),
             "-lpq",
             "-lpthread",
             "-o",
@@ -314,8 +317,6 @@ class TestNativePgPool(unittest.TestCase):
         ]
         lib.prospecta_pg_pool_stats.restype = ctypes.c_int
 
-        lib.prospecta_pg_pool_conninfo.argtypes = [ctypes.c_void_p]
-        lib.prospecta_pg_pool_conninfo.restype = ctypes.c_char_p
 
         lib.prospecta_pg_pool_schema.argtypes = [ctypes.c_void_p]
         lib.prospecta_pg_pool_schema.restype = ctypes.c_char_p
@@ -387,9 +388,6 @@ class TestNativePgPool(unittest.TestCase):
         pool = self._create_pool(srv.uri, schema="tenant_42", statement_timeout_ms=2500)
         try:
             self.assertEqual(self._lib.prospecta_pg_pool_schema(pool), b"tenant_42")
-            conninfo = self._lib.prospecta_pg_pool_conninfo(pool).decode("utf-8")
-            self.assertIn("options=", conninfo)
-            self.assertIn("connect_timeout=1", conninfo)
 
             conn = ctypes.c_void_p()
             rc = self._lib.prospecta_pg_pool_acquire(pool, ctypes.byref(conn))

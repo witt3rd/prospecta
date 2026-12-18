@@ -71,7 +71,6 @@ SRCS=(
   "${NATIVE_DIR}/pg_pool.c"
   "${NATIVE_DIR}/embed_client.c"
   "${NATIVE_DIR}/pg_migrate.c"
-  "${NATIVE_DIR}/pg_migrate_post.c"
   "${NATIVE_DIR}/cli_http.c"
   "${NATIVE_DIR}/cli_migrate.c"
   "${NATIVE_DIR}/prospecta_cli_main.c"

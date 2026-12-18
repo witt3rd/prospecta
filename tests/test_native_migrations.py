@@ -1,4 +1,4 @@
-"""Standalone C23 compile + ctypes Tier 1 tests for native/pg_migrate.c and native/pg_migrate_post.c."""
+"""Standalone C23 compile + ctypes Tier 1 tests for native/pg_migrate.c."""
 from __future__ import annotations
 
 import ctypes
@@ -18,7 +18,6 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _NATIVE_DIR = _REPO_ROOT / "native"
 _MIGRATE_H = _NATIVE_DIR / "pg_migrate.h"
 _MIGRATE_C = _NATIVE_DIR / "pg_migrate.c"
-_MIGRATE_POST_C = _NATIVE_DIR / "pg_migrate_post.c"
 _JSON_MIN_C = _NATIVE_DIR / "json_min.c"
 _MIGRATIONS_DIR = _REPO_ROOT / "prospecta" / "db" / "migrations"
 
@@ -369,7 +368,6 @@ class TestNativeMigrationsArtifacts(unittest.TestCase):
     def test_required_sources_exist(self) -> None:
         self.assertTrue(_MIGRATE_H.is_file(), f"missing {_MIGRATE_H}")
         self.assertTrue(_MIGRATE_C.is_file(), f"missing {_MIGRATE_C}")
-        self.assertTrue(_MIGRATE_POST_C.is_file(), f"missing {_MIGRATE_POST_C}")
 
 
 @unittest.skipUnless(_libpq_available(), "C23 compiler and libpq headers required")
@@ -403,7 +401,6 @@ class TestNativeMigrations(unittest.TestCase):
             *inc_flags,
             str(_JSON_MIN_C),
             str(_MIGRATE_C),
-            str(_MIGRATE_POST_C),
             str(core),
             "-lpq",
             "-o",
@@ -620,7 +617,9 @@ class TestNativeMigrations(unittest.TestCase):
         state = {"table_exists": False, "rows": []}
 
         def pg_handler(sql: str, _params: list[str | None]) -> dict[str, Any]:
-            if "to_regclass('prospecta_schema_version')" in sql:
+            if 'to_regclass(' in sql:
+                table = 'prospecta_schema_version' if state['table_exists'] else '"tenant_a".prospecta_schema_version'
+                self.assertIn(f"to_regclass('{table}')", sql)
                 return {"cols": ["exists"], "rows": [["t" if state["table_exists"] else "f"]]}
             if "COALESCE(MAX(version), 0)" in sql:
                 if not state["rows"]:
@@ -757,6 +756,8 @@ class TestNativeMigrations(unittest.TestCase):
         state = {"has_ns": False, "has_priv": True, "has_vec": False}
 
         def pg_handler(sql: str, _params: list[str | None]) -> dict[str, Any]:
+            if "SELECT current_schema()" in sql:
+                return {"cols": ["schema"], "rows": [["tenant_x"]]}
             if "FROM pg_namespace" in sql:
                 return {"cols": ["one"], "rows": [["1"]] if state["has_ns"] else []}
             if "CREATE SCHEMA" in sql:
@@ -771,6 +772,8 @@ class TestNativeMigrations(unittest.TestCase):
                 return {"cols": ["one"], "rows": [["1"]] if state["has_vec"] else []}
             if "pg_advisory_xact_lock" in sql:
                 return {"cols": ["pg_advisory_xact_lock"], "rows": [[""]]}
+            if "INSERT INTO prospecta_schema_version" in sql:
+                return {"cols": [], "rows": [], "tag": "INSERT 0 1"}
             if "SELECT version FROM prospecta_schema_version" in sql:
                 return {"cols": ["version"], "rows": []}
             return {"cols": [], "rows": [], "tag": "OK"}

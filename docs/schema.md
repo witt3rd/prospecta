@@ -31,7 +31,15 @@ deleting a bank cascades to everything it owns, except `llm_calls.bank_id` and
 
 ## The migration runner
 
-`prospecta migrate` (`run_migrations`, `prospecta/db/migrate.py`) applies the numbered SQL
+The standalone engine, native startup, CLI and Python adapter use the same `schema.migrate`
+program in [Migrations.lean](../spec/ProspectaSpec/Engine/Migrations.lean). The deployment
+supplies a trusted directory or in-memory catalog through the host, **not** command JSON.
+Scripts must be UTF-8 SQL without transaction control. `schema.discover` selects numbered
+files and orders them numerically. Duplicate versions are refused before applying any SQL.
+[Schema.lean](../spec/ProspectaSpec/Engine/Schema.lean) checks shared-schema privileges,
+rolls back a write probe and qualifies shared version reads to avoid falling through to public.
+
+`prospecta migrate` applies the numbered SQL
 files in order, once each, recording them in `prospecta_schema_version`. Concurrent runners
 serialise on one advisory lock. Hand-written SQL, no ORM; a migration is additive unless it
 says otherwise (only `0020` rewrites a table).
@@ -42,8 +50,11 @@ later run, so re-running `prospecta migrate` repairs an interrupted build: `0004
 `kind`, the `(bank_id, kind)` index and the per-bank chunk HNSW index), `0005` (the
 `created_on` / `person` indexes) and `0020` (the `exact_tsv` GIN index). (`0018`, the keyword
 index, had one too; it is no longer built.) `0020` also has a placeholder,
-`{{EXACT_TSV_EXPRESSION}}`, that the runner fills from
-`prospecta/db/exact_tsv.py:indexed_expression()` so the word rule is defined once.
+`{{EXACT_TSV_EXPRESSION}}`, expanded by `Engine.Migrations.render`. The engine selects pending
+versions by ledger membership, not the maximum. Only a confirmed `COMMIT` receipt starts
+post-commit work. A lost receipt is not proof that the database rolled back: check the ledger
+and rerun. This relies on truthful libpq receipts, the trusted scripts and session affinity;
+no formal claim is made about SQL semantics or durability.
 
 The post-commit jobs are compiled engine commands (`build.chunks`, `build.filters`,
 `build.exact`, `build.lexical`) in [Builders.lean](../spec/ProspectaSpec/Engine/Builders.lean).
