@@ -13,7 +13,6 @@
 extern "C" {
 #endif
 
-bool prospecta_create_bank_indexes(PGconn *conn, const char *bank, int64_t dim);
 
 /**
  * Configuration / shared dependencies for the /banks, /banks/profile,

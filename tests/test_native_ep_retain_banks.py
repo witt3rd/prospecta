@@ -502,6 +502,7 @@ class TestNativeEpRetainBanks(unittest.TestCase):
             str(_NATIVE_DIR / "http_server.c"),
             str(_EP_RETAIN_CRYPTO_C),
             str(_EP_RETAIN_DB_C),
+            str(_NATIVE_DIR / "engine.c"),
             str(_EP_BANKS_C),
             str(_EP_RETAIN_C),
             f"-Wl,-rpath,{core_dir}",

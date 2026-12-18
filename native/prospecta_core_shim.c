@@ -2,6 +2,8 @@
 #include "prospecta_core.h"
 
 #include <lean/lean.h>
+#include "engine.h"
+#include "engine_exports.h"
 #include <math.h>
 #include "embed_client.h"
 #include "ep_retain_crypto.h"
@@ -44,6 +46,7 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut(uint8_t 
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Cited(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Dream(uint8_t builtin);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Engine(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Eval(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Expand(uint8_t builtin);
@@ -188,6 +191,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Dream,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Engine,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Eval,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Expand,
         initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore,
@@ -908,4 +912,28 @@ char *prospecta_ghost_probe_escalate_json(const char *req_json) {
 
 char *prospecta_ghost_can_see_epoch_json(const char *req_json) {
     return call_lean_str1(prospecta_lean_ghost_can_see_epoch_json, req_json);
+}
+
+program_t *engine_start(const char *op, const char *bank, const void *bytes, size_t length,
+                        uint32_t dimension, bool can_embed) {
+    if (!op || !bank || (!bytes && length) || prospecta_core_init() != 0) return NULL;
+    lean_object *payload = lean_alloc_sarray(1, length, length);
+    if (length) memcpy(lean_sarray_cptr(payload), bytes, length);
+    return (program_t *)prospecta_lean_engine_start(lean_mk_string(op), lean_mk_string(bank),
+                                                     payload, dimension, can_embed);
+}
+
+jmin_val_t *engine_inspect(program_t *p) {
+    lean_inc((lean_object *)p);
+    return (jmin_val_t *)prospecta_lean_engine_inspect((lean_object *)p);
+}
+
+program_t *engine_advance(program_t *p, bool success, const char *tag, const char *const *cells,
+                          size_t count, size_t width, uint32_t dim) {
+    return (program_t *)prospecta_lean_engine_advance((lean_object *)p, lean_mk_string(tag),
+        nullable_rows(cells, count, width), success, dim);
+}
+
+void engine_drop(program_t *p) {
+    if (p) lean_dec((lean_object *)p);
 }

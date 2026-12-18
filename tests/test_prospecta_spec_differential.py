@@ -2488,7 +2488,8 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
     def test_all_lean_ffi_module_exports_present(self) -> None:
         ffi_dir = SPEC_DIR / "ProspectaSpec" / "FFI"
         lean_files = [lf for lf in sorted(ffi_dir.glob("*.lean")) if lf.name != "Codec.lean"]
-        self.assertEqual(len(lean_files), 26)
+        self.assertEqual(len(lean_files), 27)
+        self.assertIn(ffi_dir / "Engine.lean", lean_files)
         self.assertIn(ffi_dir / "Feedback.lean", lean_files)
         self.assertIn(ffi_dir / "LookupRequest.lean", lean_files)
         self.assertIn(ffi_dir / "Lookup.lean", lean_files)

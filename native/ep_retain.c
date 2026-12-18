@@ -3,6 +3,7 @@
 #include "ep_retain_banks.h"
 #include "ep_retain_crypto.h"
 #include "ep_retain_db.h"
+#include "engine.h"
 #include "json_min.h"
 #include "prospecta_core.h"
 
@@ -74,128 +75,16 @@ static int resolve_or_create_bank(
     char *errbuf,
     size_t errcap
 ) {
-    const char *chk_params[1] = {bank_id};
-    PGresult *chk = PQexecParams(
-        conn,
-        "SELECT embedding_dim FROM banks WHERE bank_id = $1",
-        1, NULL, chk_params, NULL, NULL, 0
-    );
-    if (chk == NULL || PQresultStatus(chk) != PGRES_TUPLES_OK) {
-        if (chk != NULL) {
-            PQclear(chk);
-        }
-        snprintf(errbuf, errcap, "failed to check bank");
-        return 500;
+    engine_host_t host = {ctx->pool, conn, ctx->embed_client, ctx->default_embedding_dim};
+    char *reply = NULL;
+    int code = prospecta_engine_run(&host, create ? "banks.ensure" : "banks.require", bank_id, NULL, 0, &reply);
+    if (code != 200 || !reply) {
+        snprintf(errbuf, errcap, "%s", reply ? reply : "bank resolution failed");
+        free(reply);
+        return code;
     }
-
-    if (PQntuples(chk) > 0) {
-        int64_t existing_dim = strtoll(PQgetvalue(chk, 0, 0), NULL, 10);
-        PQclear(chk);
-        if (ctx->embed_client == NULL) {
-            snprintf(errbuf, errcap, "no embedder available; configure PROSPECTA_EMBEDDER");
-            return 503;
-        }
-        if (ctx->default_embedding_dim > 0u && existing_dim != (int64_t)ctx->default_embedding_dim) {
-            snprintf(
-                errbuf, errcap,
-                "bank %.64s has embedding_dim %" PRId64 "; the service's embedder makes %" PRIu32,
-                bank_id, existing_dim, ctx->default_embedding_dim
-            );
-            return 409;
-        }
-        *out_dim = existing_dim;
-        return 0;
-    }
-    PQclear(chk);
-
-    if (!create) {
-        snprintf(errbuf, errcap, "no such bank: %.128s", bank_id);
-        return 404;
-    }
-
-    int64_t dim = 0;
-    if (ctx->default_embedding_dim > 0u) {
-        dim = (int64_t)ctx->default_embedding_dim;
-    } else if (ctx->embed_client != NULL) {
-        const char *probe = "dimension probe";
-        prospecta_embed_result_t eres;
-        prospecta_embed_status_t est = prospecta_embed_texts(ctx->embed_client, &probe, 1u, &eres);
-        if (est != PROSPECTA_EMBED_OK || eres.dims == 0u || eres.dims > (size_t)INT32_MAX) {
-            prospecta_embed_result_free(&eres);
-            snprintf(errbuf, errcap, "no embedder available to create a bank");
-            return 503;
-        }
-        dim = (int64_t)eres.dims;
-        prospecta_embed_result_free(&eres);
-    } else {
-        snprintf(errbuf, errcap, "no embedder available to create a bank");
-        return 503;
-    }
-
-    if (ctx->embed_client == NULL) {
-        snprintf(errbuf, errcap, "no embedder available; configure PROSPECTA_EMBEDDER");
-        return 503;
-    }
-
-    char dim_buf[32];
-    snprintf(dim_buf, sizeof(dim_buf), "%" PRId64, dim);
-    static const char *const def_channel_cfg =
-        "[{\"name\":\"hybrid_chunk\",\"enabled\":true,\"weight\":1,\"params\":{}}]";
-    static const char *const def_recall_cfg =
-        "{\"rerank\":{\"enabled\":true,\"stage\":\"cross_encoder\"}}";
-
-    const char *ins_params[5] = {
-        bank_id,
-        dim_buf,
-        def_channel_cfg,
-        def_recall_cfg,
-        "task_domain"
-    };
-    PGresult *ins = PQexecParams(
-        conn,
-        "INSERT INTO banks (bank_id, embedding_dim, channel_config, recall_config, profile, profile_config) "
-        "VALUES ($1, $2::int, $3::jsonb, $4::jsonb, $5, '{}'::jsonb) "
-        "ON CONFLICT (bank_id) DO NOTHING RETURNING bank_id, embedding_dim",
-        5, NULL, ins_params, NULL, NULL, 0
-    );
-    if (ins == NULL || PQresultStatus(ins) != PGRES_TUPLES_OK) {
-        if (ins != NULL) {
-            PQclear(ins);
-        }
-        snprintf(errbuf, errcap, "failed to create bank");
-        return 500;
-    }
-    bool inserted = PQntuples(ins) > 0;
-    PQclear(ins);
-
-    if (!inserted) {
-        PGresult *rechk = PQexecParams(
-            conn, "SELECT embedding_dim FROM banks WHERE bank_id = $1",
-            1, NULL, chk_params, NULL, NULL, 0
-        );
-        if (rechk == NULL || PQresultStatus(rechk) != PGRES_TUPLES_OK || PQntuples(rechk) == 0) {
-            if (rechk != NULL) {
-                PQclear(rechk);
-            }
-            snprintf(errbuf, errcap, "failed to verify bank");
-            return 500;
-        }
-        int64_t existing_dim = strtoll(PQgetvalue(rechk, 0, 0), NULL, 10);
-        PQclear(rechk);
-        if (existing_dim != dim) {
-            snprintf(
-                errbuf, errcap,
-                "Bank '%.64s' exists with embedding_dim=%" PRId64 ", refusing to recreate with embedding_dim=%" PRId64,
-                bank_id, existing_dim, dim
-            );
-            return 409;
-        }
-    } else if (!prospecta_create_bank_indexes(conn, bank_id, dim)) {
-        snprintf(errbuf, errcap, "failed to create bank indexes");
-        return 500;
-    }
-
-    *out_dim = dim;
+    *out_dim = strtoll(reply, NULL, 10);
+    free(reply);
     return 0;
 }
 

@@ -171,10 +171,14 @@ for pid in "${PIDS[@]}"; do
   wait "${pid}"
 done
 
+# Use the compiler's actual engine ABI, not a second list of Lean signatures.
+awk '/^LEAN_EXPORT .* prospecta_lean_engine_[a-z_]+\(.*\);$/ {sub(/^LEAN_EXPORT /,"extern "); print}' \
+  "${SPEC_DIR}/.lake/build/ir/ProspectaSpec/FFI/Engine.c" > "${OBJ_DIR}/engine_exports.h"
+
 # Compile C23 native shim with strict warning flags
 for shim in prospecta_core_shim json_view; do
   SHIM_OBJ="${OBJ_DIR}/${shim}.o"
-  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -o "${SHIM_OBJ}" "${NATIVE_DIR}/${shim}.c"
+  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" -o "${SHIM_OBJ}" "${NATIVE_DIR}/${shim}.c"
   OBJS+=("${SHIM_OBJ}")
 done
 

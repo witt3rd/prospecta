@@ -1,99 +1,15 @@
 #!/usr/bin/env bash
-# Build the bare-metal prospecta-serve binary (zero Python runtime) against libprospecta_core.so,
-# libpq, libcurl, pthread, and math.
-# Usage: bash scripts/build_serve.sh [output_path]
-# Default output: native/build/prospecta-serve
+# Build the HTTP client of the standalone engine. No interpreter is required.
 set -euo pipefail
-export LC_ALL=C
-
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NATIVE_DIR="${ROOT_DIR}/native"
-OUT_BIN="${1:-${NATIVE_DIR}/build/prospecta-serve}"
-OUT_DIR="$(dirname "${OUT_BIN}")"
-CORE_SO="${PROSPECTA_CORE_SO:-${OUT_DIR}/libprospecta_core.so}"
+OUT_BIN="${1:-${ROOT_DIR}/native/build/prospecta-serve}"
+source "${ROOT_DIR}/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta_engine.o"
 OBJ_DIR="${OUT_DIR}/.serve_obj"
-
-# Resolve pinned Lean toolchain so rpath includes Lean runtime libs when invoked outside mise shell.
-_resolve_lean_bin() {
-  local lean_cmd
-  lean_cmd="$(command -v lean 2>/dev/null || true)"
-  if [ -n "${lean_cmd}" ]; then
-    local resolved
-    resolved="$(readlink -f "${lean_cmd}" 2>/dev/null || echo "${lean_cmd}")"
-    if [[ "${lean_cmd}" != *"/shims/"* ]] && [ "$(basename "${resolved}")" != "mise" ]; then
-      return 0
-    fi
-  fi
-
-  local lean_ver
-  lean_ver="$(sed -n 's#^leanprover/lean4:v\?##p' "${ROOT_DIR}/spec/lean-toolchain" | tr -d '[:space:]')"
-  local candidate
-  for candidate in     "${HOME:-/home/dt}/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "/home/dt/.local/share/mise/installs/github-leanprover-lean4/${lean_ver}/bin"     "${HOME:-/home/dt}/.elan/toolchains/leanprover--lean4---${lean_ver}/bin"; do
-    if [ -x "${candidate}/lean" ]; then
-      export PATH="${candidate}:${PATH}"
-      return 0
-    fi
-  done
-}
-
-_resolve_lean_bin
-
-if [ ! -f "${CORE_SO%.so}.o" ]; then
-  bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
-fi
-
-CC_BIN="${CC:-}"
-if [ -z "${CC_BIN}" ]; then
-  if [ -x /usr/bin/clang ]; then
-    CC_BIN="/usr/bin/clang"
-  elif [ -x /usr/bin/gcc ]; then
-    CC_BIN="/usr/bin/gcc"
-  elif command -v clang >/dev/null 2>&1; then
-    CC_BIN="$(command -v clang)"
-  elif command -v gcc >/dev/null 2>&1; then
-    CC_BIN="$(command -v gcc)"
-  else
-    echo "error: no C compiler (clang/gcc) found in PATH" >&2
-    exit 1
-  fi
-fi
-
-LIBPQ_CFLAGS=()
-if [ -d /usr/include/postgresql ] && [ ! -f /usr/include/libpq-fe.h ]; then
-  LIBPQ_CFLAGS+=(-I/usr/include/postgresql)
-elif command -v pg_config >/dev/null 2>&1; then
-  PG_INC="$(pg_config --includedir)"
-  if [ -n "${PG_INC}" ] && [ "${PG_INC}" != "/usr/include" ]; then
-    LIBPQ_CFLAGS+=(-I"${PG_INC}")
-  fi
-fi
-
-CURL_CFLAGS=()
-if command -v curl-config >/dev/null 2>&1; then
-  read -r -a CURL_CFLAGS <<< "$(curl-config --cflags || true)"
-fi
-
-
-mkdir -p "${OUT_DIR}" "${OBJ_DIR}"
-
-CFLAGS=(
-  -std=c23
-  -O2
-  -Wall
-  -Wextra
-  -Werror
-  -Wpedantic
-  -I"${NATIVE_DIR}"
-  "${LIBPQ_CFLAGS[@]}"
-  "${CURL_CFLAGS[@]}"
-)
+mkdir -p "$OBJ_DIR"
 
 SRCS=(
-  "${NATIVE_DIR}/json_min.c"
-  "${NATIVE_DIR}/pg_pool.c"
   "${NATIVE_DIR}/pg_migrate.c"
   "${NATIVE_DIR}/pg_migrate_post.c"
-  "${NATIVE_DIR}/embed_client.c"
   "${NATIVE_DIR}/http_server.c"
   "${NATIVE_DIR}/ep_dream_feedback.c"
   "${NATIVE_DIR}/ep_retain_crypto.c"
@@ -113,7 +29,7 @@ for src in "${SRCS[@]}"; do
   OBJS+=("${obj}")
 done
 
-bash "${ROOT_DIR}/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "${CORE_SO%.so}.o" "${OBJS[@]}"
+bash "${ROOT_DIR}/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "$ENGINE_OBJ" "${OBJS[@]}"
 
 if command -v strip >/dev/null 2>&1; then
   strip --strip-unneeded "${OUT_BIN}" 2>/dev/null || true
