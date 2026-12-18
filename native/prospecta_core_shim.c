@@ -602,6 +602,11 @@ char *prospecta_filter_fields(const char *req_json) {
     return call_lean_str1(prospecta_lean_filter_fields, req_json);
 }
 
+extern lean_object *prospecta_lean_retain_projection(lean_object *, lean_object *);
+char *prospecta_retain_projection(const char *content, const char *metadata) {
+    return call_lean_str2(prospecta_lean_retain_projection, content, metadata);
+}
+
 char *prospecta_doc_metadata(const char *req_json) {
     return call_lean_str1(prospecta_lean_doc_metadata, req_json);
 }

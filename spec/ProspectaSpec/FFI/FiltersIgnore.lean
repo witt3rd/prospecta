@@ -3,6 +3,7 @@ module
 public import LeanJson.Compat
 public import ProspectaSpec.FiltersIgnore.Types
 import ProspectaSpec.FFI.Codec
+import ProspectaSpec.Retain.Frontmatter
 
 namespace ProspectaSpec.FFI.FiltersIgnore
 
@@ -210,5 +211,17 @@ public def leanIndexAction (mode : String) (changed : Bool) : UInt8 :=
   | .keep => 1
   | .clear => 2
   | .replace => 3
+
+/-- One projection for document metadata, typed filters and the body used for chunking. -/
+@[export prospecta_lean_retain_projection]
+public def retainProjection (content metadata : String) : String :=
+  match (Json.parse metadata).bind decodeFilterSource with
+  | .error e => errJson e
+  | .ok caller =>
+    let p := ProspectaSpec.Retain.Frontmatter.project content caller
+    (Json.mkObj [("body", .str p.body), ("offset", .num ⟨Int.ofNat p.offset, 0⟩),
+      ("metadata", filterSourceToJson p.metadata),
+      ("created_on", optStrJson (p.fields.createdOn.map SimpleDate.toIso)),
+      ("person", optStrJson p.fields.person), ("source_kind", optStrJson p.fields.sourceKind)]).compress
 
 end ProspectaSpec.FFI.FiltersIgnore

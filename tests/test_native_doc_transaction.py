@@ -153,3 +153,14 @@ def test_retain_locked_decisions(native_store):
         assert sorted(b['status'] for _, b in different) == ['created'] + ['replaced'] * 5
         assert db.execute("SELECT count(*) FROM documents WHERE source='other'").fetchone() == (1,)
         assert db.execute('SELECT count(*) FROM memory_items').fetchone() == (2,)
+
+    # The projection may trim boundaries for indexing, never for the source digest.
+    text = '---\r\nperson: ["red, blue", green]\r\ncreated: 2024-02-29\r\ntype: field\r\n---\r\nCafé 🌙\r\n'
+    assert retain(text, 'unicode')[0] == 200
+    stored = db.execute('''SELECT d.original_text, d.person, d.created_on::text, d.source_kind,
+        i.original_chunk, i.char_start, i.char_end FROM documents d JOIN memory_items i
+        ON i.document_id=d.id WHERE d.source='unicode' ''').fetchone()
+    assert stored[:5] == (text, 'red, blue', '2024-02-29', 'field', 'Café 🌙')
+    assert text[stored[5]:stored[6]] == stored[4]
+    assert retain(text, 'unicode', metadata={'person': 'override'})[1]['status'] == 'replaced'
+    assert db.execute("SELECT person FROM documents WHERE source='unicode'").fetchone() == ('override',)

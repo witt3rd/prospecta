@@ -263,37 +263,20 @@ static int execute_retain_flow(
         return 400;
     }
 
-    char *body_text = NULL;
-    size_t body_offset = 0u;
-    if (prospecta_ep_retain_body_and_offset(content, &body_text, &body_offset) != 0) {
-        free(tags_pg);
-        free(meta_json);
-        free(tags_json);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        snprintf(errbuf, errcap, "failed to extract body");
-        return 500;
-    }
-
-    char *doc_meta_json = NULL;
-    if (prospecta_ep_retain_doc_metadata(meta_json, content, &doc_meta_json) != 0) {
-        free(body_text);
-        free(tags_pg);
-        free(meta_json);
-        free(tags_json);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        snprintf(errbuf, errcap, "failed to build document_metadata");
-        return 500;
-    }
-
-    prospecta_ep_retain_filter_fields_t ff = {0};
-    if (prospecta_ep_retain_filter_fields(meta_json, content, &ff) != 0) {
+    char *projection_json = prospecta_retain_projection(content, meta_json);
+    jmin_val_t *projection = jmin_parse_cstr(projection_json, NULL);
+    prospecta_core_free(projection_json);
+    const char *body_text = jmin_obj_get_str(projection, "body", NULL);
+    int64_t body_offset = jmin_obj_get_i64(projection, "offset", -1);
+    char *doc_meta_json = jmin_serialize(jmin_obj_get(projection, "metadata"));
+    if (!body_text || body_offset < 0 || !doc_meta_json) {
+        jmin_free(projection);
         free(doc_meta_json);
-        free(body_text);
         free(tags_pg);
         free(meta_json);
         free(tags_json);
         prospecta_pg_pool_release(ctx->pool, conn);
-        snprintf(errbuf, errcap, "failed to extract filter fields");
+        snprintf(errbuf, errcap, "failed to project note fields");
         return 500;
     }
 
@@ -301,9 +284,8 @@ static int execute_retain_flow(
     prospecta_ep_retain_today_iso(today_iso);
 
     if (!exec_cmd_ok(conn, "BEGIN")) {
-        prospecta_ep_retain_filter_fields_free(&ff);
+        jmin_free(projection);
         free(doc_meta_json);
-        free(body_text);
         free(tags_pg);
         free(meta_json);
         free(tags_json);
@@ -323,10 +305,10 @@ static int execute_retain_flow(
         .tags_json = tags_json,
         .doc_metadata_json = doc_meta_json,
         .item_metadata_json = meta_json,
-        .created_on = ff.created_on,
+        .created_on = jmin_obj_get_str(projection, "created_on", NULL),
         .today = today_iso,
-        .person = ff.person,
-        .source_kind = ff.source_kind,
+        .person = jmin_obj_get_str(projection, "person", NULL),
+        .source_kind = jmin_obj_get_str(projection, "source_kind", NULL),
         .update_mode = "append",
         .expected_dim = (bank_dim > 0 && bank_dim <= (int64_t)UINT32_MAX) ? (uint32_t)bank_dim : 0u,
         .chunk_max_chars = PROSPECTA_RETAIN_CHUNK_MAX_CHARS,
@@ -336,9 +318,8 @@ static int execute_retain_flow(
     prospecta_retain_db_result_t db_res;
     prospecta_retain_db_status_t st = prospecta_retain_db_execute(conn, ctx->embed_client, &db_in, &db_res);
 
-    prospecta_ep_retain_filter_fields_free(&ff);
+    jmin_free(projection);
     free(doc_meta_json);
-    free(body_text);
     free(tags_pg);
     free(meta_json);
     free(tags_json);

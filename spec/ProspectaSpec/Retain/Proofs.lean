@@ -1,5 +1,7 @@
 module
 public import ProspectaSpec.Retain.Types
+public import ProspectaSpec.Retain.Frontmatter
+import ProspectaSpec.FiltersIgnore.Proofs
 
 namespace ProspectaSpec.Retain
 public section
@@ -25,5 +27,16 @@ theorem no_effects_on_replay_or_conflict (id : String) :
 example : decideRetain "a" "d" (some ⟨"i", "a", "d", true, true⟩) = .unchanged "i" := rfl
 example : decideRetain "b" "d" (some ⟨"i", "a", "d", false, false⟩) = .conflict "a" := by decide
 example : decideRetain "a" "d" (some ⟨"i", "a", "d", true, false⟩) = .refresh "i" := rfl
+
+open FiltersIgnore
+
+theorem projection_caller_wins (content : String) (caller : FilterSource) (key : String) (v : FilterValue)
+    (h : lookupKey caller key = some v) :
+    lookupKey (Frontmatter.project content caller).metadata key = some v := by
+  simp only [Frontmatter.project]
+  exact docMetadata_caller_wins h
+
+example : lookupKey [("kind", .scalar (.str "record"))] "kind" = some (.scalar (.str "record")) := rfl
+
 end
 end ProspectaSpec.Retain

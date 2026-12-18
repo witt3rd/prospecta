@@ -329,6 +329,7 @@ char *prospecta_filter_fields(const char *req_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_metadata(const char *req_json);
+char *prospecta_retain_projection(const char *content, const char *metadata);
 
 /**
  * FiltersIgnore: compute `(body, offset)` from `content` and `parsed_body`.
