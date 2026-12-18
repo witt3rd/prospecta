@@ -38,7 +38,7 @@ _resolve_lean_bin() {
 
 _resolve_lean_bin
 
-if [ ! -f "${CORE_SO}" ]; then
+if [ ! -f "${CORE_SO%.so}.o" ]; then
   bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
 fi
 
@@ -73,13 +73,6 @@ if command -v curl-config >/dev/null 2>&1; then
   read -r -a CURL_CFLAGS <<< "$(curl-config --cflags || true)"
 fi
 
-LEAN_RPATH_FLAGS=()
-if command -v lean >/dev/null 2>&1; then
-  LEAN_LIB="$(lean --print-prefix)/lib/lean"
-  if [ -d "${LEAN_LIB}" ]; then
-    LEAN_RPATH_FLAGS+=("-Wl,-rpath,${LEAN_LIB}")
-  fi
-fi
 
 mkdir -p "${OUT_DIR}" "${OBJ_DIR}"
 
@@ -120,12 +113,7 @@ for src in "${SRCS[@]}"; do
   OBJS+=("${obj}")
 done
 
-CORE_DIR="$(cd "$(dirname "${CORE_SO}")" && pwd)"
-CORE_BASE="$(basename "${CORE_SO}")"
-CORE_LIB_NAME="${CORE_BASE#lib}"
-CORE_LIB_NAME="${CORE_LIB_NAME%.so}"
-
-"${CC_BIN}"   -O2   -Wl,-rpath,'$ORIGIN'   -Wl,-rpath,"${CORE_DIR}"   "${LEAN_RPATH_FLAGS[@]}"   -L"${CORE_DIR}"   -o "${OUT_BIN}"   "${OBJS[@]}"   -l"${CORE_LIB_NAME}"   -lpq   -lcurl   -lpthread   -lm   -ldl
+bash "${ROOT_DIR}/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "${CORE_SO%.so}.o" "${OBJS[@]}"
 
 if command -v strip >/dev/null 2>&1; then
   strip --strip-unneeded "${OUT_BIN}" 2>/dev/null || true

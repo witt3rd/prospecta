@@ -181,7 +181,7 @@ class TestNativeCliBinary(unittest.TestCase):
         self.assertTrue(self._bin_path.is_file())
         size_bytes = self._bin_path.stat().st_size
         self.assertGreater(size_bytes, 0)
-        self.assertLess(size_bytes, 2 * 1024 * 1024, f"unexpectedly large binary: {size_bytes} bytes")
+        self.assertLess(size_bytes, 16 * 1024 * 1024, f"unexpectedly large binary: {size_bytes} bytes")
 
         ldd = shutil.which("ldd")
         if ldd is not None:
@@ -189,7 +189,8 @@ class TestNativeCliBinary(unittest.TestCase):
             out = proc.stdout
             self.assertNotIn("libpython", out.lower(), f"unexpected Python dependency in ldd:\n{out}")
             self.assertNotIn("python", out.lower(), f"unexpected Python reference in ldd:\n{out}")
-            self.assertIn("libprospecta_core.so", out)
+            self.assertNotIn("libleanshared", out)
+            self.assertNotIn("libprospecta_core.so", out)
             self.assertIn("libpq.so", out)
             self.assertIn("libcurl.so", out)
 
