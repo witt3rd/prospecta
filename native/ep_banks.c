@@ -649,8 +649,7 @@ void prospecta_ep_handle_banks_create(
             return;
         }
     } else {
-        if (jmin_type(v_dim) != JMIN_NUM || !v_dim->u.num.is_int ||
-            !jmin_as_i64(v_dim, &dim) || dim <= 0 || dim > INT32_MAX) {
+        if (!jmin_as_strict_i64(v_dim, &dim) || dim <= 0 || dim > INT32_MAX) {
             free(validated_cfg);
             jmin_free(body);
             prospecta_http_res_set_error(res, 400, "embedding_dim must be a positive integer");

@@ -260,9 +260,7 @@ static bool check_bank_recall_allowed(
 }
 
 static bool is_strict_int_val(const jmin_val_t *v, int64_t *out) {
-    if (!v || jmin_type(v) != JMIN_NUM || !v->u.num.is_int) return false;
-    if (out) *out = v->u.num.i64;
-    return true;
+    return jmin_as_strict_i64(v, out);
 }
 
 static bool is_str_array(const jmin_val_t *v) {
@@ -1152,15 +1150,15 @@ void prospecta_ep_handle_lookup(
         }
         const jmin_val_t *v_aa = jmin_obj_get(body, "allowed_audience_keys");
         const jmin_val_t *v_ap = jmin_obj_get(body, "allowed_projects");
-        if ((v_aa && !jmin_is_null(v_aa) && !is_str_array(v_aa)) ||
+        const bool bad_audience = v_aa && !jmin_is_null(v_aa) && !is_str_array(v_aa);
+        if (bad_audience ||
             (v_ap && !jmin_is_null(v_ap) && !is_str_array(v_ap))) {
             jmin_sb_free(&msb);
             free(excluded_pg);
             jmin_free(body);
             prospecta_http_res_set_error(
                 res, 400,
-                (v_aa && !jmin_is_null(v_aa) && !is_str_array(v_aa))
-                    ? "allowed_audience_keys must be a list of strings"
+                bad_audience ? "allowed_audience_keys must be a list of strings"
                     : "allowed_projects must be a list of strings"
             );
             return;

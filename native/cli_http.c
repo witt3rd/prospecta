@@ -673,89 +673,11 @@ char *prospecta_cli_redact_url(const char *url) {
     return jmin_sb_take(&sb);
 }
 
-static bool write_indent(jmin_sb_t *sb, int depth) {
-    for (int i = 0; i < depth; i++) {
-        if (!jmin_sb_append(sb, "  ")) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool serialize_pretty_rec(const jmin_val_t *v, jmin_sb_t *sb, int depth) {
-    if (v == nullptr || sb->oom) {
-        return false;
-    }
-    switch (v->type) {
-    case JMIN_NULL:
-        return jmin_sb_append(sb, "null");
-    case JMIN_BOOL:
-        return jmin_sb_append_json_bool(sb, v->u.b);
-    case JMIN_NUM:
-        if (v->u.num.is_int) {
-            return jmin_sb_append_json_i64(sb, v->u.num.i64);
-        }
-        return jmin_sb_append_json_f64(sb, v->u.num.f64);
-    case JMIN_STR:
-        return jmin_sb_append_json_str_n(sb, v->u.str.ptr, v->u.str.len);
-    case JMIN_ARR:
-        if (v->u.arr.len == 0u) {
-            return jmin_sb_append(sb, "[]");
-        }
-        if (!jmin_sb_append(sb, "[\n")) {
-            return false;
-        }
-        for (size_t i = 0u; i < v->u.arr.len; i++) {
-            if (!write_indent(sb, depth + 1) ||
-                !serialize_pretty_rec(v->u.arr.items[i], sb, depth + 1)) {
-                return false;
-            }
-            if (i + 1u < v->u.arr.len && !jmin_sb_append_char(sb, ',')) {
-                return false;
-            }
-            if (!jmin_sb_append_char(sb, '\n')) {
-                return false;
-            }
-        }
-        return write_indent(sb, depth) && jmin_sb_append_char(sb, ']');
-    case JMIN_OBJ:
-        if (v->u.obj.len == 0u) {
-            return jmin_sb_append(sb, "{}");
-        }
-        if (!jmin_sb_append(sb, "{\n")) {
-            return false;
-        }
-        for (size_t i = 0u; i < v->u.obj.len; i++) {
-            if (!write_indent(sb, depth + 1) ||
-                !jmin_sb_append_json_str_n(sb, v->u.obj.entries[i].key, v->u.obj.entries[i].key_len) ||
-                !jmin_sb_append(sb, ": ") ||
-                !serialize_pretty_rec(v->u.obj.entries[i].val, sb, depth + 1)) {
-                return false;
-            }
-            if (i + 1u < v->u.obj.len && !jmin_sb_append_char(sb, ',')) {
-                return false;
-            }
-            if (!jmin_sb_append_char(sb, '\n')) {
-                return false;
-            }
-        }
-        return write_indent(sb, depth) && jmin_sb_append_char(sb, '}');
-    default:
-        return false;
-    }
-}
-
 bool prospecta_cli_print_json_pretty(FILE *out, const jmin_val_t *val) {
     if (out == nullptr || val == nullptr) {
         return false;
     }
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    if (!serialize_pretty_rec(val, &sb, 0) || sb.oom) {
-        jmin_sb_free(&sb);
-        return false;
-    }
-    char *text = jmin_sb_take(&sb);
+    char *text = jmin_pretty(val);
     if (text == nullptr) {
         return false;
     }

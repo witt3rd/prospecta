@@ -506,9 +506,10 @@ static char *extract_trimmed_text_from_val(const jmin_val_t *v) {
         trim_span(s, slen, &st, &tl);
         return tl > 0u ? dup_str_n(s + st, tl) : NULL;
     }
-    if (t == JMIN_NUM && v->u.num.is_int) {
+    int64_t integer;
+    if (jmin_as_strict_i64(v, &integer)) {
         char buf[32];
-        int n = snprintf(buf, sizeof(buf), "%lld", (long long)v->u.num.i64);
+        int n = snprintf(buf, sizeof(buf), "%lld", (long long)integer);
         return n > 0 ? dup_str_n(buf, (size_t)n) : NULL;
     }
     return NULL;

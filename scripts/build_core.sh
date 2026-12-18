@@ -168,9 +168,11 @@ for pid in "${PIDS[@]}"; do
 done
 
 # Compile C23 native shim with strict warning flags
-SHIM_OBJ="${OBJ_DIR}/prospecta_core_shim.o"
-"${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -o "${SHIM_OBJ}" "${NATIVE_DIR}/prospecta_core_shim.c"
-OBJS+=("${SHIM_OBJ}")
+for shim in prospecta_core_shim json_view; do
+  SHIM_OBJ="${OBJ_DIR}/${shim}.o"
+  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -o "${SHIM_OBJ}" "${NATIVE_DIR}/${shim}.c"
+  OBJS+=("${SHIM_OBJ}")
+done
 
 # Keep the exact same compiled core for native executables, without a DT_NEEDED
 # on libleanshared (its bundled OpenSSL interposes on the host TLS stack).

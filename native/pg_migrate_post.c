@@ -716,18 +716,18 @@ static char *extract_trimmed_scalar_text(const jmin_val_t *v) {
     if (v == NULL) {
         return NULL;
     }
-    if (v->type == JMIN_ARR) {
-        if (v->u.arr.len == 0u) {
+    if (jmin_type(v) == JMIN_ARR) {
+        if (jmin_arr_len(v) == 0u) {
             return NULL;
         }
-        v = v->u.arr.items[0];
+        v = jmin_arr_get(v, 0);
     }
     if (v == NULL) {
         return NULL;
     }
-    if (v->type == JMIN_STR) {
-        const char *s = v->u.str.ptr;
-        size_t len = v->u.str.len;
+    if (jmin_type(v) == JMIN_STR) {
+        size_t len;
+        const char *s = jmin_as_str(v, &len);
         size_t start = 0u;
         while (start < len && isspace((unsigned char)s[start])) {
             start++;
@@ -746,12 +746,15 @@ static char *extract_trimmed_scalar_text(const jmin_val_t *v) {
         }
         return out;
     }
-    if (v->type == JMIN_NUM) {
+    if (jmin_type(v) == JMIN_NUM) {
         char buf[64];
-        if (v->u.num.is_int) {
-            snprintf(buf, sizeof(buf), "%" PRId64, v->u.num.i64);
+        int64_t integer;
+        if (jmin_as_strict_i64(v, &integer)) {
+            snprintf(buf, sizeof(buf), "%" PRId64, integer);
         } else {
-            snprintf(buf, sizeof(buf), "%.17g", v->u.num.f64);
+            double x;
+            if (!jmin_as_f64(v, &x)) return NULL;
+            snprintf(buf, sizeof(buf), "%.17g", x);
         }
         size_t n = strlen(buf);
         char *out = malloc(n + 1u);

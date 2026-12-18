@@ -59,7 +59,7 @@ bool jmin_sb_append_json_bool(jmin_sb_t *sb, bool val);
 char *jmin_escape_json_str(const char *s, size_t len);
 
 /* =========================================================================
- * Minimal RFC 8259 JSON Parser & DOM (jmin_val_t)
+ * Opaque VBM JSON view (jmin_val_t)
  * ========================================================================= */
 
 typedef enum {
@@ -72,38 +72,6 @@ typedef enum {
 } jmin_type_t;
 
 typedef struct jmin_val jmin_val_t;
-
-typedef struct {
-    char *key;
-    size_t key_len;
-    jmin_val_t *val;
-} jmin_kv_t;
-
-struct jmin_val {
-    jmin_type_t type;
-    union {
-        bool b;
-        struct {
-            double f64;
-            int64_t i64;
-            bool is_int;
-        } num;
-        struct {
-            char *ptr;
-            size_t len;
-        } str;
-        struct {
-            jmin_val_t **items;
-            size_t len;
-            size_t cap;
-        } arr;
-        struct {
-            jmin_kv_t *entries;
-            size_t len;
-            size_t cap;
-        } obj;
-    } u;
-};
 
 typedef struct {
     size_t offset;
@@ -131,6 +99,7 @@ void jmin_free(jmin_val_t *val);
 jmin_type_t jmin_type(const jmin_val_t *v);
 bool jmin_is_null(const jmin_val_t *v);
 bool jmin_as_bool(const jmin_val_t *v, bool *out);
+bool jmin_as_strict_i64(const jmin_val_t *v, int64_t *out);
 bool jmin_as_i64(const jmin_val_t *v, int64_t *out);
 bool jmin_as_f64(const jmin_val_t *v, double *out);
 const char *jmin_as_str(const jmin_val_t *v, size_t *out_len);
@@ -152,6 +121,7 @@ double jmin_obj_get_f64(const jmin_val_t *obj, const char *key, double def);
 /* DOM serialization */
 bool jmin_serialize_sb(const jmin_val_t *v, jmin_sb_t *sb);
 char *jmin_serialize(const jmin_val_t *v);
+char *jmin_pretty(const jmin_val_t *v);
 
 #ifdef __cplusplus
 }

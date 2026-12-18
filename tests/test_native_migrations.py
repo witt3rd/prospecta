@@ -384,6 +384,9 @@ class TestNativeMigrations(unittest.TestCase):
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="prospecta_pg_migrate_test_")
         tmp_dir = Path(cls._tmpdir.name)
         so_path = tmp_dir / "libprospecta_pg_migrate_test.so"
+        core = _NATIVE_DIR / 'build/libprospecta_core.so'
+        if not core.exists():
+            subprocess.run(['bash', 'scripts/build_core.sh'], cwd=_REPO_ROOT, check=True)
         inc_flags = _find_libpq_include_flags()
         cmd = [
             cc,
@@ -401,6 +404,7 @@ class TestNativeMigrations(unittest.TestCase):
             str(_JSON_MIN_C),
             str(_MIGRATE_C),
             str(_MIGRATE_POST_C),
+            str(core),
             "-lpq",
             "-o",
             str(so_path),

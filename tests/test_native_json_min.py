@@ -1,4 +1,4 @@
-"""Standalone C23 compile + ctypes tests for native/json_min.{h,c}."""
+"""Native JSON ABI conformance against the compiled Lean/VBM core."""
 from __future__ import annotations
 
 import ctypes
@@ -52,6 +52,9 @@ class TestNativeJsonMin(unittest.TestCase):
 
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="test_json_min_")
         so_path = Path(cls._tmpdir.name) / "libjson_min.so"
+        core = _REPO_ROOT / 'native/build/libprospecta_core.so'
+        if not core.exists():
+            subprocess.run(['bash', 'scripts/build_core.sh'], cwd=_REPO_ROOT, check=True)
         proc = subprocess.run(
             [
                 cc,
@@ -66,6 +69,7 @@ class TestNativeJsonMin(unittest.TestCase):
                 "-I",
                 str(_REPO_ROOT / "native"),
                 str(_JSON_MIN_C),
+                str(core),
                 "-lm",
                 "-o",
                 str(so_path),
@@ -369,6 +373,37 @@ class TestNativeJsonMin(unittest.TestCase):
         finally:
             lib.jmin_free(root)
 
+    def test_concurrent_borrowed_views_and_vbm_serialization(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        lib = self._lib
+        def roundtrip(i):
+            # Exercise the actual ABI (including child lifetime and integer precision).
+            raw = ('{"n":0,"n":%d,"values":["🌙",null,123456789012345678901]}' % i).encode()
+            root = lib.jmin_parse(raw, len(raw), None)
+            self.assertTrue(root)
+            try:
+                child = lib.jmin_obj_get(root, b'values')
+                self.assertEqual(self._take_cstr(lib.jmin_serialize(child)),
+                                 '["🌙",null,123456789012345678901]')
+                self.assertEqual(lib.jmin_obj_get_i64(root, b'n', -1), i)
+                self.assertEqual(self._take_cstr(lib.jmin_serialize(root)).encode(), raw)
+            finally:
+                lib.jmin_free(root)
+
+        with ThreadPoolExecutor(max_workers=12) as workers:
+            list(workers.map(roundtrip, range(600)))
+
+    def test_document_size_and_depth_boundary(self) -> None:
+        for raw in (b'[' * 128 + b'0' + b']' * 128,
+                    b'{"content":"' + b'line\\n' * 300000 + b'"}'):
+            root = self._lib.jmin_parse(raw, len(raw), None)
+            self.assertTrue(root)
+            try:
+                self.assertEqual(self._take_cstr(self._lib.jmin_serialize(root)).encode(), raw)
+            finally:
+                self._lib.jmin_free(root)
+
     def test_syntax_errors_and_limits(self) -> None:
         lib = self._lib
         assert lib is not None
@@ -395,7 +430,8 @@ class TestNativeJsonMin(unittest.TestCase):
             b"tru",
             b"fals",
             b"nul",
-            b"[" * 130 + b"]" * 130,
+            b"[" * 129 + b"]" * 129,
+            b'"\xff"',
         ]
         for bad in bad_inputs:
             err = _JminErr()

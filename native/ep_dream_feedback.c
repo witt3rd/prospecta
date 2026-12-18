@@ -1397,9 +1397,7 @@ static bool json_number_as_f64(const jmin_val_t *v, double *out) {
 }
 
 static bool json_strict_int(const jmin_val_t *v, int64_t *out) {
-    if (!v || jmin_type(v) != JMIN_NUM || !v->u.num.is_int) return false;
-    *out = v->u.num.i64;
-    return true;
+    return jmin_as_strict_i64(v, out);
 }
 
 void prospecta_ep_handle_dream(
