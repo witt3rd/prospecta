@@ -147,6 +147,11 @@ char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *de
  */
 char *prospecta_doc_put(const char *req_json);
 
+/* Fixed positional wire arrays for the native transaction boundary. */
+char *prospecta_doc_write_plan(const char *const fields[7], uint64_t actual,
+                              uint64_t expected, uint8_t cas, uint8_t explicit_fields);
+char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint64_t bytes);
+
 /**
  * DocsStore: JSON-in/JSON-out `docGet` read.
  * Caller must free non-NULL return value with `prospecta_core_free()`.

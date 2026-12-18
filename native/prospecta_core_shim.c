@@ -7,6 +7,9 @@
 #include "ep_retain_crypto.h"
 
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Digest(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite(uint8_t);
+extern lean_object *prospecta_lean_doc_write_plan(lean_object *, uint64_t, uint64_t, uint8_t, uint8_t);
+extern lean_object *prospecta_lean_doc_write_reply(lean_object *, uint64_t, uint64_t);
 extern lean_object *prospecta_lean_digest_bytes(lean_object *);
 extern lean_object *prospecta_lean_digest_hex(lean_object *);
 extern lean_object *prospecta_lean_proposal_id(lean_object *, lean_object *, lean_object *);
@@ -161,6 +164,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Runtime,
         initialize_ProspectaSpec_ProspectaSpec_FFI_NativeJson,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Digest,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -246,6 +250,17 @@ static lean_object *string_array(const char *const *texts, size_t count) {
     lean_object *a = lean_mk_empty_array_with_capacity(lean_box(count));
     for (size_t i = 0; i < count; ++i) a = lean_array_push(a, lean_mk_string(texts[i]));
     return a;
+}
+
+char *prospecta_doc_write_plan(const char *const fields[7], uint64_t actual,
+                              uint64_t expected, uint8_t cas, uint8_t explicit_fields) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_doc_write_plan(string_array(fields, 7),
+        actual, expected, cas, explicit_fields));
+}
+
+char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint64_t bytes) {
+    return dup_and_dec_lean_str(prospecta_lean_doc_write_reply(string_array(fields, 8), rev, bytes));
 }
 
 static bool digest_into(const void *bytes, size_t n, void *out, size_t width,

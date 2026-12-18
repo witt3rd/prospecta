@@ -20,7 +20,7 @@ private def deltaOpJson : DeltaOp → Json
   | .rep lines => Json.arr #[Json.str "rep", Json.arr (lines.map Json.str).toArray]
   | .ins lines => Json.arr #[Json.str "ins", Json.arr (lines.map Json.str).toArray]
 
-private def reverseDeltaJson (d : ReverseDelta) : Json :=
+public def reverseDeltaJson (d : ReverseDelta) : Json :=
   if d.noop then
     Json.mkObj [
       ("v", Json.num ⟨1, 0⟩),

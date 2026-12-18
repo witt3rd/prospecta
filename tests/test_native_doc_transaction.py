@@ -34,8 +34,28 @@ def test_doc_index_transaction(fresh_db, tmp_path):
                 return db.execute('''SELECT h.head_rev, d.original_text, i.original_chunk,
                         (SELECT count(*) FROM document_revisions WHERE document_id = d.id)
                     FROM doc_heads h JOIN documents d ON d.id = h.document_id
-                    LEFT JOIN memory_items i ON i.document_id = d.id''').fetchall()
+                    LEFT JOIN memory_items i ON i.document_id = d.id WHERE h.source='guide' ''').fetchall()
 
+            def write(**fields):
+                return http_fixture.TestNativeEpLookup._http_post(port, '/docs/put', {
+                    'source': 'contract', 'content': 'α\nb\n', **fields})
+
+            # Pin the native contract before replacing the implementation. Omitted CAS
+            # permits a write; supplied tags/metadata deliberately request a revision.
+            status, clash = write(expected_rev=3)
+            assert (status, clash['status'], clash['actual_rev']) == (200, 'conflict', 0)
+            assert state() == []
+            status, first = write(author='fixture')
+            assert status == 200 and first['doc']['author'] == 'fixture'
+            assert first['result']['size_bytes'] == 5 and first['result']['status'] == 'created'
+            for fields, rev, outcome in [({}, 1, 'unchanged'), ({'metadata': {}}, 2, 'updated'),
+                                         ({'tags': []}, 3, 'updated'), ({'expected_rev': 3}, 3, 'unchanged')]:
+                status, reply = write(**fields)
+                result = reply['result']
+                assert (status, result['rev'], result['status']) == (200, rev, outcome)
+                assert result['document_id'] == first['result']['document_id']
+            assert write(expected_rev=0)[1]['actual_rev'] == 3
+            assert len(embed.requests) == 3
             assert put('first', 0) == 200
             assert http_fixture.TestNativeEpLookup._http_post(port, '/retain', {
                 'source': 'guide', 'content': 'separate note'})[0] == 200
@@ -43,18 +63,25 @@ def test_doc_index_transaction(fresh_db, tmp_path):
             assert put('second', 1) == 503
             assert state() == [(1, 'first', 'first', 1)]
             embed._dims = 3
+            # A successful SQL command touching zero rows is not a successful effect.
+            db.execute("""CREATE RULE skip_head AS ON UPDATE TO doc_heads DO INSTEAD NOTHING""")
+            assert http_fixture.TestNativeEpLookup._http_post(port, '/docs/put', {
+                'source': 'guide', 'content': 'second', 'expected_rev': 1})[1]['status'] == 'unavailable'
+            db.execute('DROP RULE skip_head ON doc_heads')
+            assert state() == [(1, 'first', 'first', 1)]
+            assert db.execute("SELECT reverse_delta FROM document_revisions WHERE source='guide'").fetchone() == ('',)
             assert put('second', 1) == 200
             assert state() == [(2, 'second', 'second', 2)]
             assert put('', 2) == 200
             assert state() == [(3, '', None, 3)]
             # Simulate a non-versioned writer changing the head behind the ledger.
-            db.execute("UPDATE documents SET original_text='damaged' WHERE versioned")
+            db.execute("UPDATE documents SET original_text='damaged' WHERE versioned AND source='guide'")
             for text in ('', 'next'):
                 assert put(text, 3) == 500
                 with pytest.raises(RevisionIntegrityError), db.transaction():
                     doc_put(db, bank_id='trial', source='guide', content=text, expected_rev=3)
                 assert state() == [(3, 'damaged', None, 3)]
-                assert db.execute('SELECT reverse_delta FROM document_revisions WHERE rev=3').fetchone() == ('',)
+                assert db.execute("SELECT reverse_delta FROM document_revisions WHERE rev=3 AND source='guide'").fetchone() == ('',)
         finally:
             proc.terminate()
             proc.wait(timeout=10)

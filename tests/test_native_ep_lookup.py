@@ -841,6 +841,8 @@ class TestNativeEpLookup(unittest.TestCase):
         }
 
         def pg_handler(sql: str, params: list[str | None]) -> dict[str, Any]:
+            if 'pg_advisory_xact_lock' in sql:
+                return {'cols': ['pg_advisory_xact_lock'], 'rows': [['']]}
             if "DELETE FROM memory_items" in sql:
                 state["deleted_chunks"] += 1
                 return {"cols": [], "rows": [], "tag": "DELETE 1"}
@@ -873,6 +875,10 @@ class TestNativeEpLookup(unittest.TestCase):
                 state["head_text"] = params[2]
                 state["head_sha"] = params[3]
                 return {"cols": ["id"], "rows": [[doc_uuid]]}
+            if 'INSERT INTO doc_heads' in sql or 'INSERT INTO document_revisions' in sql:
+                return {'cols': [], 'rows': [], 'tag': 'INSERT 0 1'}
+            if 'UPDATE doc_heads' in sql:
+                return {'cols': [], 'rows': [], 'tag': 'UPDATE 1'}
             if "UPDATE document_revisions SET reverse_delta" in sql:
                 state["rev1_delta"] = params[3]
                 return {"cols": [], "rows": [], "tag": "UPDATE 1"}
