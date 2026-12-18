@@ -71,8 +71,8 @@ def mapping (lines : List String) : Option FilterSource := do
         let (k, previous) :: tail := fields | none
         let xs := match previous with | .list items => items | _ => []
         let x ← scalar (stripWS rest)
-        -- Filter extraction only inspects the first list element.
-        if xs.isEmpty then fields := (k, .list [x]) :: tail
+        -- Files preserve all tags, while filter fields use the first element.
+        if k == "tags" || xs.isEmpty then fields := (k, .list (xs ++ [x])) :: tail
       else pending := false
       continue
     let k :: v :: vs := clean.splitOn ":" | none

@@ -47,7 +47,7 @@ def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String 
   return ⟨bank, source, content, digest, create && !promotion, promotion, pgArray (tags.filterMap str?),
     jsonText (.arr tags), metadata, Frontmatter.project content caller⟩
 
-def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id) AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
+def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id) AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
 
 def decide (n : Note) (rows : Array Row) : Option Decision := do
   if rows.isEmpty then return .create
@@ -68,13 +68,14 @@ structure IndexInput where
 def chunkSql := "INSERT INTO memory_items (bank_id, document_id, content, original_chunk, embedding, metadata, tags, update_mode, llm_generated, kind, ordinal, char_start, char_end) VALUES ($1, $2::uuid, $3, $4, $5::vector, $6::jsonb, $7::text[], $8, FALSE, 'chunk', $9::int, $10::int, $11::int)"
 
 def insertChunks (n : IndexInput) (id : String) (chunks : List ParagraphChunk) (finish : Finish)
-    (next : Program) (vectors : Option (List String)) : Program := Id.run do
+    (next : Program) (vectors : Option (List String))
+    (metadata : ParagraphChunk → String := fun _ => n.metadata) : Program := Id.run do
   let err := finish (failure "embedding failed" 503)
   let some vs := vectors | return err
   unless vs.length == chunks.length do return err
   let off := n.offset
   return (chunks.zip vs).foldr (fun (c, v) tail =>
-    query chunkSql [n.bank, id, c.content, c.content, v, n.metadata, n.tags, "append",
+    query chunkSql [n.bank, id, c.content, c.content, v, metadata c, n.tags, "append",
       toString c.ordinal, toString (off + c.charStart), toString (off + c.charEnd)] "failed to insert memory_item"
       (fun r => if r.tag == "INSERT 0 1" then tail else finish (failure "chunk insert not confirmed")) finish) next
 

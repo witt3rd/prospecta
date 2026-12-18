@@ -1,6 +1,7 @@
 module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Sources
+public import ProspectaSpec.Engine.Files
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -22,6 +23,9 @@ inductive Command where
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
+  | localReply (reply : Reply)
+  | file (snapshot : Files.Snapshot)
+  | remove (bank : String) (sources : List String) (onlyFiles : Bool)
   | sources (request : Sources.Request)
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
@@ -37,6 +41,9 @@ def execute (env : Banks.Environment) : Command → Program
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
+  | .localReply reply => .done reply
+  | .file snapshot => Files.index snapshot
+  | .remove bank sources onlyFiles => Files.remove bank sources onlyFiles
   | .sources request => Sources.run request
   | .banks operation => Banks.run env operation
   | .ledger fallback operation => Ledger.run fallback operation
@@ -123,6 +130,13 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
   | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
+  | "files.select" => return .localReply (← Files.selectFile (body ()))
+  | "files.summary" => return .localReply (← Files.summary (body ()))
+  | "files.index" => return .file (← Files.decode bank (body ()))
+  | "files.remove" | "notes.remove" =>
+    let .arr xs := get (body ()) "sources" | throw "sources required"
+    let some sources := xs.mapM Files.string | throw "invalid sources"
+    return .remove (← validateBank bank) sources (op == "files.remove")
   | "source.check" | "source.index" | "source.remove" | "source.reconcile" | "source.coverage" =>
     return .sources (← Sources.decode op bank (body ()))
   | "banks.list" => return .banks .list

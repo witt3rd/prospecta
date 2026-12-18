@@ -257,8 +257,24 @@ as before.
    `kind = 'chunk'` items, and nothing else. **No model is called.**
 6. `documents.created_on` is always set (see above); a `retain_events` row is written.
 
-**Deleting** a document (`remove_documents`, a source-view `remove`) deletes its items, their
-entity and link rows (if the bank has any) and its `source_refs` row by cascade.
+**File snapshots** (`files.select`, `files.index`, `files.summary`, `files.remove`) are local engine
+commands. Paths are labels, never requests for the service to open a server file. The filesystem
+adapter supplies one UTF-8 snapshot, or file bytes and the outputs of a caller-provided parser. The
+built-in `.md` and `.markdown` path uses the Lean frontmatter subset (simple scalars and lists,
+not arbitrary YAML), normalizes line endings for parsing and indexes the body. The single-document
+digest covers the original bytes including frontmatter. Source metadata and offsets refer to the
+indexed body. Files use the same paragraph chunker as notes, with file defaults 1000/200 characters;
+chunk boundaries can therefore differ from the old sliding-window importer.
+
+`retain_params.origin = file` identifies new file-owned rows. Legacy file chunks with positional
+metadata can be adopted on reindex. A file with multiple parser outputs commits as a unit; an
+incomplete embedding batch preserves the previous set. A missing chunk triggers repair under the
+same document ID and preserves its accounting. The engine refuses a digest already owned by another
+source rather than silently moving it. Ignored or unreadable inputs are not deletion requests.
+
+**Deleting** with `files.remove` targets file-owned rows only. `Memory.remove_documents` uses
+`notes.remove` for ordinary notes and files. Neither removes versioned heads or source-view anchors.
+`source.remove` retires its own derived anchor. Dependent items and their link and entity rows cascade.
 
 ## Gotchas
 

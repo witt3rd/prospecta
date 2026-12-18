@@ -84,10 +84,10 @@ public def locks (driver : String) : String :=
 public def sqlStep : Effect → Option (String × List Param × String)
   | .insert => some ("INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text",
     [.bank,.source,.content,.digest,.tags,.meta,.createdOn,.today,.person,.sourceKind], "id")
-  | .update => some ("UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
+  | .update => some ("UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
     [.docId,.content,.tags,.meta,.createdOn,.today,.person,.sourceKind,.bank,.source], "one")
   | .clearItems => some ("DELETE FROM memory_items WHERE document_id=$1::uuid AND bank_id=$2", [.docId,.bank], "many")
-  | .pruneSource => some ("DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
+  | .pruneSource => some ("DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
     [.bank,.source,.docId], "many")
   | .embed => none
 
