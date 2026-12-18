@@ -10,6 +10,17 @@ namespace ProspectaSpec.FFI.Codec
 open LeanJson.Compat (Json)
 open ProspectaSpec
 
+namespace Persistence
+/-- Shared libpq parameter slots. Append only. SQL is constant; external values are bound. -/
+inductive Param where
+  | bank | source | content | digest | tags | «meta» | docId | size | rev | author | message | prev | delta
+  | createdOn | today | person | sourceKind
+
+def statement (sql : String) (args : List Param) (op := "one") : Json :=
+  let slots := args.map fun a => Json.num ⟨Int.ofNat a.ctorIdx, 0⟩
+  Json.mkObj [("op", .str op), ("sql", .str sql), ("args", .arr slots.toArray)]
+end Persistence
+
 /-! ## Field accessors -/
 
 def getRequiredField (j : Json) (k : String) : Except String Json :=

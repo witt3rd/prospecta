@@ -3,6 +3,7 @@ import ProspectaSpec.DocsStore.Write
 import ProspectaSpec.FFI.Digest
 import ProspectaSpec.FFI.DocsChunker
 import LeanJson.Compat
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.DocWrite
 open LeanJson.Compat (Json)
@@ -10,12 +11,7 @@ open ProspectaSpec.DocsStore.Write
 
 private def num (n : Nat) : Json := .num ⟨Int.ofNat n, 0⟩
 
-/-- Positions in the executor's immutable parameter vector. Values never enter SQL text. -/
-private inductive Param where
-  | bank | source | content | digest | tags | «meta» | docId | size | rev | author | message | prev | delta
-
-private def statement (sql : String) (args : List Param) (op := "one") : Json :=
-  Json.mkObj [("op", .str op), ("sql", .str sql), ("args", .arr (args.map (fun a => num a.ctorIdx)).toArray)]
+open ProspectaSpec.FFI.Codec.Persistence
 
 private def encodeEffect : Effect → Json
   | .createDocument => statement

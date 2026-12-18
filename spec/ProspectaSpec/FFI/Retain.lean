@@ -3,6 +3,8 @@ public import ProspectaSpec.FFI.NativeJson
 import ProspectaSpec.Expand.Types
 import ProspectaSpec.SourceContract.Types
 import VbmLlm.Wire
+import ProspectaSpec.Retain.Types
+import ProspectaSpec.FFI.Codec
 
 namespace ProspectaSpec.FFI.Retain
 open LeanJson NativeJson
@@ -59,4 +61,40 @@ public def request (body : View) (fallback : String) : View :=
 @[export prospecta_lean_retain_reply]
 public def reply (id status : String) : String :=
   String.fromUTF8! (printBytes (.obj [("document_id", .str id), ("status", .str status)]))
+
+open ProspectaSpec.Retain
+open ProspectaSpec.FFI.Codec.Persistence
+open LeanJson.Compat (Json)
+
+private def encodeEffect : Effect → Json
+  | .insert => statement
+    "INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text"
+    [.bank,.source,.content,.digest,.tags,.meta,.createdOn,.today,.person,.sourceKind] "id"
+  | .update => statement
+    "UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned"
+    [.docId,.content,.tags,.meta,.createdOn,.today,.person,.sourceKind,.bank,.source]
+  | .clearItems => statement "DELETE FROM memory_items WHERE document_id=$1::uuid AND bank_id=$2" [.docId,.bank] "many"
+  | .pruneSource => statement
+    "DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned"
+    [.bank,.source,.docId] "many"
+  | .embed => Json.mkObj [("op", .str "embed")]
+
+/-- Tags are ordered. Only caller-supplied metadata is compared; derived fields
+    may also be present in storage. -/
+private def existing (a : Array String) : Option Existing := do
+  let .ok (.arr tags) := parseFast a[2]!.toUTF8 | none
+  let .ok (.obj wanted) := parseFast a[3]!.toUTF8 | none
+  let .ok (.arr stored) := parseFast a[7]!.toUTF8 | none
+  let .ok metadata := parseFast a[8]!.toUTF8 | none
+  return { id := a[4]!, source := a[5]!, digest := a[6]!, tagsMatch := tags == stored
+           metadataMatch := wanted.all fun (k,v) => VbmLlm.get metadata k == v }
+
+@[export prospecta_lean_retain_plan]
+public def plan (a : Array String) : String := Id.run do
+  let row := if a[4]!.isEmpty then none else existing a
+  if !a[4]!.isEmpty && row.isNone then return ""
+  let decision := decideRetain a[0]! a[1]! row
+  let id := match decision with | .unchanged key | .refresh key => key | _ => ""
+  return (Json.mkObj [("status", .str decision.status), ("id", .str id),
+    ("steps", .arr (decision.effects.map encodeEffect).toArray)]).compress
 end ProspectaSpec.FFI.Retain
