@@ -1416,11 +1416,8 @@ static void handle_doc_get(
     prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
     const char *source,
-    bool has_rev,
     int64_t rev,
-    bool has_offset,
     int64_t offset,
-    bool has_limit,
     int64_t limit
 ) {
     if (!check_bank_id(bank)) {
@@ -1482,7 +1479,7 @@ static void handle_doc_get(
     head[11] = source;
     head[12] = ctx_retention(ctx);
     PGresult *history = NULL;
-    if (has_rev && rev < strtoll(head[1], NULL, 10)) {
+    if (rev && rev < strtoll(head[1], NULL, 10)) {
         char target[32];
         snprintf(target, sizeof(target), "%lld", (long long)rev);
         const char *params[] = {bank, source, target, head[1], head[0]};
@@ -1507,8 +1504,7 @@ static void handle_doc_get(
     if (!n || rows) {
         for (size_t i = 0; i < n; ++i)
             for (int j = 0; j < 6; ++j) rows[i*6+j] = PQgetvalue(history, (int)i, j);
-        reply = prospecta_doc_read_reply(head, rows, n, has_rev ? rev : 0,
-                                         has_offset ? offset : 0, has_limit ? limit : 0);
+        reply = prospecta_doc_read_reply(head, rows, n, rev, offset, limit);
     }
     free(rows);
     PQclear(history);
@@ -1766,222 +1762,44 @@ static void handle_doc_page(
  *   POST /docs/history {"bank"?, "source", "limit"?, "offset"?}
  * ========================================================================= */
 
-static const char *resolve_doc_bank(const jmin_val_t *body, prospecta_ep_lookup_ctx_t *ctx) {
-    const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
-    if (!v_bank || jmin_is_null(v_bank)) {
-        return (ctx->default_bank_id && ctx->default_bank_id[0]) ? ctx->default_bank_id : "prospecta";
-    }
-    return jmin_as_str(v_bank, NULL);
-}
-
-static void handle_docs_get_route(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
+static void handle_docs_route(const prospecta_http_request_t *req,
+                              prospecta_http_response_t *res, void *user_data) {
+    prospecta_ep_lookup_ctx_t *ctx = user_data;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 500, "service misconfigured");
         return;
     }
-    jmin_val_t *body = NULL;
-    if (req->body_len == 0) {
-        body = jmin_parse_cstr("{}", NULL);
+    jmin_val_t *raw = req->body_len ? jmin_parse(req->body, req->body_len, NULL) : jmin_parse_cstr("{}", NULL);
+    if (!raw) {
+        prospecta_http_res_set_error(res, 400, "body must be a JSON object");
+        return;
+    }
+    const char *fallback = ctx->default_bank_id;
+    jmin_val_t *body = prospecta_doc_request(raw, req->path, fallback && *fallback ? fallback : "prospecta");
+    jmin_free(raw);
+    const char *error = jmin_as_str(body, NULL);
+    if (error) {
+        prospecta_http_res_set_error(res, 400, error);
+        jmin_free(body);
+        return;
+    }
+    const char *bank = jmin_obj_get_str(body, "bank", NULL);
+    const char *source = jmin_obj_get_str(body, "source", NULL);
+    int64_t offset = jmin_obj_get_i64(body, "offset", 0);
+    int64_t limit = jmin_obj_get_i64(body, "limit", 0);
+    if (!strcmp(req->path, "/docs/put")) {
+        int64_t expected = 0;
+        bool cas = jmin_as_strict_i64(jmin_obj_get(body, "expected_rev"), &expected);
+        handle_doc_put(res, ctx, bank, source, jmin_obj_get_str(body, "content", NULL), cas, expected,
+            jmin_obj_get(body, "metadata"), jmin_obj_get(body, "tags"),
+            jmin_obj_get_str(body, "author", NULL), jmin_obj_get_str(body, "message", NULL));
+    } else if (!strcmp(req->path, "/docs/get")) {
+        int64_t rev = jmin_obj_get_i64(body, "rev", 0);
+        handle_doc_get(res, ctx, bank, source, rev, offset, limit);
     } else {
-        body = jmin_parse(req->body, req->body_len, NULL);
+        bool history = !strcmp(req->path, "/docs/history");
+        handle_doc_page(res, ctx, bank, history, history ? source : jmin_obj_get_str(body, "prefix", NULL), limit, offset);
     }
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "body must be a JSON object");
-        return;
-    }
-    const char *bank = resolve_doc_bank(body, ctx);
-    const char *source = jmin_as_str(jmin_obj_get(body, "source"), NULL);
-    bool has_rev = false;
-    int64_t rev = 0;
-    const jmin_val_t *v_rev = jmin_obj_get(body, "rev");
-    if (v_rev && !jmin_is_null(v_rev)) {
-        if (!is_strict_int_val(v_rev, &rev) || rev < 1) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "rev must be an integer >= 1");
-            return;
-        }
-        has_rev = true;
-    }
-    bool has_offset = false;
-    int64_t offset = 1;
-    const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-    if (v_off && !jmin_is_null(v_off)) {
-        if (!is_strict_int_val(v_off, &offset) || offset < 1) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "offset must be an integer >= 1");
-            return;
-        }
-        has_offset = true;
-    }
-    bool has_limit = false;
-    int64_t limit = 0;
-    const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-    if (v_lim && !jmin_is_null(v_lim)) {
-        if (!is_strict_int_val(v_lim, &limit) || limit < 1) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "limit must be an integer >= 1");
-            return;
-        }
-        has_limit = true;
-    }
-    if (!bank || bank[0] == '\0' || !source || source[0] == '\0') {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
-        return;
-    }
-    handle_doc_get(res, ctx, bank, source, has_rev, rev, has_offset, offset, has_limit, limit);
-    jmin_free(body);
-}
-
-static void handle_docs_put_route(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
-    if (!ctx || !ctx->pool) {
-        prospecta_http_res_set_error(res, 500, "service misconfigured");
-        return;
-    }
-    jmin_val_t *body = (req->body_len == 0) ? jmin_parse_cstr("{}", NULL) : jmin_parse(req->body, req->body_len, NULL);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "body must be a JSON object");
-        return;
-    }
-    const char *bank = resolve_doc_bank(body, ctx);
-    const char *source = jmin_as_str(jmin_obj_get(body, "source"), NULL);
-    const char *content = jmin_as_str(jmin_obj_get(body, "content"), NULL);
-    bool has_er = false;
-    int64_t expected_rev = 0;
-    const jmin_val_t *v_er = jmin_obj_get(body, "expected_rev");
-    if (v_er && !jmin_is_null(v_er)) {
-        if (!is_strict_int_val(v_er, &expected_rev) || expected_rev < 0) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "expected_rev must be an integer >= 0");
-            return;
-        }
-        has_er = true;
-    }
-    const jmin_val_t *v_meta = jmin_obj_get(body, "metadata");
-    const jmin_val_t *v_tags = jmin_obj_get(body, "tags");
-    const jmin_val_t *v_auth = jmin_obj_get(body, "author");
-    const jmin_val_t *v_msg = jmin_obj_get(body, "message");
-    if ((v_meta && !jmin_is_null(v_meta) && jmin_type(v_meta) != JMIN_OBJ) ||
-        (v_tags && !jmin_is_null(v_tags) && !is_str_array(v_tags)) ||
-        (v_auth && !jmin_is_null(v_auth) && jmin_type(v_auth) != JMIN_STR) ||
-        (v_msg && !jmin_is_null(v_msg) && jmin_type(v_msg) != JMIN_STR)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "invalid metadata, tags, author, or message");
-        return;
-    }
-    if (!bank || bank[0] == '\0' || !source || source[0] == '\0' || !content) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "source and content are required");
-        return;
-    }
-    handle_doc_put(
-        res, ctx, bank, source, content, has_er, expected_rev,
-        (v_meta && !jmin_is_null(v_meta)) ? v_meta : NULL,
-        (v_tags && !jmin_is_null(v_tags)) ? v_tags : NULL,
-        (v_auth && !jmin_is_null(v_auth)) ? jmin_as_str(v_auth, NULL) : NULL,
-        (v_msg && !jmin_is_null(v_msg)) ? jmin_as_str(v_msg, NULL) : NULL
-    );
-    jmin_free(body);
-}
-
-static void handle_docs_list_route(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
-    if (!ctx || !ctx->pool) {
-        prospecta_http_res_set_error(res, 500, "service misconfigured");
-        return;
-    }
-    jmin_val_t *body = (req->body_len == 0) ? jmin_parse_cstr("{}", NULL) : jmin_parse(req->body, req->body_len, NULL);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "body must be a JSON object");
-        return;
-    }
-    const char *bank = resolve_doc_bank(body, ctx);
-    const jmin_val_t *v_pref = jmin_obj_get(body, "prefix");
-    const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-    const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-    int64_t limit = 100, offset = 0;
-    if (v_pref && !jmin_is_null(v_pref) && jmin_type(v_pref) != JMIN_STR) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "prefix must be a string");
-        return;
-    }
-    if (v_lim && !jmin_is_null(v_lim) && (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > 500)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "limit must be an integer 1..500");
-        return;
-    }
-    if (v_off && !jmin_is_null(v_off) && (!is_strict_int_val(v_off, &offset) || offset < 0)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "offset must be an integer >= 0");
-        return;
-    }
-    if (!bank || bank[0] == '\0') {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
-        return;
-    }
-    handle_doc_page(
-        res, ctx, bank, false,
-        (v_pref && !jmin_is_null(v_pref)) ? jmin_as_str(v_pref, NULL) : NULL,
-        limit, offset
-    );
-    jmin_free(body);
-}
-
-static void handle_docs_history_route(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_lookup_ctx_t *ctx = (prospecta_ep_lookup_ctx_t *)user_data;
-    if (!ctx || !ctx->pool) {
-        prospecta_http_res_set_error(res, 500, "service misconfigured");
-        return;
-    }
-    jmin_val_t *body = (req->body_len == 0) ? jmin_parse_cstr("{}", NULL) : jmin_parse(req->body, req->body_len, NULL);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "body must be a JSON object");
-        return;
-    }
-    const char *bank = resolve_doc_bank(body, ctx);
-    const char *source = jmin_as_str(jmin_obj_get(body, "source"), NULL);
-    const jmin_val_t *v_lim = jmin_obj_get(body, "limit");
-    const jmin_val_t *v_off = jmin_obj_get(body, "offset");
-    int64_t limit = 50, offset = 0;
-    if (v_lim && !jmin_is_null(v_lim) && (!is_strict_int_val(v_lim, &limit) || limit < 1 || limit > 500)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "limit must be an integer 1..500");
-        return;
-    }
-    if (v_off && !jmin_is_null(v_off) && (!is_strict_int_val(v_off, &offset) || offset < 0)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "offset must be an integer >= 0");
-        return;
-    }
-    if (!bank || bank[0] == '\0' || !source || source[0] == '\0') {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
-        return;
-    }
-    handle_doc_page(res, ctx, bank, true, source, limit, offset);
     jmin_free(body);
 }
 
@@ -1997,17 +1815,17 @@ int prospecta_ep_lookup_register(
     if (prospecta_http_server_route(srv, "POST", "/lookup", prospecta_ep_handle_lookup, ctx) != 0) {
         return -1;
     }
-    if (prospecta_http_server_route(srv, "POST", "/docs/get", handle_docs_get_route, ctx) != 0) {
+    if (prospecta_http_server_route(srv, "POST", "/docs/get", handle_docs_route, ctx) != 0) {
         return -1;
     }
     if (prospecta_http_server_route_ex(
-            srv, "POST", "/docs/put", handle_docs_put_route, ctx, 0u, true) != 0) {
+            srv, "POST", "/docs/put", handle_docs_route, ctx, 0u, true) != 0) {
         return -1;
     }
-    if (prospecta_http_server_route(srv, "POST", "/docs/list", handle_docs_list_route, ctx) != 0) {
+    if (prospecta_http_server_route(srv, "POST", "/docs/list", handle_docs_route, ctx) != 0) {
         return -1;
     }
-    if (prospecta_http_server_route(srv, "POST", "/docs/history", handle_docs_history_route, ctx) != 0) {
+    if (prospecta_http_server_route(srv, "POST", "/docs/history", handle_docs_route, ctx) != 0) {
         return -1;
     }
     return 0;

@@ -10,6 +10,7 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Digest(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest(uint8_t);
 extern lean_object *prospecta_lean_doc_page_reply(lean_object *, lean_object *, uint8_t, uint64_t);
 extern lean_object *prospecta_lean_doc_read_reply(lean_object *, lean_object *, uint64_t, uint64_t, uint64_t);
 extern lean_object *prospecta_lean_doc_write_plan(lean_object *, uint64_t, uint64_t, uint8_t, uint8_t);
@@ -171,6 +172,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_DocRequest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,

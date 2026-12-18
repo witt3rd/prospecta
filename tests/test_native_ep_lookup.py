@@ -910,6 +910,16 @@ class TestNativeEpLookup(unittest.TestCase):
         embed_srv = _MockEmbedServer(dims=3)
         pg, pool, embed_client, srv, _ctx, port = self._start_stack(pg_handler, embed_url=embed_srv.base_url)
         try:
+            for op, fields in [('get', {'offset': 0}), ('get', {'rev': True}),
+                               ('get', {'limit': 1.5}), ('put', {'content': 'a\x00b'}),
+                               ('put', {'content': 'x', 'expected_rev': -1}),
+                               ('put', {'content': 'x', 'tags': [False]}),
+                               ('list', {'prefix': 12}), ('history', {'limit': 501}),
+                               ('list', {'offset': 2**63})]:
+                st, err = self._http_post(port, '/docs/' + op,
+                                          {'bank': 'docs-bank', 'source': 'guide.md', **fields})
+                self.assertEqual(st, 400, (op, fields, err))
+            self.assertFalse(state['exists'])
             # An invalid vector width must fail the write, not report an indexed head.
             embed_srv._dims = 4
             st, failed = self._http_post(port, '/docs/put', {
