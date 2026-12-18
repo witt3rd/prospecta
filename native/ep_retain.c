@@ -56,9 +56,9 @@ static bool exec_cmd_ok(PGconn *conn, const char *sql) {
     if (r == NULL) {
         return false;
     }
-    ExecStatusType st = PQresultStatus(r);
+    bool ok = PQresultStatus(r) == PGRES_COMMAND_OK && !strcmp(PQcmdStatus(r), sql);
     PQclear(r);
-    return st == PGRES_COMMAND_OK || st == PGRES_TUPLES_OK;
+    return ok;
 }
 
 /* =========================================================================
@@ -200,61 +200,6 @@ static int resolve_or_create_bank(
 }
 
 /* =========================================================================
- * Idempotence check against prior documents at (bank_id, source)
- * ========================================================================= */
-
-static bool tags_match_json(const char *have_tags_json, const jmin_val_t *want_tags) {
-    jmin_val_t *have_dom = jmin_parse_cstr(have_tags_json ? have_tags_json : "[]", NULL);
-    if (have_dom == NULL || jmin_type(have_dom) != JMIN_ARR) {
-        jmin_free(have_dom);
-        return false;
-    }
-    size_t want_n = want_tags != NULL ? jmin_arr_len(want_tags) : 0u;
-    size_t have_n = jmin_arr_len(have_dom);
-    if (have_n != want_n) {
-        jmin_free(have_dom);
-        return false;
-    }
-    for (size_t i = 0u; i < want_n; i++) {
-        size_t hl = 0u, wl = 0u;
-        const char *hs = jmin_as_str(jmin_arr_get(have_dom, i), &hl);
-        const char *ws = jmin_as_str(jmin_arr_get(want_tags, i), &wl);
-        if (hs == NULL || ws == NULL || hl != wl || memcmp(hs, ws, hl) != 0) {
-            jmin_free(have_dom);
-            return false;
-        }
-    }
-    jmin_free(have_dom);
-    return true;
-}
-
-static bool metadata_matches_json(const char *have_meta_json, const jmin_val_t *want_meta) {
-    if (want_meta == NULL || jmin_obj_len(want_meta) == 0u) {
-        return true;
-    }
-    jmin_val_t *have_dom = jmin_parse_cstr(have_meta_json ? have_meta_json : "{}", NULL);
-    if (have_dom == NULL || jmin_type(have_dom) != JMIN_OBJ) {
-        jmin_free(have_dom);
-        return false;
-    }
-    size_t n = jmin_obj_len(want_meta);
-    for (size_t i = 0u; i < n; i++) {
-        const char *k = jmin_obj_key_at(want_meta, i, NULL);
-        const jmin_val_t *wv = jmin_obj_val_at(want_meta, i);
-        const jmin_val_t *hv = jmin_obj_get(have_dom, k);
-        size_t wl = 0u, hl = 0u;
-        const char *ws = jmin_as_str(wv, &wl);
-        const char *hs = jmin_as_str(hv, &hl);
-        if (ws == NULL || hs == NULL || wl != hl || memcmp(ws, hs, wl) != 0) {
-            jmin_free(have_dom);
-            return false;
-        }
-    }
-    jmin_free(have_dom);
-    return true;
-}
-
-/* =========================================================================
  * Core retain execution shared by POST /retain and prospecta_ep_retain_note
  * ========================================================================= */
 
@@ -297,44 +242,6 @@ static int execute_retain_flow(
         snprintf(errbuf, errcap, "digest unavailable");
         return 500;
     }
-
-    /* Check prior documents at (bank_id, source) for unchanged short-circuit and replaced status */
-    const char *prior_params[2] = {bank_id, source};
-    PGresult *prior = PQexecParams(
-        conn,
-        "SELECT id::text, content_hash, "
-        "       COALESCE(array_to_json(tags)::text, '[]'), "
-        "       COALESCE(document_metadata::text, '{}') "
-        "FROM documents WHERE bank_id = $1 AND source = $2 AND NOT versioned",
-        2, NULL, prior_params, NULL, NULL, 0
-    );
-    if (prior == NULL || PQresultStatus(prior) != PGRES_TUPLES_OK) {
-        if (prior != NULL) {
-            PQclear(prior);
-        }
-        prospecta_pg_pool_release(ctx->pool, conn);
-        snprintf(errbuf, errcap, "failed to query prior documents");
-        return 500;
-    }
-
-    int n_prior = PQntuples(prior);
-    bool has_prior = (n_prior > 0);
-    for (int i = 0; i < n_prior; i++) {
-        const char *phash = PQgetvalue(prior, i, 1);
-        if (strcmp(phash, content_hash) == 0) {
-            const char *htags = PQgetvalue(prior, i, 2);
-            const char *hmeta = PQgetvalue(prior, i, 3);
-            if (tags_match_json(htags, v_tags) && metadata_matches_json(hmeta, v_meta)) {
-                snprintf(out->document_id, sizeof(out->document_id), "%s", PQgetvalue(prior, i, 0));
-                out->status = "unchanged";
-                PQclear(prior);
-                prospecta_pg_pool_release(ctx->pool, conn);
-                return 0;
-            }
-            break;
-        }
-    }
-    PQclear(prior);
 
     /* Serialize caller metadata & tags and extract body/frontmatter fields */
     char *meta_json = (v_meta != NULL) ? jmin_serialize(v_meta) : dup_str("{}");
@@ -477,7 +384,7 @@ static int execute_retain_flow(
 
     prospecta_pg_pool_release(ctx->pool, conn);
     snprintf(out->document_id, sizeof(out->document_id), "%s", db_res.document_id);
-    out->status = (has_prior || db_res.replaced) ? "replaced" : "created";
+    out->status = db_res.unchanged ? "unchanged" : db_res.replaced ? "replaced" : "created";
     prospecta_retain_db_result_free(&db_res);
     return 0;
 }

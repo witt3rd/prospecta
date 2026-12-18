@@ -1587,48 +1587,25 @@ static void handle_doc_put(
     char rev_buf[32], size_buf[32];
     snprintf(rev_buf, sizeof(rev_buf), "%lld", (long long)rev);
     snprintf(size_buf, sizeof(size_buf), "%lld", (long long)bytes);
-    /* Only the compiled Lean plan supplies statements. Request values travel via libpq bindings. */
-    for (size_t i = 0; i < jmin_arr_len(steps); i++) {
-        const jmin_val_t *step = jmin_arr_get(steps, i);
-        const char *op = jmin_obj_get_str(step, "op", "");
-        if (strcmp(op, "embed") == 0) {
-            if (!doc_id || width <= 0) goto rollback;
-            prospecta_retain_db_input_t input = {
-                .bank_id = bank, .content = content, .item_metadata_json = meta_json,
-                .expected_dim = (uint32_t)width, .chunk_overlap = PROSPECTA_RETAIN_CHUNK_OVERLAP,
-            };
-            prospecta_retain_db_result_t result = {0};
-            snprintf(result.document_id, sizeof(result.document_id), "%s", doc_id);
-            bool ok = prospecta_insert_document_chunks(conn, ctx->embed_client, &input, tags_pg, &result)
-                      == PROSPECTA_RETAIN_DB_OK;
-            prospecta_retain_db_result_free(&result);
-            if (!ok) { code = 503; failure = "document indexing failed; retry the write"; goto rollback; }
-            continue;
+    if (width <= 0) goto rollback;
+    const prospecta_retain_db_input_t input = {
+        .bank_id = bank, .source = source, .content = content, .content_hash = digest,
+        .tags_pg_array = tags_pg, .doc_metadata_json = meta_json, .item_metadata_json = meta_json,
+        .expected_dim = (uint32_t)width, .chunk_overlap = PROSPECTA_RETAIN_CHUNK_OVERLAP,
+    };
+    const char *revision[] = {size_buf, rev_buf, author, message, previous, jmin_obj_get_str(plan, "delta", NULL)};
+    prospecta_retain_db_result_t result = {0};
+    if (doc_id) snprintf(result.document_id, sizeof(result.document_id), "%s", doc_id);
+    prospecta_retain_db_status_t st = prospecta_execute_write_steps(conn, ctx->embed_client, steps,
+                                                                   &input, revision, &result);
+    if (st == PROSPECTA_RETAIN_DB_OK && !doc_id) doc_id = dup_str(result.document_id);
+    prospecta_retain_db_result_free(&result);
+    if (st != PROSPECTA_RETAIN_DB_OK) {
+        if (st != PROSPECTA_RETAIN_DB_ERR_PG) {
+            code = 503;
+            failure = "document indexing failed; retry the write";
         }
-        const char *sql = jmin_obj_get_str(step, "sql", NULL);
-        const jmin_val_t *args = jmin_obj_get(step, "args");
-        const char *values[] = {bank, source, content, digest, tags_pg, meta_json, doc_id, size_buf,
-                               rev_buf, author, message, previous, jmin_obj_get_str(plan, "delta", NULL)};
-        const size_t slots = sizeof(values) / sizeof(values[0]);
-        const char *params[sizeof(values) / sizeof(values[0])];
-        size_t n = jmin_arr_len(args);
-        if (!sql || !n || n > slots) goto rollback;
-        for (size_t j = 0; j < n; j++) {
-            int64_t k;
-            if (!jmin_as_strict_i64(jmin_arr_get(args, j), &k) || k < 0 || (size_t)k >= slots) goto rollback;
-            params[j] = values[k];
-        }
-        PGresult *row = PQexecParams(conn, sql, (int)n, NULL, params, NULL, NULL, 0);
-        bool ok;
-        if (!strcmp(op, "id")) {
-            ok = !doc_id && row && PQresultStatus(row) == PGRES_TUPLES_OK && PQntuples(row) == 1;
-            if (ok) ok = (doc_id = dup_str(PQgetvalue(row, 0, 0))) != NULL;
-        } else {
-            ok = row && PQresultStatus(row) == PGRES_COMMAND_OK &&
-                 (!strcmp(op, "many") || (!strcmp(op, "one") && !strcmp(PQcmdTuples(row), "1")));
-        }
-        PQclear(row);
-        if (!ok) goto rollback;
+        goto rollback;
     }
     if (!doc_id) goto rollback;
     time_t now = time(NULL);

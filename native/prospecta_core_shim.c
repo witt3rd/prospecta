@@ -431,6 +431,12 @@ char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *de
     return call_lean_str2(prospecta_lean_doc_apply_reverse_delta, current_text, delta_json);
 }
 
+extern lean_object *prospecta_lean_retain_plan(lean_object *);
+char *prospecta_retain_plan(const char *const fields[9]) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_retain_plan(string_array(fields, 9)));
+}
+
 char *prospecta_retain_reply(const char *id, const char *status) {
     return call_lean_str2(prospecta_lean_retain_reply, id, status);
 }

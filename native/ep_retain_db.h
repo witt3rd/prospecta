@@ -2,6 +2,7 @@
 #define PROSPECTA_EP_RETAIN_DB_H
 
 #include "embed_client.h"
+#include "json_min.h"
 
 #include <libpq-fe.h>
 #include <stdbool.h>
@@ -62,7 +63,7 @@ typedef struct prospecta_retain_db_result {
     prospecta_retain_db_status_t status;
     char document_id[37];         /* NUL-terminated UUID on OK */
     bool replaced;                /* True if existing doc was refreshed or prior same-source docs replaced */
-    bool unchanged;               /* True if existing doc with same hash/source had items kept? (set false on full replace) */
+    bool unchanged;               /* Exact replay: no writes and no embedding request. */
     size_t items_inserted;        /* Number of memory_items chunk rows inserted */
     uint32_t embedding_dim;       /* Embedding vector dimension used (0 if no chunks) */
     char *conflict_source;        /* Newly allocated existing source on CONFLICT (freed by _free()) */
@@ -115,15 +116,8 @@ char *prospecta_retain_pg_text_array_from_json(const char *tags_json);
 
 /**
  * Execute the retain DB pipeline on an open, caller-managed transaction (`conn`):
- *   1. Acquire `pg_advisory_xact_lock(hashtextextended('retain:<bank_id>:<content_hash>', 0))`.
- *   2. Check `documents` for `(bank_id, content_hash)`:
- *      - If found with different `source`: return `PROSPECTA_RETAIN_DB_ERR_CONFLICT`.
- *      - If found with same `source`: `UPDATE documents` + `DELETE FROM memory_items WHERE document_id = $1`.
- *      - If not found: `INSERT INTO documents ... RETURNING id`.
- *   3. Delete any prior documents at `(bank_id, source)` with `id <> document_id` (replace-on-source-match).
- *   4. Chunk `body` (or `content`) via `prospecta_chunk_paragraphs()`.
- *   5. Batch-embed chunks via `prospecta_embed_texts()` (when `count > 0`) and validate dimensions.
- *   6. Insert `kind = 'chunk'` rows into `memory_items`.
+ * Lock source then digest, read the unversioned match, execute ProspectaSpec.Retain's
+ * ordered effects. A conflict or exact replay issues no write or embedding operation.
  *
  * Note: This function does NOT issue BEGIN/COMMIT/ROLLBACK; the caller owns the transaction boundary.
  */
@@ -138,6 +132,12 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
  * Free heap fields owned by `result` and zero it. Passing NULL is a no-op.
  */
 void prospecta_retain_db_result_free(prospecta_retain_db_result_t *result);
+
+/* Internal only: steps MUST come from the compiled planner, never a request body. */
+prospecta_retain_db_status_t prospecta_execute_write_steps(
+    PGconn *conn, prospecta_embed_client_t *client, const jmin_val_t *steps,
+    const prospecta_retain_db_input_t *in, const char *const *revision,
+    prospecta_retain_db_result_t *out);
 
 /* Caller owns the transaction and initializes result.document_id. Roll back on failure. */
 prospecta_retain_db_status_t prospecta_insert_document_chunks(

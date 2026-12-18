@@ -925,22 +925,16 @@ class TestNativeEpRetainBanks(unittest.TestCase):
                 return {"cols": ["bank_id", "embedding_dim"], "rows": [[bid, params[1]]]}
             if "CREATE INDEX CONCURRENTLY" in sql:
                 return {"cols": [], "rows": [], "tag": "CREATE INDEX"}
-            if "SELECT id::text, content_hash" in sql:
-                bank_id, source = params[0] or "", params[1] or ""
-                rows = [
-                    [d["id"], d["content_hash"], d["tags_json"], d["doc_meta"]]
-                    for (b, s), d in docs.items()
-                    if b == bank_id and s == source
-                ]
-                return {"cols": ["id", "content_hash", "tags", "document_metadata"], "rows": rows}
             if "pg_advisory_xact_lock" in sql:
                 return {"cols": ["pg_advisory_xact_lock"], "rows": [[""]]}
-            if "SELECT id::text, source FROM documents WHERE bank_id = $1 AND content_hash = $2" in sql:
-                bank_id, chash = params[0] or "", params[1] or ""
-                for (b, s), d in docs.items():
-                    if b == bank_id and d["content_hash"] == chash:
-                        return {"cols": ["id", "source"], "rows": [[d["id"], s]]}
-                return {"cols": ["id", "source"], "rows": []}
+            if "SELECT id::text, content_hash" in sql:
+                bank_id, source, digest = params
+                rows = [[d['id'], d['content_hash'], s, d['tags_json'], d['doc_meta']]
+                        for (b, s), d in docs.items()
+                        if b == bank_id and (s == source or d['content_hash'] == digest)]
+                rows.sort(key=lambda row: row[1] != digest)
+                return {'cols': ['id', 'content_hash', 'source', 'tags', 'document_metadata'],
+                        'rows': rows[:1]}
             if "INSERT INTO documents" in sql:
                 bank_id = params[0] or ""
                 source = params[1] or ""

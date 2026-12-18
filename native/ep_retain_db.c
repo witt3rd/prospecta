@@ -320,38 +320,55 @@ char *prospecta_retain_pg_text_array_from_json(const char *tags_json) {
  * Pipeline execution
  * ========================================================================= */
 
-static bool acquire_advisory_lock(
-    PGconn *conn,
-    const char *bank_id,
-    const char *content_hash,
-    char **out_err
+/* Both write paths consume the same ordered effects. The statement and slot
+ * numbers come only from compiled Lean; values are always bound by libpq. */
+prospecta_retain_db_status_t prospecta_execute_write_steps(
+    PGconn *conn, prospecta_embed_client_t *client, const jmin_val_t *steps,
+    const prospecta_retain_db_input_t *in, const char *const *revision,
+    prospecta_retain_db_result_t *out
 ) {
-    jmin_sb_t key_sb;
-    jmin_sb_init(&key_sb);
-    jmin_sb_append(&key_sb, "retain:");
-    jmin_sb_append(&key_sb, bank_id);
-    jmin_sb_append_char(&key_sb, ':');
-    jmin_sb_append(&key_sb, content_hash);
-    if (key_sb.oom) {
-        jmin_sb_free(&key_sb);
-        *out_err = dup_str("out of memory building advisory lock key");
-        return false;
+    if (jmin_type(steps) != JMIN_ARR) goto failed;
+    const char *values[] = {in->bank_id, in->source, in->content, in->content_hash,
+        in->tags_pg_array, in->doc_metadata_json, out->document_id,
+        NULL, NULL, NULL, NULL, NULL, NULL, in->created_on, in->today, in->person, in->source_kind};
+    if (revision) memcpy(values + 7, revision, 6 * sizeof(*revision));
+    for (size_t i = 0; i < jmin_arr_len(steps); i++) {
+        const jmin_val_t *step = jmin_arr_get(steps, i);
+        const char *op = jmin_obj_get_str(step, "op", "");
+        if (!strcmp(op, "embed")) {
+            if (!out->document_id[0]) goto failed;
+            if (prospecta_insert_document_chunks(conn, client, in, in->tags_pg_array, out) != PROSPECTA_RETAIN_DB_OK)
+                return out->status;
+            continue;
+        }
+        const char *sql = jmin_obj_get_str(step, "sql", NULL);
+        const jmin_val_t *args = jmin_obj_get(step, "args");
+        const size_t slots = sizeof(values) / sizeof(values[0]);
+        const char *params[sizeof(values) / sizeof(values[0])];
+        size_t n = jmin_arr_len(args);
+        if (!sql || !n || n > slots) goto failed;
+        for (size_t j = 0; j < n; j++) {
+            int64_t k;
+            if (!jmin_as_strict_i64(jmin_arr_get(args, j), &k) || k < 0 || (size_t)k >= slots) goto failed;
+            params[j] = values[k];
+        }
+        PGresult *row = PQexecParams(conn, sql, (int)n, NULL, params, NULL, NULL, 0);
+        bool ok;
+        if (!strcmp(op, "id")) {
+            ok = !out->document_id[0] && row && PQresultStatus(row) == PGRES_TUPLES_OK &&
+                 PQntuples(row) == 1 && PQgetlength(row, 0, 0) == 36;
+            if (ok) memcpy(out->document_id, PQgetvalue(row, 0, 0), 37);
+        } else {
+            ok = row && PQresultStatus(row) == PGRES_COMMAND_OK &&
+                 (!strcmp(op, "many") || (!strcmp(op, "one") && !strcmp(PQcmdTuples(row), "1")));
+        }
+        PQclear(row);
+        if (!ok) goto failed;
     }
-    char *lock_key = jmin_sb_take(&key_sb);
-    const char *params[1] = {lock_key};
-    PGresult *res = PQexecParams(
-        conn,
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-        1, NULL, params, NULL, NULL, 0
-    );
-    free(lock_key);
-    if (!exec_pg_ok(res, PGRES_TUPLES_OK)) {
-        *out_err = dup_fmt("advisory lock failed: ", res ? PQresultErrorMessage(res) : PQerrorMessage(conn));
-        if (res != NULL) PQclear(res);
-        return false;
-    }
-    PQclear(res);
-    return true;
+    if (out->document_id[0]) return PROSPECTA_RETAIN_DB_OK;
+failed:
+    set_result_error(out, PROSPECTA_RETAIN_DB_ERR_PG, "write effect failed");
+    return out->status;
 }
 
 prospecta_retain_db_status_t prospecta_retain_db_execute(
@@ -393,159 +410,58 @@ prospecta_retain_db_status_t prospecta_retain_db_execute(
         tags_arr = owned_tags_arr;
     }
 
-    /* 1. Advisory lock on (bank_id, content_hash) */
-    char *lock_err = NULL;
-    if (!acquire_advisory_lock(conn, input->bank_id, input->content_hash, &lock_err)) {
-        free(owned_tags_arr);
-        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, lock_err ? lock_err : "advisory lock failed");
-        free(lock_err);
-        return out_result->status;
-    }
-
-    /* 2. Check existing document by (bank_id, content_hash) */
-    const char *chk_params[2] = {input->bank_id, input->content_hash};
-    PGresult *chk = PQexecParams(
-        conn,
-        "SELECT id::text, source FROM documents WHERE bank_id = $1 AND content_hash = $2 AND NOT versioned",
-        2, NULL, chk_params, NULL, NULL, 0
-    );
-    if (!exec_pg_ok(chk, PGRES_TUPLES_OK)) {
-        char *msg = dup_fmt("failed to query documents: ", chk ? PQresultErrorMessage(chk) : PQerrorMessage(conn));
-        if (chk != NULL) PQclear(chk);
-        free(owned_tags_arr);
-        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to query documents");
-        free(msg);
-        return out_result->status;
-    }
-
-    if (PQntuples(chk) > 0) {
-        const char *existing_id = PQgetvalue(chk, 0, 0);
-        const char *existing_src = PQgetisnull(chk, 0, 1) ? "" : PQgetvalue(chk, 0, 1);
-        if (strcmp(existing_src, input->source) != 0) {
-            out_result->conflict_source = dup_str(existing_src);
-            PQclear(chk);
-            free(owned_tags_arr);
-            set_result_error(
-                out_result,
-                PROSPECTA_RETAIN_DB_ERR_CONFLICT,
-                "same content is already stored under a different source"
-            );
-            return out_result->status;
-        }
-
-        snprintf(out_result->document_id, sizeof(out_result->document_id), "%s", existing_id);
-        PQclear(chk);
-        out_result->replaced = true;
-
-        /* Refresh existing document row */
-        const char *upd_params[8] = {
-            out_result->document_id,
-            input->content,
-            tags_arr,
-            doc_meta,
-            input->created_on,
-            input->today,
-            input->person,
-            input->source_kind,
-        };
-        PGresult *upd = PQexecParams(
-            conn,
-            "UPDATE documents "
-            "SET original_text = $2, tags = $3::text[], document_metadata = $4::jsonb, "
-            "    created_on = COALESCE($5::date, created_on, $6::date), "
-            "    person = $7, source_kind = $8, updated_at = now() "
-            "WHERE id = $1::uuid",
-            8, NULL, upd_params, NULL, NULL, 0
-        );
-        if (!exec_pg_ok(upd, PGRES_COMMAND_OK)) {
-            char *msg = dup_fmt("failed to update document: ", upd ? PQresultErrorMessage(upd) : PQerrorMessage(conn));
-            if (upd != NULL) PQclear(upd);
-            free(owned_tags_arr);
-            set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to update document");
-            free(msg);
-            return out_result->status;
-        }
-        PQclear(upd);
-
-        /* Delete existing memory_items for this document before regenerating */
-        const char *del_items_params[1] = {out_result->document_id};
-        PGresult *del_items = PQexecParams(
-            conn,
-            "DELETE FROM memory_items WHERE document_id = $1::uuid",
-            1, NULL, del_items_params, NULL, NULL, 0
-        );
-        if (!exec_pg_ok(del_items, PGRES_COMMAND_OK)) {
-            char *msg = dup_fmt("failed to delete memory_items: ", del_items ? PQresultErrorMessage(del_items) : PQerrorMessage(conn));
-            if (del_items != NULL) PQclear(del_items);
-            free(owned_tags_arr);
-            set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to delete memory_items");
-            free(msg);
-            return out_result->status;
-        }
-        PQclear(del_items);
+    /* Lock the source before the digest. Two different new digests at the same
+     * source must not both observe an empty source and commit two rows. */
+    const char *params[] = {input->bank_id, input->source, input->content_hash};
+    PGresult *row = PQexecParams(conn,
+        "SELECT pg_advisory_xact_lock(hashtextextended('retain-source:' || $1::text || ':' || $2::text, 0))",
+        2, NULL, params, NULL, NULL, 0);
+    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
+    PQclear(row);
+    row = PQexecParams(conn,
+        "SELECT pg_advisory_xact_lock(hashtextextended('retain:' || $1::text || ':' || $2::text, 0))",
+        2, NULL, (const char *[]){input->bank_id, input->content_hash}, NULL, NULL, 0);
+    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
+    PQclear(row);
+    row = PQexecParams(conn,
+        "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'), "
+        "COALESCE(document_metadata::text,'{}') FROM documents WHERE bank_id=$1 AND NOT versioned "
+        "AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE",
+        3, NULL, params, NULL, NULL, 0);
+    if (!exec_pg_ok(row, PGRES_TUPLES_OK)) goto failed;
+    bool found = PQntuples(row) > 0;
+    const char *fields[] = {input->source, input->content_hash,
+        input->tags_json ? input->tags_json : "[]", input->item_metadata_json ? input->item_metadata_json : "{}",
+        found ? PQgetvalue(row, 0, 0) : "", found ? PQgetvalue(row, 0, 2) : "",
+        found ? PQgetvalue(row, 0, 1) : "", found ? PQgetvalue(row, 0, 3) : "[]",
+        found ? PQgetvalue(row, 0, 4) : "{}"};
+    char *json = prospecta_retain_plan(fields);
+    jmin_val_t *plan = jmin_parse_cstr(json, NULL);
+    prospecta_core_free(json);
+    const char *status = jmin_obj_get_str(plan, "status", NULL);
+    if (!status) {
+        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_CORE, "invalid retain plan");
+    } else if (!strcmp(status, "conflict")) {
+        out_result->conflict_source = dup_str(fields[5]);
+        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_CONFLICT, "content belongs to another source");
     } else {
-        PQclear(chk);
-
-        /* Insert new document */
-        const char *ins_params[10] = {
-            input->bank_id,
-            input->source,
-            input->content,
-            input->content_hash,
-            tags_arr,
-            doc_meta,
-            input->created_on,
-            input->today,
-            input->person,
-            input->source_kind,
-        };
-        PGresult *ins = PQexecParams(
-            conn,
-            "INSERT INTO documents "
-            "  (bank_id, source, original_text, content_hash, tags, document_metadata, "
-            "   created_on, person, source_kind) "
-            "VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, "
-            "        COALESCE($7::date, $8::date), $9, $10) "
-            "RETURNING id::text",
-            10, NULL, ins_params, NULL, NULL, 0
-        );
-        if (!exec_pg_ok(ins, PGRES_TUPLES_OK) || PQntuples(ins) == 0) {
-            char *msg = dup_fmt("failed to insert document: ", ins ? PQresultErrorMessage(ins) : PQerrorMessage(conn));
-            if (ins != NULL) PQclear(ins);
-            free(owned_tags_arr);
-            set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to insert document");
-            free(msg);
-            return out_result->status;
-        }
-        snprintf(out_result->document_id, sizeof(out_result->document_id), "%s", PQgetvalue(ins, 0, 0));
-        PQclear(ins);
+        out_result->replaced = !strcmp(status, "replaced");
+        out_result->unchanged = !strcmp(status, "unchanged");
+        snprintf(out_result->document_id, sizeof(out_result->document_id), "%s", jmin_obj_get_str(plan, "id", ""));
+        prospecta_retain_db_input_t bound = *input;
+        bound.tags_pg_array = tags_arr;
+        bound.doc_metadata_json = doc_meta;
+        prospecta_execute_write_steps(conn, embed_client, jmin_obj_get(plan, "steps"), &bound, NULL, out_result);
     }
-
-    /* 3. Replace-on-source-match: delete any prior documents at (bank_id, source) with id <> document_id */
-    const char *del_prior_params[3] = {input->bank_id, input->source, out_result->document_id};
-    PGresult *del_prior = PQexecParams(
-        conn,
-        "DELETE FROM documents WHERE bank_id = $1 AND source = $2 AND id <> $3::uuid AND NOT versioned",
-        3, NULL, del_prior_params, NULL, NULL, 0
-    );
-    if (!exec_pg_ok(del_prior, PGRES_COMMAND_OK)) {
-        char *msg = dup_fmt("failed to delete prior documents: ", del_prior ? PQresultErrorMessage(del_prior) : PQerrorMessage(conn));
-        if (del_prior != NULL) PQclear(del_prior);
-        free(owned_tags_arr);
-        set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, msg ? msg : "failed to delete prior documents");
-        free(msg);
-        return out_result->status;
-    }
-    const char *del_tuples = PQcmdTuples(del_prior);
-    if (del_tuples != NULL && del_tuples[0] != '\0' && strcmp(del_tuples, "0") != 0) {
-        out_result->replaced = true;
-    }
-    PQclear(del_prior);
-
-    prospecta_retain_db_status_t status = prospecta_insert_document_chunks(
-        conn, embed_client, input, tags_arr, out_result);
+    jmin_free(plan);
+    PQclear(row);
     free(owned_tags_arr);
-    return status;
+    return out_result->status;
+failed:
+    PQclear(row);
+    free(owned_tags_arr);
+    set_result_error(out_result, PROSPECTA_RETAIN_DB_ERR_PG, "failed to lock or read retain state");
+    return out_result->status;
 }
 
 prospecta_retain_db_status_t prospecta_insert_document_chunks(
