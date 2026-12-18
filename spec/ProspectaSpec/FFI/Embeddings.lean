@@ -1,0 +1,37 @@
+module
+import VbmLlm.OpenAI.Embeddings
+import LeanJson.Parse
+import LeanJson.PrintBytes
+
+namespace ProspectaSpec.FFI.Embeddings
+open VbmLlm.OpenAI.Embeddings LeanJson
+
+/-- Zero width is reserved for discovering the provider default before bank creation. -/
+@[export prospecta_lean_embed_request]
+public def encode (endpoint model : String) (texts : Array String) (width : UInt32) : String :=
+  let routed := endpoint == "https://openrouter.ai/api/v1/embeddings"
+  match request model texts.toList (max 1 width.toNat) routed with
+  | .error _ => ""
+  | .ok r =>
+    let body := match r.encode with
+      | .obj fields => if width == 0 then .obj (fields.filter (·.1 != "dimensions")) else r.encode
+      | _ => r.encode
+    String.fromUTF8! (printBytes body)
+
+/-- Return validated row-major number lexemes. Only the final float conversion is native.
+    Error codes distinguish malformed JSON (7) from incompatible batches (8). -/
+@[export prospecta_lean_embed_response]
+public def response (bytes : ByteArray) (model : String) (texts : Array String) (width : UInt32) :
+    Except Nat (Array String) := do
+  let .ok value := parseFast bytes | throw 7
+  let .ok items := rows value | throw 8
+  let first :: _ := items | throw 8
+  let dims := if width == 0 then first.2.length else width.toNat
+  let .ok r := request model texts.toList dims | throw 8
+  let .ok batch := validate r (ordered items) | throw 8
+  let mut out := #[]
+  for (_, coords) in batch do
+    for n in coords do
+      out := out.push (String.fromUTF8! (printBytes (.num n)))
+  return out
+end ProspectaSpec.FFI.Embeddings

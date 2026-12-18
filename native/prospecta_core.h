@@ -14,6 +14,13 @@ extern "C" {
  */
 #define PROSPECTA_CORE_ABI_VERSION 1u
 
+/* Internal embedding transport bridge. Validated non-null batch arguments only.
+ * Free request and successful row-major float buffer with prospecta_core_free. */
+char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,
+                              size_t count, uint32_t width);
+int prospecta_embed_response(const char *bytes, size_t len, const char *model, const char *const *texts,
+                            size_t count, size_t *width, float **out);
+
 /* =========================================================================
  * Runtime (ProspectaSpec.FFI.Runtime)
  * ========================================================================= */

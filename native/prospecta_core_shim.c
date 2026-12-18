@@ -2,6 +2,12 @@
 #include "prospecta_core.h"
 
 #include <lean/lean.h>
+#include <math.h>
+#include "embed_client.h"
+
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings(uint8_t);
+extern lean_object *prospecta_lean_embed_request(lean_object *, lean_object *, lean_object *, uint32_t);
+extern lean_object *prospecta_lean_embed_response(lean_object *, lean_object *, lean_object *, uint32_t);
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -146,6 +152,7 @@ int32_t prospecta_core_init(void) {
 
     static const lean_mod_init_fn initializers[] = {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Runtime,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker,
@@ -224,6 +231,56 @@ static char *dup_and_dec_lean_str(lean_object *out_str) {
     }
     lean_dec_ref(out_str);
     return copy;
+}
+
+static lean_object *embed_inputs(const char *const *texts, size_t count) {
+    lean_object *a = lean_mk_empty_array_with_capacity(lean_box(count));
+    for (size_t i = 0; i < count; ++i) a = lean_array_push(a, lean_mk_string(texts[i]));
+    return a;
+}
+
+char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,
+                              size_t count, uint32_t width) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_embed_request(lean_mk_string(url),
+        lean_mk_string(model), embed_inputs(texts, count), width));
+}
+
+int prospecta_embed_response(const char *bytes, size_t len, const char *model, const char *const *texts,
+                            size_t count, size_t *width, float **out) {
+    if (!count || *width > UINT32_MAX || prospecta_core_init() != 0) return PROSPECTA_EMBED_ERR_INVALID_ARG;
+    lean_object *raw = lean_alloc_sarray(1, len, len);
+    memcpy(lean_sarray_cptr(raw), bytes, len);
+    lean_object *result = prospecta_lean_embed_response(raw, lean_mk_string(model),
+        embed_inputs(texts, count), (uint32_t)*width);
+    lean_object *value = lean_ctor_get(result, 0);
+    int status;
+    if (lean_obj_tag(result) == 0) {
+        status = (int)lean_unbox(value);
+    } else {
+        size_t n = lean_array_size(value);
+        status = PROSPECTA_EMBED_ERR_SHAPE;
+        if (!n || n % count || (*width && n / count != *width)) goto done;
+        float *coords = calloc(n, sizeof(float));
+        status = PROSPECTA_EMBED_ERR_OOM;
+        if (!coords) goto done;
+        for (size_t i = 0; i < n; ++i) {
+            const char *p = lean_string_cstr(lean_array_uget_borrowed(value, i));
+            char *end;
+            coords[i] = strtof(p, &end);
+            if (end == p || *end || !isfinite(coords[i])) {
+                free(coords);
+                status = PROSPECTA_EMBED_ERR_SHAPE;
+                goto done;
+            }
+        }
+        *out = coords;
+        *width = n / count;
+        status = PROSPECTA_EMBED_OK;
+    }
+done:
+    lean_dec(result);
+    return status;
 }
 
 static char *call_lean_str1(lean_object *(*fn)(lean_object *), const char *arg1) {

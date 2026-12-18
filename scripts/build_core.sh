@@ -103,7 +103,10 @@ fi
 
 # Collect generated C files for ProspectaSpec (root + core + FFI modules) and vbm-json LeanJson.Compat
 VBM_JSON_IR_DIR="${ROOT_DIR}/vendor/vbm-json/.lake/build/ir"
-C_FILES=()
+VBM_LLM_IR_DIR="${ROOT_DIR}/vendor/vbm-llm/.lake/build/ir"
+# Only the transitive production imports of the embedding codec, never proofs.
+C_FILES=("${VBM_JSON_IR_DIR}/LeanJson/"{Policy,Value,Print,Grammar,Reference,Parse,Tape,PrintBytes}.c
+         "${VBM_LLM_IR_DIR}/VbmLlm/"{Fault,Wire,OpenAI/Response,OpenAI/Request,OpenAI/Embeddings}.c)
 if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
   C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
 fi
@@ -139,6 +142,8 @@ PIDS=()
 for c_file in "${C_FILES[@]}"; do
   if [[ "${c_file}" == "${VBM_JSON_IR_DIR}/"* ]]; then
     rel_c="vbm_json/${c_file#${VBM_JSON_IR_DIR}/}"
+  elif [[ "${c_file}" == "${VBM_LLM_IR_DIR}/"* ]]; then
+    rel_c="vbm_llm/${c_file#${VBM_LLM_IR_DIR}/}"
   else
     rel_c="${c_file#${SPEC_DIR}/.lake/build/ir/}"
   fi
