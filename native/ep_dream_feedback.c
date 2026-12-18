@@ -36,80 +36,6 @@ static const char *ctx_default_bank(const prospecta_ep_dream_feedback_ctx_t *ctx
     return "default";
 }
 
-/* Parse & canonicalize a UUID string into 36-char lowercase hyphenated form. */
-static bool parse_uuid_canonical(const char *in, char out[37]) {
-    if (!in) return false;
-    while (*in && isspace((unsigned char)*in)) in++;
-    size_t len = strlen(in);
-    while (len > 0 && isspace((unsigned char)in[len - 1])) len--;
-
-    char hex[32];
-    size_t h = 0;
-    if (len == 36) {
-        for (size_t i = 0; i < 36; i++) {
-            char c = in[i];
-            if (i == 8 || i == 13 || i == 18 || i == 23) {
-                if (c != '-') return false;
-            } else {
-                if (!isxdigit((unsigned char)c)) return false;
-                hex[h++] = (char)tolower((unsigned char)c);
-            }
-        }
-    } else if (len == 32) {
-        for (size_t i = 0; i < 32; i++) {
-            char c = in[i];
-            if (!isxdigit((unsigned char)c)) return false;
-            hex[h++] = (char)tolower((unsigned char)c);
-        }
-    } else {
-        return false;
-    }
-
-    size_t p = 0;
-    for (size_t i = 0; i < 32; i++) {
-        if (i == 8 || i == 12 || i == 16 || i == 20) {
-            out[p++] = '-';
-        }
-        out[p++] = hex[i];
-    }
-    out[36] = '\0';
-    return true;
-}
-
-static bool signal_effects(
-    const char *signal,
-    int *d_considered,
-    int *d_recalled,
-    int *d_used,
-    int *d_harmful,
-    const char **next_status
-) {
-    if (!signal) return false;
-    if (strcmp(signal, "considered") == 0) {
-        *d_considered = 1; *d_recalled = 0; *d_used = 0; *d_harmful = 0; *next_status = NULL;
-        return true;
-    }
-    if (strcmp(signal, "recalled") == 0) {
-        *d_considered = 0; *d_recalled = 1; *d_used = 0; *d_harmful = 0; *next_status = NULL;
-        return true;
-    }
-    if (strcmp(signal, "used") == 0) {
-        *d_considered = 0; *d_recalled = 0; *d_used = 1; *d_harmful = 0; *next_status = NULL;
-        return true;
-    }
-    if (strcmp(signal, "harmful") == 0) {
-        *d_considered = 0; *d_recalled = 0; *d_used = 0; *d_harmful = 1; *next_status = "harmful";
-        return true;
-    }
-    if (strcmp(signal, "verified") == 0 ||
-        strcmp(signal, "unverified") == 0 ||
-        strcmp(signal, "superseded") == 0) {
-        *d_considered = 0; *d_recalled = 0; *d_used = 0; *d_harmful = 0; *next_status = signal;
-        return true;
-    }
-    return false;
-}
-
 /* =========================================================================
  * Proleptic Gregorian calendar helpers (matching Python date.toordinal())
  * ========================================================================= */
@@ -208,310 +134,91 @@ static bool pg_check_bank_exists(PGconn *conn, const char *bank_id, char **out_p
     return true;
 }
 
-static bool pg_record_recall_feedback(
-    PGconn *conn,
-    const char *bank_id,
-    const char *doc_uuid,
-    const char *signal,
-    const char *ctx_json,
-    jmin_sb_t *out_acct_json,
-    int *out_http_err,
-    char **out_err_msg
-) {
-    int d_cons = 0, d_rec = 0, d_used = 0, d_harm = 0;
-    const char *next_status = NULL;
-    if (!signal_effects(signal, &d_cons, &d_rec, &d_used, &d_harm, &next_status)) {
-        if (out_http_err) *out_http_err = 400;
-        if (out_err_msg) *out_err_msg = dup_str("invalid signal");
-        return false;
-    }
-
-    const char *fb_params[4] = { bank_id, doc_uuid, signal, ctx_json ? ctx_json : "{}" };
-    PGresult *fb_res = PQexecParams(
-        conn,
-        "INSERT INTO recall_feedback (bank_id, document_id, signal, context) "
-        "VALUES ($1, $2::uuid, $3, $4::jsonb) "
-        "RETURNING id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')",
-        4, NULL, fb_params, NULL, NULL, 0
-    );
-    if (!fb_res || PQresultStatus(fb_res) != PGRES_TUPLES_OK || PQntuples(fb_res) == 0) {
-        if (fb_res) PQclear(fb_res);
-        if (out_http_err) *out_http_err = 500;
-        if (out_err_msg) *out_err_msg = dup_str(PQerrorMessage(conn));
-        return false;
-    }
-    int64_t fb_id = strtoll(PQgetvalue(fb_res, 0, 0), NULL, 10);
-    char *fb_at = PQgetisnull(fb_res, 0, 1) ? NULL : dup_str(PQgetvalue(fb_res, 0, 1));
-    PQclear(fb_res);
-
-    char buf_cons[32], buf_rec[32], buf_used[32], buf_harm[32];
-    snprintf(buf_cons, sizeof(buf_cons), "%d", d_cons);
-    snprintf(buf_rec, sizeof(buf_rec), "%d", d_rec);
-    snprintf(buf_used, sizeof(buf_used), "%d", d_used);
-    snprintf(buf_harm, sizeof(buf_harm), "%d", d_harm);
-
-    const char *up_params[7] = {
-        bank_id, doc_uuid, buf_cons, buf_rec, buf_used, buf_harm, next_status
-    };
-    PGresult *up_res = PQexecParams(
-        conn,
-        "INSERT INTO note_accounting ("
-        "    bank_id, document_id, considered, recalled, used, harmful, "
-        "    verification_status, last_feedback_at"
-        ") VALUES ("
-        "    $1, $2::uuid, $3::int, $4::int, $5::int, $6::int, "
-        "    COALESCE($7::text, 'unverified'), now()"
-        ") "
-        "ON CONFLICT (bank_id, document_id) DO UPDATE SET "
-        "    considered = note_accounting.considered + EXCLUDED.considered, "
-        "    recalled   = note_accounting.recalled   + EXCLUDED.recalled, "
-        "    used       = note_accounting.used       + EXCLUDED.used, "
-        "    harmful    = note_accounting.harmful    + EXCLUDED.harmful, "
-        "    verification_status = CASE "
-        "        WHEN $7::text IS NOT NULL THEN $7::text "
-        "        ELSE note_accounting.verification_status "
-        "    END, "
-        "    last_feedback_at = now() "
-        "RETURNING bank_id, document_id::text, considered, recalled, used, harmful, "
-        "          verification_status, "
-        "          to_char(last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')",
-        7, NULL, up_params, NULL, NULL, 0
-    );
-    if (!up_res || PQresultStatus(up_res) != PGRES_TUPLES_OK || PQntuples(up_res) == 0) {
-        free(fb_at);
-        if (up_res) PQclear(up_res);
-        if (out_http_err) *out_http_err = 500;
-        if (out_err_msg) *out_err_msg = dup_str(PQerrorMessage(conn));
-        return false;
-    }
-
-    if (out_acct_json) {
-        jmin_sb_append(out_acct_json, "{\"feedback_id\":");
-        jmin_sb_append_json_i64(out_acct_json, fb_id);
-        jmin_sb_append(out_acct_json, ",\"feedback_at\":");
-        jmin_sb_append_json_str_or_null(out_acct_json, fb_at);
-        jmin_sb_append(out_acct_json, ",\"bank_id\":");
-        jmin_sb_append_json_str(out_acct_json, PQgetvalue(up_res, 0, 0));
-        jmin_sb_append(out_acct_json, ",\"document_id\":");
-        jmin_sb_append_json_str(out_acct_json, PQgetvalue(up_res, 0, 1));
-        jmin_sb_append(out_acct_json, ",\"considered\":");
-        jmin_sb_append_json_i64(out_acct_json, strtoll(PQgetvalue(up_res, 0, 2), NULL, 10));
-        jmin_sb_append(out_acct_json, ",\"recalled\":");
-        jmin_sb_append_json_i64(out_acct_json, strtoll(PQgetvalue(up_res, 0, 3), NULL, 10));
-        jmin_sb_append(out_acct_json, ",\"used\":");
-        jmin_sb_append_json_i64(out_acct_json, strtoll(PQgetvalue(up_res, 0, 4), NULL, 10));
-        jmin_sb_append(out_acct_json, ",\"harmful\":");
-        jmin_sb_append_json_i64(out_acct_json, strtoll(PQgetvalue(up_res, 0, 5), NULL, 10));
-        jmin_sb_append(out_acct_json, ",\"verification_status\":");
-        jmin_sb_append_json_str(out_acct_json, PQgetvalue(up_res, 0, 6));
-        jmin_sb_append(out_acct_json, ",\"last_feedback_at\":");
-        jmin_sb_append_json_str_or_null(
-            out_acct_json,
-            PQgetisnull(up_res, 0, 7) ? NULL : PQgetvalue(up_res, 0, 7)
-        );
-        jmin_sb_append_char(out_acct_json, '}');
-    }
-
-    free(fb_at);
-    PQclear(up_res);
-    return true;
+/* libpq boundary. The compiled plan supplies SQL and delta; Postgres performs
+ * both inserts in a single statement, also usable inside a dream transaction. */
+static char *accounting_json(PGresult *result, bool summary) {
+    int width = summary ? 18 : 10;
+    if (PQnfields(result) != width || PQntuples(result) < 1) return NULL;
+    size_t count = (size_t)PQntuples(result);
+    const char **cells = calloc(count, (size_t)width * sizeof(*cells));
+    if (!cells) return NULL;
+    for (size_t i = 0; i < count; ++i)
+        for (int j = 0; j < width; ++j)
+            if (!PQgetisnull(result, (int)i, j)) cells[i * width + j] = PQgetvalue(result, (int)i, j);
+    char *json = prospecta_feedback_reply(cells, count, summary);
+    free(cells);
+    if (json && !*json) { prospecta_core_free(json); return NULL; }
+    return json;
 }
 
-/* =========================================================================
- * POST /feedback
- * ========================================================================= */
+static bool pg_record_recall_feedback(PGconn *conn, const char *bank_id, const char *doc_uuid,
+    const char *signal, const char *ctx_json, char **out, int *http, char **error) {
+    char *sql = prospecta_feedback_sql(false);
+    char *delta = prospecta_feedback_delta(signal);
+    const char *params[] = {bank_id, doc_uuid, signal, ctx_json, delta};
+    PGresult *row = sql && delta && ctx_json && strcmp(delta, "null") != 0
+        ? PQexecParams(conn, sql, 5, NULL, params, NULL, NULL, 0) : NULL;
+    prospecta_core_free(sql);
+    prospecta_core_free(delta);
+    bool ok = row && PQresultStatus(row) == PGRES_TUPLES_OK;
+    if (ok && !PQntuples(row)) {
+        *http = 404;
+        *error = dup_str("no such document");
+        ok = false;
+    } else if (!ok || (out && !(*out = accounting_json(row, false)))) {
+        *http = 500;
+        *error = dup_str("feedback failed");
+        ok = false;
+    }
+    PQclear(row);
+    return ok;
+}
 
-void prospecta_ep_handle_feedback(
-    const prospecta_http_request_t *req,
-    prospecta_http_response_t *res,
-    void *user_data
-) {
-    prospecta_ep_dream_feedback_ctx_t *ctx = (prospecta_ep_dream_feedback_ctx_t *)user_data;
+void prospecta_ep_handle_feedback(const prospecta_http_request_t *req, prospecta_http_response_t *res,
+                                   void *user_data) {
+    prospecta_ep_dream_feedback_ctx_t *ctx = user_data;
     if (!req || !res) return;
     if (!ctx || !ctx->pool) {
         prospecta_http_res_set_error(res, 503, "database pool not configured");
         return;
     }
-
-    jmin_err_t jerr;
-    jmin_val_t *body = jmin_parse(req->body ? req->body : "", req->body_len, &jerr);
-    if (!body || jmin_type(body) != JMIN_OBJ) {
-        jmin_free(body);
+    jmin_val_t *raw = jmin_parse(req->body, req->body_len, NULL);
+    if (jmin_type(raw) != JMIN_OBJ) {
+        jmin_free(raw);
         prospecta_http_res_set_error(res, 400, "request body must be a JSON object");
         return;
     }
-
-    const jmin_val_t *v_doc = jmin_obj_get(body, "document_id");
-    const char *raw_doc = jmin_as_str(v_doc, NULL);
-    if (!raw_doc || raw_doc[0] == '\0') {
+    const char *fallback = ctx_default_bank(ctx);
+    jmin_val_t *body = prospecta_feedback_request(raw, fallback);
+    jmin_free(raw);
+    const char *err = jmin_as_str(body, NULL);
+    if (err) {
+        prospecta_http_res_set_error(res, 400, err);
         jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "document_id is required");
         return;
     }
-    char doc_uuid[37];
-    if (!parse_uuid_canonical(raw_doc, doc_uuid)) {
-        char errbuf[160];
-        snprintf(errbuf, sizeof(errbuf), "invalid document_id: %.100s", raw_doc);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, errbuf);
-        return;
-    }
-
-    const jmin_val_t *v_sig = jmin_obj_get(body, "signal");
-    const char *signal = jmin_as_str(v_sig, NULL);
-    if (!signal || signal[0] == '\0') {
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 400, "signal is required");
-        return;
-    }
-    int dc, dr, du, dh;
-    const char *ns;
-    if (!signal_effects(signal, &dc, &dr, &du, &dh, &ns)) {
-        jmin_free(body);
-        prospecta_http_res_set_error(
-            res, 400,
-            "invalid signal; expected one of considered, recalled, used, harmful, verified, unverified, superseded"
-        );
-        return;
-    }
-
-    char *ctx_json = NULL;
-    const jmin_val_t *v_ctx = jmin_obj_get(body, "context");
-    if (v_ctx && !jmin_is_null(v_ctx)) {
-        if (jmin_type(v_ctx) != JMIN_OBJ) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "context must be a JSON object");
-            return;
-        }
-        ctx_json = jmin_serialize(v_ctx);
-        if (!ctx_json) {
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 500, "out of memory");
-            return;
-        }
-    } else {
-        ctx_json = dup_str("{}");
-    }
-
-    const char *def_bank = ctx_default_bank(ctx);
-    const char *bank_id = def_bank;
-    const jmin_val_t *v_bank = jmin_obj_get(body, "bank");
-    if (v_bank && !jmin_is_null(v_bank)) {
-        const char *b = jmin_as_str(v_bank, NULL);
-        if (!b || b[0] == '\0') {
-            free(ctx_json);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
-            return;
-        }
-        if (!prospecta_source_is_valid_bank_id(b)) {
-            free(ctx_json);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 400, "invalid bank_id");
-            return;
-        }
-        bank_id = b;
-    }
-
     PGconn *conn = NULL;
-    prospecta_pg_pool_status_t pst = prospecta_pg_pool_acquire(ctx->pool, &conn);
-    if (pst != PROSPECTA_PG_POOL_OK || !conn) {
-        free(ctx_json);
+    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
         jmin_free(body);
         prospecta_http_res_set_error(res, 503, "database busy, try again");
         return;
     }
-
-    if (strcmp(bank_id, def_bank) != 0) {
-        if (!pg_check_bank_exists(conn, bank_id, NULL, NULL)) {
-            prospecta_pg_pool_release(ctx->pool, conn);
-            char errbuf[160];
-            snprintf(errbuf, sizeof(errbuf), "no such bank: %.120s", bank_id);
-            free(ctx_json);
-            jmin_free(body);
-            prospecta_http_res_set_error(res, 404, errbuf);
-            return;
-        }
+    const char *bank = jmin_obj_get_str(body, "bank", NULL);
+    if (strcmp(bank, fallback) && !pg_check_bank_exists(conn, bank, NULL, NULL)) {
+        prospecta_http_res_set_error(res, 404, "no such bank");
+    } else {
+        char *context = jmin_serialize(jmin_obj_get(body, "context"));
+        char *reply = NULL, *error = NULL;
+        int code = 500;
+        if (pg_record_recall_feedback(conn, bank, jmin_obj_get_str(body, "document_id", NULL),
+            jmin_obj_get_str(body, "signal", NULL), context, &reply, &code, &error))
+            prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
+        else prospecta_http_res_set_error(res, code, error ? error : "feedback failed");
+        free(context);
+        free(error);
     }
-
-    PGresult *begin_res = PQexec(conn, "BEGIN");
-    if (!begin_res || PQresultStatus(begin_res) != PGRES_COMMAND_OK) {
-        if (begin_res) PQclear(begin_res);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        free(ctx_json);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 500, "failed to begin transaction");
-        return;
-    }
-    PQclear(begin_res);
-
-    const char *doc_check_params[2] = { bank_id, doc_uuid };
-    PGresult *doc_res = PQexecParams(
-        conn,
-        "SELECT 1 FROM documents WHERE bank_id = $1 AND id = $2::uuid",
-        2, NULL, doc_check_params, NULL, NULL, 0
-    );
-    if (!doc_res || PQresultStatus(doc_res) != PGRES_TUPLES_OK || PQntuples(doc_res) == 0) {
-        if (doc_res) PQclear(doc_res);
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        char errbuf[96];
-        snprintf(errbuf, sizeof(errbuf), "no such document: %s", doc_uuid);
-        free(ctx_json);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 404, errbuf);
-        return;
-    }
-    PQclear(doc_res);
-
-    jmin_sb_t acct_sb;
-    jmin_sb_init(&acct_sb);
-    int err_http = 500;
-    char *err_msg = NULL;
-    if (!pg_record_recall_feedback(conn, bank_id, doc_uuid, signal, ctx_json, &acct_sb, &err_http, &err_msg)) {
-        PGresult *rb = PQexec(conn, "ROLLBACK");
-        if (rb) PQclear(rb);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        jmin_sb_free(&acct_sb);
-        free(ctx_json);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, err_http, err_msg ? err_msg : "feedback failed");
-        free(err_msg);
-        return;
-    }
-
-    PGresult *cm = PQexec(conn, "COMMIT");
-    if (!cm || PQresultStatus(cm) != PGRES_COMMAND_OK) {
-        if (cm) PQclear(cm);
-        prospecta_pg_pool_discard(ctx->pool, conn);
-        jmin_sb_free(&acct_sb);
-        free(ctx_json);
-        jmin_free(body);
-        prospecta_http_res_set_error(res, 500, "commit failed");
-        return;
-    }
-    PQclear(cm);
     prospecta_pg_pool_release(ctx->pool, conn);
-
-    jmin_sb_t resp_sb;
-    jmin_sb_init(&resp_sb);
-    jmin_sb_append(&resp_sb, "{\"status\":\"ok\",\"accounting\":");
-    jmin_sb_append_n(&resp_sb, acct_sb.data ? acct_sb.data : "{}", acct_sb.len);
-    jmin_sb_append_char(&resp_sb, '}');
-
-    jmin_sb_free(&acct_sb);
-    free(ctx_json);
     jmin_free(body);
-
-    if (resp_sb.oom) {
-        jmin_sb_free(&resp_sb);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    size_t rlen = resp_sb.len;
-    char *rjson = jmin_sb_take(&resp_sb);
-    prospecta_http_res_set_json_owned(res, 200, rjson, rlen);
 }
 
 /* =========================================================================
@@ -588,193 +295,16 @@ void prospecta_ep_handle_accounting(
         }
     }
 
-    uint32_t harm_min = 1u;
-    uint32_t rec_min = 3u;
-    if (prospecta_core_init() == 0) {
-        uint32_t hm = prospecta_dream_review_harmful_min();
-        uint32_t rm = prospecta_dream_review_recalled_without_use_min();
-        if (hm > 0) harm_min = hm;
-        if (rm > 0) rec_min = rm;
-    }
-
-    PGresult *agg_res = NULL;
-    if (has_bank) {
-        const char *p[1] = { bank_buf };
-        agg_res = PQexecParams(
-            conn,
-            "SELECT "
-            "    COUNT(*)::bigint AS notes_tracked, "
-            "    COALESCE(SUM(na.considered), 0)::bigint AS considered, "
-            "    COALESCE(SUM(na.recalled), 0)::bigint AS recalled, "
-            "    COALESCE(SUM(na.used), 0)::bigint AS used, "
-            "    COALESCE(SUM(na.harmful), 0)::bigint AS harmful, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'unverified')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'verified')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'harmful')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'superseded')::bigint "
-            "FROM note_accounting na WHERE na.bank_id = $1",
-            1, NULL, p, NULL, NULL, 0
-        );
-    } else {
-        agg_res = PQexec(
-            conn,
-            "SELECT "
-            "    COUNT(*)::bigint AS notes_tracked, "
-            "    COALESCE(SUM(na.considered), 0)::bigint AS considered, "
-            "    COALESCE(SUM(na.recalled), 0)::bigint AS recalled, "
-            "    COALESCE(SUM(na.used), 0)::bigint AS used, "
-            "    COALESCE(SUM(na.harmful), 0)::bigint AS harmful, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'unverified')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'verified')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'harmful')::bigint, "
-            "    COUNT(*) FILTER (WHERE na.verification_status = 'superseded')::bigint "
-            "FROM note_accounting na"
-        );
-    }
-    if (!agg_res || PQresultStatus(agg_res) != PGRES_TUPLES_OK || PQntuples(agg_res) == 0) {
-        if (agg_res) PQclear(agg_res);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        prospecta_http_res_set_error(res, 500, "failed to query accounting summary");
-        return;
-    }
-
-    char harm_buf[32], rec_buf[32], lim_buf[32];
-    snprintf(harm_buf, sizeof(harm_buf), "%u", harm_min);
-    snprintf(rec_buf, sizeof(rec_buf), "%u", rec_min);
-    snprintf(lim_buf, sizeof(lim_buf), "%lld", (long long)limit);
-
-    PGresult *cand_res = NULL;
-    if (has_bank) {
-        const char *cp[4] = { bank_buf, harm_buf, rec_buf, lim_buf };
-        cand_res = PQexecParams(
-            conn,
-            "SELECT "
-            "    na.bank_id, na.document_id::text, d.source, "
-            "    na.considered, na.recalled, na.used, na.harmful, "
-            "    na.verification_status, "
-            "    to_char(na.last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM note_accounting na "
-            "JOIN documents d ON d.id = na.document_id "
-            "WHERE na.bank_id = $1 AND ("
-            "    na.harmful >= $2::int OR na.verification_status = 'harmful' "
-            "    OR (na.recalled >= $3::int AND na.used = 0 AND na.verification_status = 'unverified')"
-            ") "
-            "ORDER BY na.harmful DESC, na.recalled DESC, na.bank_id, na.document_id "
-            "LIMIT $4::int",
-            4, NULL, cp, NULL, NULL, 0
-        );
-    } else {
-        const char *cp[3] = { harm_buf, rec_buf, lim_buf };
-        cand_res = PQexecParams(
-            conn,
-            "SELECT "
-            "    na.bank_id, na.document_id::text, d.source, "
-            "    na.considered, na.recalled, na.used, na.harmful, "
-            "    na.verification_status, "
-            "    to_char(na.last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM note_accounting na "
-            "JOIN documents d ON d.id = na.document_id "
-            "WHERE ("
-            "    na.harmful >= $1::int OR na.verification_status = 'harmful' "
-            "    OR (na.recalled >= $2::int AND na.used = 0 AND na.verification_status = 'unverified')"
-            ") "
-            "ORDER BY na.harmful DESC, na.recalled DESC, na.bank_id, na.document_id "
-            "LIMIT $3::int",
-            3, NULL, cp, NULL, NULL, 0
-        );
-    }
-    if (!cand_res || PQresultStatus(cand_res) != PGRES_TUPLES_OK) {
-        if (cand_res) PQclear(cand_res);
-        PQclear(agg_res);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        prospecta_http_res_set_error(res, 500, "failed to query review candidates");
-        return;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"accounting\":{");
-    jmin_sb_append(&sb, "\"notes_tracked\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 0), NULL, 10));
-    jmin_sb_append(&sb, ",\"considered\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 1), NULL, 10));
-    jmin_sb_append(&sb, ",\"recalled\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 2), NULL, 10));
-    jmin_sb_append(&sb, ",\"used\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 3), NULL, 10));
-    jmin_sb_append(&sb, ",\"harmful\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 4), NULL, 10));
-    jmin_sb_append(&sb, ",\"by_status\":{");
-    jmin_sb_append(&sb, "\"unverified\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 5), NULL, 10));
-    jmin_sb_append(&sb, ",\"verified\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 6), NULL, 10));
-    jmin_sb_append(&sb, ",\"harmful\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 7), NULL, 10));
-    jmin_sb_append(&sb, ",\"superseded\":");
-    jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(agg_res, 0, 8), NULL, 10));
-    jmin_sb_append(&sb, "},\"review_candidates\":[");
-
-    int nrows = PQntuples(cand_res);
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        const char *b_id = PQgetvalue(cand_res, i, 0);
-        const char *doc_id = PQgetvalue(cand_res, i, 1);
-        const char *source = PQgetisnull(cand_res, i, 2) ? NULL : PQgetvalue(cand_res, i, 2);
-        int64_t cons = strtoll(PQgetvalue(cand_res, i, 3), NULL, 10);
-        int64_t rec = strtoll(PQgetvalue(cand_res, i, 4), NULL, 10);
-        int64_t used = strtoll(PQgetvalue(cand_res, i, 5), NULL, 10);
-        int64_t harm = strtoll(PQgetvalue(cand_res, i, 6), NULL, 10);
-        const char *status = PQgetvalue(cand_res, i, 7);
-        const char *last_fb = PQgetisnull(cand_res, i, 8) ? NULL : PQgetvalue(cand_res, i, 8);
-
-        bool r_harm = (harm >= (int64_t)harm_min) || (strcmp(status, "harmful") == 0);
-        bool r_rec = (rec >= (int64_t)rec_min) && (used == 0) && (strcmp(status, "unverified") == 0);
-
-        jmin_sb_append(&sb, "{\"bank_id\":");
-        jmin_sb_append_json_str(&sb, b_id);
-        jmin_sb_append(&sb, ",\"document_id\":");
-        jmin_sb_append_json_str(&sb, doc_id);
-        jmin_sb_append(&sb, ",\"source\":");
-        jmin_sb_append_json_str_or_null(&sb, source);
-        jmin_sb_append(&sb, ",\"considered\":");
-        jmin_sb_append_json_i64(&sb, cons);
-        jmin_sb_append(&sb, ",\"recalled\":");
-        jmin_sb_append_json_i64(&sb, rec);
-        jmin_sb_append(&sb, ",\"used\":");
-        jmin_sb_append_json_i64(&sb, used);
-        jmin_sb_append(&sb, ",\"harmful\":");
-        jmin_sb_append_json_i64(&sb, harm);
-        jmin_sb_append(&sb, ",\"verification_status\":");
-        jmin_sb_append_json_str(&sb, status);
-        jmin_sb_append(&sb, ",\"last_feedback_at\":");
-        jmin_sb_append_json_str_or_null(&sb, last_fb);
-        jmin_sb_append(&sb, ",\"reasons\":[");
-        bool first_r = true;
-        if (r_harm) {
-            jmin_sb_append_json_str(&sb, "harmful_feedback");
-            first_r = false;
-        }
-        if (r_rec) {
-            if (!first_r) jmin_sb_append_char(&sb, ',');
-            jmin_sb_append_json_str(&sb, "recalled_without_use");
-        }
-        jmin_sb_append(&sb, "]}");
-    }
-    jmin_sb_append(&sb, "]}}");
-
-    PQclear(cand_res);
-    PQclear(agg_res);
+    const char *params[] = { has_bank ? bank_buf : NULL, limit_buf };
+    snprintf(limit_buf, sizeof(limit_buf), "%lld", (long long)limit);
+    char *sql = prospecta_feedback_sql(true);
+    PGresult *rows = sql ? PQexecParams(conn, sql, 2, NULL, params, NULL, NULL, 0) : NULL;
+    prospecta_core_free(sql);
     prospecta_pg_pool_release(ctx->pool, conn);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        prospecta_http_res_set_error(res, 500, "out of memory");
-        return;
-    }
-    size_t rlen = sb.len;
-    char *rjson = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, rjson, rlen);
+    char *reply = rows && PQresultStatus(rows) == PGRES_TUPLES_OK ? accounting_json(rows, true) : NULL;
+    PQclear(rows);
+    if (reply) prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
+    else prospecta_http_res_set_error(res, 500, "failed to query accounting summary");
 }
 
 /* =========================================================================

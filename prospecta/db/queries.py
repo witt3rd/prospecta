@@ -52,8 +52,8 @@ SELECT_BANK_STATS = """
 
 def _load_core_ffi():
     try:
-        from prospecta._core_ffi import init_lean_module, load_core_library, mk_lean_string
-        return load_core_library, init_lean_module, mk_lean_string
+        from prospecta._core_ffi import init_lean_module, load_core_library, mk_lean_string, call_lean_str
+        return load_core_library, init_lean_module, mk_lean_string, call_lean_str
     except ModuleNotFoundError:
         import importlib.util
 
@@ -62,10 +62,10 @@ def _load_core_ffi():
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.load_core_library, mod.init_lean_module, mod.mk_lean_string
+        return mod.load_core_library, mod.init_lean_module, mod.mk_lean_string, mod.call_lean_str
 
 
-_load_core_library, _init_lean_module, _mk_lean_string = _load_core_ffi()
+_load_core_library, _init_lean_module, _mk_lean_string, _call_lean_str = _load_core_ffi()
 def _source_contract_bank_id_lib() -> ctypes.CDLL:
     lib = _load_core_library(auto_build=True, verify_abi=True)
     if not getattr(lib, "_prospecta_bank_id_bound", False):
@@ -1098,17 +1098,9 @@ def _validate_signal(signal: str) -> str:
 def _signal_effects(signal: str) -> tuple[int, int, int, int, str | None]:
     """Map one feedback signal to (d_considered, d_recalled, d_used, d_harmful, next_status)."""
     _validate_signal(signal)
-    if signal == "considered":
-        return (1, 0, 0, 0, None)
-    if signal == "recalled":
-        return (0, 1, 0, 0, None)
-    if signal == "used":
-        return (0, 0, 1, 0, None)
-    if signal == "harmful":
-        return (0, 0, 0, 1, "harmful")
-    if signal in ("verified", "unverified", "superseded"):
-        return (0, 0, 0, 0, signal)
-    raise ValueError(f"unhandled signal: {signal!r}")
+    import json
+    lib = _load_core_library(auto_build=True, verify_abi=True)
+    return tuple(json.loads(_call_lean_str(lib, 'prospecta_lean_feedback_delta', signal)))
 
 
 def record_recall_feedback(
@@ -1178,16 +1170,13 @@ def review_reasons_for_note(
       - `harmful_feedback`: harmful >= 1 or verification_status == 'harmful'
       - `recalled_without_use`: recalled >= 3 and used == 0 and verification_status == 'unverified'
     """
-    reasons: list[str] = []
-    if harmful >= REVIEW_HARMFUL_MIN or verification_status == "harmful":
-        reasons.append("harmful_feedback")
-    if (
-        recalled >= REVIEW_RECALLED_WITHOUT_USE_MIN
-        and used == 0
-        and verification_status == "unverified"
-    ):
-        reasons.append("recalled_without_use")
-    return reasons
+    import json
+    lib = _load_core_library(auto_build=True, verify_abi=True)
+    result = json.loads(_call_lean_str(lib, 'prospecta_lean_review_reasons',
+                                       str(recalled), str(used), str(harmful), verification_status))
+    if result is None:
+        raise ValueError('expected non-negative recall accounting counters')
+    return result
 
 
 def recall_accounting_summary(

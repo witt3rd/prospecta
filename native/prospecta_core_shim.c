@@ -44,6 +44,7 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut(uint8_t 
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Cited(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Dream(uint8_t builtin);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Eval(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Expand(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore(uint8_t builtin);
@@ -186,6 +187,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Dream,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Eval,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Expand,
         initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore,
@@ -486,6 +488,29 @@ extern lean_object *prospecta_lean_lookup_sql(lean_object *, uint8_t, uint32_t);
 char *prospecta_lookup_sql(const char *query, uint8_t window, uint32_t width) {
     if (!query || prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_lookup_sql(lean_mk_string(query), window, width));
+}
+
+extern lean_object *prospecta_lean_feedback_sql(uint8_t);
+extern lean_object *prospecta_lean_feedback_delta(lean_object *);
+extern lean_object *prospecta_lean_feedback_reply(lean_object *);
+extern lean_object *prospecta_lean_accounting_reply(lean_object *);
+
+char *prospecta_feedback_sql(uint8_t summary) {
+    if (prospecta_core_init() != 0) return NULL;
+    return dup_and_dec_lean_str(prospecta_lean_feedback_sql(summary));
+}
+
+char *prospecta_feedback_delta(const char *signal) {
+    return call_lean_str1(prospecta_lean_feedback_delta, signal);
+}
+
+char *prospecta_feedback_reply(const char *const *cells, size_t count, uint8_t summary) {
+    if (!cells || !count || prospecta_core_init() != 0) return NULL;
+    lean_object *rows = nullable_rows(cells, count, summary ? 18 : 10);
+    if (summary) return dup_and_dec_lean_str(prospecta_lean_accounting_reply(rows));
+    lean_object *first = lean_array_uget(rows, 0);
+    lean_dec(rows);
+    return dup_and_dec_lean_str(prospecta_lean_feedback_reply(first));
 }
 
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],

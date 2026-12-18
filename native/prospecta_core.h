@@ -14,6 +14,11 @@ extern "C" {
  */
 #define PROSPECTA_CORE_ABI_VERSION 1u
 
+char *prospecta_feedback_delta(const char *signal);
+char *prospecta_feedback_sql(uint8_t summary);
+/* One 10-column feedback row, or 18 columns per summary row. */
+char *prospecta_feedback_reply(const char *const *cells, size_t count, uint8_t summary);
+
 uint8_t prospecta_lean_accept_revision(uint8_t present, uint64_t expected, uint64_t actual);
 void prospecta_proposal_id(const char *kind, const char *bank, const char *const *ids,
                            size_t count, char out[17]);

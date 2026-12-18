@@ -642,25 +642,13 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 if params[0] in ("default", "alt-bank"):
                     return {"cols": ["profile", "profile_config"], "rows": [["task_domain", "{}"]]}
                 return {"cols": ["profile", "profile_config"], "rows": []}
-            if "SELECT 1 FROM documents" in sql:
-                if params[1] == doc_uuid:
-                    return {"cols": ["one"], "rows": [["1"]]}
-                return {"cols": ["one"], "rows": []}
-            if "INSERT INTO recall_feedback" in sql:
-                return {"cols": ["id", "created_at"], "rows": [["42", "2026-04-15T12:00:00.000000+00:00"]]}
-            if "INSERT INTO note_accounting" in sql:
-                return {
-                    "cols": [
-                        "bank_id", "document_id", "considered", "recalled",
-                        "used", "harmful", "verification_status", "last_feedback_at",
-                    ],
-                    "rows": [[
-                        params[0], params[1],
-                        params[2], params[3], params[4], params[5],
-                        params[6] or "unverified",
-                        "2026-04-15T12:00:00.000000+00:00",
-                    ]],
-                }
+            if 'INSERT INTO recall_feedback' in sql:
+                assert 'INSERT INTO note_accounting' in sql
+                counters = json.loads(params[4])
+                stamp = '2026-04-15T12:00:00.000000+00:00'
+                row = [params[0], params[1], *map(str, counters[:4]), counters[4] or 'unverified',
+                       stamp, '42', stamp]
+                return {'cols': list('abcdefghij'), 'rows': [row] if params[1] == doc_uuid else []}
             return {"cols": [], "rows": []}
 
         pg, pool, srv, _ctx, port = self._start_stack(pg_handler)
@@ -712,8 +700,10 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
             )
             self.assertEqual(st2, 200, data2)
             self.assertEqual(data2["accounting"]["verification_status"], "verified")
-            self.assertIn("COMMIT", pg.simple_queries)
-            self.assertIn("ROLLBACK", pg.simple_queries)
+            # One atomic Postgres statement covers the event and its projection.
+            writes = [sql for sql, _ in pg.extended_queries if 'INSERT INTO recall_feedback' in sql]
+            self.assertEqual(len(writes), 3)  # missing document + two successful calls
+            self.assertTrue(all('INSERT INTO note_accounting' in sql for sql in writes))
         finally:
             self._stop_stack(pg, pool, srv)
 
@@ -723,40 +713,14 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
                 if params[0] in ("default", "bank-a"):
                     return {"cols": ["profile", "profile_config"], "rows": [["task_domain", "{}"]]}
                 return {"cols": ["profile", "profile_config"], "rows": []}
-            if "notes_tracked" in sql:
-                return {
-                    "cols": [
-                        "notes_tracked", "considered", "recalled", "used", "harmful",
-                        "unverified", "verified", "harmful_cnt", "superseded",
-                    ],
-                    "rows": [["5", "20", "10", "4", "1", "3", "1", "1", "0"]],
-                }
-            if "review_candidates" in sql or "JOIN documents d ON d.id = na.document_id" in sql:
-                return {
-                    "cols": [
-                        "bank_id", "document_id", "source",
-                        "considered", "recalled", "used", "harmful",
-                        "verification_status", "last_feedback_at",
-                    ],
-                    "rows": [
-                        [
-                            "bank-a",
-                            "11111111-1111-1111-1111-111111111111",
-                            "note-1.md",
-                            "5", "4", "0", "1",
-                            "unverified",
-                            "2026-04-15T10:00:00.000000+00:00",
-                        ],
-                        [
-                            "bank-a",
-                            "22222222-2222-2222-2222-222222222222",
-                            None,
-                            "3", "3", "0", "0",
-                            "unverified",
-                            None,
-                        ],
-                    ],
-                }
+            if 'notes_tracked' in sql:
+                assert 'JOIN documents' in sql
+                totals = ['5', '20', '10', '4', '1', '3', '1', '1', '0']
+                first = ['bank-a', '11111111-1111-1111-1111-111111111111', 'note-1.md',
+                         '5', '4', '0', '1', 'unverified', '2026-04-15T10:00:00.000000+00:00']
+                second = ['bank-a', '22222222-2222-2222-2222-222222222222', None,
+                          '3', '3', '0', '0', 'unverified', None]
+                return {'cols': list('abcdefghijklmnopqr'), 'rows': [totals + first, totals + second]}
             return {"cols": [], "rows": []}
 
         pg, pool, srv, _ctx, port = self._start_stack(pg_handler)

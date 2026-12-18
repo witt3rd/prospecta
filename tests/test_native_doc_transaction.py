@@ -164,6 +164,41 @@ def test_native_hybrid_sql_variants(native_store):
     assert len(embed.requests) == before
 
 
+def test_feedback_projection_transaction(native_store):
+    from tests.test_native_ep_parity import _http_req
+
+    db, _, port = native_store
+    post = http_fixture.TestNativeEpLookup._http_post
+    note = post(port, '/retain', {'source': 'guide', 'content': 'Copper lantern'})[1]
+    key = note['document_id']
+
+    def record(signal, bank='trial'):
+        return post(port, '/feedback', {'document_id': key, 'bank': bank, 'signal': signal})
+
+    def summary():
+        status, reply = _http_req(port, 'GET', '/accounting?bank=trial')
+        assert status == 200
+        return reply['accounting']
+
+    assert summary()['notes_tracked'] == 0
+    db.execute("INSERT INTO banks(bank_id, embedding_dim) VALUES ('other', 3)")
+    assert record('used', 'other')[0] == 404
+    assert db.execute('SELECT count(*) FROM recall_feedback').fetchone() == (0,)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert all(code == 200 for code, _ in pool.map(record, ['recalled'] * 8))
+    assert summary()['recalled'] == 8
+    assert summary()['review_candidates'][0]['reasons'] == ['recalled_without_use']
+    assert record('used')[0] == 200
+    assert summary()['review_candidates'] == []
+    assert record('harmful')[1]['accounting']['verification_status'] == 'harmful'
+    assert record('verified')[0] == 200
+    assert summary()['review_candidates'][0]['reasons'] == ['harmful_feedback']
+    db.execute('ALTER TABLE note_accounting ADD CONSTRAINT no_more_use CHECK (used < 2)')
+    assert record('used')[0] == 500
+    assert db.execute('SELECT count(*) FROM recall_feedback').fetchone() == (11,)
+    assert summary()['used'] == 1
+
+
 def test_retain_locked_decisions(native_store):
     db, embed, port = native_store
 

@@ -37,6 +37,10 @@ extern lean_object *prospecta_lean_lookup_request(lean_object *, lean_object *);
 jmin_val_t *prospecta_lookup_request(const jmin_val_t *body, const char *bank) {
     return (jmin_val_t *)prospecta_lean_lookup_request(retain(body), lean_mk_string(bank));
 }
+extern lean_object *prospecta_lean_feedback_request(lean_object *, lean_object *);
+jmin_val_t *prospecta_feedback_request(const jmin_val_t *body, const char *bank) {
+    return (jmin_val_t *)prospecta_lean_feedback_request(retain(body), lean_mk_string(bank));
+}
 jmin_val_t *prospecta_retain_request(const jmin_val_t *body, const char *bank) {
     return (jmin_val_t *)prospecta_lean_retain_request(retain(body), lean_mk_string(bank));
 }
