@@ -9,6 +9,8 @@
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Digest(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite(uint8_t);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead(uint8_t);
+extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage(uint8_t);
+extern lean_object *prospecta_lean_doc_page_reply(lean_object *, lean_object *, uint8_t, uint64_t);
 extern lean_object *prospecta_lean_doc_read_reply(lean_object *, lean_object *, uint64_t, uint64_t, uint64_t);
 extern lean_object *prospecta_lean_doc_write_plan(lean_object *, uint64_t, uint64_t, uint8_t, uint8_t);
 extern lean_object *prospecta_lean_doc_write_reply(lean_object *, uint64_t, uint64_t);
@@ -168,6 +170,7 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Digest,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocWrite,
         initialize_ProspectaSpec_ProspectaSpec_FFI_DocRead,
+        initialize_ProspectaSpec_ProspectaSpec_FFI_DocPage,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Embeddings,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Scorecut,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Cited,
@@ -434,6 +437,25 @@ char *prospecta_doc_read_reply(const char *const head[13], const char *const *ro
     for (size_t i = 0; i < count; ++i)
         history = lean_array_push(history, string_array(rows + 6 * i, 6));
     return dup_and_dec_lean_str(prospecta_lean_doc_read_reply(string_array(head, 13), history, rev, offset, limit));
+}
+
+char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
+                              uint8_t history, uint64_t offset) {
+    if (prospecta_core_init() != 0) return NULL;
+    lean_object *rows = lean_mk_empty_array_with_capacity(lean_box(count));
+    for (size_t i = 0; i < count; i++) {
+        lean_object *row = lean_mk_empty_array_with_capacity(lean_box(10));
+        for (int j = 0; j < 10; j++, cells++) {
+            lean_object *cell = lean_box(0);
+            if (*cells) {
+                cell = lean_alloc_ctor(1, 1, 0);
+                lean_ctor_set(cell, 0, lean_mk_string(*cells));
+            }
+            row = lean_array_push(row, cell);
+        }
+        rows = lean_array_push(rows, row);
+    }
+    return dup_and_dec_lean_str(prospecta_lean_doc_page_reply(rows, lean_mk_string(retention), history, offset));
 }
 
 char *prospecta_doc_get(const char *req_json) {

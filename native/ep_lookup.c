@@ -1685,11 +1685,12 @@ done:
     else send_doc_unavailable(res, ctx, code, "provider", failure);
 }
 
-static void handle_doc_list(
+static void handle_doc_page(
     prospecta_http_response_t *res,
     prospecta_ep_lookup_ctx_t *ctx,
     const char *bank,
-    const char *prefix,
+    bool history,
+    const char *filter,
     int64_t limit,
     int64_t offset
 ) {
@@ -1702,143 +1703,7 @@ static void handle_doc_list(
         free(d);
         return;
     }
-
-    PGconn *conn = NULL;
-    if (prospecta_pg_pool_acquire(ctx->pool, &conn) != PROSPECTA_PG_POOL_OK || !conn) {
-        send_doc_unavailable(res, ctx, 200, "timeout", NULL);
-        return;
-    }
-
-    char *scope_detail = NULL;
-    const char *banks[1] = { bank };
-    if (!docs_need_banks(conn, banks, 1u, false, &scope_detail)) {
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_doc_unavailable(res, ctx, 200, "scope", scope_detail);
-        free(scope_detail);
-        return;
-    }
-
-    char lim_buf[32], off_buf[32];
-    snprintf(lim_buf, sizeof(lim_buf), "%lld", (long long)limit);
-    snprintf(off_buf, sizeof(off_buf), "%lld", (long long)offset);
-
-    PGresult *pg = NULL;
-    if (prefix && prefix[0] != '\0') {
-        jmin_sb_t pat;
-        jmin_sb_init(&pat);
-        for (const char *p = prefix; *p; p++) {
-            if (*p == '\\' || *p == '%' || *p == '_') {
-                jmin_sb_append_char(&pat, '\\');
-            }
-            jmin_sb_append_char(&pat, *p);
-        }
-        jmin_sb_append_char(&pat, '%');
-        char *like_pat = jmin_sb_take(&pat);
-        const char *p4[4] = { bank, like_pat, lim_buf, off_buf };
-        pg = PQexecParams(
-            conn,
-            "SELECT bank_id, source, document_id::text, head_rev, content_hash, size_bytes, "
-            "       COALESCE(metadata::text, '{}'), COALESCE(array_to_json(tags)::text, '[]'), "
-            "       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
-            "       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM doc_heads WHERE bank_id = $1 AND source LIKE $2 ESCAPE '\\' "
-            "ORDER BY source ASC LIMIT $3::int OFFSET $4::int",
-            4, NULL, p4, NULL, NULL, 0
-        );
-        free(like_pat);
-    } else {
-        const char *p3[3] = { bank, lim_buf, off_buf };
-        pg = PQexecParams(
-            conn,
-            "SELECT bank_id, source, document_id::text, head_rev, content_hash, size_bytes, "
-            "       COALESCE(metadata::text, '{}'), COALESCE(array_to_json(tags)::text, '[]'), "
-            "       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
-            "       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-            "FROM doc_heads WHERE bank_id = $1 "
-            "ORDER BY source ASC LIMIT $2::int OFFSET $3::int",
-            3, NULL, p3, NULL, NULL, 0
-        );
-    }
-
-    if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
-        if (pg) PQclear(pg);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_doc_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"docs\":[");
-    int nrows = PQntuples(pg);
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        const char *b = PQgetvalue(pg, i, 0);
-        const char *s = PQgetvalue(pg, i, 1);
-        int64_t hr = strtoll(PQgetvalue(pg, i, 3), NULL, 10);
-        jmin_sb_append(&sb, "{\"bank_id\":");
-        jmin_sb_append_json_str(&sb, b);
-        jmin_sb_append(&sb, ",\"bank\":");
-        jmin_sb_append_json_str(&sb, b);
-        jmin_sb_append(&sb, ",\"source\":");
-        jmin_sb_append_json_str(&sb, s);
-        jmin_sb_append(&sb, ",\"path\":");
-        jmin_sb_append_json_str(&sb, s);
-        jmin_sb_append(&sb, ",\"document_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 2));
-        jmin_sb_append(&sb, ",\"head_rev\":");
-        jmin_sb_append_json_i64(&sb, hr);
-        jmin_sb_append(&sb, ",\"version\":");
-        jmin_sb_append_json_i64(&sb, hr);
-        jmin_sb_append(&sb, ",\"content_hash\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 4));
-        jmin_sb_append(&sb, ",\"size_bytes\":");
-        jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(pg, i, 5), NULL, 10));
-        jmin_sb_append(&sb, ",\"metadata\":");
-        jmin_sb_append(&sb, PQgetvalue(pg, i, 6));
-        jmin_sb_append(&sb, ",\"tags\":");
-        jmin_sb_append(&sb, PQgetvalue(pg, i, 7));
-        jmin_sb_append(&sb, ",\"created_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 8) ? NULL : PQgetvalue(pg, i, 8));
-        jmin_sb_append(&sb, ",\"updated_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 9) ? NULL : PQgetvalue(pg, i, 9));
-        jmin_sb_append_char(&sb, '}');
-    }
-    jmin_sb_append(&sb, "],\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-
-    PQclear(pg);
-    prospecta_pg_pool_release(ctx->pool, conn);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_doc_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
-}
-
-static void handle_doc_history(
-    prospecta_http_response_t *res,
-    prospecta_ep_lookup_ctx_t *ctx,
-    const char *bank,
-    const char *source,
-    int64_t limit,
-    int64_t offset
-) {
-    if (!check_bank_id(bank)) {
-        jmin_sb_t ds;
-        jmin_sb_init(&ds);
-        jmin_sb_append_fmt(&ds, "unknown bank: %s", bank);
-        char *d = jmin_sb_take(&ds);
-        send_doc_unavailable(res, ctx, 200, "scope", d);
-        free(d);
-        return;
-    }
-    if (is_blank_str(source)) {
+    if (history && is_blank_str(filter)) {
         send_doc_unavailable(res, ctx, 200, "malformed", "source must be a non-empty string");
         return;
     }
@@ -1861,92 +1726,36 @@ static void handle_doc_history(
     char lim_buf[32], off_buf[32];
     snprintf(lim_buf, sizeof(lim_buf), "%lld", (long long)limit);
     snprintf(off_buf, sizeof(off_buf), "%lld", (long long)offset);
-    const char *p4[4] = { bank, source, lim_buf, off_buf };
-    PGresult *pg = PQexecParams(
-        conn,
+    const char *params[] = {bank, filter ? filter : "", lim_buf, off_buf};
+    const char *sql = history ?
         "SELECT bank_id, source, rev, document_id::text, content_sha256, size_bytes, "
-        "       author, message, COALESCE(metadata::text, '{}'), "
-        "       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
-        "FROM document_revisions "
-        "WHERE bank_id = $1 AND source = $2 "
-        "ORDER BY rev DESC LIMIT $3::int OFFSET $4::int",
-        4, NULL, p4, NULL, NULL, 0
-    );
-    if (!pg || PQresultStatus(pg) != PGRES_TUPLES_OK) {
-        if (pg) PQclear(pg);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_doc_unavailable(res, ctx, 200, "provider", NULL);
-        return;
-    }
-
-    int nrows = PQntuples(pg);
-    if (nrows == 0 && offset == 0) {
-        PQclear(pg);
-        prospecta_pg_pool_release(ctx->pool, conn);
-        send_doc_unavailable(res, ctx, 200, "scope", "document not found");
-        return;
-    }
-
-    jmin_sb_t sb;
-    jmin_sb_init(&sb);
-    jmin_sb_append(&sb, "{\"status\":\"ok\",\"versions\":[");
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        int64_t rev = strtoll(PQgetvalue(pg, i, 2), NULL, 10);
-        jmin_sb_append(&sb, "{\"version\":");
-        jmin_sb_append_json_i64(&sb, rev);
-        jmin_sb_append(&sb, ",\"updated_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 9) ? NULL : PQgetvalue(pg, i, 9));
-        if (!PQgetisnull(pg, i, 6) && PQgetvalue(pg, i, 6)[0] != '\0') {
-            jmin_sb_append(&sb, ",\"author\":");
-            jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 6));
-        }
-        if (!PQgetisnull(pg, i, 7) && PQgetvalue(pg, i, 7)[0] != '\0') {
-            jmin_sb_append(&sb, ",\"reason\":");
-            jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 7));
-        }
-        jmin_sb_append_char(&sb, '}');
-    }
-    jmin_sb_append(&sb, "],\"history\":[");
-    for (int i = 0; i < nrows; i++) {
-        if (i > 0) jmin_sb_append_char(&sb, ',');
-        jmin_sb_append(&sb, "{\"bank_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 0));
-        jmin_sb_append(&sb, ",\"source\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 1));
-        jmin_sb_append(&sb, ",\"rev\":");
-        jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(pg, i, 2), NULL, 10));
-        jmin_sb_append(&sb, ",\"document_id\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 3));
-        jmin_sb_append(&sb, ",\"content_sha256\":");
-        jmin_sb_append_json_str(&sb, PQgetvalue(pg, i, 4));
-        jmin_sb_append(&sb, ",\"size_bytes\":");
-        jmin_sb_append_json_i64(&sb, strtoll(PQgetvalue(pg, i, 5), NULL, 10));
-        jmin_sb_append(&sb, ",\"author\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 6) ? NULL : PQgetvalue(pg, i, 6));
-        jmin_sb_append(&sb, ",\"message\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 7) ? NULL : PQgetvalue(pg, i, 7));
-        jmin_sb_append(&sb, ",\"metadata\":");
-        jmin_sb_append(&sb, PQgetvalue(pg, i, 8));
-        jmin_sb_append(&sb, ",\"created_at\":");
-        jmin_sb_append_json_str_or_null(&sb, PQgetisnull(pg, i, 9) ? NULL : PQgetvalue(pg, i, 9));
-        jmin_sb_append_char(&sb, '}');
-    }
-    jmin_sb_append(&sb, "],\"retention\":");
-    jmin_sb_append_json_str(&sb, ctx_retention(ctx));
-    jmin_sb_append_char(&sb, '}');
-
-    PQclear(pg);
+        "author, message, COALESCE(metadata::text, '{}'), "
+        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
+        "FROM document_revisions WHERE bank_id = $1 AND source = $2 "
+        "ORDER BY rev DESC LIMIT $3::int OFFSET $4::bigint" :
+        "SELECT bank_id, source, document_id::text, head_rev, content_hash, size_bytes, "
+        "COALESCE(metadata::text, '{}'), COALESCE(array_to_json(tags)::text, '[]'), "
+        "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"'), "
+        "to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"') "
+        "FROM doc_heads WHERE bank_id = $1 AND starts_with(source, $2) "
+        "ORDER BY source ASC LIMIT $3::int OFFSET $4::bigint";
+    PGresult *pg = PQexecParams(conn, sql, 4, NULL, params, NULL, NULL, 0);
     prospecta_pg_pool_release(ctx->pool, conn);
-
-    if (sb.oom) {
-        jmin_sb_free(&sb);
-        send_doc_unavailable(res, ctx, 200, "provider", NULL);
-        return;
+    char *reply = NULL;
+    if (pg && PQresultStatus(pg) == PGRES_TUPLES_OK && PQnfields(pg) == 10) {
+        size_t n = (size_t)PQntuples(pg);
+        const char **cells = n ? calloc(n, 10 * sizeof(*cells)) : NULL;
+        if (!n || cells) {
+            for (size_t i = 0; i < n; ++i)
+                for (int j = 0; j < 10; ++j)
+                    if (!PQgetisnull(pg, (int)i, j)) cells[10*i+j] = PQgetvalue(pg, (int)i, j);
+            reply = prospecta_doc_page_reply(cells, n, ctx_retention(ctx), history, offset);
+        }
+        free(cells);
     }
-    size_t len = sb.len;
-    char *json = jmin_sb_take(&sb);
-    prospecta_http_res_set_json_owned(res, 200, json, len);
+    PQclear(pg);
+    if (reply) prospecta_http_res_set_json_owned(res, 200, reply, strlen(reply));
+    else send_doc_unavailable(res, ctx, 200, "provider", NULL);
 }
 
 /* =========================================================================
@@ -2128,8 +1937,8 @@ static void handle_docs_list_route(
         prospecta_http_res_set_error(res, 400, "bank must be a non-empty string");
         return;
     }
-    handle_doc_list(
-        res, ctx, bank,
+    handle_doc_page(
+        res, ctx, bank, false,
         (v_pref && !jmin_is_null(v_pref)) ? jmin_as_str(v_pref, NULL) : NULL,
         limit, offset
     );
@@ -2172,7 +1981,7 @@ static void handle_docs_history_route(
         prospecta_http_res_set_error(res, 400, "source is required (non-empty string)");
         return;
     }
-    handle_doc_history(res, ctx, bank, source, limit, offset);
+    handle_doc_page(res, ctx, bank, true, source, limit, offset);
     jmin_free(body);
 }
 

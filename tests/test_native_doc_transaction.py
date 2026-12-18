@@ -56,6 +56,21 @@ def test_doc_index_transaction(fresh_db, tmp_path):
                 assert result['document_id'] == first['result']['document_id']
             assert write(expected_rev=0)[1]['actual_rev'] == 3
             assert len(embed.requests) == 3
+            def page(op, **fields):
+                status, reply = http_fixture.TestNativeEpLookup._http_post(port, '/docs/' + op, fields)
+                assert status == 200
+                return reply
+
+            assert page('list', prefix='con%')['docs'] == []
+            assert page('list', prefix='con_')['docs'] == []
+            assert page('list', prefix='con')['docs'][0]['head_rev'] == 3
+            assert page('history', source='missing')['reason'] == 'scope'
+            assert page('history', source='contract', offset=3)['history'] == []
+            hist = page('history', source='contract', offset=1, limit=2)
+            assert [x['rev'] for x in hist['history']] == [2, 1]
+            assert [x['version'] for x in hist['versions']] == [2, 1]
+            assert hist['history'][0]['author'] is None and 'author' not in hist['versions'][0]
+            assert hist['history'][1]['author'] == 'fixture'
             assert put('first', 0) == 200
             assert http_fixture.TestNativeEpLookup._http_post(port, '/retain', {
                 'source': 'guide', 'content': 'separate note'})[0] == 200

@@ -157,6 +157,9 @@ char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint6
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_get(const char *req_json);
+/* Ten nullable text columns per row, owned by the caller. */
+char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
+                              uint8_t history, uint64_t offset);
 char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,
                               uint64_t rev, uint64_t offset, uint64_t limit);
 

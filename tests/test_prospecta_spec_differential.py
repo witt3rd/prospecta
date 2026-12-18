@@ -2501,7 +2501,8 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
     def test_all_lean_ffi_module_exports_present(self) -> None:
         ffi_dir = SPEC_DIR / "ProspectaSpec" / "FFI"
         lean_files = [lf for lf in sorted(ffi_dir.glob("*.lean")) if lf.name != "Codec.lean"]
-        self.assertEqual(len(lean_files), 20)
+        self.assertEqual(len(lean_files), 21)
+        self.assertIn(ffi_dir / "DocPage.lean", lean_files)
         self.assertIn(ffi_dir / "DocRead.lean", lean_files)
         self.assertIn(ffi_dir / "DocWrite.lean", lean_files)
         self.assertIn(ffi_dir / "Digest.lean", lean_files)
