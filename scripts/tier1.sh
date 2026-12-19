@@ -4,4 +4,5 @@
 export LC_ALL=C
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash tests/native_service.sh
 PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider

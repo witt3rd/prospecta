@@ -20,19 +20,27 @@ Logo: docs/assets/prospecta-logo.png
 |---|---|
 | `spec/` | Lean 4.37.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
-| `prospecta/` | Python library, CLI (`prospecta/cli/`), 28-line `service.py` exec shim into `prospecta-serve`, SQL migrations (`prospecta/db/migrations/0001`–`0026`), FFI bridge (`_core_ffi.py`) |
+| `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
+| `prospecta/` | Legacy Python application and CLI being retired, not the SDK. |
 | `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
-| `deploy/` | `Dockerfile.bare` (zero-Python `prospecta-serve` image) |
-| `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.py` |
+| `deploy/` | Regenerate the compatibility recipe with `cp Dockerfile deploy/Dockerfile.bare`. |
+| `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.sh` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
 
 - **[Correspondence](https://github.com/witt3rd/vbm/blob/4194167/guidelines/correspondence.md):** Separate source lineage from claim support. Trace corrections and restrictions through derived answers and caches. Treat inherited memory as attributed testimony. Preserve qualifications and material failures. Define stopping conditions for campaigns. Report structural checks separately from substantive review.
 - **Formal work (VBM 4194167):** Read [ETHOS.md](ETHOS.md) and `.agents/skills/lean4-vbm/SKILL.md` first. Keep `lean4-vbm/local-practice.md` for supplementary build notes; the repository toolchain pin governs. Independent reviewers use `lean4-spec-auditor` for claims and `vbm-system-auditor` for execution.
 - For each claim and each objection, put the source passage and locator beside the Lean declaration. Identify changed assumptions and scope. Report reconstruction fidelity, argument validity and conclusion status separately. A failed reconstruction or argument does not refute the conclusion. Preserve corrections. A high retrieval score does not establish that a passage supports a claim. Compare the original passage and provenance with the claim; check visibility and retraction through the serving path.
 
+## Python boundary
+
+The destination is no Python outside an optional `sdk/python/` client. No new Python
+application, tooling or test paths. Migrate existing callers and replace boundary evidence
+before deleting legacy code. Never relocate SQL, orchestration or direct database access
+into the SDK. Resolve vendored tooling upstream. The native engine must operate without it.
+
 ## Tests & Builds
 
-- **Tier 1 (fast, no Postgres):** `bash scripts/tier1.sh` (`PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider`).
+- **Tier 1 (fast, no Postgres):** `bash scripts/tier1.sh` runs `tests/native_service.sh` and the remaining non-DB Python suite.
 - **Full Python suite:** `uv run --extra dev python -m pytest -q`. Postgres-backed tests start a pgvector testcontainer, or use a throwaway database through `PROSPECTA_TEST_PG_URL` (`docs/testing.md`); never point that at a live bank.
 - **Docs & skills (no DB):** `python tests/test_docs_links.py` and `PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q tests/test_docs_links.py tests/test_skills.py`.
 - **TUI:** `cargo test --manifest-path tui/Cargo.toml`.
@@ -43,7 +51,7 @@ Logo: docs/assets/prospecta-logo.png
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
 - **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay/epoch/ghost-probe logic MUST live in Lean 4.37.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from C23 `prospecta-serve` and/or Python (`prospecta/_core_ffi.py`) with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
-- An applied migration (`0001`–`0026`) is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
+- An applied migration is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.
 - Versioned docs (`0023`): `doc_heads` / `document_revisions` reverse-delta writes enforce SHA-256 verification and `expected_rev` CAS.

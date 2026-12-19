@@ -1,7 +1,7 @@
 # Schema
 
 The Postgres schema as the migrations `0001` to `0028` build it
-(`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
+(`db/migrations/`). It is the reference for anyone who queries or operates the
 database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
 `spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
 (pgvector 0.8+).

@@ -25,7 +25,7 @@ from prospecta.stages import (
 )
 from tests._stub_embedder import EMBED_DIM, stub_embed
 
-MIGRATIONS = Path(__file__).resolve().parent.parent / "prospecta" / "db" / "migrations"
+MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 HYBRID = [{"name": "hybrid_chunk", "enabled": True, "weight": 1, "params": {}}]
 CROSS_ENCODER = {"rerank": {"enabled": True, "stage": "cross_encoder"}}
 

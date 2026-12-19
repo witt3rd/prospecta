@@ -31,7 +31,7 @@
 #define DEFAULT_POOL_MAX 10u
 #define DEFAULT_POOL_IDLE_SEC 60u
 #define DEFAULT_REQ_TIMEOUT_SEC 30u
-#define DEFAULT_MIGRATIONS_DIR "prospecta/db/migrations"
+#define DEFAULT_MIGRATIONS_DIR "db/migrations"
 
 /* One dedicated polling thread. The engine decides whether work is enabled,
  * claims a durable job and fences publication. No request-owned pointers. */

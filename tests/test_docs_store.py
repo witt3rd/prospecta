@@ -24,7 +24,6 @@ from prospecta.docs_store import (
 
 MIGRATION_0023 = (
     Path(__file__).resolve().parent.parent
-    / "prospecta"
     / "db"
     / "migrations"
     / "0023_versioned_docs.sql"

@@ -30,7 +30,7 @@ included), all under an **`ACCESS EXCLUSIVE` lock held for the whole rewrite (17
 commits.** Nothing can query the table while it runs, so on augur-v2 and forge-v2 the migration runs
 **with the gateways STOPPED, inside the restart window**, never against a serving gateway: a recall
 that arrives during the rewrite hangs until its request timeout. Every process that calls
-`run_migrations` with this release (`prospecta migrate`, `prospecta init`, `python -m prospecta.service`
+`run_migrations` with this release (`prospecta migrate`, `prospecta init`, `prospecta-serve`
 at start-up) runs it, so a gateway must not start on this release before the migration has been run by
 hand, and the live window length is a **measurement on a copy** (pre-flight below), not an estimate.
 

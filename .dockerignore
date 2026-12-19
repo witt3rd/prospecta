@@ -4,3 +4,10 @@ tests
 docs
 tui
 .env
+**/.lake
+**/.venv
+**/*.py
+**/*.pyc
+native/build
+prospecta
+sdk

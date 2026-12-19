@@ -104,7 +104,7 @@ Visibility scopes (`confined`, `scoped`, `shared`) are evaluated by a single pro
 
 ## P25 — Bare-metal HTTP service, zero Python on the hot serving path
 
-`prospecta-serve` (C23 + `libprospecta_core.so` + `libpq` + `libcurl` + `pthread`) is the sole HTTP server. `python -m prospecta.service` is a thin `os.execv` shim that unconditionally launches `prospecta-serve` and fails loudly if the binary is absent.
+`prospecta-serve` is the sole HTTP server. Build and launch it directly, without a Python entry point. The engine, migrations and operational tools must stand alone. Python belongs only in an optional client SDK.
 
 **Prevents:** Python GIL/memory overhead on the always-on memory server; maintaining two diverging HTTP server implementations.
 

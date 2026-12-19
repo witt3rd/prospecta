@@ -7,7 +7,7 @@ from tests.engine_steps import Steps
 
 
 def test_migration_0025_exists_and_is_additive():
-    root = Path(__file__).resolve().parents[1] / 'prospecta/db/migrations'
+    root = Path(__file__).resolve().parents[1] / 'db/migrations'
     sql = (root / '0025_queryable_epochs.sql').read_text()
     assert 'CREATE TABLE IF NOT EXISTS skeletal_epochs' in sql
     assert 'escape_pointers JSONB' in sql

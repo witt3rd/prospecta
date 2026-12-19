@@ -174,7 +174,9 @@ The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else
 
 ## The HTTP service
 
-Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`) is **the sole HTTP server** (zero Python fallback); `python -m prospecta.service` is a tiny exec shim that unconditionally `os.execv`s `prospecta-serve` (JSON over HTTP, optional Bearer token via `PROSPECTA_SERVICE_TOKEN`).
+Run `prospecta-serve` directly or build the native service with `docker build -t prospecta-service .`.
+The image includes `prospecta-cli` and `db/migrations/`; neither command requires Python
+(JSON over HTTP, optional Bearer token via `PROSPECTA_SERVICE_TOKEN`).
 
 - `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`). Returns `403` if the bank's profile disallows recall.
 - `POST /lookup {"task": {"title", "ask", "done"?, "project"?}}` — Mode 1: the cited context block plus `searches`, `results`, `fallbacks` and `error`. No `limit`: the block is sized by relevance.
@@ -194,7 +196,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 ### Native core & bare-metal service (`spec/`, `native/`)
 
 - **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
-- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a bare-metal C23 binary linking `libprospecta_core.so`, `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/docs/get`, `/docs/put`, `/docs/list`, `/docs/history`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, and Queryable Memory (`/epochs/put`, `/epochs/get`, `/ghost-probe`). `python -m prospecta.service` unconditionally execs `prospecta-serve` and fails loudly if missing.
+- **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a native binary statically linking the compiled Lean engine and dynamically linking `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/docs/get`, `/docs/put`, `/docs/list`, `/docs/history`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, and Queryable Memory (`/epochs/put`, `/epochs/get`, `/ghost-probe`).
 
 ### Queryable Memory (Time-of-Use Distillation)
 

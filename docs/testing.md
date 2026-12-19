@@ -16,6 +16,20 @@ container; each test still gets its own fresh database. Stop the server when
 done (`get_server(..., cleanup_mode='stop').cleanup()`). Never point it at a
 live bank's database.
 
+## Native checks without Python
+
+On a build host, `bash tests/native_service.sh` builds the service and checks linkage,
+startup guards and the image recipe without a database. To exercise the actual image:
+
+```sh
+docker build -t prospecta-local:check .
+bash tests/native_image.sh prospecta-local:check
+```
+
+The second check needs Docker, Git and jq. It starts a disposable pgvector database on an
+isolated network, waits for the native health check, checks the migration ledger and replays
+the native CLI against that database. It never takes a database URL from the caller.
+
 ## Read-only document integrity check
 
 With the target connection and schema search path set, run `psql -X -f scripts/audit_docs.sql`.

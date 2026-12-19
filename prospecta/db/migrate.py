@@ -1,6 +1,6 @@
 """Migration runner.
 
-Applies numbered SQL files from prospecta/db/migrations/ in order.
+Applies numbered SQL files from db/migrations/ in order.
 Tracks applied migrations in prospecta_schema_version table.
 Serializes concurrent migration attempts via pg_advisory_xact_lock.
 """
@@ -15,7 +15,10 @@ from prospecta.db.schema import (
 )
 
 
+# The transitional wheel packages the same SQL under its own namespace.
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+if not MIGRATIONS_DIR.is_dir():
+    MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "db" / "migrations"
 
 # Advisory-lock key for migration serialization.
 # 0x70726F73706563 = ASCII "prospec" (7 bytes, 56 bits) — safely fits in signed bigint.

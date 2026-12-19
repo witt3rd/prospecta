@@ -482,7 +482,7 @@ def test_the_recall_config_keys_that_stay_are_configurable(chunk_bank):
 # ----------------------------------------------- the data stays: migrations, tables, rows
 
 def test_the_migration_files_of_the_removed_code_stay():
-    names = {p.name[:4] for p in (ROOT / "db" / "migrations").glob("*.sql")}
+    names = {p.name[:4] for p in (REPO / "db" / "migrations").glob("*.sql")}
     assert {"0006", "0008", "0012", "0014", "0016", "0018", "0019"} <= names
 
 

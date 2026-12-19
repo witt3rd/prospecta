@@ -9,7 +9,7 @@ from tests.engine_steps import Steps
 
 
 def test_migration_0026_exists() -> None:
-    mig = Path(__file__).resolve().parents[1] / "prospecta/db/migrations/0026_ghost_probe_trace.sql"
+    mig = Path(__file__).resolve().parents[1] / "db/migrations/0026_ghost_probe_trace.sql"
     sql = mig.read_text()
     assert "CREATE TABLE IF NOT EXISTS ghost_probe_runs" in sql
     assert "degraded BOOLEAN" in sql

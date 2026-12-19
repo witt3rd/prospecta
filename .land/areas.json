@@ -35,7 +35,7 @@
     },
     {
       "name": "native",
-      "paths": ["native/*", "deploy/*", "Dockerfile", "docker-compose.yml", ".dockerignore"],
+      "paths": ["db/*", "native/*", "deploy/*", "Dockerfile", "docker-compose.yml", ".dockerignore"],
       "steps": [
         { "run": "bash scripts/build_serve.sh && bash scripts/build_cli.sh" },
         { "run": "bash scripts/tier1.sh" }

@@ -21,7 +21,6 @@ from prospecta.cli.__main__ import _build_parser
 
 MIGRATION_0021 = (
     Path(__file__).resolve().parent.parent
-    / "prospecta"
     / "db"
     / "migrations"
     / "0021_bank_profiles.sql"

@@ -29,7 +29,6 @@ from prospecta.db.queries import (
 
 MIGRATION_0022 = (
     Path(__file__).resolve().parent.parent
-    / "prospecta"
     / "db"
     / "migrations"
     / "0022_recall_accounting.sql"

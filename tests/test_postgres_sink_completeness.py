@@ -1,7 +1,7 @@
 """Migration 0003: observability completeness — durable persistence of the recall results
 and the llm prompt / response.
 
-Pairs the columns added in prospecta/db/migrations/0003_observability_completeness.sql with what is
+Pairs the columns added in db/migrations/0003_observability_completeness.sql with what is
 written now. (`retain_events.index_text_generated`, `recall_events.synthesis` and `formulate_events` hold
 rows of calls that were removed; nothing writes them any more.)
 """

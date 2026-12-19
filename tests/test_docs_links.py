@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", ".venv", "node_modules", "target", "__pycache__", ".pytest_cache", "fixtures"}
 MARKDOWN_ROOTS = ["README.md", "PRINCIPLES.md", "AGENTS.md", "docs", "skills", "tui/README.md"]
-CODE_GLOBS = ["prospecta/**/*.py", "prospecta/**/*.sql", "tests/**/*.py", "scripts/*.py",
+CODE_GLOBS = ["prospecta/**/*.py", "db/**/*.sql", "tests/**/*.py", "scripts/*.py",
               "tui/src/**/*.rs", ".env.example", "Dockerfile", "pyproject.toml",
               "docker-compose.yml", ".github/workflows/*.yml"]
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
@@ -39,7 +39,7 @@ def markdown_files() -> list[Path]:
 
 
 # An applied migration is never edited, so its comments are history: a doc it cites may be gone since.
-MIGRATIONS = ROOT / "prospecta" / "db" / "migrations"
+MIGRATIONS = ROOT / "db" / "migrations"
 
 
 def code_files() -> list[Path]:

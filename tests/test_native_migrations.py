@@ -19,7 +19,7 @@ _NATIVE_DIR = _REPO_ROOT / "native"
 _MIGRATE_H = _NATIVE_DIR / "pg_migrate.h"
 _MIGRATE_C = _NATIVE_DIR / "pg_migrate.c"
 _JSON_MIN_C = _NATIVE_DIR / "json_min.c"
-_MIGRATIONS_DIR = _REPO_ROOT / "prospecta" / "db" / "migrations"
+_MIGRATIONS_DIR = _REPO_ROOT / "db" / "migrations"
 
 _LIBC = ctypes.CDLL(None)
 _LIBC.free.argtypes = [ctypes.c_void_p]

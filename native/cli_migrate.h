@@ -41,7 +41,7 @@ typedef struct prospecta_cli_health_opts {
  * Resolve the effective migrations directory:
  *   1. `explicit_dir` if non-NULL and non-empty
  *   2. `$PROSPECTA_MIGRATIONS_DIR` if set and non-empty
- *   3. `"prospecta/db/migrations"` if that directory exists
+ *   3. `"db/migrations"` if that directory exists
  *
  * Returns a heap-allocated NUL-terminated path (caller must free()), or NULL if none
  * could be resolved / OOM.

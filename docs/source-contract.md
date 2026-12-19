@@ -105,9 +105,9 @@ All idempotent; they take the record's reference, never its text.
 
 ## Service
 
-Bare-metal C23 `prospecta-serve` (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`, or the
-`Dockerfile`) is the sole HTTP server (`python -m prospecta.service` unconditionally execs
-`prospecta-serve`). JSON over HTTP.
+`prospecta-serve` is the sole HTTP server. Build it with `scripts/build_serve.sh` or the
+root `Dockerfile` (`deploy/Dockerfile.bare` is a compatibility copy checked by Tier 1). The container starts
+the native binary directly and supplies the migrations in `/usr/local/share/prospecta/migrations`.
 
 The native listener passes the complete request head to [Engine.Http](../spec/ProspectaSpec/Engine/Http.lean).
 Lean 4.37 `Std.Http` parses request lines, header fields and URIs, selects framing and connection

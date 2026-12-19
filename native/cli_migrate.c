@@ -16,7 +16,7 @@
 #define CLI_DEFAULT_CONNECT_TIMEOUT_MS 10000u
 #define CLI_DEFAULT_EMBED_TIMEOUT_MS 10000u
 #define CLI_DEFAULT_BANK_ID "prospecta"
-#define CLI_DEFAULT_MIGRATIONS_DIR "prospecta/db/migrations"
+#define CLI_DEFAULT_MIGRATIONS_DIR "db/migrations"
 
 static char *dup_cstr(const char *s) {
     if (s == NULL) {
