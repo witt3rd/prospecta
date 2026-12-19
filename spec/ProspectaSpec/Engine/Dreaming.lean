@@ -145,20 +145,27 @@ def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) (g : Authorit
       unless FFI.Dream.targetAllowed name do return abort ("target bank cannot be staging: " ++ target) 400
       return load r limit g) closeTransaction) closeTransaction
 
-def openSnapshot (body v : Value) (bank : String) (limit : Nat) : Program :=
+def openSnapshot (body v : Value) (bank : String) (limit : Nat) (grants : Authority.Grants) : Program :=
   if previewOnly body then beginChecked true fun _ => resolve v bank limit true []
-  else .dreamGrants fun raw =>
-    let grants := Authority.decode raw
-    if grants.any (·.1 == bank) then beginChecked false fun _ => resolve v bank limit false grants
-    else .done denied
+  else if grants.any (·.1 == bank) then beginChecked false fun _ => resolve v bank limit false grants
+  else .done denied
+
+/-- Roadmap A05: “without weakening default denial”. With no deployment grants,
+    even a literal apply request cannot emit BEGIN or any provider effect here. -/
+theorem ungranted_apply (body v : Value) (bank : String) (limit : Nat)
+    (h : VbmLlm.get body "dry_run" = .bool false) :
+    openSnapshot body v bank limit [] = .done denied := by
+  simp [openSnapshot, previewOnly, h]
+
+example : VbmLlm.get (.obj [("dry_run", .bool false)]) "dry_run" = .bool false := rfl
 
 /-- Roadmap P01: “ordinary operation and previews do not initiate consolidation.”
     After validation, every non-apply input starts only a read-only snapshot,
     even if normalized fields differ. This proves the emitted SQL, assuming an
     idle session and faithful execution/receipts from PostgreSQL, not its enforcement. -/
-theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat)
+theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat) (g : Authority.Grants)
     (h : VbmLlm.get body "dry_run" ≠ .bool false) :
-    ∃ next, openSnapshot body v bank limit =
+    ∃ next, openSnapshot body v bank limit g =
       .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next := by
   have dry : previewOnly body = true := by
     cases he : previewOnly body with
@@ -172,14 +179,14 @@ example : VbmLlm.get (.obj []) "dry_run" ≠ .bool false := by
   change Value.null ≠ Value.bool false
   intro h; cases h
 
-def run (fallback : String) (body : Value) : Program := .utc fun now => Id.run do
+def run (fallback : String) (body : Value) (grants : Authority.Grants) : Program := .utc fun now => Id.run do
   let some stamp := now | return .done (failure "clock unavailable")
   match Input.normalize body fallback (stamp.take 10).toString with
   | .error e => return .done (failure e 400)
   | .ok v =>
     let .str bank := VbmLlm.get v "bank_id" | return .done (failure "missing bank")
     let some limit := VbmLlm.nat? (VbmLlm.get v "limit") | return .done (failure "missing limit")
-    return openSnapshot body v bank limit
+    return openSnapshot body v bank limit grants
 
 end
 end ProspectaSpec.Engine.Dreaming

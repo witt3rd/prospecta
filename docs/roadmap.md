@@ -2,7 +2,7 @@
 
 **Lean 4 → VBM → generated C23. Everything else is a client or a wrapper.** Remove every client and wrapper: the complete, functioning, verified PostgreSQL memory engine must remain. This governs every change, not just the end state.
 
-**Start here: A02–A03 have a checked baseline. A04 is in progress.** Use the [ownership inventory](ownership.md) and [capability audit](capabilities.md). The first implementation cut is A05: remove the product-specific dream setting, help text and dispatch from handwritten C. Do not add any more product-specific host effects while doing it. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
+**Start here: A05 is in progress.** The [ownership inventory](ownership.md) and [capability audit](capabilities.md) landed at `10af45e`. The first cut retired the handwritten dream setting and dispatch; service help data now comes from Lean. Next: migrate archive and source settings with their existing trust boundaries. No more product-specific host effects. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
 
 ## Non-negotiable constraints
 

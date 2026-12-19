@@ -91,8 +91,11 @@ for url in 'postgresql://example:private-marker@localhost/db?password=private-ma
     report=$(env -i DATABASE_URL="$url" PROSPECTA_SERVICE_URL='https://localhost/private-marker?token=private-marker' "$cli" config)
     [[ $report != *private-marker* ]]
 done
-help=$("$server" --help)
-[[ $help == *prospecta-serve* && $help == *DATABASE_URL* ]]
+help=$(env -i PROSPECTA_DREAM_GRANTS=private-marker PROSPECTA_SERVICE_TOKEN=private-marker "$server" --help)
+[[ $help == *prospecta-serve* && $help == *DATABASE_URL* && $help != *private-marker* ]]
+[[ $help == *'PROSPECTA_DREAM_GRANTS'*'default deny'* && $help == "$(env -i "$server" -h)" ]]
+[[ $(grep -c PROSPECTA_DREAM_GRANTS <<<"$help") == 1 ]]
+if grep -E 'PROSPECTA_DREAM_GRANTS|"dream_grants"' native/*.[ch]; then exit 1; fi
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]
 [[ $("$server" --check-core) == *'ok abi=1'*'ping=42'* ]]
 refuses() {

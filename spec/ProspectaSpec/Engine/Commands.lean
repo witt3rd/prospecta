@@ -12,6 +12,7 @@ public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
 public import ProspectaSpec.Engine.DocIndex
 public import ProspectaSpec.Engine.Dreaming
+public import ProspectaSpec.Engine.Configuration
 public import VbmLlm.Wire
 public import LeanJson.Parse
 public import LeanJson.PrintBytes
@@ -36,13 +37,13 @@ inductive Command where
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
 
-def execute (env : Banks.Environment) : Command → Program
+def execute (env : Banks.Environment) (grants : Dream.Authority.Grants) : Command → Program
   | .archive key body false => Archive.read key body
   | .archive key body true => match Archive.put key body with
     | .ok p => p
     | .error e => .done (failure e 400)
   | .probe r => Probe.run r
-  | .dream bank body => Dreaming.run bank body
+  | .dream bank body => Dreaming.run bank body grants
   | .docs request => Documents.run request
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
@@ -210,14 +211,18 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "banks.require" => return .banks (.ensure (← validateBank bank) false)
   | _ => throw "unknown command"
 
-def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray) : Program :=
+def grantsFor : Command → BaseIO Dream.Authority.Grants
+  | .dream _ body => if Dreaming.previewOnly body then pure [] else Configuration.readDream
+  | _ => pure []
+
+def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray) : BaseIO Program :=
   match decode op bank bytes with
-  | .error msg => .done (failure msg 400)
-  | .ok cmd => execute env cmd
+  | .error msg => pure (.done (failure msg 400))
+  | .ok cmd => do return execute env (← grantsFor cmd) cmd
 
 /-- Rejected input must terminate before the host receives any effects. -/
 theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)
-    (h : decode op bank b = .error msg) : start env op bank b = .done (failure msg 400) := by
+    (h : decode op bank b = .error msg) : start env op bank b = pure (.done (failure msg 400)) := by
   simp [start, h]
 
 end
