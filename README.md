@@ -155,7 +155,7 @@ prospecta-cli retain --local "content..." --source X --tags a,b      # or "@path
 prospecta-cli index ./corpus                 # walk a directory; chunk + embed
 prospecta-cli sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
 prospecta-cli search --local "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
-prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
+prospecta-cli eval questions.md [--ablate]   # score recall; docs/eval.md
 prospecta-cli feedback --local --document-id UUID --signal used|harmful|superseded|... [--context JSON]
 prospecta-cli dream --local [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
 prospecta import hindsight postgres://...   # docs/import-hindsight.md

@@ -72,6 +72,10 @@ static program_t *provider_step(program_t *p, const jmin_val_t *effect, bool sen
         url = getenv("PROSPECTA_DECISION_URL");
         key = getenv("PROSPECTA_DECISION_API_KEY");
         model = getenv("PROSPECTA_DECISION_MODEL");
+    } else if (!strcmp(service, "judge")) {
+        url = getenv("PROSPECTA_JUDGE_URL");
+        key = getenv("PROSPECTA_JUDGE_API_KEY");
+        model = getenv("PROSPECTA_JUDGE_MODEL");
     } else if (!strcmp(service, "synth")) {
         url = getenv("PROSPECTA_SYNTH_URL");
         key = getenv("PROSPECTA_SYNTH_API_KEY");

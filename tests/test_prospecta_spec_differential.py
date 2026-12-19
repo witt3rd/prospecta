@@ -9,7 +9,6 @@ and compares Lean specification outputs against the Python reference implementat
   5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
-  8. `prospecta.evaluation` (`Eval`): `score_ranking`, `abstention_counts`, `verdict`
   9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
  10. `prospecta._expand` (`Expand`): `clean_window`, `guard_terms`, `normalize_decision`, `merge_records`
  11. `prospecta._chunker` & `prospecta.channels.registry` (`ChunkerRegistry`): `chunk_paragraphs`, `validate_channel_config`, `effective_channel_config`, `ignored_channels`, `build_channels`
@@ -90,7 +89,6 @@ from prospecta import (  # noqa: E402
     bank_defaults,
     cited,
     docs_reindex,
-    evaluation,
     source,
     stages,
 )
@@ -1171,150 +1169,6 @@ class TestCitedDifferential(unittest.TestCase):
 
 
 
-class TestEvalDifferential(unittest.TestCase):
-    def test_score_ranking_conformance(self) -> None:
-        cases: list[tuple[list[str], list[str]]] = [
-            ([], ["a.md"]),
-            (["a.md"], ["a.md"]),
-            (["x.md", "Notes/B.md", "a.md"], ["a", "b.md", "zzz.md"]),
-            (["notes\\Alpha.MD", "alpha", "beta.md", "gamma.md"], ["ALPHA.md", "gamma"]),
-            (
-                [f"n{i}.md" for i in range(1, 13)],
-                ["n11.md", "n12"],
-            ),
-            (
-                ["d1.md", "d1.md", "d2.md", "d3.md"],
-                ["d2.md", "d3.md"],
-            ),
-        ]
-        for ranked, gold in cases:
-            py_sc = evaluation.score_ranking(ranked, gold)
-            lean_resp = _run_lean(
-                {
-                    "op": "eval_score_ranking",
-                    "ranked": ranked,
-                    "gold": gold,
-                }
-            )
-            self.assertEqual(lean_resp["first_rank"], py_sc["first_rank"], f"first_rank mismatch for {ranked}, {gold}")
-            for m in ("hit1", "hit10", "mrr", "cover10"):
-                r = lean_resp[m]
-                self.assertAlmostEqual(r["num"] / r["den"], py_sc[m], places=12, msg=f"{m} mismatch for {ranked}, {gold}")
-
-    def test_abstention_counts_conformance(self) -> None:
-        scenarios: list[list[dict[str, Any]]] = [
-            [],
-            [{"abstained": True, "has_gold": None}, {"abstained": False, "has_gold": None}],
-            [
-                {"abstained": True, "has_gold": True},
-                {"abstained": True, "has_gold": False},
-                {"abstained": False, "has_gold": True},
-                {"abstained": True, "has_gold": None},
-            ],
-            [
-                {"abstained": False, "has_gold": True},
-                {"abstained": False, "has_gold": False},
-            ],
-        ]
-        for rows in scenarios:
-            py_c = evaluation.abstention_counts(rows)
-            lean_resp = _run_lean({"op": "eval_abstention_counts", "rows": rows})
-            self.assertEqual(lean_resp["abstained"], py_c["abstained"])
-            self.assertEqual(lean_resp["false_abstain"], py_c["false_abstain"])
-            self.assertEqual(lean_resp["ground_truth"], py_c["ground_truth"])
-
-    def test_ablation_verdict_conformance(self) -> None:
-        def mk_summary(
-            g_hit1: tuple[int, int],
-            g_hit10: tuple[int, int],
-            g_mrr: tuple[int, int],
-            g_cov: tuple[int, int],
-            g_n: int,
-            *,
-            g2: tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int], int] | None = None,
-            multi: tuple[int, int] | None = None,
-        ) -> tuple[dict[str, Any], dict[str, Any]]:
-            py_s: dict[str, Any] = {
-                "gold": {
-                    "hit1": g_hit1[0] / g_hit1[1],
-                    "hit10": g_hit10[0] / g_hit10[1],
-                    "mrr": g_mrr[0] / g_mrr[1],
-                    "cover10": g_cov[0] / g_cov[1],
-                    "n": g_n,
-                },
-                "gold2": {
-                    "hit1": g2[0][0] / g2[0][1] if g2 else 0.0,
-                    "hit10": g2[1][0] / g2[1][1] if g2 else 0.0,
-                    "mrr": g2[2][0] / g2[2][1] if g2 else 0.0,
-                    "cover10": g2[3][0] / g2[3][1] if g2 else 0.0,
-                    "n": g2[4] if g2 else 0,
-                },
-                "multinote_cover10": (multi[0] / multi[1]) if multi is not None else None,
-            }
-            lean_s: dict[str, Any] = {
-                "gold": {
-                    "hit1": _rat(*g_hit1),
-                    "hit10": _rat(*g_hit10),
-                    "mrr": _rat(*g_mrr),
-                    "cover10": _rat(*g_cov),
-                    "n": g_n,
-                },
-                "gold2": {
-                    "hit1": _rat(*g2[0]) if g2 else _rat(0, 1),
-                    "hit10": _rat(*g2[1]) if g2 else _rat(0, 1),
-                    "mrr": _rat(*g2[2]) if g2 else _rat(0, 1),
-                    "cover10": _rat(*g2[3]) if g2 else _rat(0, 1),
-                    "n": g2[4] if g2 else 0,
-                },
-                "multinote_cover10": _rat(*multi) if multi is not None else None,
-            }
-            return py_s, lean_s
-
-        full_py, full_lean = mk_summary(
-            (8, 10), (9, 10), (85, 100), (9, 10), 10,
-            g2=((7, 10), (8, 10), (75, 100), (8, 10), 10),
-            multi=(6, 10),
-        )
-        # Drop in gold.hit1 >= 0.03 -> earns
-        var1_py, var1_lean = mk_summary(
-            (7, 10), (9, 10), (85, 100), (9, 10), 10,
-            g2=((7, 10), (8, 10), (75, 100), (8, 10), 10),
-            multi=(6, 10),
-        )
-        # Drop only in gold.cover10 and gold2.cover10 -> ignored, does not earn
-        var2_py, var2_lean = mk_summary(
-            (8, 10), (9, 10), (85, 100), (7, 10), 10,
-            g2=((7, 10), (8, 10), (75, 100), (5, 10), 10),
-            multi=(6, 10),
-        )
-        # Drop in multinote.cover10 >= 0.03 and gold2.mrr >= 0.03 -> earns
-        var3_py, var3_lean = mk_summary(
-            (8, 10), (9, 10), (85, 100), (9, 10), 10,
-            g2=((7, 10), (8, 10), (70, 100), (8, 10), 10),
-            multi=(55, 100),
-        )
-        # Identical summary -> does not earn
-        for var_py, var_lean in [
-            (var1_py, var1_lean),
-            (var2_py, var2_lean),
-            (var3_py, var3_lean),
-            (full_py, full_lean),
-        ]:
-            py_v = evaluation.verdict(full_py, var_py)
-            lean_v = _run_lean(
-                {
-                    "op": "eval_verdict",
-                    "full": full_lean,
-                    "variant": var_lean,
-                }
-            )
-            self.assertEqual(lean_v["earns"], py_v["earns"])
-            self.assertEqual(lean_v["because"], py_v["because"])
-            self.assertEqual(set(lean_v["deltas"].keys()), set(py_v["deltas"].keys()))
-            for k, r in lean_v["deltas"].items():
-                self.assertAlmostEqual(r["num"] / r["den"], py_v["deltas"][k], places=12)
-
-
 class TestStagesDifferential(unittest.TestCase):
     def test_validate_recall_config_conformance(self) -> None:
         cases: list[Any] = [
@@ -2294,19 +2148,6 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
         fn.argtypes = []
         fn.restype = ctypes.c_uint32
 
-    # Eval
-    for sym in (
-        "prospecta_eval_norm_note_name",
-        "prospecta_eval_score_ranking",
-        "prospecta_eval_abstention_counts",
-        "prospecta_eval_summarize",
-        "prospecta_eval_parse_questions",
-        "prospecta_eval_ablation_verdict",
-    ):
-        fn = getattr(lib, sym)
-        fn.argtypes = c_str_out_1
-        fn.restype = ctypes.c_void_p
-
     # Expand
     for sym in (
         "prospecta_expand_clean_window",
@@ -2450,7 +2291,7 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
     def test_all_lean_ffi_module_exports_present(self) -> None:
         ffi_dir = SPEC_DIR / "ProspectaSpec" / "FFI"
         lean_files = [lf for lf in sorted(ffi_dir.glob("*.lean")) if lf.name != "Codec.lean"]
-        self.assertEqual(len(lean_files), 27)
+        self.assertEqual(len(lean_files), 26)
         self.assertIn(ffi_dir / "Engine.lean", lean_files)
         self.assertIn(ffi_dir / "Feedback.lean", lean_files)
         self.assertIn(ffi_dir / "LookupRequest.lean", lean_files)
@@ -2782,68 +2623,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         self.assertEqual(cl_resp["status"], "ok")
         self.assertEqual(len(cl_resp["clusters"]), len(py_clusters))
         self.assertEqual(cl_resp["clusters"][0]["canonical_id"], py_clusters[0].canonical.document_id)
-
-    def test_eval_c23_parity(self) -> None:
-        norm_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_eval_norm_note_name, "Notes/Alpha.MD"))
-        self.assertEqual(norm_resp["norm"], evaluation._norm("Notes/Alpha.MD"))
-
-        sc_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_eval_score_ranking,
-            {"ranked": ["x.md", "a.md"], "gold": ["a"]},
-        )
-        py_sc = evaluation.score_ranking(["x.md", "a.md"], ["a"])
-        self.assertEqual(sc_resp["first_rank"], py_sc["first_rank"])
-        self.assertAlmostEqual(sc_resp["mrr"]["num"] / sc_resp["mrr"]["den"], py_sc["mrr"], places=12)
-
-        ab_rows = [{"abstained": True, "has_gold": True}, {"abstained": False, "has_gold": False}]
-        ab_resp = _call_c23_json(self.lib, self.lib.prospecta_eval_abstention_counts, {"rows": ab_rows})
-        py_ab = evaluation.abstention_counts(ab_rows)
-        self.assertEqual(ab_resp["abstained"], py_ab["abstained"])
-        self.assertEqual(ab_resp["false_abstain"], py_ab["false_abstain"])
-
-        sum_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_eval_summarize,
-            {
-                "per_question": [
-                    {
-                        "gold": {"hit1": _rat(1, 1), "hit10": _rat(1, 1), "mrr": _rat(1, 1), "cover10": _rat(1, 1)},
-                        "gold2": None,
-                        "n_gold": 1,
-                        "abstained": False,
-                        "has_gold": True,
-                    }
-                ]
-            },
-        )
-        py_sum = evaluation.summarize([{"gold": evaluation.score_ranking(["a.md"], ["a.md"]), "n_gold": 1}])
-        self.assertTrue(sum_resp["ok"])
-        self.assertEqual(sum_resp["gold"]["n"], py_sum["gold"]["n"])
-
-        q_md = "## Q001 | single\nWhat happened at the harbour?\ngold: harbour.md\n"
-        q_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_eval_parse_questions, q_md))
-        py_qs = evaluation.parse_questions(q_md)
-        self.assertTrue(q_resp["ok"])
-        self.assertEqual(len(q_resp["questions"]), len(py_qs))
-        self.assertEqual(q_resp["questions"][0]["gold"], py_qs[0].gold)
-
-        full_s = {
-            "gold": {"hit1": _rat(8, 10), "hit10": _rat(9, 10), "mrr": _rat(85, 100), "cover10": _rat(9, 10), "n": 10},
-            "gold2": {"hit1": _rat(0, 1), "hit10": _rat(0, 1), "mrr": _rat(0, 1), "cover10": _rat(0, 1), "n": 0},
-            "multinote_cover10": None,
-        }
-        var_s = {
-            "gold": {"hit1": _rat(7, 10), "hit10": _rat(9, 10), "mrr": _rat(85, 100), "cover10": _rat(9, 10), "n": 10},
-            "gold2": {"hit1": _rat(0, 1), "hit10": _rat(0, 1), "mrr": _rat(0, 1), "cover10": _rat(0, 1), "n": 0},
-            "multinote_cover10": None,
-        }
-        v_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_eval_ablation_verdict,
-            {"margin": None, "full": full_s, "variant": var_s},
-        )
-        self.assertTrue(v_resp["earns"])
 
     def test_expand_c23_parity(self) -> None:
         cw_resp = _call_c23_json(

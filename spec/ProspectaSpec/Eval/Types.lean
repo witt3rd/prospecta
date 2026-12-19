@@ -8,6 +8,9 @@ public import ProspectaSpec.SortText
 
 namespace ProspectaSpec.Eval
 
+-- Python source references below locate the pre-cutover definitions at
+-- 6294d03. The executable evaluation command calls these definitions directly.
+
 open ProspectaSpec
 
 /-! ## Constants (`prospecta/evaluation.py`) -/

@@ -46,6 +46,7 @@ static void print_usage(FILE *out) {
         "Commands:\n"
         "  health                 Check database + embedder; non-zero if down\n"
         "  sync-docs              Sync a local tree to versioned documents\n"
+        "  eval QUESTIONS.md      Measure retrieval on a local question panel\n"
         "  sweep                  Refresh local Markdown once or on a schedule\n"
         "  index                  Index local Markdown snapshots\n"
         "  init                   Migrate and initialize a bank; --compose starts local Postgres\n"
@@ -321,7 +322,7 @@ int main(int argc, char **argv) {
     const char *cmd = argv[cmd_idx];
     if (!globals.bank_id) globals.bank_id = !strcmp(cmd, "init") ? "default" : DEFAULT_BANK_ID;
 
-    if (!strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
+    if (!strcmp(cmd, "eval") || !strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
         !strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
         !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sweep") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
         !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {

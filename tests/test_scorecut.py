@@ -29,15 +29,6 @@ def test_the_pool_cut_keeps_strict_gold_notes_the_old_cuts_dropped():
     assert "gold" in keep(fused, 0.05)
 
 
-def test_default_rerank_pool_cut_and_report_line():
+def test_default_rerank_pool_cut():
     from prospecta._scorecut import POOL_MIN_REL
-    from prospecta.evaluation import format_report
     assert POOL_MIN_REL == 0.15
-    rep = {"bank": "b", "n_questions": 0,
-           "full": {"stages": {}, "summary": {
-               "gold": {"hit1": 1.0, "hit10": 1.0, "mrr": 1.0, "cover10": 1.0},
-               "gold2": {"n": 0}, "by_class": {}}},
-           "recall_config": {}, "depth": "standard", "rerank_min_rel": 0.15,
-           "channel_config": [{"name": "hybrid_chunk"}]}
-    text = format_report(rep)
-    assert "cut: rerank pool >= 0.15 x best fused score (depth: standard)" in text

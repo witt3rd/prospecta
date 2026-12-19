@@ -101,5 +101,5 @@ profile_config)['recall_allowed']`: when `false` (`staging` banks by default, or
 
 ## Pitfalls
 
-- `prospecta eval` scores Stage 1 + 2 only; it does not run Mode 1 ([`docs/eval.md`](../../docs/eval.md)).
+- `prospecta-cli eval` scores Stage 1 + 2 and optionally `ask` with `--synth`; it does not run Mode 1 ([`docs/eval.md`](../../docs/eval.md)).
 - A search with a wrong date window can return nothing: see the date-window rule in `recall`.

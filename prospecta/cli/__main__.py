@@ -5,7 +5,6 @@ import argparse
 import logging
 import os
 import sys
-from pathlib import Path
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -44,21 +43,6 @@ def _build_parser() -> argparse.ArgumentParser:
     mb.add_argument("--batch-size", type=int, default=128)
     mb.add_argument("--max-documents", type=int, default=None)
 
-    # ---- eval (design 8.10) --------------------------------------------
-    ev = sub.add_parser(
-        "eval", help="Score recall on a questions.md file; ablate Stage 2; cost and latency per stage")
-    ev.add_argument("questions", type=Path, help="questions.md (see prospecta.evaluation)")
-    ev.add_argument("--ablate", action="store_true",
-                    help="Also run with Stage 2 (the rerank) off")
-    ev.add_argument("--synth", action="store_true",
-                    help="Also run `ask` on every question")
-    ev.add_argument("--judge", action="store_true",
-                    help="With --synth: judge answers against `answer:` lines (implies --synth)")
-    ev.add_argument("--json", action="store_true", help="Emit the full report as JSON")
-    ev.add_argument("--depth", choices=("standard", "deep"), default=None,
-                    help="Recall depth = rerank pool cut: standard 0.15, deep 0.05 "
-                         "(default: the bank's recall_config.depth, else standard)")
-
     # ---- import ---------------------------------------------------------
     im = sub.add_parser("import", help="Import memories from another system")
     im_sub = im.add_subparsers(dest="import_kind", required=True)
@@ -83,9 +67,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)
-    if args.command == "eval":
-        from prospecta.cli.evaluate import cmd_eval
-        return cmd_eval(args)
     if args.command == "import":
         from prospecta.cli.import_ import cmd_import
         return cmd_import(args)

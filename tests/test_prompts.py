@@ -12,7 +12,6 @@ PROMPTS_DIR = Path(__file__).parent.parent / "prospecta" / "prompts"
 PROSPECTA_PROMPTS = [
     "ask-cited.md",
     "expand-searches.md",
-    "judge-answer.md",
 ]
 
 # Forbidden references (case-insensitive check)

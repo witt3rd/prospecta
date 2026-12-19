@@ -148,10 +148,3 @@ def test_make_memory_st_missing_extra_propagates_systemexit(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         _common.make_memory(_Args())
     assert exc.value.code == 1
-
-
-def test_eval_rejects_invalid_depth():
-    from prospecta.cli.__main__ import main
-
-    with pytest.raises(SystemExit):
-        main(["eval", "q.md", "--depth", "shallow"])

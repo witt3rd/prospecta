@@ -53,6 +53,8 @@ docker exec "$web" prospecta-cli --bank trial feedback --document-id "$id" --sig
 docker exec "$web" prospecta-cli --bank trial stats --accounting --json | jq -e '.accounting.by_status.verified == 1'
 docker exec "$web" prospecta-cli --bank trial stats --local --bank-only --accounting --json |
     jq -e '.profile == "lived_experience" and .accounting.by_status.verified == 1 and .counters.documents == 1'
+docker exec "$web" bash -ec 'printf "## Q01 | simple\nCopper\ngold: guide.md\n## Q02 | multi\nAmber\ngold: guide.md,other.md\n" > /tmp/panel.md; prospecta-cli --bank trial eval /tmp/panel.md --ablate --json' |
+    jq -e '.n_questions==2 and .full.summary.abstention.false_abstain==2 and .full.summary.multinote_cover10==0 and .ablations[0].earns==null'
 docker exec "$web" mkdir /tmp/empty-corpus
 docker exec "$web" prospecta-cli --bank trial sweep /tmp/empty-corpus --once --json |
     jq -e '.files_scanned == 0 and .files_pruned == 0 and .scan_failed == false'

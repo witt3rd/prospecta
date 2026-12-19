@@ -68,15 +68,26 @@ run sync-docs "$root/intro.md" --tags edited --source-prefix repo/docs --json | 
 # A real loopback HTTP exchange, no external provider or API key.
 cat > "$work/embedding" <<'SH'
 #!/usr/bin/env bash
+IFS=' ' read -r method route version
 while IFS= read -r line && [[ $line != $'\r' ]]; do
   if [[ $line == Content-Length:* ]]; then len=${line#*: }; fi
 done
 LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1
-body='{"model":"fixture","data":[{"index":0,"embedding":[1,0,0]}]}'
+case $route in
+    /rank) body=$(jq -c '{usage:{cost:0.002},results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Copper lantern")) then 0.99 else 0.6 end)}]}' <<< "$payload") ;;
+    /answer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[{text:"Copper",n:1,quote:"Copper lantern"}]}|tojson)}}]}') ;;
+    /malformed) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:"false"}|tojson)}}]}') ;;
+    /revoke)
+        # Simulate a policy change during judge latency. No panel may escape.
+        psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "UPDATE banks SET profile='staging' WHERE bank_id='trial'" >&2
+        ;&
+    /judge) body=$(jq -cn '{usage:{cost:0.0005},choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:true}|tojson)}}]}') ;;
+    *) body='{"model":"fixture","data":[{"index":0,"embedding":[1,0,0]}]}' ;;
+esac
 printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
 SH
 chmod +x "$work/embedding"
-socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/embedding" 2>"$work/log" & mock=$!
+FIXTURE_DB="$url" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/embedding" 2>"$work/log" & mock=$!
 for i in {1..50}; do grep -q 'listening on' "$work/log" && break; sleep .1; done
 endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/log")
 [[ $endpoint == 127.0.0.1:* ]]
@@ -123,6 +134,34 @@ with_embed retain --local 'Copper lantern' --source lantern --path "$work/copy" 
 cmp "$work/note" "$work/copy"
 with_embed search --local lantern --depth deep --json | jq -e '.results[0].results | any(.source=="lantern" and .content=="Copper lantern")'
 expect_exit 3 with_embed --bank other search --local lantern
+# Score a real paired retrieval. A lexical match ranks intro first; the
+# cross-encoder fixture deliberately chooses the other source.
+printf '## Q1 | example\nIntro\ngold: lantern.md\ngold2: files/intro.md\nanswer: Copper\n' > "$work/questions"
+eval_panel() { env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
+    PROSPECTA_EMBED_MODEL=fixture PROSPECTA_RERANK_URL="http://$endpoint/rank" \
+    PROSPECTA_SYNTH_URL="http://$endpoint/answer" PROSPECTA_SYNTH_MODEL=fixture \
+    PROSPECTA_JUDGE_URL="http://$endpoint/${judge_route:-judge}" PROSPECTA_JUDGE_MODEL=fixture \
+    "$cli" --bank trial eval "$work/questions" "$@"; }
+before=$(sql "SELECT recall_config FROM banks WHERE bank_id='trial'")
+eval_panel --ablate --judge --depth deep --json > "$work/panel"
+jq -e '.depth=="deep" and .rerank_min_rel==0.05 and .full.summary.gold.hit1==1 and
+    .full.summary.by_class.example.n==1 and .full.summary.gold2.hit10==1 and
+    .ablations[0].summary.gold.hit1==0 and .ablations[0].earns and
+    .synthesis.cited_gold_rate==1 and .synthesis.judged==1 and .synthesis.answer_correct==1 and
+    (.provider_calls|any(.provider=="judge" and .reported_cost==0.0005))' "$work/panel"
+[[ $(sql "SELECT recall_config FROM banks WHERE bank_id='trial'") == "$before" ]]
+expect_exit 3 with_embed --bank other eval "$work/questions"
+judge_route=malformed eval_panel --judge --json | jq -e '.synthesis.judged==0 and .synthesis.judge_unavailable==1 and .synthesis.answer_correct_rate==null'
+judge_route=revoke expect_exit 2 eval_panel --judge --json
+grep -q 'bank policy changed' "$work/out"
+[[ $(sql "SELECT profile FROM banks WHERE bank_id='trial'") == staging ]]
+sql "UPDATE banks SET profile='task_domain' WHERE bank_id='trial'"
+[[ $(sql 'SELECT count(*) FROM recall_events') == 0 ]]
+with_embed eval "$work/questions" --ablate --judge --json | jq -e '.ablations[0].earns==null and .synthesis.unavailable==1 and .synthesis.judged==0'
+printf '### Q2\nclass: multi\nquestion: What is on\nthe mat?\ngold: intro.md, lantern.md\n' > "$work/questions"
+eval_panel --ablate | grep 'depth: standard'
+printf '## Q1\nMissing gold\n' > "$work/questions"
+expect_exit 4 eval_panel --json
 run dream --local --json --no-include-harmful --include-superseded --as-of-date 2026-04-15 \
     --cosine-threshold 0.9 --jaccard-threshold 0.85 --promote-used-min 2 --limit 120 |
     jq -e '.dry_run and .bank_id=="trial" and .summary.applied_total==0'
@@ -241,4 +280,4 @@ grep -q '"files_indexed":1' "$work/watch"
 kill "$watcher"; wait "$watcher" || true; watcher=
 [[ $(sql "SELECT count(*) FROM documents WHERE original_text='do not read'") == 1 ]]
 with_embed retain --local 'hot path still working' --source independent --json | jq -e '.status=="created"'
-echo 'native engine: file sync, profiles, accounting, health, retain, search, dream, init, backup, restore and sweep passed'
+echo 'native engine: file sync, profiles, accounting, health, retain, search, eval, dream, init, backup, restore and sweep passed'

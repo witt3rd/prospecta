@@ -82,6 +82,9 @@ if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
   C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
 fi
 while IFS= read -r c_file; do
+  # Lake leaves generated C behind when a Lean module moves or is retired.
+  rel="${c_file#${SPEC_DIR}/.lake/build/ir/}"
+  [[ -f "$SPEC_DIR/${rel%.c}.lean" ]] || continue
   C_FILES+=("${c_file}")
 # A prior differential run builds the checker executable in the same IR tree.
 # Its entry point must not become part of either the CLI or the server.

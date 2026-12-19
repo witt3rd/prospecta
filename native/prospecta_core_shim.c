@@ -49,7 +49,6 @@ extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_DocsChunker(uint8
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Dream(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Engine(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback(uint8_t builtin);
-extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Eval(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Expand(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore(uint8_t builtin);
 extern lean_object *initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion(uint8_t builtin);
@@ -107,14 +106,6 @@ extern lean_object *prospecta_lean_dream_cluster_near_duplicates_json(lean_objec
 extern uint32_t prospecta_lean_dream_review_harmful_min(lean_object *unit);
 extern uint32_t prospecta_lean_dream_review_recalled_without_use_min(lean_object *unit);
 extern uint32_t prospecta_lean_dream_default_promote_used_min(lean_object *unit);
-
-/* @[export] symbols in ProspectaSpec.FFI.Eval */
-extern lean_object *prospecta_lean_eval_norm_note_name(lean_object *name);
-extern lean_object *prospecta_lean_eval_score_ranking(lean_object *req_json);
-extern lean_object *prospecta_lean_eval_abstention_counts(lean_object *req_json);
-extern lean_object *prospecta_lean_eval_summarize(lean_object *req_json);
-extern lean_object *prospecta_lean_eval_parse_questions(lean_object *text);
-extern lean_object *prospecta_lean_eval_ablation_verdict(lean_object *req_json);
 
 /* @[export] symbols in ProspectaSpec.FFI.Expand */
 extern lean_object *prospecta_lean_expand_clean_window(lean_object *req_json);
@@ -193,7 +184,6 @@ int32_t prospecta_core_init(void) {
         initialize_ProspectaSpec_ProspectaSpec_FFI_Dream,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Feedback,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Engine,
-        initialize_ProspectaSpec_ProspectaSpec_FFI_Eval,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Expand,
         initialize_ProspectaSpec_ProspectaSpec_FFI_FiltersIgnore,
         initialize_ProspectaSpec_ProspectaSpec_FFI_Fusion,
@@ -644,34 +634,6 @@ uint32_t prospecta_dream_default_promote_used_min(void) {
         return 0u;
     }
     return prospecta_lean_dream_default_promote_used_min(lean_box(0));
-}
-
-/* =========================================================================
- * Eval
- * ========================================================================= */
-
-char *prospecta_eval_norm_note_name(const char *name) {
-    return call_lean_str1(prospecta_lean_eval_norm_note_name, name);
-}
-
-char *prospecta_eval_score_ranking(const char *req_json) {
-    return call_lean_str1(prospecta_lean_eval_score_ranking, req_json);
-}
-
-char *prospecta_eval_abstention_counts(const char *req_json) {
-    return call_lean_str1(prospecta_lean_eval_abstention_counts, req_json);
-}
-
-char *prospecta_eval_summarize(const char *req_json) {
-    return call_lean_str1(prospecta_lean_eval_summarize, req_json);
-}
-
-char *prospecta_eval_parse_questions(const char *text) {
-    return call_lean_str1(prospecta_lean_eval_parse_questions, text);
-}
-
-char *prospecta_eval_ablation_verdict(const char *req_json) {
-    return call_lean_str1(prospecta_lean_eval_ablation_verdict, req_json);
 }
 
 /* =========================================================================

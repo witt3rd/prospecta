@@ -21,7 +21,7 @@ def failure (msg : String) (status := 500) : Reply := ⟨status, msg⟩
 
 /-- Capabilities, not URLs. Only the trusted host resolves endpoints and credentials. -/
 inductive Provider where
-  | rerank | synth | decision | writer | probe | witness
+  | rerank | synth | decision | writer | probe | witness | judge
 
 def Provider.name : Provider → String
   | .rerank => "rerank"
@@ -30,6 +30,7 @@ def Provider.name : Provider → String
   | .writer => "writer"
   | .probe => "probe"
   | .witness => "witness"
+  | .judge => "judge"
 
 structure Response where
   status : Nat

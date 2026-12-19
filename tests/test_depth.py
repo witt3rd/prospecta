@@ -1,11 +1,10 @@
 """Recall depth: standard (rerank pool cut 0.15) vs deep (0.05)."""
 from __future__ import annotations
 
-import json
 
 import pytest
 
-from prospecta import _scorecut, evaluation as ev, stages
+from prospecta import _scorecut, stages
 from prospecta.stages import validate_recall_config
 from tests.test_stages import QUERY, cross_encoder_transport, last_event, mem  # noqa: F401  (fixture)
 
@@ -68,15 +67,3 @@ def test_ask_takes_depth(mem, cuts):
     assert cuts[-1] == 0.05
     mem.ask(QUERY)
     assert cuts[-1] == 0.15
-
-
-def test_eval_reports_and_uses_depth(mem, cuts):
-    mem._rerank_transport = cross_encoder_transport({"alpha": 0.9})
-    mem.set_recall_config({"rerank": {"enabled": True, "stage": "cross_encoder"}})
-    qs = ev.parse_questions("## Q1\nquestion: cat sat\ngold: alpha.md\n")
-    rep = ev.run_eval(mem, qs)
-    assert rep["depth"] == "standard" and "depth: standard" in ev.format_report(rep)
-    rep = ev.run_eval(mem, qs, depth="deep")
-    assert rep["depth"] == "deep" and cuts[-1] == 0.05
-    assert "rerank pool >= 0.05" in ev.format_report(rep) and "depth: deep" in ev.format_report(rep)
-    assert json.loads(ev.report_json(rep))["depth"] == "deep"

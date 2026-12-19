@@ -260,7 +260,7 @@ else raises `ValueError`; `None` / omitted = not set). Precedence, first that ap
 
 Where it is accepted: `Memory.recall(queries, ..., depth="deep")`, `Memory.search(text, ...,
 depth="deep")`, `expand_and_recall(..., depth=)`, `ask(..., depth=)`; the CLI
-`prospecta-cli search --local QUERY --depth {standard,deep}` and `prospecta eval QUESTIONS.md --depth ...`.
+`prospecta-cli search --local QUERY --depth {standard,deep}` and `prospecta-cli eval QUESTIONS.md --depth ...`.
 The trace is `recall_events.depth` (migration 0015; NULL on rows written before it).
 
 ## Accounting

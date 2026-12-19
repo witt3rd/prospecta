@@ -1,47 +1,73 @@
-# `prospecta eval`
+# `prospecta-cli eval`
 
-`prospecta eval QUESTIONS.md [--ablate] [--synth] [--judge] [--json] [--depth standard|deep]`
-scores a bank's recall on a questions file and reports latency and cost per stage. Library:
-`prospecta.evaluation` (`load_questions`, `run_eval`, `format_report`).
+```bash
+prospecta-cli --bank trial eval questions.md --ablate --depth deep
+prospecta-cli --bank trial eval questions.md --synth --judge --json
+```
 
-## What it measures, and what it does not
-
-It runs each question through the same pipeline as `Memory.search`: the bank's own
-`channel_config` (Stage 1 `hybrid_chunk`; an empty one is its defaults) and its `recall_config`
-stages (Stage 2, the cross-encoder).
-
-It does **not** run Mode 1 (`expand_and_recall`, the query writer and the gate): there is no
-measurement of the automatic recall's expansion here. `--synth` runs `ask` (Mode 2B) on every
-question and reports whether its citations name a gold note, how often it answered `not in
-memory`, and the latency; `--judge` adds an answer-correct verdict against the `answer:` lines.
-Judging Mode 1 ("did the agent have what it needed") is the `ExpandedRecall` record of
-`docs/postgres-hybrid.md`, section 1, point 10, on real prompts.
+This is a local client of the compiled `eval.run` command. It requires `DATABASE_URL`
+and an existing bank. The CLI reads the file; the engine receives its text, never a
+server filesystem path. No HTTP route or Python installation is required. Use a
+throwaway bank or an isolated restore for evaluation. The engine does not write
+configuration, notes, feedback or recall events, including for synthesis. It does
+use PostgreSQL row locks to check bank policy, so a read-only replica is not a
+substitute for a writable scratch database.
 
 ## Questions file
 
-```
+```text
 ## Q001 | multinote
-What did Kelly say about the trip, and where did we stay?
-gold: kelly-trip.md, hotel.md
-gold2: kelly-trip.md
-answer: She said it was too expensive; we stayed at the Harbour Inn.
+Which beacons were repaired?
+gold: north.md, east.md
+gold2: east.md
+answer: The northern and eastern beacons.
 ```
 
-The project's `questions.md` format is also read directly: `### Qnnn` blocks with `class:`,
-`question:` (may continue on following lines), `gold:` and optional `gold2:` / `answer:` lines
-(used when the file has `###` blocks and no `##`).
+Alternatively use `### Qnnn` blocks with `class:`, `question:` (may continue on
+following lines), `gold:` and optional `gold2:` / `answer:` lines. Use one format
+per file. Missing questions, missing gold and duplicate IDs are errors. Use
+invented fixtures. Keep the JSON report private: it includes per-question ranked
+source names, and with synthesis it can contain answer text and cited sources.
+Share counts and metrics, not raw reports.
 
-## Metrics
+## What is measured
 
-`gold` (note names = `documents.source`; folder and `.md` ignored) and the optional second gold
-`gold2` give hit@1, hit@10, MRR and cover@10 each; `answer` is for `--judge` (answer-correct by a
-model judge, with `--synth`).
+- Explicit retrieval, not automatic expansion or the chat gate. Each question uses
+  the same bank authorization, hybrid SQL, distinct-hit selection and reranking as
+  `notes.search` at the default search depth unless `--depth standard|deep` overrides
+  it. The report includes the resolved depth and relative score cut. Scoring uses
+  the selected ranking before display truncation. The `top` field shows ten names.
+- Gold is compared by normalized note name, ignoring directory and `.md` suffix.
+  The engine scores hit@1, hit@10, mean reciprocal rank and cover@10 for each
+  gold set, with primary scores by class and coverage for multi-note questions.
+  It uses exact rationals for the verdict and rounds only for display.
+- `--ablate` compares against the **same** ordered candidates before the cross-encoder.
+  There is no second embedding or SQL search for this comparison. When Stage 2 is
+  disabled, `ablations` is empty. Deltas are variant minus full. A loss of at least
+  0.03 on hit@1, hit@10 or MRR on either gold set, or on multi-note coverage, earns
+  the stage its place. A degraded channel or reranker fallback makes `earns` null
+  (inconclusive). Inspect the error counts and per-question fallback reasons.
+- `--synth` additionally runs the production ask path, including its optional
+  sufficiency retry and verbatim citation checks. It reports citation hits and
+  abstentions. An unavailable answer is counted separately, not as an abstention.
+  A citation hit does not demonstrate that the answer is true.
+- `--judge` implies `--synth`. Only available answers with a reference answer
+  are eligible. It sends the question, reference and answer to the separately
+  configured judge. Only a completed response with a boolean `correct` counts as
+  judged. Missing or malformed judgements are unavailable, not incorrect.
+  The judge is an external opinion, not a formal correctness proof.
 
-`--ablate` reruns with Stage 2 (the rerank) off, when the bank has it enabled; the stage
-**earns** its place when removing it costs hit@10, hit@1 or MRR >= 0.03 on either gold, or
-cover@10 >= 0.03 on the multi-note questions. (`hybrid_chunk` is the one channel: there is no
-other to ablate.) The report gives latency and cost per stage (the channel, each model stage,
-total), and a channel or stage error is shown in it (`ERROR xN`). Nothing is written to the bank
-(no config change, no `recall_events` rows from the retrieval runs); `--synth` runs real `ask`
-calls and so does log those events. Eval never changes a bank's config: it tells the owner what
-to set. `--depth` sets the rerank pool cut for the run (`docs/recall-stages.md`).
+## Providers and timing
+
+Configure embeddings and reranking as for [explicit search](recall-stages.md).
+Synthesis uses `PROSPECTA_SYNTH_URL` and `PROSPECTA_SYNTH_MODEL`. Judging requires
+`PROSPECTA_JUDGE_URL` and `PROSPECTA_JUDGE_MODEL`, with its own
+`PROSPECTA_JUDGE_API_KEY` when needed. No key or endpoint is inherited from synthesis.
+Use approved providers only; calls can disclose evidence and incur charges.
+
+`full.stages` reports measured channel and reranking time, not end-to-end CLI time.
+The baseline reuses channel timing. `provider_calls` records HTTP model-call latency,
+status and `usage.cost` as reported, including retries. A missing price is null, not
+zero. No currency or token price is inferred. Embedding time is part of the channel;
+embedding costs are not available from the embedding adapter. A single run or a
+fixture provider does not establish real-model quality.

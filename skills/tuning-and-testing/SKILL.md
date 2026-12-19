@@ -36,7 +36,7 @@ invisible until counted. *Evidence:* [`references/bake-off.md`](references/bake-
 6. **Report counts only.** Counts, ranks, scores, class names, ids; never memory text, never a prompt that
    came from a real conversation. A stand-in prompt of the same shape is written fresh. *Evidence:* issue 66
    and PR 87, each stating "numbers only, no note text kept".
-7. **Say the limits.** The sample, single runs, what the panel cannot see. `prospecta eval` states what it
+7. **Say the limits.** The sample, single runs, what the panel cannot see. `prospecta-cli eval` states what it
    does not measure (`docs/eval.md`); the bake-off summary lists its own validity limits.
 
 Independent check: Spire's decision model reproduced the plugin's panel result: 18 of 42 wrongly windowed before the wording
@@ -46,7 +46,7 @@ slice small and red first: pool -> cited block -> reranker -> query expansion ->
 
 ## Tools that already exist
 
-- [`docs/eval.md`](../../docs/eval.md): `prospecta eval QUESTIONS.md [--ablate]` scores Stage 1 + 2 (hit@1,
+- [`docs/eval.md`](../../docs/eval.md): `prospecta-cli eval QUESTIONS.md [--ablate]` scores Stage 1 + 2 (hit@1,
   hit@10, MRR, cover@10) and shows whether the rerank earns its place (it must move a metric by 0.03).
   It never writes to the bank. It does **not** run Mode 1.
 - `tests/test_expand_perf.py` (latency of 20 searches), `tests/test_expand_terms.py`,

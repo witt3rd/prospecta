@@ -242,10 +242,13 @@ Invalid arguments exit 4, forbidden/missing/conflicting resources exit 3, and op
 
 `prospecta-cli health`, `config` and `migrate` are local operations, without `--local`.
 
+`prospecta-cli --bank ID eval QUESTIONS.md [--ablate] [--synth] [--judge] [--json]`
+uses the compiled [evaluation command](eval.md), not the HTTP service. It requires
+`DATABASE_URL` and applies the same recall permission checks as search.
+
 **Remaining legacy commands:**
 
 - `prospecta migrate-bank --source-bank <bank> [--target-bank <bank>] ...` (validates both source and resolved target bank IDs via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict`, `PermissionError`, or unknown bank, and `2` on unexpected errors)
-- `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging` or unknown bank `ValueError`, and `2` on unexpected errors)
 
 **Native filesystem commands:**
 

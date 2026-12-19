@@ -83,7 +83,7 @@ def test_a_removed_prompt_is_gone(prompt):
     assert not (ROOT / "prompts" / f"{prompt}.md").exists()
 
 
-@pytest.mark.parametrize("prompt", ["ask-cited", "expand-searches", "judge-answer"])
+@pytest.mark.parametrize("prompt", ["ask-cited", "expand-searches"])
 def test_the_prompts_the_live_paths_use_stay(prompt):
     assert (ROOT / "prompts" / f"{prompt}.md").exists()
 
@@ -172,7 +172,6 @@ def test_the_tracer_has_no_formulate_event():
 @pytest.mark.parametrize("argv", [
     ["retain", "x", "--index-text", "q"],
     ["search", "x", "--mode", "semantic"],
-    ["eval", "q.md", "--scope-promote"],
     ["link-pass"], ["drop-links"], ["keyword-index"],
 ])
 def test_the_cli_commands_and_options_of_removed_code_are_gone(argv):
@@ -182,8 +181,7 @@ def test_the_cli_commands_and_options_of_removed_code_are_gone(argv):
 
 
 def test_the_cli_commands_that_stay_parse():
-    for argv in (["eval", "q.md", "--ablate"],
-                 ["migrate-bank", "--source-bank", "a"]):
+    for argv in (["migrate-bank", "--source-bank", "a"],):
         _build_parser().parse_args(argv)
 
 

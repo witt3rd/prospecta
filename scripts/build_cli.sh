@@ -15,7 +15,7 @@ awk '/^LEAN_EXPORT lean_object\* (prospecta_cli_run\(.*\);|initialize_ProspectaS
      /^lean_object\* prospecta_cli_invoke\(.*\);$/ {print}' "$client" > "$OBJ_DIR/cli_exports.h"
 "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "$client" -o "$OBJ_DIR/client.o"
 OBJS=("$OBJ_DIR/client.o")
-for unit in Bank Memory Database Backup Sweep; do
+for unit in Bank Memory Database Backup Sweep Evaluate; do
   "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/$unit.c" -o "$OBJ_DIR/$unit.o"
   OBJS+=("$OBJ_DIR/$unit.o")
 done

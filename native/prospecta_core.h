@@ -252,46 +252,6 @@ uint32_t prospecta_dream_review_recalled_without_use_min(void);
 uint32_t prospecta_dream_default_promote_used_min(void);
 
 /* =========================================================================
- * Eval (ProspectaSpec.FFI.Eval)
- * ========================================================================= */
-
-/**
- * Eval: normalize a note name.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_norm_note_name(const char *name);
-
-/**
- * Eval: JSON-in/JSON-out `scoreRanking`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_score_ranking(const char *req_json);
-
-/**
- * Eval: JSON-in/JSON-out `abstentionCounts`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_abstention_counts(const char *req_json);
-
-/**
- * Eval: JSON-in/JSON-out `summarize`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_summarize(const char *req_json);
-
-/**
- * Eval: parse evaluation questions from markdown text.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_parse_questions(const char *text);
-
-/**
- * Eval: JSON-in/JSON-out `ablationVerdict`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_eval_ablation_verdict(const char *req_json);
-
-/* =========================================================================
  * Expand (ProspectaSpec.FFI.Expand)
  * ========================================================================= */
 

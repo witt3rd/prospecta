@@ -30,6 +30,14 @@ for bad in 0 -1 nan 0.0001 4294967.296; do
     [[ $rc == 2 ]]
     grep -Fq -- '--interval' "$work/out"
 done
+[[ $(env -i "$cli" eval --help) == *'--ablate'* ]]
+# Invalid panels must fail before touching PostgreSQL or a provider.
+for invalid_panel in '' '## Q1\nmissing gold' '## Q1\ngold: only.md' '## A\nx\ngold: a\n## A\ny\ngold: b' '### Q2\nquestion: x'; do
+    printf '%b\n' "$invalid_panel" > "$work/questions"
+    rc=0
+    env -i DATABASE_URL=unused "$cli" eval "$work/questions" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 4 ]]
+done
 for op in init backup restore; do
     [[ $(env -i "$cli" "$op" --help) == *"prospecta-cli $op"* ]]
     rc=0

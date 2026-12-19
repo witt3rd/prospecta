@@ -69,8 +69,9 @@ theorem missing_vectors_rollback (note : Notes.IndexInput) (id : String)
 -- returns 403 before stage 1. The only permitted effect here is closing
 -- the read transaction, not an embedding call or a memory_items query.
 theorem denied_closes_only (r : Search.Request) (profile config : String) (dim : Nat)
+    (next : Search.Request → Nat → Program)
     (deny : FFI.ProfilePolicy.recallAllowed profile config = false) :
-    ∃ msg, Search.authorize r profile config dim = Search.finish (failure msg 403) := by
+    ∃ msg, Search.authorize r profile config dim next = Search.finish (failure msg 403) := by
   simp [Search.authorize, deny]
   exact ⟨_, rfl⟩
 

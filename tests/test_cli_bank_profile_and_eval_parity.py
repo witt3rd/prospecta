@@ -1,4 +1,4 @@
-"""Embedding migration and evaluation exit codes."""
+"""Embedding migration exit codes."""
 from __future__ import annotations
 
 import argparse
@@ -52,22 +52,11 @@ def _ensure_cli_importable():
 
 _ensure_cli_importable()
 
-from prospecta import evaluation  # noqa: E402
 import prospecta._embed_migrate as embed_migrate  # noqa: E402
 from prospecta.cli import _common  # noqa: E402
 from prospecta.cli import bank as cli_bank  # noqa: E402
 from prospecta.cli.__main__ import main  # noqa: E402
-from prospecta.cli.evaluate import cmd_eval  # noqa: E402
 from prospecta.memory import BankConfigConflict  # noqa: E402
-
-
-SAMPLE_DOC_ID = "11111111-2222-3333-4444-555555555555"
-QUESTIONS_MD = """# Questions
-
-## Q001 | single
-Where are the harbour lanterns stored?
-gold: harbour-lanterns.md
-"""
 
 
 class TestMigrateBankValidationAndExitParity(unittest.TestCase):
@@ -149,61 +138,6 @@ class TestMigrateBankValidationAndExitParity(unittest.TestCase):
             self.assertEqual(rc, expected_rc, f"expected rc={expected_rc} for {err!r}")
             self.assertTrue(opened and opened[-1].closed)
             self.assertIn(expected_err, stderr.getvalue())
-
-
-class TestEvalExitCodeParity(unittest.TestCase):
-    def test_eval_maps_value_error_missing_bank_permission_and_unexpected(self):
-        class _EvalMem:
-            def __init__(self):
-                self.default_bank_id = "harbour-notes"
-                self._embed = object()
-                self._llm = object()
-
-        cases = [
-            (ValueError("depth must be one of ['deep', 'standard'], got 'wide'"), 4, "error: depth must be one of"),
-            (ValueError("No such bank: 'missing-bank'"), 3, "error: No such bank: 'missing-bank'"),
-            (PermissionError("staging bank cannot be queried for recall"), 3, "error: staging bank cannot be queried"),
-            (RuntimeError("db down"), 2, "error: eval failed: db down"),
-        ]
-
-        with tempfile.TemporaryDirectory() as td:
-            qpath = Path(td) / "questions.md"
-            qpath.write_text(QUESTIONS_MD, encoding="utf-8")
-
-            mem = _EvalMem()
-            for err, expected_rc, expected_err in cases:
-                stderr = io.StringIO()
-                with (
-                    patch.object(_common, "make_memory", return_value=mem),
-                    patch.object(evaluation, "run_eval", side_effect=err),
-                    contextlib.redirect_stderr(stderr),
-                ):
-                    rc = cmd_eval(
-                        argparse.Namespace(
-                            questions=qpath,
-                            ablate=False,
-                            synth=False,
-                            judge=False,
-                            json=False,
-                            depth=None,
-                        )
-                    )
-                self.assertEqual(rc, expected_rc, f"expected rc={expected_rc} for {err!r}")
-                self.assertIn(expected_err, stderr.getvalue())
-                if expected_rc != 2:
-                    self.assertNotIn("eval failed:", stderr.getvalue())
-
-            # End-to-end via main(["eval", ...])
-            stderr_val = io.StringIO()
-            with (
-                patch.object(_common, "make_memory", return_value=mem),
-                patch.object(evaluation, "run_eval", side_effect=ValueError("bad depth")),
-                contextlib.redirect_stderr(stderr_val),
-            ):
-                rc_val = main(["--bank", "harbour-notes", "eval", str(qpath)])
-            self.assertEqual(rc_val, 4)
-            self.assertIn("error: bad depth", stderr_val.getvalue())
-            self.assertNotIn("eval failed:", stderr_val.getvalue())
 
 
 if __name__ == "__main__":

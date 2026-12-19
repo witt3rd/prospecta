@@ -159,12 +159,19 @@ structure Selection where
   fallback : Cell := none
   degraded : Bool := false
 
+/-- The same ordered candidate list and score cut feed explicit search and
+    paired evaluation. Apply the caller's display limit only after ranking. -/
+def rank (r : Request) (q : String) (rows : Array Row) (failed : Bool)
+    (next : List Hit → Selection → Program) : Program := Id.run do
+  let some hits := FFI.Lookup.hits rows | return finish (failure "invalid retrieval result")
+  if r.limit == 0 then return next hits ⟨hits, rows, none, failed⟩
+  let initial := distinctFrom [] hits
+  return Rerank.run (guarded r rows) r.config r.model r.depth q initial fun ranked fallback =>
+    next initial ⟨ranked, rows, fallback, failed⟩
+
 def retrieve (r : Request) (dim : Nat) (q : String) (next : Selection → Program) : Program :=
-  askOne r dim q fun rows failed => Id.run do
-    let some hits := FFI.Lookup.hits rows | return finish (failure "invalid retrieval result")
-    if r.limit == 0 then return next ⟨hits, rows, none, failed⟩
-    return Rerank.run (guarded r rows) r.config r.model r.depth q (distinctFrom [] hits) fun ranked fallback =>
-      next ⟨ranked.take r.limit, rows, fallback, failed⟩
+  askOne r dim q fun rows failed => rank r q rows failed fun _ s =>
+    next (if r.limit == 0 then s else {s with hits := s.hits.take r.limit})
 
 def trace (s : Selection) : List (String × Value) :=
   match s.fallback with
@@ -176,14 +183,14 @@ def question (r : Request) (q : String) (s : Selection) : Value :=
   | .obj fields => .obj (fields ++ trace s)
   | other => other
 
-abbrev Complete := Value → Bool → Program
+abbrev Complete := Value → Bool → Array Row → Program
 
 def answer (r : Request) (q : String) (s : Selection) (v : Sufficiency.Verdict) (retried : Bool)
     (next : Complete) : Program :=
   let send := fun fields =>
     let info : List (String × Value) := [("sufficient", (v.sufficient.map Value.bool).getD .null),
       ("gate", v.gate), ("retried", .bool retried), ("results", .arr [question r q s])]
-    next (.obj (info ++ trace s ++ fields)) s.degraded
+    next (.obj (info ++ trace s ++ fields)) s.degraded s.rows
   if s.degraded && s.hits.isEmpty then send (Answer.unavailable "semantic_unavailable") else
   Answer.synthesize (guarded r s.rows) q s.hits send
 
@@ -201,8 +208,8 @@ def combine (first second : Selection) : Selection := Id.run do
 
 def respond (r : Request) (dim : Nat) (q : String) (s : Selection) (next : Complete) : Program := Id.run do
   if r.limit == 0 then
-    return next (FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits) s.degraded
-  if !r.answer then return next (question r q s) s.degraded
+    return next (FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits) s.degraded s.rows
+  if !r.answer then return next (question r q s) s.degraded s.rows
   let cfg := r.config.getObjValD "stage3_sufficiency"
   let enabled := r.sufficiency.getD (cfg.getObjValD "enabled" == .bool true)
   if !enabled || s.hits.isEmpty then return answer r q s {} false next
@@ -234,33 +241,39 @@ def questions (r : Request) (dim : Option Nat) : List String → Array Value →
     prior.foldr (fun rows rest => recheck r rows (fun _ => rest)) (results r acc degraded)
   | q :: qs, acc, degraded, prior =>
     let serve := fun (s : Selection) =>
-      let earlier := if qs.isEmpty || s.rows.isEmpty then prior else s.rows :: prior
-      respond r (dim.getD 0) q s fun v failed => questions r dim qs (acc.push v) (degraded || failed) earlier
+      respond r (dim.getD 0) q s fun v failed rows =>
+        let earlier := if qs.isEmpty || rows.isEmpty then prior else rows :: prior
+        questions r dim qs (acc.push v) (degraded || failed) earlier
     match dim with
     | none => serve ⟨[], #[], none, false⟩
     | some width => retrieve r width q serve
 
 /-- No provider or evidence query before authorization. Recheck the bank after
     provider calls that temporarily release the shared lock. -/
-def authorize (r : Request) (profile config : String) (dim : Nat) : Program :=
-  if FFI.ProfilePolicy.recallAllowed profile config then questions r (some dim) r.questions #[] false []
+def standard (r : Request) (dim : Nat) := questions r (some dim) r.questions #[] false []
+
+def authorize (r : Request) (profile config : String) (dim : Nat)
+    (next : Request → Nat → Program := standard) : Program :=
+  if FFI.ProfilePolicy.recallAllowed profile config then next r dim
   else
     let reason := if profile == "staging" then "" else " (recall_allowed=false)"
     finish (failure s!"{profile} bank cannot be queried for recall{reason}: {r.bank}" 403)
 
-def run (r : Request) : Program :=
+def withBank (r : Request) (strict : Bool) (next : Request → Nat → Program) : Program :=
   query "BEGIN" [] "failed to begin lookup" fun _ =>
   .sql bankSql [r.bank] fun result => Id.run do
     let unavailable := finish (failure "bank configuration unavailable" 503)
     let some info := result | return unavailable
     if info.rows.isEmpty then
-      if r.bank != r.fallback then return finish (Banks.missing r.bank)
+      if strict || r.bank != r.fallback then return finish (Banks.missing r.bank)
       return questions r none r.questions #[] false []
     let #[#[some bank, some raw, some profile, some config, some stored]] := info.rows | return unavailable
     let some dim := raw.toNat? | return unavailable
     if bank != r.bank || dim == 0 || dim > 2147483647 then return unavailable
     let .ok cfg := Compat.Json.parse stored | return unavailable
-    return authorize {r with config := cfg, authorization := info.rows} profile config dim
+    return authorize {r with config := cfg, authorization := info.rows} profile config dim next
+
+def run (r : Request) : Program := withBank r false standard
 
 end
 end ProspectaSpec.Engine.Search
