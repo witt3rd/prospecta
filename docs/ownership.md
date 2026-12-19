@@ -12,7 +12,7 @@ The tables are an executable inventory. Each row names a directory and **exact f
 
 | Directory | Files | Caller and current responsibility | Disposition and assumption | Check |
 |---|---|---|---|---|
-| native | prospecta_core_shim.c prospecta_core.h | Core initialization, legacy exports, engine ABI and object lifetimes | A08 generate from compiler declarations; A22 remove unused wrappers. Trust runtime ownership conventions. | tests/test_prospecta_spec_differential.py |
+| native | prospecta_core_shim.c prospecta_core.h | Single compiler-driven initialization root, public C exports, engine ABI and lifetimes | A08 generate remaining wrapper glue; A22 retire legacy symbols after consumer review. Trust runtime ownership conventions. | tests/native_abi.sh |
 | native | json_view.c json_min.c json_min.h | Shim views, buffer builders, engine receipt and CLI JSON access | A09 replace private JSON envelopes with typed effects; preserve wire codec and borrowed-value lifetime. | tests/test_native_json_min.py |
 | native | engine.c engine.h engine_sql.h | Engine effect loop, provider URL/key mapping, pool release, deadlines, parallel workers, SQL cells and receipts | A05/A09/A10 move selection and decisions into Lean. Keep only shared OS, threads, clock and libpq calls; test cancellation and transaction state. | tests/native_archive_dream.sh |
 | native | pg_pool.c pg_pool.h pg_session.h pg_vector.h | Engine pool, schema/session setup and float serialization | A12 share pool effects; specify finite vectors and round trips in Lean. Trust libpq handles and synchronization. | tests/test_native_pg_pool.py |

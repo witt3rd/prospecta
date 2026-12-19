@@ -143,9 +143,8 @@ for pid in "${PIDS[@]}"; do
   wait "${pid}"
 done
 
-# Use the compiler's actual engine ABI, not a second list of Lean signatures.
-awk '/^LEAN_EXPORT .* prospecta_lean_engine_[a-z_]+\(.*\);$/ {sub(/^LEAN_EXPORT /,"extern "); print}' \
-  "${SPEC_DIR}/.lake/build/ir/ProspectaSpec/FFI/Engine.c" > "${OBJ_DIR}/engine_exports.h"
+# Only modules from this build, never stale IR files from retired modules.
+lean --run "$SPEC_DIR/ExportHeader.lean" "$SPEC_DIR" "${FFI_MODULES[@]}" >"$OBJ_DIR/engine_exports.h"
 
 # One Lean core, three host bindings. Select entry and receipt symbols. Compile
 # against the declarations extracted above so mismatched signatures fail.
@@ -154,7 +153,7 @@ compile_adapter() {
   "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" \
     -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" "$@" -o "$OBJ_DIR/$output.o" "$NATIVE_DIR/$name.c"
 }
-compile_adapter json_view json_view
+compile_adapter json_view json_view -include lean/lean.h -include "$OBJ_DIR/engine_exports.h"
 OBJS+=("$OBJ_DIR/json_view.o")
 for binding in hosted service; do
   compile_adapter prospecta_core_shim "$binding" "-Dprospecta_lean_engine_start=prospecta_lean_engine_start_$binding" \

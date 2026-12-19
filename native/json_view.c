@@ -8,15 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern lean_object *prospecta_lean_json_parse(lean_object *);
-extern lean_object *prospecta_lean_retain_request(lean_object *, lean_object *);
-extern lean_object *prospecta_lean_doc_request(lean_object *, lean_object *, lean_object *);
-extern uint8_t prospecta_lean_json_kind(lean_object *);
-extern size_t prospecta_lean_json_slot(lean_object *, lean_object *);
-extern lean_object *prospecta_lean_json_print(lean_object *);
-extern lean_object *prospecta_lean_json_pretty(lean_object *);
-extern lean_object *prospecta_lean_json_escape(lean_object *);
-
 static lean_object *bytes(const char *s, size_t n) {
     lean_object *a = lean_alloc_sarray(1, n, n);
     if (n) memcpy(lean_sarray_cptr(a), s, n);
@@ -33,15 +24,12 @@ static lean_object *retain(const jmin_val_t *v) {
     lean_inc((lean_object *)v);
     return (lean_object *)v;
 }
-extern lean_object *prospecta_lean_lookup_request(lean_object *, lean_object *);
 jmin_val_t *prospecta_lookup_request(const jmin_val_t *body, const char *bank) {
     return (jmin_val_t *)prospecta_lean_lookup_request(retain(body), lean_mk_string(bank));
 }
-extern lean_object *prospecta_lean_dream_request(lean_object *, lean_object *, lean_object *);
 jmin_val_t *prospecta_dream_request(const jmin_val_t *body, const char *bank, const char *today) {
     return (jmin_val_t *)prospecta_lean_dream_request(retain(body), lean_mk_string(bank), lean_mk_string(today));
 }
-extern lean_object *prospecta_lean_feedback_request(lean_object *, lean_object *);
 jmin_val_t *prospecta_feedback_request(const jmin_val_t *body, const char *bank) {
     return (jmin_val_t *)prospecta_lean_feedback_request(retain(body), lean_mk_string(bank));
 }

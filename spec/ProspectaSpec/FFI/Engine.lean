@@ -5,6 +5,13 @@ public import ProspectaSpec.Engine.ServiceOptions
 public import ProspectaSpec.Engine.Routes
 import ProspectaSpec.Engine.Http
 public import ProspectaSpec.FFI.NativeJson
+-- The host initializes this root. Keep the remaining compatibility exports
+-- in the compiler's initialization graph even when commands don't call them.
+import ProspectaSpec.FFI.Embeddings
+import ProspectaSpec.FFI.Expand
+import ProspectaSpec.FFI.Fusion
+import ProspectaSpec.FFI.Scorecut
+import ProspectaSpec.FFI.SourceContract
 import VbmLlm.OpenAI.Request
 
 namespace ProspectaSpec.FFI.Engine

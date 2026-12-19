@@ -24,6 +24,11 @@ This is structural enforcement, not a proof of ownership. Reviewers must still e
 - A01 (`5576f49`): landing guard and fault controls installed. A02/A03: every tracked unit in the inventory's application and build directories has a disposition, consumer and representative check. The audit separates pinned modules from compiled references. It found **no explicit VBM SIMD path in the engine object**; preserve the existing codec and qualify any acceleration separately. External caller discovery and execution tracing remain open.
 - A04: `tests/native_ownership.sh` compares the ledger with source paths, native setting reads and compiled VBM references. Next, carry the configuration contract through the native service and independent client tests, including help, denial and redaction. Continue mapping transitional checks to native evidence through A21.
 
+## Phase 1 evidence
+
+- A07 (`dfbbe5f`): typed public operations, shared request decoding and direct/HTTP comparisons. Response contracts and degradation semantics remain open.
+- A08 (partial): the compiler now supplies the core FFI prototypes and module initialization graph. `tests/native_abi.sh` checks the compiled symbols and reachability from one root. Public wrappers, layout, reference ownership, failure injection and concurrency still need independent review.
+
 ## Execution order
 
 Within a phase, use the first ready item; run independent checks in parallel. Each phase builds on the preceding phase. Investigate upstream requirements early. Each row needs working evidence, not an uncalled specification. A04 starts now and continues through A21.

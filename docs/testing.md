@@ -18,6 +18,12 @@ live bank's database.
 
 ## Native checks without Python
 
+After `bash scripts/build_core.sh`, `bash tests/native_abi.sh` compares the generated FFI header
+with dynamic symbol names in the shared core and follows initializer calls in compiler output
+from the shim's root. A disconnected root, a missing prototype and a duplicate prototype must
+all fail. These checks run under `tests/native_service.sh`. They check the pinned compiler's
+output format, not arbitrary C syntax or semantic compatibility of ownership conventions.
+
 On a build host, `bash tests/native_service.sh` builds the service and checks linkage,
 startup guards and the image recipe without a database. To exercise the actual image:
 
