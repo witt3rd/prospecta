@@ -21,11 +21,23 @@ Postgres, Neon and Azure Database for PostgreSQL.
   (`ALTER EXTENSION vector UPDATE;` after the provider offers it).
 - **`prospecta-cli` and an embedding endpoint.** Use `PROSPECTA_EMBED_BASE_URL` and
   `PROSPECTA_EMBED_MODEL` with an OpenAI-compatible embedding service. A local service
-  can be keyless; for a hosted endpoint configure its corresponding API key. Python
-  plugins are not loaded by the native binaries.
+  can be keyless. Python plugins are not loaded by the native binaries.
 - **`DATABASE_URL`**, and the role it names may `CREATE EXTENSION` (or the extension is already
   installed: in shared-database mode, `PROSPECTA_SCHEMA`, Prospecta never creates extensions,
   `docs/source-contract.md`).
+
+### Embedding endpoint and credential selection
+
+The service and CLI require a nonempty `PROSPECTA_EMBED_MODEL` to enable embeddings.
+With no explicit base URL, a nonempty `OPENROUTER_API_KEY` selects OpenRouter, otherwise a
+nonempty `OPENAI_API_KEY` selects OpenAI. With neither, the embedder is disabled.
+
+**An explicit `PROSPECTA_EMBED_BASE_URL` overrides the destination, not credential selection.**
+The first nonempty key in that same order is sent even to a custom endpoint. The engine
+never infers the key from the hostname. For keyless endpoints unset both keys in that process.
+For a keyed endpoint use trusted HTTPS and expose only its intended credential. Do not put
+secrets in endpoint URLs or model labels; startup diagnostics include both. Do not change a
+live deployment's provider settings without reviewing the bank's embedding space.
 
 ### Choose the embedding width once
 

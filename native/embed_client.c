@@ -491,38 +491,3 @@ prospecta_embed_status_t prospecta_embed_texts_at_width(
     curl_easy_cleanup(curl);
     return PROSPECTA_EMBED_OK;
 }
-
-bool prospecta_embed_from_env(prospecta_embed_client_t **out) {
-    const char *embed_url = getenv("PROSPECTA_EMBED_BASE_URL");
-    const char *embed_model = getenv("PROSPECTA_EMBED_MODEL");
-    const char *openrouter_key = getenv("OPENROUTER_API_KEY");
-    const char *openai_key = getenv("OPENAI_API_KEY");
-    const char *api_key = NULL;
-    if (embed_url == NULL || embed_url[0] == '\0') {
-        if (openrouter_key != NULL && openrouter_key[0] != '\0') {
-            embed_url = "https://openrouter.ai/api/v1";
-            api_key = openrouter_key;
-        } else if (openai_key != NULL && openai_key[0] != '\0') {
-            embed_url = "https://api.openai.com/v1";
-            api_key = openai_key;
-        }
-    } else {
-        api_key = (openrouter_key != NULL && openrouter_key[0] != '\0')
-            ? openrouter_key
-            : ((openai_key != NULL && openai_key[0] != '\0') ? openai_key : NULL);
-    }
-    if (embed_url != NULL && embed_url[0] != '\0' && embed_model != NULL && embed_model[0] != '\0') {
-        prospecta_embed_config_t ecfg = {
-            .base_url = embed_url,
-            .api_key = api_key,
-            .model = embed_model,
-            .batch_size = 64u,
-            .timeout_ms = 30000u,
-            .connect_timeout_ms = 10000u,
-        };
-        *out = prospecta_embed_client_create(&ecfg);
-        return *out != NULL;
-    }
-    *out = NULL;
-    return true;
-}

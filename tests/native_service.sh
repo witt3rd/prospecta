@@ -11,6 +11,19 @@ bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_SOURCE_SCHEMA=host_app \
     PROSPECTA_SOURCE_VIEWS=' records , extra ' PROSPECTA_INDEX_CONCURRENCY=3 lake env lean --run ../tests/SourceSettings.lean)
 bash tests/native_source_settings.sh "$server"
+(
+    cd spec
+    export PATH="$(bash ../scripts/lean_bin.sh):$PATH"
+    export PROSPECTA_EMBED_BASE_URL=https://fixture.invalid/v1 PROSPECTA_EMBED_MODEL=openrouter/openai/fixture
+    export OPENROUTER_API_KEY=router-fixture OPENAI_API_KEY=openai-fixture
+    lake env lean --run ../tests/EmbeddingSettings.lean
+    # The adapter must not read configuration at build time, or accept ABI drift.
+    lake env lean --run FactoryBinding.lean .lake/build/ir/ProspectaSpec/FFI/Embeddings.c >"$work/adapter"
+    cmp "$work/adapter" "$work/.engine_obj/factory.c"
+    printf '%s\n' 'LEAN_EXPORT lean_object* prospecta_lean_embed_config(uint32_t);' >"$work/wrong-abi"
+    if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
+    grep -q 'unexpected Lean factory ABI' "$work/out"
+)
 (cd spec && env -u PROSPECTA_PROBE_MODEL PATH="$(bash ../scripts/lean_bin.sh):$PATH" \
     PROSPECTA_RERANKER_MODEL=rerank PROSPECTA_RERANK_MODEL=wrong PROSPECTA_DECISION_MODEL=decision \
     PROSPECTA_QUERY_WRITER_MODEL=writer PROSPECTA_SYNTH_MODEL=synth PROSPECTA_JUDGE_MODEL=judge \
@@ -135,6 +148,11 @@ refuses() {
 refuses DATABASE_URL
 refuses PROSPECTA_SERVICE_TOKEN DATABASE_URL=unused PROSPECTA_SERVICE_HOST=0.0.0.0
 refuses PROSPECTA_EMBEDDING_DIM DATABASE_URL=unused PROSPECTA_EMBEDDING_DIM=invalid
+rc=0
+env -i DATABASE_URL=unused PROSPECTA_SKIP_MIGRATE=1 PROSPECTA_EMBED_BASE_URL=/// PROSPECTA_EMBED_MODEL=fixture \
+    OPENROUTER_API_KEY=private-marker timeout 5 "$server" >"$work/out" 2>&1 || rc=$?
+[[ $rc == 1 ]] && grep -q 'failed to initialize embed client' "$work/out" || exit 1
+if grep -q private-marker "$work/out"; then exit 1; fi
 
 src=native/prospecta_serve_main.c
 for module in dream_feedback retain_banks lookup parity; do

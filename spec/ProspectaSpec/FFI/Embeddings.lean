@@ -1,15 +1,27 @@
 module
+public import ProspectaSpec.Engine.EmbeddingSettings
 import VbmLlm.OpenAI.Embeddings
 import LeanJson.Parse
 import LeanJson.PrintBytes
 
 namespace ProspectaSpec.FFI.Embeddings
 open VbmLlm.OpenAI.Embeddings LeanJson
+open Engine.EmbeddingSettings
+
+/-- Named borrowed C string fields of the existing config constructor.
+    Share their order with the binding generator. Unspecified numeric fields
+    are zero: the constructor's documented defaults (64, 30000, 10000). -/
+@[expose] public def fields : List (String × (Connection → String)) :=
+  [("base_url", Connection.url), ("api_key", Connection.key), ("model", Connection.label)]
+
+@[export prospecta_lean_embed_config]
+public def config (_ : Unit) : BaseIO (Option (Array String)) := do
+  return (← read).map fun c => (fields.map (fun f => f.2 c)).toArray
 
 /-- Zero width is reserved for discovering the provider default before bank creation. -/
 @[export prospecta_lean_embed_request]
 public def encode (endpoint model : String) (texts : Array String) (width : UInt32) : String :=
-  let routed := endpoint == "https://openrouter.ai/api/v1/embeddings"
+  let routed := endpoint == routerBase ++ "/embeddings"
   match request model texts.toList (max 1 width.toNat) routed with
   | .error _ => ""
   | .ok r =>

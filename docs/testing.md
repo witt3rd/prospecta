@@ -44,6 +44,13 @@ server, checking invalid startup, unconfigured source routes, input validation, 
 and storage failures. Run `tests/test_engine_source.py` and `tests/test_source_contract.py`
 for the remaining transitional PostgreSQL integration evidence on both hosts.
 
+`tests/EmbeddingSettings.lean` checks all 16 combinations of explicit base URL, model and
+key presence using invented values. It distinguishes the configured identity from the wire
+label. `tests/native_service.sh` compares generated bindings under different environments,
+rejects a changed compiler prototype and checks failed construction. The optional HTTPS
+rehearsal below also validates embedding authorization and label selection on both the
+service and CLI paths. It does not call a commercial endpoint.
+
 `tests/ProviderSettings.lean` exercises the hosted and stepped model receipts under the service
 gate. The archive rehearsal checks that a keyed provider cannot use plain HTTP, even on loopback.
 For the seven-role model and credential test, run `PROSPECTA_TEST_PROVIDER_TLS=1 bash tests/native_archive_dream.sh`

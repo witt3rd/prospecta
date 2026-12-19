@@ -30,7 +30,15 @@ Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation i
 
 [ProviderSettings](../spec/ProspectaSpec/Engine/ProviderSettings.lean) names seven closed roles and generates their help. For service and native process clients the transport reports endpoint presence. `FFI.Engine.advanceHosted` uses the original typed role, not the receipt tag, to read the process model. No endpoint means unavailable; an endpoint with no model yields an empty label for existing role-specific defaults or refusal. Request and bank choices retain precedence. The stepped entry still accepts its own host's model receipt. No endpoint URL or credential values enter this effect ABI.
 
-The transport still maps roles to URL and credential variables in `engine.c`; the help declarations alone do not retire this duplication. Preserve role isolation when replacing it at the shared transport boundary. Embedding uses a different base URL and key selection path in `embed_client.c`, not these seven roles.
+The transport still maps roles to URL and credential variables in `engine.c`; the help declarations alone do not retire this duplication. Preserve role isolation when replacing it at the shared transport boundary. Embedding uses a different base URL and key selection path, not these seven roles.
+
+### A05: embedding selection and constructor binding
+
+[EmbeddingSettings.resolve](../spec/ProspectaSpec/Engine/EmbeddingSettings.lean) replaces the handwritten `prospecta_embed_from_env` decision. It preserves the [existing destination and key precedence](deployment.md#embedding-endpoint-and-credential-selection), including the risk with custom endpoints. The compiled service and CLI consume the same resolver. The configured model is distinct from its wire alias: `FFI.Embeddings.encode` passes the exact OpenRouter endpoint test to `VbmLlm.OpenAI.Embeddings.request`. No change to persisted bank labels or widths.
+
+`vbm-llm` supplies the codec, not a constructor for a libcurl client. The checked VBM runtime tools do not generate this hosted binding without Python. [FactoryBinding](../spec/FactoryBinding.lean) lowers one ABI shape at build time. It checks the compiler-exported prototype and uses the producer's ordered field projections to emit borrowed C string assignments. The constructor declaration comes from `embed_client.h`. No URL, environment key, model, credential, width or provider-selection branch belongs in the generator. Revisit generalization upstream before a second consumer.
+
+Trust assumptions: the pinned Lean runtime's `Option` and array representations, UTF-8 environment strings, and `prospecta_embed_client_create` copying the strings before the Lean owner is released. The direct C constructor still normalizes the endpoint path and supplies numeric defaults, transport, batching and float assembly. The environment factory now links with the engine, not with `embed_client.c` alone. No secrets are written to build artifacts by the generator.
 
 ### Current native setting reads
 
@@ -43,7 +51,6 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
 | Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |
-| Embedding | PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY | Preserve endpoint/model and width. Independently review credential selection for explicit endpoints. |
 | Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
 | Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |
 | Answer and evaluation | PROSPECTA_SYNTH_URL PROSPECTA_SYNTH_API_KEY PROSPECTA_JUDGE_URL PROSPECTA_JUDGE_API_KEY | Keep judging separate from answer production. |

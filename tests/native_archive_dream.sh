@@ -288,6 +288,18 @@ ca=$(realpath -e "$(curl-config --ca)")
 [[ -f $ca ]]
 isolated=(bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --ro-bind "$work/cert" "$ca" --)
 base=https://$tls/checked
+# Use the real constructor and HTTPS client on both host paths. Matching
+# vector width is not a substitute for matching the selected model and key.
+start "$current" PROSPECTA_EMBED_BASE_URL="$base/router/v1/" PROSPECTA_EMBED_MODEL=label-router \
+    OPENAI_API_KEY=key-openai OPENROUTER_API_KEY=key-router "${isolated[@]}"
+post retain '{"bank":"routing","source":"tls","content":"Amber torch"}' | jq -e '.status=="created"' >/dev/null
+if grep -Eq 'key-router|key-openai' "$work/server"; then exit 1; fi
+grep -Fxq /checked/router/v1/embeddings "$work/routes"
+env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="$base/openai" PROSPECTA_EMBED_MODEL=label-openai \
+    OPENAI_API_KEY=key-openai OPENROUTER_API_KEY='' "${isolated[@]}" "$cli" --bank routing health --json |
+    jq -e '.ok and .embed_model=="label-openai" and .bank_dim==3 and .embed_dim==3' >/dev/null
+grep -Fxq /checked/openai/v1/embeddings "$work/routes"
+echo 'embedding routes: service and CLI HTTPS model/key pairing passed'
 providers=(
     PROSPECTA_RERANK_URL="$base/rank" PROSPECTA_RERANKER_MODEL=label-rank PROSPECTA_RERANK_API_KEY=key-rank
     PROSPECTA_SYNTH_URL="$base/answer" PROSPECTA_SYNTH_MODEL=label-answer PROSPECTA_SYNTH_API_KEY=key-answer

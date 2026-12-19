@@ -1,5 +1,6 @@
 module
 public import ProspectaCli.Bank
+public import ProspectaSpec.Engine.EmbeddingSettings
 
 namespace ProspectaSpec.DatabaseCli
 open System Engine LeanJson VbmLlm
@@ -96,7 +97,7 @@ def reembed (invoke : BankCli.Invoke) (args : List String) (connected : Bool) : 
     return 0
   unless connected do IO.eprintln "DATABASE_URL required"; return 2
   let .ok fields := BankCli.options "migrate-bank" args | IO.eprintln "invalid migration arguments"; return 4
-  let configured := (← IO.getEnv "PROSPECTA_EMBED_MODEL").getD ""
+  let configured ← EmbeddingSettings.model.read
   let body := if isNull (get (.obj fields) "embed_model") then
       Value.obj (("embed_model",.str configured) :: fields) else .obj fields
   let (code,raw) ← invoke "banks.migrate" (jsonText body)

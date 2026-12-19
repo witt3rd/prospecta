@@ -68,7 +68,13 @@ CFLAGS=(
   "${CURL_CFLAGS[@]}"
 )
 
-ENGINE_PARTS=()
+# Generate only ABI marshalling data/code. The shared core has no curl dependency;
+# the native host links the borrowed-record adapter beside its constructor.
+(cd "$ROOT_DIR/spec" && lake env lean --run FactoryBinding.lean \
+  .lake/build/ir/ProspectaSpec/FFI/Embeddings.c) >"$OBJ_DIR/factory.c"
+"$CC_BIN" -c "${CFLAGS[@]}" -isystem "$(lean --print-prefix)/include" \
+  -o "$OBJ_DIR/factory.o" "$OBJ_DIR/factory.c"
+ENGINE_PARTS=("$OBJ_DIR/factory.o")
 for unit in json_min pg_pool pg_migrate embed_client ep_retain_crypto engine; do
   "${CC_BIN}" -c "${CFLAGS[@]}" -o "${OBJ_DIR}/${unit}.o" "${NATIVE_DIR}/${unit}.c"
   ENGINE_PARTS+=("${OBJ_DIR}/${unit}.o")

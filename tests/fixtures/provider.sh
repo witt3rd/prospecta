@@ -12,6 +12,7 @@ if [[ -n ${FIXTURE_ROUTES:-} ]]; then printf '%s\n' "$route" >> "$FIXTURE_ROUTES
 # Never record headers, payloads or model values, even on failure.
 if [[ $route == /checked/* ]]; then
     role=${route#/checked/}
+    role=${role%/v1/embeddings}
     if [[ $auth_count != 1 || $auth != "Authorization: Bearer key-$role" ]] ||
        ! jq -e --arg label "label-$role" '.model==$label' <<<"$payload" >/dev/null 2>&1; then
         printf 'rejected\n' >>"${FIXTURE_ROUTES:?}"

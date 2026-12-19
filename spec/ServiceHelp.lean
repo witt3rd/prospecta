@@ -1,6 +1,7 @@
 import ProspectaSpec.Engine.ProviderSettings
+import ProspectaSpec.Engine.EmbeddingSettings
 
-open ProspectaSpec.Engine (Provider)
+open ProspectaSpec.Engine
 
 open ProspectaSpec.Engine.Configuration
 
@@ -17,13 +18,12 @@ def environment : List (String × String) := [
   ("PROSPECTA_DB_POOL_MAX", "Max DB connections (default: 10)"),
   ("PROSPECTA_DB_POOL_IDLE_SECONDS", "Idle eviction threshold (default: 60)"),
   ("PROSPECTA_REQUEST_TIMEOUT", "Pool acquire timeout in seconds (default: 30)"),
-  ("PROSPECTA_EMBED_BASE_URL", "Optional OpenAI-compatible embeddings base URL"),
+  EmbeddingSettings.base.help,
   sourceSchema.help, sourceViews.help, sourceConcurrency.help,
-  ("PROSPECTA_EMBED_MODEL", "Embedding model name (when embedder configured)"),
+  EmbeddingSettings.model.help,
   queryable.help, (archiveAcl "").help, dream.help] ++ Provider.roles.flatMap Provider.help ++ [
   ("PROSPECTA_EMBEDDING_DIM", "Optional default embedding dimension override"),
-  ("OPENROUTER_API_KEY", "Optional Bearer key for embeddings client"),
-  ("OPENAI_API_KEY", "Optional OpenAI embedding credential"),
+  EmbeddingSettings.routerKey.help, EmbeddingSettings.openAIKey.help,
   ("PROSPECTA_TIMEZONE", "Timezone for note dates"),
   reindex.help, zdr.help]
 
