@@ -2,7 +2,7 @@
 
 **Lean 4 → VBM → generated C23. Everything else is a client or a wrapper.** Remove every client and wrapper: the complete, functioning, verified PostgreSQL memory engine must remain. This governs every change, not just the end state.
 
-**Start here: A01 is in progress. Next: A02 and A03, starting with configuration.** The first implementation cut is A05: remove the product-specific dream setting, help text and dispatch from handwritten C. Do not add any more product-specific host effects while doing it. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
+**Start here: A02–A03 have a checked baseline. A04 is in progress.** Use the [ownership inventory](ownership.md) and [capability audit](capabilities.md). The first implementation cut is A05: remove the product-specific dream setting, help text and dispatch from handwritten C. Do not add any more product-specific host effects while doing it. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
 
 ## Non-negotiable constraints
 
@@ -18,6 +18,11 @@
 The frozen surfaces are deletion-only: `native/`, project C/C++ sources and headers, Python outside `sdk/python/` (including tests and pinned tooling), and `tui/src/db/`. Vendored native dependencies are handled by pin review. A replacement counts as an addition, even in a shrinking file. Generated C belongs in build output. There is no bypass trailer. If a necessary generic binding or retirement needs a non-deletion edit, stop and obtain a separate reviewed boundary decision before changing the gate. Never waive it for a product setting or operation.
 
 This is structural enforcement, not a proof of ownership. Reviewers must still examine changes outside the frozen paths, including Rust views, shell scripts, generators, SDK internals, upstream code, SQL and deletions that change behavior. A01 remains open for those checks. Do not confuse fewer lines with stronger assurance.
+
+## Phase 0 evidence
+
+- A01 (`5576f49`): landing guard and fault controls installed. A02/A03: every tracked unit in the inventory's application and build directories has a disposition, consumer and representative check. The audit separates pinned modules from compiled references. It found **no explicit VBM SIMD path in the engine object**; preserve the existing codec and qualify any acceleration separately. External caller discovery and execution tracing remain open.
+- A04: `tests/native_ownership.sh` compares the ledger with source paths, native setting reads and compiled VBM references. Next, carry the configuration contract through the native service and independent client tests, including help, denial and redaction. Continue mapping transitional checks to native evidence through A21.
 
 ## Execution order
 

@@ -1,0 +1,45 @@
+# Reuse audit and first configuration cut
+
+Read with the [execution inventory](ownership.md). Baseline: Prospecta `5576f49`, Lean 4.37.0 (`8ace68f13a4e`), `witt3rd/vbm` `dc460d1`. The [older family assessment](vbm-family-extractions.md) is historical, not current adoption evidence. Recheck upstream before each cut. No runtime or pin changes are implied by this audit.
+
+## A05: use Init, not a new C effect
+
+`Init/System/IO.lean:958` provides `IO.getEnv : String → BaseIO (Option String)`. It is already used by `ProspectaCli.Database` and `ProspectaCli.Import`. On the pinned compiler an exported `String → BaseIO String` probe produced a single-argument C export calling `lean_io_getenv` directly. This is evidence for that probe, not a general ABI promise. No general-purpose setting registry is needed upstream to read a variable.
+
+The first consumer is `Engine.Dreaming.openSnapshot`. Today application-specific `Program.dreamGrants` travels via `FFI.Engine.instruction` to `native/engine.c:drive`, which reads the process setting and returns a string. `native/prospecta_serve_main.c:print_usage` repeats its name. The deployed service and the current source tree are not the same revision.
+
+**Cut:** define a closed Lean setting vocabulary with canonical names, help, defaults and sensitivity. Resolve trusted host data with `IO.getEnv` in the compiled Lean adapter, never from request fields. Pass typed values into pure decisions. Never expose an arbitrary environment lookup to an HTTP caller. Generate help from the same declarations. Remove the corresponding C branch, manual help entry and obsolete wire effect. Do not hide handwritten C in a generator. If a change requires adding native code, stop at the [boundary rule](roadmap.md); do not weaken it.
+
+**Evidence required:** compare emitted signatures and ownership, link the standalone client and both binaries, test unset/empty/malformed/mixed and valid scope settings, CLI vs server environment isolation, invalid destination and no grant leakage to help/errors/logs. Re-run actionable previews and denied mixed batches. A process-wide grant still does not identify the caller. Do not change live grants or timers.
+
+### Current native setting reads
+
+Literal keys only, no values. `tests/native_ownership.sh` compares this list to reads via `getenv`, `env_or_default` and `parse_u32_env` in tracked native sources. It does not infer indirect keys, shell defaults, provider libraries' own environment or the separate Python and Rust clients.
+
+| Entry point | Keys still read in C | Compatibility obligation |
+|---|---|---|
+| Service and CLI | DATABASE_URL PROSPECTA_BANK PROSPECTA_SCHEMA PROSPECTA_SERVICE_TOKEN | Preserve command-line precedence, secret redaction, schema handling and `init` vs normal bank defaults. |
+| Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE PROSPECTA_ZDR_ATTESTED | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
+| CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
+| Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
+| Engine | PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_DREAM_GRANTS PROSPECTA_DOCS_REINDEX_MODE | Separate deployment ceilings from caller input. Check missing vs empty settings and worker activation. |
+| Embedding | PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY | Preserve endpoint/model and width. Independently review credential selection for explicit endpoints. |
+| Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANKER_MODEL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
+| Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_MODEL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_MODEL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |
+| Answer and evaluation | PROSPECTA_SYNTH_URL PROSPECTA_SYNTH_MODEL PROSPECTA_SYNTH_API_KEY PROSPECTA_JUDGE_URL PROSPECTA_JUDGE_MODEL PROSPECTA_JUDGE_API_KEY | Keep judging separate from answer production. |
+| Archive | PROSPECTA_PROBE_URL PROSPECTA_PROBE_MODEL PROSPECTA_PROBE_API_KEY PROSPECTA_WITNESS_URL PROSPECTA_WITNESS_MODEL PROSPECTA_WITNESS_API_KEY | Do not inherit other models or grant disclosure implicitly. |
+
+## A03: capability decisions
+
+| Boundary | What is present | Decision and missing evidence |
+|---|---|---|
+| JSON and SIMD | `vbm-json/v0.2.4`, `vbm-simd/v0.2.2` pinned. `FFI.NativeJson.parseView` uses `LeanJson.parseFast`; rendering uses `printBytes`. `scripts/build_core.sh` selects `LeanJson` units. The inspected engine object contains those symbols and relocations, **not** the separate `LeanJsonSimd`/`VbmSimd` path. | Correct the earlier assumption that a SIMD pin meant SIMD execution. This does not rule out compiler vectorization. Before changing paths, test tape vs value semantics, duplicate keys, UTF-8, error handling, concurrency, target support and measured performance. `LeanJsonSimd/ParseSimd.lean` and `VbmSimd/Shims.lean` require separate adoption evidence including native shims. |
+| HTTP | Lean `Std.Http.Protocol.H1` parsing, message and URI code is called from `Engine.Http`. `Std.Http.Server` and transport abstractions exist. `registry/witt3rd__vbm-http1.toml` says planned. | A11: evaluate Std's server against deployed streaming, auth, cancellation, limits and shutdown behavior with Lung and VBM. Not proof of a TLS client replacement. Share the missing transport upstream. |
+| Providers | `vbm-llm/v0.4.1` supplies OpenAI request/response and embedding codecs, not HTTP. `FFI.Embeddings` uses them; transport still uses curl. | A13: retain codecs, compare batch boundaries, model/width, partial replies and cost/degradation semantics. Keep product configuration in Lean. |
+| Database | `PQexecParams` remains an external engine reference. No PostgreSQL client implementation identified in the audited VBM library tree or Lean Std. | A12: upstream reusable typed effects with libpq as the foreign boundary. Verify NULL, vector serialization, contention, search path, receipts, rollback and pool cleanup. Product SQL and ownership remain Prospecta decisions. |
+| Time, concurrency and files | Init has IO, processes and files. Std provides Time, Sync and Async. Their presence does not certify local timezone behavior or bounded worker cancellation. | A14: test replacement against clock, DST, path ownership, signal and deadline behavior. Use standard primitives first; share only gaps with a second consumer. |
+| ABI and runtime | `vbm-rt` has freestanding extraction and Python ABI tools. The project currently extracts selected declarations from generated C and manually maintains others. | A08/A09: verify hosted runtime initialization, consuming vs borrowing and symbol closure. Do not import Python tooling. Coordinate missing reusable generation upstream. |
+| Digest, history and scope | `vbm-docstore/v0.1.0` and transitive `vbm-memory` pinned. `FFI.Digest.digestBytes` calls `VbmDocstore.sha256`. Scope symbols are present; that does not prove domain authorization uses them. | A15: preserve optional CAS, existing reverse-delta format, exact bytes, history identity, ACLs and retractions. `VbmDocstore.Store.put` takes a required revision. Check migration compatibility before replacing any path. |
+| Retrieval and chunking | Upstream `VbmRank.Rrf.rrfTerm` uses unweighted `1/(k+rank)` and document IDs. `VbmChunk.Paragraph` partitions contiguous byte ranges. Neither package is pinned here. | A15: preserve weighted per-chunk ranking, tie order, relative cuts, overlapping character offsets and Unicode slice identity. Extend compatible primitives with proofs upstream, then consume and retire local equivalents. |
+
+Reproduce on a build host with `bash scripts/build_core.sh`, `bash scripts/build_serve.sh`, then `bash tests/native_ownership.sh native/build/libprospecta_engine.o`. Object inspection is pre-link evidence. It is not a runtime trace, speed measurement, independent proof replay or proof that every symbol survives final linking.

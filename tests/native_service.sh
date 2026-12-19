@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 server=$work/prospecta-serve
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_serve.sh "$server"
+bash tests/native_ownership.sh "$work/libprospecta_engine.o"
 [[ -s $server && $(stat -c %s "$server") -lt 16777216 ]]
 ldd "$server" > "$work/links"
 if grep -Ei 'python|libleanshared|libprospecta_core|not found' "$work/links"; then exit 1; fi
