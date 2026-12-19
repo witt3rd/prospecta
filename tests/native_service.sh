@@ -38,6 +38,13 @@ for invalid_panel in '' '## Q1\nmissing gold' '## Q1\ngold: only.md' '## A\nx\ng
     env -i DATABASE_URL=unused "$cli" eval "$work/questions" >"$work/out" 2>&1 || rc=$?
     [[ $rc == 4 ]]
 done
+[[ $(env -i "$cli" import hindsight --help) == *'--source-model'* ]]
+for bad in '--batch 0' '--all-banks --hindsight-bank sample'; do
+    rc=0
+    env -i DATABASE_URL=unused "$cli" import hindsight --source-model sample $bad >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 1 ]]
+    grep -Eq 'invalid batch|choose one source' "$work/out"
+done
 for op in init backup restore; do
     [[ $(env -i "$cli" "$op" --help) == *"prospecta-cli $op"* ]]
     rc=0

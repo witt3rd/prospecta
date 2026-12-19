@@ -3,6 +3,7 @@
 #include "cli_http.h"
 #include "engine.h"
 #include "pg_pool.h"
+#include "pg_session.h"
 #include <lean/lean.h>
 #include "cli_exports.h"
 #include "cli_migrate.h"
@@ -46,6 +47,7 @@ static void print_usage(FILE *out) {
         "Commands:\n"
         "  health                 Check database + embedder; non-zero if down\n"
         "  sync-docs              Sync a local tree to versioned documents\n"
+        "  import hindsight       Import from a read-only PostgreSQL snapshot\n"
         "  eval QUESTIONS.md      Measure retrieval on a local question panel\n"
         "  sweep                  Refresh local Markdown once or on a schedule\n"
         "  index                  Index local Markdown snapshots\n"
@@ -210,7 +212,7 @@ static bool parse_global_opt(
 }
 
 /* Lean chooses a command or a service path, never both. No transport fallback. */
-typedef struct { engine_host_t engine; const cli_globals_t *globals; } local_client_t;
+typedef struct { engine_host_t engine; const cli_globals_t *globals; PGconn *input; } local_client_t;
 
 static lean_object *receipt(int code, const char *body) {
     lean_object *pair = lean_alloc_ctor(0, 2, 0);
@@ -222,6 +224,11 @@ static lean_object *receipt(int code, const char *body) {
 lean_object *prospecta_cli_invoke(size_t handle, lean_object *op, lean_object *body) {
     local_client_t *c = (local_client_t *)handle;
     const char *target = lean_string_cstr(op), *payload = lean_string_cstr(body);
+    if (!strcmp(target, "input.open")) {
+        if (c->input) return receipt(409, "input already configured");
+        c->input = connect_with_timeout(payload, NULL, 0, 10000u, NULL);
+        return receipt(c->input ? 200 : 503, "");
+    }
     if (!strcmp(target, "schema.migrate") || !strcmp(target, "schema.migrate-only")) {
         prospecta_pg_migrate_config_t cfg = {.conninfo = c->globals->database_url,
             .schema = c->globals->schema, .migrations_dir = payload,
@@ -254,7 +261,7 @@ lean_object *prospecta_cli_invoke(size_t handle, lean_object *op, lean_object *b
         if (!prospecta_embed_from_env(&c->engine.embed)) return receipt(0, "invalid embedding configuration");
     }
     char *reply = NULL;
-    int code = prospecta_engine_run(&c->engine, target, c->globals->bank_id,
+    int code = prospecta_engine_run_input(&c->engine, c->input, target, c->globals->bank_id,
         payload, lean_string_size(body) - 1, &reply);
     lean_object *result = receipt(code, reply);
     free(reply);
@@ -281,6 +288,7 @@ static int local_cli(const cli_globals_t *g, int argc, char **argv) {
     lean_object *res = prospecta_cli_run((size_t)&c, lean_mk_string(g->bank_id), args, env);
     int code = lean_io_result_is_ok(res) ? (int)lean_unbox_uint32(lean_io_result_get_value(res)) : 2;
     lean_dec(res);
+    if (c.input) PQfinish(c.input);
     prospecta_embed_client_destroy(c.engine.embed);
     if (c.engine.pool) prospecta_pg_pool_destroy(c.engine.pool);
     return code;
@@ -322,7 +330,7 @@ int main(int argc, char **argv) {
     const char *cmd = argv[cmd_idx];
     if (!globals.bank_id) globals.bank_id = !strcmp(cmd, "init") ? "default" : DEFAULT_BANK_ID;
 
-    if (!strcmp(cmd, "eval") || !strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
+    if (!strcmp(cmd, "import") || !strcmp(cmd, "eval") || !strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
         !strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
         !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sweep") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
         !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {

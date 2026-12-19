@@ -63,4 +63,18 @@ docker exec "$web" prospecta-cli backup /tmp/check.sql
 docker exec -e DATABASE_URL=postgresql://postgres@db/fresh_copy "$web" prospecta-cli restore /tmp/check.sql
 docker exec -e DATABASE_URL=postgresql://postgres@db/fresh_copy "$web" prospecta-cli --bank trial stats --local --bank-only --accounting --json |
     jq -e '.counters.documents == 1 and .counters.sweep_passes == 1 and .accounting.by_status.verified == 1'
-echo "native image: healthy, $count migrations replayed, revisions and accounting restored without Python"
+# A minimal source has no optional record or graph tables and no provider.
+docker exec "$pg" createdb -U postgres source_copy
+docker exec -i "$pg" psql -Xq -v ON_ERROR_STOP=1 -U postgres source_copy <<'SQL'
+CREATE EXTENSION vector;
+CREATE TABLE banks(bank_id text PRIMARY KEY, mission text);
+INSERT INTO banks VALUES ('sample','fixture');
+CREATE TABLE memory_units(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),bank_id text,text text,
+  embedding vector,tags varchar[],fact_type text,created_at timestamptz,updated_at timestamptz);
+INSERT INTO memory_units(bank_id,text,embedding,fact_type,created_at,updated_at)
+ VALUES ('sample','Copper light','[1,0,0]','world',now(),now());
+SQL
+docker exec -e PROSPECTA_HINDSIGHT_URL=postgresql://postgres@db/source_copy "$web" \
+    prospecta-cli --bank imported import hindsight --source-model fixture --json |
+    jq -e '.[0] | .tables.memory_units.imported==1 and .embeddings.carried==1 and (.missing_tables|length)==20'
+echo "native image: healthy, $count migrations replayed, restored and imported without Python"

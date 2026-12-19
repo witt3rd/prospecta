@@ -102,7 +102,7 @@ static program_t *provider_step(program_t *p, const jmin_val_t *effect, bool sen
 /* Each child is a compiler-created continuation, never an operation from
  * user JSON. All child closures are marked shared before starting threads.
  * Each slot has one writer; results are joined in input order. */
-static int drive(const engine_host_t *, program_t *, char **, bool, bool *, uint64_t);
+static int drive(const engine_host_t *, program_t *, char **, bool, bool *, uint64_t, PGconn *);
 
 typedef struct {
     const engine_host_t *host;
@@ -119,7 +119,7 @@ static void *worker(void *data) {
         size_t i = atomic_fetch_add(&g->cursor, 1);
         if (i >= g->count) return NULL;
         char *reply = NULL;
-        int status = drive(g->host, g->jobs[i], &reply, false, NULL, g->end);
+        int status = drive(g->host, g->jobs[i], &reply, false, NULL, g->end, NULL);
         bool expired = g->end && monotonic_ms() >= g->end;
         g->cells[i*2] = expired ? "late" : status == 200 ? "ok" : "failed";
         if (!expired && status == 200) g->cells[i*2+1] = reply;
@@ -167,11 +167,18 @@ int prospecta_engine_run(const engine_host_t *host, const char *op, const char *
 int prospecta_engine_run_ex(const engine_host_t *host, const char *op, const char *bank,
                             const void *bytes, size_t length, char **body, bool attested, bool *structured) {
     program_t *p = engine_start(op, bank, bytes, length, host->dimension, host->embed != NULL);
-    return drive(host, p, body, attested, structured, 0);
+    return drive(host, p, body, attested, structured, 0, NULL);
+}
+
+int prospecta_engine_run_input(const engine_host_t *host, PGconn *input, const char *op,
+                               const char *bank, const void *bytes, size_t length, char **body) {
+    if (input && (input == host->borrowed || PQtransactionStatus(input) != PQTRANS_IDLE)) return 400;
+    program_t *p = engine_start(op, bank, bytes, length, host->dimension, host->embed != NULL);
+    return drive(host, p, body, false, NULL, 0, input);
 }
 
 static int drive(const engine_host_t *host, program_t *p, char **body, bool attested,
-                 bool *structured, uint64_t end) {
+                 bool *structured, uint64_t end, PGconn *input) {
     if (structured) *structured = false;
     *body = NULL;
     int code = 500;
@@ -190,6 +197,9 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
             const char *result = jmin_obj_get_str(effect, "body", NULL);
             if (result && (*body = strdup(result))) code = (int)jmin_obj_get_i64(effect, "status", 500);
             stop = true;
+        } else if (!strcmp(kind, "input_sql")) {
+            p = input ? sql_step(p, input, text, jmin_obj_get(effect, "params"), NULL)
+                            : engine_advance(p, false, "", NULL, 0, 0, 0);
         } else if (!strcmp(kind, "sql")) {
             if (!conn && (!host->pool || prospecta_pg_pool_acquire_for(host->pool, &conn, budget) != PROSPECTA_PG_POOL_OK || !conn)) {
                 code = 503;

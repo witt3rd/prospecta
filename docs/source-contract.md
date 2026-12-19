@@ -246,7 +246,10 @@ Invalid arguments exit 4, forbidden/missing/conflicting resources exit 3, and op
 uses the compiled [evaluation command](eval.md), not the HTTP service. It requires
 `DATABASE_URL` and applies the same recall permission checks as search.
 
-**Remaining legacy commands:**
+`prospecta-cli --bank ID import hindsight` uses a dedicated read-only PostgreSQL source
+and the compiled [import command](import-hindsight.md). It is not a service route.
+
+**Remaining legacy command:**
 
 - `prospecta migrate-bank --source-bank <bank> [--target-bank <bank>] ...` (validates both source and resolved target bank IDs via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict`, `PermissionError`, or unknown bank, and `2` on unexpected errors)
 

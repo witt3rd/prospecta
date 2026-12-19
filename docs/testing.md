@@ -36,6 +36,12 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`bash scripts/build_cli.sh && bash tests/native_import.sh` checks the Hindsight adapter against
+synthetic pgvector databases and a loopback embedding fixture. It uses the same tools as
+`tests/native_files.sh`. The reader cannot read the webhook payload column. The test covers
+row accounting, duplicate text, timestamps, edges, embedding fallback, rollback, concurrent
+bank binding and replay. `tests/native_image.sh` also imports without Python or a provider.
+
 ## Read-only document integrity check
 
 With the target connection and schema search path set, run `psql -X -f scripts/audit_docs.sql`.

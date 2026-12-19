@@ -53,7 +53,6 @@ def _ensure_cli_importable():
 _ensure_cli_importable()
 
 import prospecta._embed_migrate as embed_migrate  # noqa: E402
-from prospecta.cli import _common  # noqa: E402
 from prospecta.cli import bank as cli_bank  # noqa: E402
 from prospecta.cli.__main__ import main  # noqa: E402
 from prospecta.memory import BankConfigConflict  # noqa: E402

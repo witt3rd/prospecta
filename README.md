@@ -158,7 +158,7 @@ prospecta-cli search --local "query" [--limit N] [--depth standard|deep] [--incl
 prospecta-cli eval questions.md [--ablate]   # score recall; docs/eval.md
 prospecta-cli feedback --local --document-id UUID --signal used|harmful|superseded|... [--context JSON]
 prospecta-cli dream --local [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
-prospecta import hindsight postgres://...   # docs/import-hindsight.md
+prospecta-cli --bank archive import hindsight --source-model MODEL_ID  # docs/import-hindsight.md
 prospecta-cli sweep ./corpus --watch     # run separately; omit --watch for one pass
 prospecta-cli stats --local [--bank-only] [--accounting] [--json]
 prospecta-cli health                         # database + embedder; non-zero if down

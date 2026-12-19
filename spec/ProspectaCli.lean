@@ -4,6 +4,7 @@ public import ProspectaCli.Database
 public import ProspectaCli.Backup
 public import ProspectaCli.Sweep
 public import ProspectaCli.Evaluate
+public import ProspectaCli.Import
 
 /-! Local client only. Paths come from argv, never from the command dispatcher.
     One file snapshot at a time; the engine, not this client, owns persistence. -/
@@ -140,6 +141,7 @@ def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 
     return ← MemoryCli.health invoke bank env[1]! (args.contains "--json")
   if ["retain","search","dream"].contains cmd then
     return ← MemoryCli.run invoke bank cmd args.toList.tail connected
+  if cmd == "import" then return ← ImportCli.run invoke bank args.toList.tail connected
   if cmd == "eval" then return ← EvalCli.run invoke args.toList.tail connected
   if cmd == "sweep" then
     if args.contains "--help" || args.contains "-h" then

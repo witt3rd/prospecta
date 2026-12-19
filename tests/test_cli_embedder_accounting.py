@@ -3,7 +3,6 @@ from __future__ import annotations
 
 
 from prospecta._llmutil import accepts_model, llm_call_record, llm_text
-from prospecta.cli import _common
 from prospecta.stages import LLMResult
 
 
@@ -11,16 +10,6 @@ def test_memory_importable_from_package():
     from prospecta import Memory
     from prospecta.memory import Memory as M2
     assert Memory is M2
-
-
-def test_resolve_embedder_passes_dimensions(monkeypatch):
-    from prospecta import defaults
-    seen = {}
-    monkeypatch.setattr(defaults, "make_default_embedder",
-                        lambda **kw: seen.update(kw) or (lambda t: [[0.0]]))
-    monkeypatch.delenv("PROSPECTA_EMBEDDER", raising=False)
-    _common._resolve_embedder(1536)
-    assert seen == {"dimensions": 1536}
 
 
 def test_default_embedder_is_large_1536(monkeypatch):
@@ -37,17 +26,6 @@ def test_default_embedder_is_large_1536(monkeypatch):
     assert got["model"] == "openai/text-embedding-3-large" and got["dimensions"] == 1536
     make_default_embedder(dimensions=3072)(["x"])
     assert got["dimensions"] == 3072
-
-
-def test_stage_kwargs_need_key(monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("PROSPECTA_JEV", raising=False)
-    assert _common._stage_kwargs() == {}
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-real")
-    kw = _common._stage_kwargs()
-    assert set(kw) == {"synth_llm", "rerank_transport", "jev"}      # never a linker: it was removed
-    monkeypatch.setenv("PROSPECTA_JEV", "off")
-    assert "jev" not in _common._stage_kwargs()
 
 
 def _accounted(text):

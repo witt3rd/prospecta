@@ -59,9 +59,10 @@ it takes 0.25 s. Adding it to an existing database rewrites the table: see the `
 
 ## Importers
 
-`prospecta import hindsight` carries each unit as one chunk row (its vector verbatim when the width
-matches, else re-embedded) and keeps everything else as inert records; re-running adds nothing. A bank an
-import creates gets the new-bank defaults. *Evidence:* [`docs/import-hindsight.md`](../../docs/import-hindsight.md).
+`prospecta-cli import hindsight` preserves each unit as one chunk. Explicitly confirm the
+source model before carrying vectors: equal widths alone do not establish compatibility.
+Only `--reembed` permits sending text to an embedding provider. Re-run the same snapshot
+to retry failures. *Evidence:* [`docs/import-hindsight.md`](../../docs/import-hindsight.md).
 `SourceIndexer` indexes a host's records in place from views and keeps no text beyond the chunks
 ([`docs/source-contract.md`](../../docs/source-contract.md)).
 

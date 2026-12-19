@@ -43,19 +43,6 @@ def _build_parser() -> argparse.ArgumentParser:
     mb.add_argument("--batch-size", type=int, default=128)
     mb.add_argument("--max-documents", type=int, default=None)
 
-    # ---- import ---------------------------------------------------------
-    im = sub.add_parser("import", help="Import memories from another system")
-    im_sub = im.add_subparsers(dest="import_kind", required=True)
-    hs = im_sub.add_parser(
-        "hindsight", help="Import a Hindsight bank from a Postgres holding its schema")
-    hs.add_argument("source", help="postgres:// URL of the (restored) Hindsight database")
-    hs.add_argument("--hindsight-bank", default=None,
-                    help="Hindsight bank id (default: the only one); lands in --bank")
-    hs.add_argument("--all-banks", action="store_true",
-                    help="Import every Hindsight bank into a same-named prospecta bank")
-    hs.add_argument("--batch", type=int, default=1000, help="Rows per batch (default 1000)")
-    hs.add_argument("--json", action="store_true", help="Emit report as JSON")
-
     return parser
 
 
@@ -67,9 +54,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)
-    if args.command == "import":
-        from prospecta.cli.import_ import cmd_import
-        return cmd_import(args)
     return 1
 
 

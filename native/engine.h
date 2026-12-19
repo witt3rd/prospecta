@@ -23,6 +23,12 @@ typedef struct {
     uint32_t dimension;
 } engine_host_t;
 
+/* Optional second, dedicated input session. Caller must close it on return.
+ * Never inherited by HTTP routes or parallel jobs. */
+int prospecta_engine_run_input(const engine_host_t *host, struct pg_conn *input,
+                               const char *op, const char *bank, const void *bytes,
+                               size_t length, char **body);
+
 /* Trusted service attestation is supplied by the host, never command data.
  * A structured failure has a JSON body even when the status is not 200. */
 int prospecta_engine_run_ex(const engine_host_t *host, const char *op, const char *bank,

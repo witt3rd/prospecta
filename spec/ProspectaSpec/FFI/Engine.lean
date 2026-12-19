@@ -16,6 +16,8 @@ public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) 
 private def instruction : Program → Value
   | .done r => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber r.status)),
                      ("body", .str r.body)]
+  | .inputSql s params _ => .obj [("op", .str "input_sql"), ("text", .str s),
+      ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
   | .sql s params _ => .obj [("op", .str "sql"), ("text", .str s),
       ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
   | .structured code body => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber code)),
@@ -54,7 +56,7 @@ public def inspectCommand (p : Program) : View :=
 public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bool) (dim : UInt32) : Program :=
   match p with
   | .migrations next => next (if success then some rows else none)
-  | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
+  | .inputSql _ _ next | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
   | .structured code body => .structured code body
   | .sources next =>
     let field := fun (i : Nat) => (rows[0]?.bind fun row => row[i]?.join).getD ""

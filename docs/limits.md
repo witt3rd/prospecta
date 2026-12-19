@@ -20,7 +20,7 @@ removed graph, linker, reader / hop and BM25 code are in git history.
 | Chunk size / overlap | `_retain.py` `CHUNK_MAX_CHARS` 1000, `CHUNK_OVERLAP_CHARS` 100; `index_directory(chunk_size=1000, chunk_overlap=200)` | | sized for the embedder window and precise retrieval; **not a clip**: the whole text is kept as chunks | design |
 | Embedding dimension | `banks.embedding_dim` | 1536 for the default embedder | `text-embedding-3-large` cut to 1536 (pgvector's HNSW limit is 2000); fixed per bank at creation | physical |
 | Embedding batch | `_embed_migrate.py` `BATCH_SIZE` | 128 | provider batch efficiency; no effect on content | ours-config |
-| Import batch | `prospecta import hindsight --batch` | 1000 | rows per transaction | ours-config |
+| Import batch | `prospecta-cli import hindsight --batch` | 1000 | rows per transaction | ours-config |
 | Date parse `[:10]` | `_filters.py` | 10 characters | an ISO date is 10 characters | format |
 
 ## Stage 1 (the `hybrid_chunk` channel)

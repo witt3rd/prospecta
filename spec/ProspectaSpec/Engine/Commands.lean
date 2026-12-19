@@ -5,6 +5,7 @@ public import ProspectaSpec.Engine.Sweep
 public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Stats
 public import ProspectaSpec.Engine.Health
+public import ProspectaSpec.Engine.Hindsight
 public import ProspectaSpec.Engine.Evaluate
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -121,6 +122,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   match op with
   | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
   | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
+  | "import.hindsight" => return .builder (Hindsight.run (← Hindsight.decode (← validateBank bank) (body ())))
   | "eval.run" => return .builder (Evaluate.run (← Evaluate.decode (← validateBank bank) (body ())))
   | "health" =>
     let schema ← optionalText (body ()) "schema"

@@ -16,7 +16,6 @@ import pytest
 
 from prospecta import bank_defaults
 from prospecta.channels import validate_channel_config
-from prospecta.cli import _common
 from prospecta.memory import Memory
 from prospecta.stages import (
     RERANKER_MODEL, CrossEncoderReranker, build_reranker, resolve_reranker_model, validate_recall_config,

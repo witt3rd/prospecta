@@ -44,6 +44,7 @@ inductive Program where
   | done (reply : Reply)
   | sql (text : String) (params : List Cell) (next : Option Result → Program)
   | structured (status : Nat) (json : String)
+  | inputSql (text : String) (params : List Cell) (next : Option Result → Program)
   | migrations (next : Option (Array Row) → Program)
   | sources (next : String → String → String → Program)
   | archive (next : Bool → String → Program)
