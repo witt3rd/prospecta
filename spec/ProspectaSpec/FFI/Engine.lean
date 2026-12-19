@@ -138,7 +138,7 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
     next ⟨dim.toNat, elapsed, if success then some tag else none⟩
   | .sleep _ next => next ()
   | .elapsed next => next dim.toNat
-  | .parallel _ _ _ next => next rows
+  | .parallel _ _ _ next => next (if success then rows else #[])
   | .dimension _ next => next (if success then some dim.toNat else none)
   | .done r => .done r
 

@@ -171,8 +171,8 @@ theorem child_scope (p : Expansion.Plan) (s : Expand.SearchSpec) :
 
 -- A failed or malformed join must not become an authoritative empty result.
 theorem missing_results_degrade (p : Expansion.Plan) (specs : List Expand.SearchSpec)
-    (issues : List String) (rows : Array Row) (h : rows.size ≠ specs.length) :
-    Expansion.joined p specs issues rows = Expansion.degraded "parallel_search_unavailable" := by
+    (issues : List Expansion.Issue) (rows : Array Row) (h : rows.size ≠ specs.length) :
+    Expansion.joined p specs issues rows = Expansion.degraded .parallel := by
   simp [Expansion.joined, h]
 
 -- PRINCIPLES.md P24: a caller must not widen visibility through the

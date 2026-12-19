@@ -142,6 +142,12 @@ retry, resume, verification without a provider, target conflicts, rollback after
 chunk failure, a visibility change during embedding and source isolation. It uses
 the same tools as `tests/native_files.sh`.
 
+`tests/RecallContract.lean` drives the real parallel join with synthetic receipts. The same
+payload must be accepted on success and rejected on failure. It checks mixed completion,
+deadline attribution, unknown issue codes, missing batches and publication refusal after
+policy or evidence changes. `tests/native_consumer.sh` exercises skipped, partial and incomplete
+replies; the HTTPS archive rehearsal distinguishes successful evidence from a clean empty result.
+
 `tests/AnswerContract.lean` runs under the service gate. It checks healthy and degraded
 abstention, invalid claims mixed with valid ones, and no model effect for empty evidence.
 `tests/native_archive_dream.sh` also runs `tests/fixtures/answer-contract.sh` against a

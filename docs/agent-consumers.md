@@ -31,7 +31,9 @@ through a wheel installed in a separate environment. Neither test imports the le
 | Automatic recall | `/expand` | A missing query writer is reported, fallback still produces cited evidence, `excluded_sources` removes it |
 
 Rank and synthesis fixtures check protocol and evidence binding, not relevance or entailment.
-An HTTP success can still carry unavailable or degraded results. A transport failure is not
+For automatic recall, use the [outcome contract](recall-stages.md#standalone-engine-automatic-recall)
+to distinguish a clean miss from incomplete, late or withheld results. Do not infer a clean
+miss from an empty block. An HTTP success can still carry unavailable or degraded results. A transport failure is not
 an empty successful search. Never log the raw response as a diagnostic.
 
 ## Remaining Hermes dependencies

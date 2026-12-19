@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `notes.expand` and `POST /expand` now report `outcome`, failed search indices and per-search
+  fallbacks. Only well-formed successful worker receipts contribute evidence. Policy denial
+  and failed final rechecks retain 403/503 and now return structured `withheld` replies.
+
 - `/ask` no longer reports a clean `not in memory` when semantic retrieval failed and
   synthesis returned no supported claims from the remaining lexical evidence. It reports
   `unavailable` with a null answer. The evaluator no longer scores that outcome as abstention.

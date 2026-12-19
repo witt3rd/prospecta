@@ -180,7 +180,29 @@ Chat gating uses the opt-in `PROSPECTA_DECISION_URL`. Tasks bypass the gate. For
 `PROSPECTA_QUERY_WRITER_API_KEY`. Enabling these transports sends the prompt and, for chat, the previous
 assistant turn to the configured providers. A missing or failed gate allows expansion. A missing or failed
 writer uses one prompt search; a reply filtered down to no usable terms or queries skips recall. Inspect
-`skipped_reason`, `fallbacks`, `late` and `deadline_hit`. Provider errors are not proof of no matches.
+`skipped_reason`, `fallbacks`, `failed`, `late` and `deadline_hit`. Provider errors are not proof of no matches.
+
+Use **`outcome`**, not the length of `items`, to interpret `notes.expand` and `POST /expand`:
+
+| Outcome | Meaning |
+|---|---|
+| `skipped` | No search ran: `empty_prompt`, `gate` or `no_terms`. A gate or writer may have run. |
+| `empty` | At least one search completed, with no fallback or late slot, and no selected evidence. This is a scoped result, not proof of absence. |
+| `evidence` | Selected evidence passed final revalidation without a reported fallback or late slot. |
+| `partial` | Usable, revalidated evidence with at least one fallback, failed search or late slot. |
+| `incomplete` | A search completed but no evidence survived and the run was degraded. Do not report a clean miss. |
+| `unavailable` | Preparation or fan-out failed, or no search completed and no deadline was reported. |
+| `deadline` | No search completed and at least one search missed the deadline. Check `failed` for other failures. |
+| `withheld` | Policy denied recall (403), or authorization or evidence could not be reconfirmed (503). No candidate payload, query or citation is returned. |
+
+The first seven retain the existing HTTP 200 envelope (`status: ok` means the request was handled).
+`searches` lists completed searches with their original one-based `index` and individual `fallbacks`.
+`failed` and `late` list slot indices, not renumbered successes. A missing batch receipt may have no
+usable indices. A worker failure alone does not reveal its cause. `deadline_hit` remains true when
+some searches were late but others completed. `dropped` counts intentional display-budget omissions,
+not failed searches. Withheld replies keep the HTTP error code and `error` field; the direct command
+returns the structured refusal as JSON. Other validation, transport and database errors may lack an
+outcome and must not be interpreted as `empty`.
 
 The server runs child searches concurrently up to the configured concurrency and pool size. A caller
 supplying only a borrowed connection runs them serially. `deadline` is in seconds; the default is 7.

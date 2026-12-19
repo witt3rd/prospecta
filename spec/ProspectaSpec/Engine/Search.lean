@@ -95,13 +95,15 @@ def recheckSql := "SELECT count(*)" ++ Postgres.scope ++ r#" AND EXISTS (
 def witness (row : Row) : Value :=
   .arr ([0,1,2,4,5,6].map fun i => ((row[i]?.join).map Value.str).getD .null)
 
-def recheck (r : Request) (rows : Array Row) (next : Unit → Program) : Program :=
-  let stale := finish (failure "evidence changed during retrieval" 503)
+def recheckWith (r : Request) (rows : Array Row) (stale : Program) (next : Unit → Program) : Program :=
   let args : List Cell := [r.bank, jsonText (.arr (rows.toList.map witness)), r.lo, r.hi, r.excluded,
     toString r.superseded, r.scope]
   .sql recheckSql args fun result => match result.map (·.rows) with
     | some #[#[some n]] => if n.toNat? == some rows.size then next () else stale
     | _ => stale
+
+def recheck (r : Request) (rows : Array Row) : (Unit → Program) → Program :=
+  recheckWith r rows (finish (failure "evidence changed during retrieval" 503))
 
 def guarded (r : Request) (rows : Array Row) : Remote := fun service payload timeout resume =>
   query "ROLLBACK" [] "failed to close retrieval" fun _ =>

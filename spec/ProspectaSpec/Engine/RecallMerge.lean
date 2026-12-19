@@ -1,5 +1,5 @@
 module
-public import ProspectaSpec.Engine.Expansion
+public import ProspectaSpec.Engine.RecallOutcome
 public import ProspectaSpec.Dream.Snapshot
 
 namespace ProspectaSpec.Engine.Expansion
@@ -16,9 +16,11 @@ def pack (p : Plan) (rows : Array Row) (hits : List Hit) (semantic : Bool) (fail
     let row ← rows.find? (fun r => r[0]?.join == some h.itemId)
     return Value.arr [.arr (row.toList.map (fun col => (col.map Value.str).getD .null)),
       (h.relevance.map Value.num).getD .null]
-  let reasons := (if semantic then [Answer.Failure.semantic.code] else []) ++
-    (if fallback then [failure.elim "rerank_disabled" Rerank.Fallback.code] else [])
-  return Search.finish ⟨200, jsonText (.obj [("items", .arr items), ("fallbacks", .arr (reasons.map Value.str))])⟩
+  if items.length != selected.length then return Search.finish (Engine.failure "missing evidence row" 503)
+  let reasons : List Issue := (if semantic then [.semantic] else []) ++
+    (if fallback then [failure.elim .disabled Issue.rerank] else [])
+  return Search.finish ⟨200, jsonText (.obj [("items", .arr items),
+    ("fallbacks", .arr (reasons.map fun issue => .str issue.code))])⟩
 
 def restrict (p : Plan) (spec : SearchSpec) : Search.Request :=
   let ownWindow := spec.dateFrom.isSome || spec.dateTo.isSome
@@ -40,20 +42,27 @@ structure Run where
   index : Nat
   spec : SearchSpec
   items : List (Hit × Row)
-  fallbacks : List String
+  fallbacks : List Issue
 
 def unpack (index : Nat) (spec : SearchSpec) (body : String) : Option Run := do
   let .ok v := parseFast body.toUTF8 | none
+  let .obj fields := v | none
+  guard (fields.length == 2)
   let .arr xs := get v "items" | none
   let .arr reasons := get v "fallbacks" | none
+  let issues ← reasons.mapM childIssue
   let mut items := #[]
   for x in xs do
     let .arr [.arr cells, score] := x | none
+    guard (cells.all fun cell => isNull cell || (str? cell).isSome)
     let row := (cells.map str?).toArray
     let some [h] := FFI.Lookup.hits #[row] | none
-    let relevance := match score with | .num n => some n | _ => none
+    let relevance ← match score with
+      | .null => some none
+      | .num n => if (Rerank.score n).isSome then some (some n) else none
+      | _ => none
     items := items.push ({h with relevance}, row)
-  return ⟨index, spec, items.toList, reasons.filterMap str?⟩
+  return ⟨index, spec, items.toList, issues⟩
 
 def candidate (h : Hit) : MergeRecordInput :=
   { documentId := h.document, itemId := some h.itemId, source := h.source, originalChunk := h.content,
@@ -61,6 +70,7 @@ def candidate (h : Hit) : MergeRecordInput :=
     hasExactSnippet := h.snippet.isSome }
 
 def searchJson (r : Run) : Value := .obj [("index", num r.index), ("query", .str r.spec.query),
+  ("fallbacks", .arr (r.fallbacks.map fun issue => .str issue.code)),
   ("terms", .arr (r.spec.terms.map Value.str)), ("date_from", (r.spec.dateFrom.map Value.str).getD .null),
   ("date_to", (r.spec.dateTo.map Value.str).getD .null)]
 
@@ -70,13 +80,18 @@ def itemJson (h : Hit) (m : MergedAcc) : Value := .obj ([("source", Value.str h.
   ("collapsed_ids", .arr (m.collapsed.map fun x => .str x.1)),
   ("collapsed_sources", .arr ((m.collapsed.map Prod.snd).eraseDups.map Value.str))] ++ FFI.Lookup.common h)
 
-def response (runs : List Run) (items : List Value) (block : String) (issues : List String)
-    (skip : Cell := none) (late : List Nat := []) (dropped := 0) : Reply :=
-  ⟨200, jsonText (.obj [("status", .str "ok"), ("skipped", .bool skip.isSome),
-    ("skipped_reason", (skip.map Value.str).getD .null), ("searches", .arr (runs.map searchJson)),
+def response (runs : List Run) (items : List Value) (block : String) (issues : List Issue)
+    (skip : Option Skip := none) (late : List Nat := []) (dropped := 0) : Reply :=
+  let outcome := classify skip.isSome (!runs.isEmpty) (!items.isEmpty) (!issues.isEmpty) (!late.isEmpty)
+  let failed := issues.filterMap fun issue => match issue with
+    | .searchFailed i => some (num i)
+    | _ => none
+  ⟨200, jsonText (.obj [("status", .str "ok"), ("outcome", .str outcome.code), ("skipped", .bool skip.isSome),
+    ("skipped_reason", skip.elim .null (fun s => .str s.code)), ("searches", .arr (runs.map searchJson)),
     ("queries", .arr (runs.map fun r => .str r.spec.query)), ("items", .arr items), ("block", .str block),
-    ("dropped", num dropped), ("degraded", .bool (!issues.isEmpty || !late.isEmpty)),
-    ("late", .arr (late.map num)), ("deadline_hit", .bool (!late.isEmpty)), ("fallbacks", .arr (issues.map Value.str))])⟩
+    ("dropped", num dropped), ("degraded", .bool (!issues.isEmpty || !late.isEmpty || (skip.isNone && runs.isEmpty))),
+    ("failed", .arr failed), ("late", .arr (late.map num)), ("deadline_hit", .bool (!late.isEmpty)),
+    ("fallbacks", .arr ((issues.map Issue.code).eraseDups.map Value.str))])⟩
 
 def describe (r : Run) :=
   let terms := if r.spec.terms.isEmpty then "" else " | terms: " ++ String.intercalate ", " r.spec.terms
@@ -84,7 +99,7 @@ def describe (r : Run) :=
     " | dates: " ++ r.spec.dateFrom.getD "..." ++ " to " ++ r.spec.dateTo.getD "..."
   header (s!"({r.index}) {r.spec.query}" ++ terms ++ date)
 
-def render (p : Plan) (runs : List Run) (issues : List String) (late : List Nat) (merged : List MergedAcc) : Reply := Id.run do
+def render (p : Plan) (runs : List Run) (issues : List Issue) (late : List Nat) (merged : List MergedAcc) : Reply := Id.run do
   let all := runs.flatMap (fun r => r.items.map Prod.fst)
   let winners := merged.filterMap fun m => do
     let h ← all.find? (fun hit => candidate hit == m.item)
@@ -118,7 +133,7 @@ def vectors (rows : Array Row) : Option (List (String × List Int)) := do
     let .ok (some vec) := Dream.Snapshot.embedding (some raw) | none
     return (key,vec)
 
-def merge (p : Plan) (runs : List Run) (issues : List String) (late : List Nat) : Program := Id.run do
+def merge (p : Plan) (runs : List Run) (issues : List Issue) (late : List Nat) : Program := Id.run do
   let searches := runs.map fun r => (r.index, r.items.map fun pair => candidate pair.1)
   let first := mergeWinners searches
   let ids := first.filterMap (·.item.itemId)
@@ -127,8 +142,8 @@ def merge (p : Plan) (runs : List Run) (issues : List String) (late : List Nat) 
   return .sql "SELECT id::text, embedding::text FROM memory_items WHERE bank_id=$1 AND id=ANY($2::uuid[])" [p.base.bank, pgArray ids] fun result =>
     match result.bind (fun r => vectors r.rows) with
     | some vs => if vs.length == ids.length then done (mergeWinners searches Stages.defaultNearCopyJaccard vs p.cosine) issues
-                 else Search.finish (failure "evidence changed during retrieval" 503)
-    | none => done first (issues ++ ["meaning_vectors_unavailable"])
+                 else rollbackWithheld .evidence
+    | none => done first (issues ++ [.vectors])
 
 end
 end ProspectaSpec.Engine.Expansion

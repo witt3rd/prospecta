@@ -56,9 +56,10 @@ post ask '{"bank":"trial","question":"lantern","sufficiency":false}' | jq -e --a
     .status=="ok" and .answer=="Copper [1]" and .retried==false and .citations[0].document_id==$id and
     .citations[0].snippet=="Copper lantern" and (.rendered|contains("turn:demo:1"))'
 post expand '{"bank":"trial","prompt":"Which lantern?","gate":false}' | jq -e --arg id "$id" '
-    .items[0].document_id==$id and (.block|contains("Copper lantern")) and .degraded and
+    .outcome=="partial" and .items[0].document_id==$id and (.block|contains("Copper lantern")) and .degraded and
     (.fallbacks | index("writer_fallback") != null)'
 post expand '{"bank":"trial","prompt":"Which lantern?","gate":false,"excluded_sources":["turn:demo:1"]}' |
-    jq -e '.items==[] and .block=="" and .skipped==false'
+    jq -e '.outcome=="incomplete" and .items==[] and .block=="" and .skipped==false'
+post expand '{"bank":"trial","prompt":""}' | jq -e '.outcome=="skipped" and .skipped_reason=="empty_prompt"'
 echo 'consumer contract: authentication, replay, scoped retrieval, citations and expansion passed'
 if [[ -z $client ]]; then source tests/fixtures/public-contract.sh; fi

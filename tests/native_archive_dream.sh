@@ -127,6 +127,8 @@ state() {
 get() { curl -q --noproxy '*' -fsS --max-time 10 "http://$addr/$1"; }
 post banks '{"bank_id":"inbox","embedding_dim":3,"profile":"staging","profile_config":{"promote_to":"target"}}' >/dev/null
 get 'banks/profile?bank=in%62ox' | jq -e '.bank_id=="inbox" and .profile=="staging"' >/dev/null
+post expand '{"bank":"inbox","prompt":"Which lantern?"}' 403 |
+    jq -e '.outcome=="withheld" and .error=="recall not allowed" and .items==[] and .block=="" and (has("queries")|not)' >/dev/null
 get banks | jq -e '.banks|any(.bank_id=="inbox")' >/dev/null
 post banks '{"bank_id":"target","embedding_dim":3}' >/dev/null
 post retain '{"bank":"trial","source":"second","content":"Copper lamp"}' >/dev/null
@@ -334,7 +336,9 @@ providers=(
     PROSPECTA_JUDGE_URL="$base/judge" PROSPECTA_JUDGE_MODEL=label-judge PROSPECTA_JUDGE_API_KEY=key-judge
 )
 start "$current" "${providers[@]}" "${isolated[@]}"
-post expand '{"bank":"routing","prompt":"Which lantern?","gate":true}' | jq -e '.items[0].source=="lamp" and .degraded==false' >/dev/null
+post expand '{"bank":"routing","prompt":"Which lantern?","gate":true}' | jq -e '.outcome=="evidence" and .items[0].source=="lamp" and .degraded==false' >/dev/null
+post expand '{"bank":"routing","prompt":"Which lantern?","gate":false,"excluded_sources":["lamp","tls"]}' |
+    jq -e '.outcome=="empty" and .degraded==false and .items==[] and (.searches|length)>0' >/dev/null
 post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.answer=="Copper [1]"' >/dev/null
 post epochs/put '{"bank":"routing","agent_id":"unit","session_id":"test","epoch_seq":0,"turns":[{"turn_index":0,"role":"user","content":"Copper lantern"}]}' >/dev/null
 post ghost-probe '{"bank":"routing","query":"lantern"}' | jq -e '.citations[0].epoch_seq==0' >/dev/null
