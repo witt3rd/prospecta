@@ -83,9 +83,15 @@ shows the stored config; `channel_config` names `hybrid_chunk`.
   bank once, load, then query. For a bulk load scale the database up first.
 - **Migration `0020` rewrites `memory_items`.** Read `docs/exact-tsv.md` before upgrading a
   database that already holds a bank.
-- **Connections.** One process shares one pool: `PROSPECTA_DB_POOL_MAX` (default 10),
-  `PROSPECTA_DB_POOL_IDLE_SECONDS`, `PROSPECTA_REQUEST_TIMEOUT` (`docs/source-contract.md`).
-  Put PgBouncer in front only for many processes.
+- **Connections.** One service process shares one pool: `PROSPECTA_DB_POOL_MAX` (1–1024, default 10),
+  `PROSPECTA_DB_POOL_IDLE_SECONDS` (1–86400, default 60). `PROSPECTA_REQUEST_TIMEOUT` (1–3600 seconds,
+  default 30) controls pool acquisition and HTTP reads, not PostgreSQL statement timeout or a total
+  request deadline. The service supplies a separate 10-second connection budget. Empty settings use
+  defaults; invalid numeric values fail before migration. Put PgBouncer in front only for many processes.
+- **Service startup.** An empty `PROSPECTA_SCHEMA` is unscoped; invalid explicit schemas are refused.
+  `PROSPECTA_SKIP_MIGRATE=1` is the only skip flag. Otherwise an explicit `PROSPECTA_MIGRATIONS_DIR`
+  takes precedence over `db/migrations` then `/usr/local/share/prospecta/migrations`. If neither
+  default exists and no path was supplied, startup does not migrate. Check the ledger independently.
 - **TLS and secrets.** `DATABASE_URL` holds the password: treat it as a secret. Add
   `?sslmode=require` for any network connection.
 - **Backups.** `prospecta-cli backup` / `restore` (`docs/backup-restore.md`), and your provider's.

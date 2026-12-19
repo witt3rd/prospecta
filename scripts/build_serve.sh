@@ -7,10 +7,11 @@ source "${ROOT_DIR}/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta
 OBJ_DIR="${OUT_DIR}/.serve_obj"
 mkdir -p "$OBJ_DIR"
 
-# The bootstrap must display static help even before initializing the runtime.
-# Only the build copy receives the string literals emitted by Lean.
+# Compile the host with its generated settings binding and static help.
 bootstrap="$OBJ_DIR/prospecta_serve_main.c"
-(cd "$ROOT_DIR/spec" && lake env lean --run ServiceHelp.lean "$NATIVE_DIR/prospecta_serve_main.c") >"$bootstrap"
+(cd "$ROOT_DIR/spec" && lake env lean --run ServiceHelp.lean "$NATIVE_DIR/prospecta_serve_main.c" \
+    .lake/build/ir/ProspectaSpec/FFI/Engine.c) >"$bootstrap"
+CFLAGS+=(-isystem "$(lean --print-prefix)/include")
 
 SRCS=(
   "${NATIVE_DIR}/http_server.c"

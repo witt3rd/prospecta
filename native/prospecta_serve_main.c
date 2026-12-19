@@ -11,9 +11,6 @@
 #include "pg_pool.h"
 #include "prospecta_core.h"
 
-#include <ctype.h>
-#include <errno.h>
-#include <limits.h>
 #include <signal.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -23,15 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-
-#define DEFAULT_BANK_ID "prospecta"
-#define DEFAULT_HOST "127.0.0.1"
-#define DEFAULT_PORT 8080u
-#define DEFAULT_POOL_MAX 10u
-#define DEFAULT_POOL_IDLE_SEC 60u
-#define DEFAULT_REQ_TIMEOUT_SEC 30u
-#define DEFAULT_MIGRATIONS_DIR "db/migrations"
 
 /* One dedicated polling thread. The engine decides whether work is enabled,
  * claims a durable job and fences publication. No request-owned pointers. */
@@ -57,55 +45,6 @@ static void on_signal(int sig) {
     if (g_server != NULL) {
         prospecta_http_server_stop(g_server);
     }
-}
-
-static bool parse_u32_env(const char *name, uint32_t def_val, uint32_t min_val, uint32_t max_val, uint32_t *out) {
-    const char *raw = getenv(name);
-    if (raw == NULL || raw[0] == '\0') {
-        *out = def_val;
-        return true;
-    }
-    if (!isdigit((unsigned char)raw[0])) {
-        return false;
-    }
-    errno = 0;
-    char *end = NULL;
-    unsigned long val = strtoul(raw, &end, 10);
-    if (errno == ERANGE || end == NULL || *end != '\0' || val < min_val || val > max_val) {
-        return false;
-    }
-    *out = (uint32_t)val;
-    return true;
-}
-
-static const char *env_or_default(const char *name, const char *def_val) {
-    const char *raw = getenv(name);
-    if (raw == NULL || raw[0] == '\0') {
-        return def_val;
-    }
-    return raw;
-}
-
-static bool dir_exists(const char *path) {
-    if (path == NULL || path[0] == '\0') {
-        return false;
-    }
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-static const char *resolve_migrations_dir(void) {
-    const char *env_dir = getenv("PROSPECTA_MIGRATIONS_DIR");
-    if (env_dir != NULL && env_dir[0] != '\0') {
-        return env_dir;
-    }
-    if (dir_exists(DEFAULT_MIGRATIONS_DIR)) {
-        return DEFAULT_MIGRATIONS_DIR;
-    }
-    if (dir_exists("/usr/local/share/prospecta/migrations")) {
-        return "/usr/local/share/prospecta/migrations";
-    }
-    return NULL;
 }
 
 static bool run_startup_migrations(const char *database_url, const char *schema, const char *migrations_dir) {
@@ -183,73 +122,16 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    const char *database_url = getenv("DATABASE_URL");
-    if (database_url == NULL || database_url[0] == '\0') {
-        fprintf(stderr, "DATABASE_URL is required\n");
-        return 2;
-    }
-
-    const char *host = env_or_default("PROSPECTA_SERVICE_HOST", DEFAULT_HOST);
-    const char *token = getenv("PROSPECTA_SERVICE_TOKEN");
-    if (token != NULL && token[0] == '\0') {
-        token = NULL;
-    }
-    if (!prospecta_http_is_loopback(host) && token == NULL) {
-        fprintf(stderr, "refusing to listen on a non-loopback address without PROSPECTA_SERVICE_TOKEN\n");
-        return 2;
-    }
-
-    uint32_t port_u32 = DEFAULT_PORT;
-    if (!parse_u32_env("PROSPECTA_SERVICE_PORT", DEFAULT_PORT, 0u, 65535u, &port_u32)) {
-        fprintf(stderr, "invalid PROSPECTA_SERVICE_PORT\n");
-        return 2;
-    }
-
-    uint32_t pool_max = DEFAULT_POOL_MAX;
-    uint32_t pool_idle_sec = DEFAULT_POOL_IDLE_SEC;
-    uint32_t req_timeout_sec = DEFAULT_REQ_TIMEOUT_SEC;
-    if (!parse_u32_env("PROSPECTA_DB_POOL_MAX", DEFAULT_POOL_MAX, 1u, 1024u, &pool_max) ||
-        !parse_u32_env("PROSPECTA_DB_POOL_IDLE_SECONDS", DEFAULT_POOL_IDLE_SEC, 1u, 86400u, &pool_idle_sec) ||
-        !parse_u32_env("PROSPECTA_REQUEST_TIMEOUT", DEFAULT_REQ_TIMEOUT_SEC, 1u, 3600u, &req_timeout_sec)) {
-        fprintf(stderr, "invalid pool/timeout environment configuration\n");
-        return 2;
-    }
-
-    uint32_t embedding_dim = 0u;
-    if (!parse_u32_env("PROSPECTA_EMBEDDING_DIM", 0u, 0u, 65536u, &embedding_dim)) {
-        fprintf(stderr, "invalid PROSPECTA_EMBEDDING_DIM\n");
-        return 2;
-    }
-
     if (prospecta_core_init() != 0) {
         fprintf(stderr, "failed to initialize Lean 4.36 core\n");
         return 1;
     }
 
-    const char *default_bank = env_or_default("PROSPECTA_BANK", DEFAULT_BANK_ID);
-    if (prospecta_source_is_valid_bank_id(default_bank) != 1) {
-        fprintf(stderr, "invalid PROSPECTA_BANK: %s\n", default_bank);
-        return 2;
-    }
-
-    const char *schema = getenv("PROSPECTA_SCHEMA");
-    if (schema != NULL && schema[0] == '\0') {
-        schema = NULL;
-    }
-    if (schema != NULL && !prospecta_pg_pool_validate_schema_name(schema)) {
-        fprintf(stderr, "invalid PROSPECTA_SCHEMA: %s\n", schema);
-        return 2;
-    }
-
-    const char *skip_migrate = getenv("PROSPECTA_SKIP_MIGRATE");
-    if (skip_migrate == NULL || strcmp(skip_migrate, "1") != 0) {
-        const char *migrations_dir = resolve_migrations_dir();
         if (migrations_dir != NULL) {
             if (!run_startup_migrations(database_url, schema, migrations_dir)) {
                 return 1;
             }
         }
-    }
 
     prospecta_pg_pool_config_t pool_cfg = {
         .conninfo = database_url,
@@ -359,7 +241,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "prospecta-serve listening on %s:%u\n", host, (unsigned int)prospecta_http_server_port(srv));
     pthread_t worker;
     engine.embed = embed_client;
-    bool background = getenv("PROSPECTA_DOCS_REINDEX_MODE") != NULL;
     if (background && pthread_create(&worker, NULL, index_worker, &engine) != 0) {
         fprintf(stderr, "cannot start document worker\n");
         g_server = NULL;

@@ -1,6 +1,7 @@
 module
 public import ProspectaCli.Bank
 public import ProspectaSpec.Engine.EmbeddingSettings
+public import ProspectaSpec.Engine.ServiceSettings
 
 namespace ProspectaSpec.DatabaseCli
 open System Engine LeanJson VbmLlm
@@ -44,10 +45,8 @@ def options (init : Bool) (args : List String) : Except String Options := do
 
 def directory (explicit : String) : IO String := do
   if !explicit.isEmpty then return explicit
-  if let some s ← IO.getEnv "PROSPECTA_MIGRATIONS_DIR" then
-    if !s.isEmpty then return s
-  if ← (FilePath.mk "db/migrations").isDir then return "db/migrations"
-  return "/usr/local/share/prospecta/migrations"
+  let path ← ServiceSettings.migrationPath (← ServiceSettings.directory.read) false
+  return path.getD ServiceSettings.installed
 
 def migrate (invoke : BankCli.Invoke) (o : Options) : IO Bool := do
   let dir ← directory o.directory
@@ -70,7 +69,7 @@ def migrate (invoke : BankCli.Invoke) (o : Options) : IO Bool := do
 
 def bootstrap (invoke : BankCli.Invoke) (bank : String) (o : Options) : IO UInt32 := do
   unless SourceContract.isValidBankId bank do IO.eprintln "invalid bank id"; return 4
-  let env := (← IO.getEnv "PROSPECTA_EMBEDDING_DIM").getD ""
+  let env := (← IO.getEnv ServiceSettings.dimension.name).getD ""
   let dim := o.dim.getD (if env.isEmpty then 1536 else env.toNat?.getD 0)
   unless dim > 0 && dim ≤ 4096 do IO.eprintln "invalid embedding dimension"; return 4
   if o.compose then

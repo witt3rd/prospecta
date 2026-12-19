@@ -71,7 +71,24 @@ docker exec "$pg" createdb -U postgres rehearsal
 docker exec -i "$pg" pg_restore -U postgres --exit-on-error --single-transaction -d rehearsal <"$work/fixture.dump"
 url=${url%/*}/rehearsal
 [[ $(sql 'SELECT max(version) FROM prospecta_schema_version') == 26 ]]
-start "$current"
+# Invalid pool settings must fail before a single pending migration runs.
+rc=0
+env -i DATABASE_URL="$url" PROSPECTA_DB_POOL_MAX=1025 PROSPECTA_SERVICE_PORT=0 \
+    timeout 10 "$current" >"$work/invalid" 2>&1 || rc=$?
+[[ $rc == 2 && $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
+# Only literal 1 skips migration. A second schema must not consume the
+# existing public ledger or write through the default public search path.
+start "$current" PROSPECTA_SKIP_MIGRATE=1 PROSPECTA_MIGRATIONS_DIR="$work/missing"
+[[ $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
+start "$current" PROSPECTA_SKIP_MIGRATE=true PROSPECTA_SCHEMA=isolated PROSPECTA_DB_POOL_MAX=1 \
+    PROSPECTA_DB_POOL_IDLE_SECONDS=1 PROSPECTA_REQUEST_TIMEOUT=2 PROSPECTA_BANK=isolated_trial
+[[ $(sql 'SELECT count(*) FROM isolated.prospecta_schema_version') == 28 ]]
+[[ $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
+post banks '{"bank_id":"isolated_trial","embedding_dim":3}' >/dev/null
+post retain '{"source":"isolated","content":"Synthetic isolated entry"}' | jq -e '.status=="created"' >/dev/null
+[[ $(sql "SELECT count(*) FROM isolated.documents WHERE bank_id='isolated_trial'") == 1 ]]
+[[ $(sql "SELECT count(*) FROM public.documents WHERE bank_id='isolated_trial'") == 0 ]]
+start "$current" PROSPECTA_SCHEMA=''
 [[ $(sql 'SELECT count(*) FROM prospecta_schema_version WHERE version IN (27,28)') == 2 ]]
 post epochs/get "$ref" | jq -e '.epoch.skeletal_text|contains("Copper lantern")'
 post ghost-probe "$probe" | jq -e '.degraded and .reason=="archive_probe_unavailable" and .clues==[]'

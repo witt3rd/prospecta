@@ -6,7 +6,7 @@ Read with the [execution inventory](ownership.md). Baseline: Prospecta `5576f49`
 
 `Init/System/IO.lean:958` provides `IO.getEnv : String → BaseIO (Option String)`. It is already used by `ProspectaCli.Database` and `ProspectaCli.Import`. On the pinned compiler an exported `String → BaseIO String` probe produced a single-argument C export calling `lean_io_getenv` directly. This is evidence for that probe, not a general ABI promise. No general-purpose setting registry is needed upstream to read a variable.
 
-At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `native/engine.c:drive`; `native/prospecta_serve_main.c:print_usage` repeated the name. Both are now removed. [Configuration.dream](../spec/ProspectaSpec/Engine/Configuration.lean) supplies the name, description and decoder. `Engine.Commands.start` runs in `BaseIO`; only a decoded dream requesting apply reads grants. `Engine.Dreaming.openSnapshot` receives typed authority, never a string from the C effect interpreter. Public help data comes from [ServiceHelp](../spec/ServiceHelp.lean) at build time. It inserts only literal data in the build copy, because help runs before Lean initialization. The remaining entries are descriptions, not yet migrated readers. Build via `scripts/build_serve.sh`, not the bare bootstrap.
+At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `native/engine.c:drive`; `native/prospecta_serve_main.c:print_usage` repeated the name. Both are now removed. [Configuration.dream](../spec/ProspectaSpec/Engine/Configuration.lean) supplies the name, description and decoder. `Engine.Commands.start` runs in `BaseIO`; only a decoded dream requesting apply reads grants. `Engine.Dreaming.openSnapshot` receives typed authority, never a string from the C effect interpreter. Public help data comes from [ServiceHelp](../spec/ServiceHelp.lean) at build time. Help uses static literals because it runs before Lean initialization. The same build step now generates the startup ABI binding described below. Build via `scripts/build_serve.sh`, not the bare bootstrap.
 
 **Cut:** define a closed Lean setting vocabulary with canonical names, help, defaults and sensitivity. Resolve trusted host data with `IO.getEnv` in the compiled Lean adapter, never from request fields. Pass typed values into pure decisions. Never expose an arbitrary environment lookup to an HTTP caller. Generate help from the same declarations. Remove the corresponding C branch, manual help entry and obsolete wire effect. Do not hide handwritten C in a generator. If a change requires adding native code, stop at the [boundary rule](roadmap.md); do not weaken it.
 
@@ -24,7 +24,7 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 The service entry obtains `Configuration.zdr` (only literal `1`) and `Configuration.reindex` via Lean `IO.getEnv`. The native library and stepped entry keep per-call attestation; neither infers it from an ambient deployment flag. All three use `FiltersIgnore.resolveReindexMode` and pass the typed result, including errors, to write planning. Local file sync still defaults to no embedding. Only async ticks dispatch durable work. Attestation is an operator assertion, not independent evidence of provider retention.
 
-Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. `prospecta_serve_main.c` checks variable presence to start a polling thread, not to authorize jobs. Retire those reads with the generated host ABI and lifecycle work (A08/A10); do not conflate attestation with mode or change the public `run_ex` contract.
+Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. The service now starts a polling thread only for a resolved async setting. Retire the remaining raw read with the generated host ABI (A08); do not conflate attestation with mode or change the public `run_ex` contract.
 
 ### A05: provider models
 
@@ -40,14 +40,21 @@ The transport still maps roles to URL and credential variables in `engine.c`; th
 
 Trust assumptions: the pinned Lean runtime's `Option` and array representations, UTF-8 environment strings, and `prospecta_embed_client_create` copying the strings before the Lean owner is released. The direct C constructor still normalizes the endpoint path and supplies numeric defaults, transport, batching and float assembly. The environment factory now links with the engine, not with `embed_client.c` alone. No secrets are written to build artifacts by the generator.
 
+### A05: PostgreSQL and service startup
+
+[ServiceSettings](../spec/ProspectaSpec/Engine/ServiceSettings.lean) reads a fixed list of settings with `IO.getEnv`, uses `System.FilePath.isDir` for migration discovery and reuses `Schema.valid`, bank validation and document mode resolution. The compiled service validates settings before opening the migration session. The CLI shares migration directory precedence but reports a missing installed path rather than silently skipping an explicit migration. CLI global arguments and environment precedence remain separate work.
+
+`FFI.Engine.serviceConfig` exports a typed result. The build checks its Lean shape and generated prototype, then binds ordered projections to the host template. The host borrows strings from one retained owner until it returns, including through worker shutdown. The generator does not read deployment values. Trust assumptions include UTF-8 environment data, the pinned runtime's `Except`, `Option`, array and boxed integer layout, and no host use after return. The compiler prototype alone cannot check the inner layout. The separate embedding constructor has a different shape and lifetime. Coordinate shared lowering upstream before extending these bindings to another application.
+
+No independent PostgreSQL stack was introduced. `pg_session.h` still serializes validated search paths and statement timeouts and drives libpq polling. Connection pools, thread mechanics, host signals and the remaining startup execution sequence are still foreign code. See [deployment](deployment.md) for bounds and skip behavior.
+
 ### Current native setting reads
 
 Literal keys only, no values. `tests/native_ownership.sh` compares this list to reads via `getenv`, `env_or_default` and `parse_u32_env` in tracked native sources. It does not infer indirect keys, shell defaults, provider libraries' own environment or the separate Python and Rust clients.
 
 | Entry point | Keys still read in C | Compatibility obligation |
 |---|---|---|
-| Service and CLI | DATABASE_URL PROSPECTA_BANK PROSPECTA_SCHEMA PROSPECTA_SERVICE_TOKEN | Preserve command-line precedence, secret redaction, schema handling and `init` vs normal bank defaults. |
-| Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
+| CLI bootstrap | DATABASE_URL PROSPECTA_BANK PROSPECTA_SCHEMA PROSPECTA_SERVICE_TOKEN | Preserve command-line precedence, secret redaction, schema handling and `init` vs normal bank defaults. |
 | CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
 | Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |

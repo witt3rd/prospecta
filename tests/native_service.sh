@@ -23,6 +23,13 @@ bash tests/native_source_settings.sh "$server"
     printf '%s\n' 'LEAN_EXPORT lean_object* prospecta_lean_embed_config(uint32_t);' >"$work/wrong-abi"
     if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected Lean factory ABI' "$work/out"
+    lake env lean --run ../tests/ServiceSettings.lean
+    DATABASE_URL=private-marker PROSPECTA_SCHEMA=private-marker PROSPECTA_SERVICE_TOKEN=private-marker \
+        lake env lean --run ServiceHelp.lean ../native/prospecta_serve_main.c \
+        .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/service-binding"
+    cmp "$work/service-binding" "$work/.serve_obj/prospecta_serve_main.c"
+    if lake env lean --run ServiceHelp.lean ../native/prospecta_serve_main.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
+    grep -q 'unexpected service configuration ABI' "$work/out"
 )
 (cd spec && env -u PROSPECTA_PROBE_MODEL PATH="$(bash ../scripts/lean_bin.sh):$PATH" \
     PROSPECTA_RERANKER_MODEL=rerank PROSPECTA_RERANK_MODEL=wrong PROSPECTA_DECISION_MODEL=decision \
@@ -148,6 +155,19 @@ refuses() {
 refuses DATABASE_URL
 refuses PROSPECTA_SERVICE_TOKEN DATABASE_URL=unused PROSPECTA_SERVICE_HOST=0.0.0.0
 refuses PROSPECTA_EMBEDDING_DIM DATABASE_URL=unused PROSPECTA_EMBEDDING_DIM=invalid
+refuses PROSPECTA_SERVICE_PORT DATABASE_URL=unused PROSPECTA_SERVICE_PORT=65536
+refuses PROSPECTA_BANK DATABASE_URL=private-marker PROSPECTA_BANK=private-marker:invalid
+if grep -q private-marker "$work/out"; then exit 1; fi
+for schema in public pg_catalog information_schema MixedCase private-marker; do
+    refuses PROSPECTA_SCHEMA DATABASE_URL=private-marker PROSPECTA_SCHEMA="$schema"
+    if grep -q private-marker "$work/out"; then exit 1; fi
+done
+for arg in PROSPECTA_DB_POOL_MAX=0 PROSPECTA_DB_POOL_MAX=1025 PROSPECTA_DB_POOL_IDLE_SECONDS=86401 \
+    PROSPECTA_REQUEST_TIMEOUT=3601 PROSPECTA_REQUEST_TIMEOUT=+3 'PROSPECTA_DB_POOL_MAX= 3' \
+    PROSPECTA_DB_POOL_MAX=18446744073709551616; do
+    refuses 'invalid pool/timeout' DATABASE_URL=unused "$arg"
+done
+if grep -Fq 'getenv(' native/prospecta_serve_main.c; then exit 1; fi
 rc=0
 env -i DATABASE_URL=unused PROSPECTA_SKIP_MIGRATE=1 PROSPECTA_EMBED_BASE_URL=/// PROSPECTA_EMBED_MODEL=fixture \
     OPENROUTER_API_KEY=private-marker timeout 5 "$server" >"$work/out" 2>&1 || rc=$?
