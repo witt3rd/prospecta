@@ -30,6 +30,21 @@ on the source views (below).
 
 ## Source contract
 
+### Source host bindings
+
+Build `prospecta-serve`, `prospecta-cli` and standalone native clients with `scripts/build_engine.sh`'s
+`libprospecta_engine.o`. The process entry reads the three source settings in Lean once per source
+command. `libprospecta_core.so` instead provides the low-level **stepped** interface. Its host
+must answer `sources` with a successful receipt: schema as tag and one row of two strings
+(comma-separated views, worker count). A failed or incomplete receipt returns 503, not a
+fallback to process settings. Both paths use the same Lean validation, projection and SQL.
+Only a trusted host selects the bank, schema and views. The request may specify a validated
+worker count, not a host mode.
+
+Do not compose `native/engine.c` by hand with the stepped shared object: that driver no longer
+implements the `sources` instruction. Relink such harnesses with `libprospecta_engine.o`.
+The `engine_start` signature alone does not identify the host contract.
+
 Config: `PROSPECTA_SOURCE_SCHEMA` (the schema the host provides) and
 `PROSPECTA_SOURCE_VIEWS` (comma list, default `records`). Each view must have
 exactly these columns (any type that casts to the one shown; ids may be uuid or int):

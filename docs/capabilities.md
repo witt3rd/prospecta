@@ -16,7 +16,11 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 `Configuration.queryable` and `Configuration.archiveAcl` now supply the help and runtime decoders. `Engine.Commands.settingsFor` reads the flag for probes only. Epoch reads and enabled probes select a ceiling for the **resolved** bank. Absence preserves the shared-only default; decoding errors cannot construct a reader. The `archive` receipt no longer exists, so an ABI client cannot substitute a synthetic deployment grant through that instruction. The process environment remains trusted. Inline previews do not access stored evidence.
 
-**Next boundary:** source settings are not only process defaults. `prospecta/source.py:SourceIndexer._call` passes an instance-specific schema, view list and concurrency through `prospecta/_engine.py:_drive`. The native engine currently fulfills the same `sources` instruction from its environment. Preserve those separate trusted inputs and the fixed-bank rule. Do not move them into request JSON, mutate process-global settings per call, or silently discard explicit source configuration. Document indexing also carries a caller-provided attestation independently of the process mode. Neither path is retired by the archive change.
+### A05: source settings
+
+`Configuration.sourceInputs` is the common decoder. Native executables use the process binding; the stepped ABI preserves `prospecta/source.py:SourceIndexer._call` per-instance schema, views and concurrency via `prospecta/_engine.py:_drive`. The binding is selected at link time, not by JSON, an ambient switch, dimension or provider availability. The same command decoder checks the bank before either path. A missing instance receipt is not a request to consult the environment. See [binding selection](source-contract.md#source-host-bindings).
+
+**Next boundary:** document indexing carries a caller-provided attestation independently of the process mode. Preserve the two separate trust inputs.
 
 ### Current native setting reads
 
@@ -28,7 +32,7 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE PROSPECTA_ZDR_ATTESTED | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
 | CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
-| Engine | PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_DOCS_REINDEX_MODE | Separate deployment ceilings from caller input. Check missing vs empty settings and worker activation. |
+| Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |
 | Embedding | PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY | Preserve endpoint/model and width. Independently review credential selection for explicit endpoints. |
 | Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANKER_MODEL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
 | Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_MODEL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_MODEL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |

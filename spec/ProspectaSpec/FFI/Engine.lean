@@ -11,7 +11,11 @@ open ProspectaSpec.Engine NativeJson LeanJson
     is opaque and owned: inspect borrows; advance consumes it exactly once. -/
 @[export prospecta_lean_engine_start]
 public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
-  start ⟨dim.toNat, embed⟩ op bank payload
+  start ⟨dim.toNat, embed⟩ op bank payload .stepped
+
+@[export prospecta_lean_engine_start_hosted]
+public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
+  start ⟨dim.toNat, embed⟩ op bank payload .process
 
 private def instruction : Program → Value
   | .done r => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber r.status)),
@@ -58,8 +62,9 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
   | .inputSql _ _ next | .sql _ _ next => next (if success then some ⟨tag, rows⟩ else none)
   | .structured code body => .structured code body
   | .sources next =>
-    let field := fun (i : Nat) => (rows[0]?.bind fun row => row[i]?.join).getD ""
-    next tag (field 0) (field 1)
+    match success, rows with
+    | true, #[#[some views, some workers]] => next tag views workers
+    | _, _ => .done (failure "missing source configuration receipt" 503)
   | .embeddingModel next => next (if success then some tag else none)
   | .settings next => next tag success
   | .connect next => next success

@@ -52,7 +52,10 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
   | .localReply reply => .done reply
   | .file snapshot => Files.index snapshot
   | .remove bank sources onlyFiles => Files.remove bank sources onlyFiles
-  | .sources request => Sources.run request
+  | .sources request => match cfg.sources with
+    | .process inputs => Sources.run request inputs
+    | .stepped => .sources fun schema views concurrency =>
+      Sources.run request (Configuration.sourceInputs schema views concurrency)
   | .banks operation => Banks.run env operation
   | .ledger fallback operation => Ledger.run fallback operation
 
@@ -211,7 +214,15 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "banks.require" => return .banks (.ensure (← validateBank bank) false)
   | _ => throw "unknown command"
 
-def settingsFor : Command → BaseIO Configuration.Inputs
+/-- Selected by the trusted ABI entry point, never by a command or body field. -/
+inductive SourceHost where
+  | process
+  | stepped
+
+def settingsFor (host : SourceHost) : Command → BaseIO Configuration.Inputs
+  | .sources _ => match host with
+    | .stepped => pure {sources := .stepped}
+    | .process => do return {sources := .process (← Configuration.readSources)}
   | .dream _ body => do
     if Dreaming.previewOnly body then return {}
     return { grants := ← Configuration.dream.read }
@@ -221,14 +232,27 @@ def settingsFor : Command → BaseIO Configuration.Inputs
     return { probes := true, ceiling := ← (Configuration.archiveAcl r.bank).read }
   | _ => pure {}
 
-def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray) : BaseIO Program :=
+def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)
+    (host : SourceHost) : BaseIO Program :=
   match decode op bank bytes with
   | .error msg => pure (.done (failure msg 400))
-  | .ok cmd => do return execute env (← settingsFor cmd) cmd
+  | .ok cmd => do return execute env (← settingsFor host cmd) cmd
+
+/-- `prospecta/source.py:SourceIndexer._call` supplies “self.config.schema” and
+    “self.config.views” on every invocation. A decoded stepped command uses
+    exactly its receipt and cannot consult process settings. This assumes the
+    embedding host delivers its own receipt, not that its database is isolated. -/
+theorem instance_uses_receipt (env : Banks.Environment) (request : Sources.Request) :
+    settingsFor .stepped (.sources request) = pure {sources := .stepped} ∧
+    execute env {sources := .stepped} (.sources request) =
+      .sources (fun schema views workers =>
+        Sources.run request (Configuration.sourceInputs schema views workers)) := by
+  exact ⟨rfl, rfl⟩
 
 /-- Rejected input must terminate before the host receives any effects. -/
 theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)
-    (h : decode op bank b = .error msg) : start env op bank b = pure (.done (failure msg 400)) := by
+    (host : SourceHost) (h : decode op bank b = .error msg) :
+    start env op bank b host = pure (.done (failure msg 400)) := by
   simp [start, h]
 
 end

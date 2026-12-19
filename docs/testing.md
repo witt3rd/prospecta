@@ -36,6 +36,14 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`tests/native_service.sh` runs `tests/SourceSettings.lean` with intentionally different process
+and per-instance settings. It checks catalog selectors, interleaving, malformed receipts, worker
+bounds and fixed banks. `tests/native_source_settings.sh` uses curl and jq against the built
+service on loopback with an unavailable database. It replaces the Python-built mock parity
+server, checking invalid startup, unconfigured source routes, input validation, inline previews
+and storage failures. Run `tests/test_engine_source.py` and `tests/test_source_contract.py`
+for the remaining transitional PostgreSQL integration evidence on both hosts.
+
 `tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
 the engine command decoder and continuations. It injects synthetic receipts for forbidden
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection

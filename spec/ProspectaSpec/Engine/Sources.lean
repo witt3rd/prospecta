@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.SourceSync
+public import ProspectaSpec.Engine.Configuration
 public import VbmLlm.OpenAI.Request
 public import ProspectaSpec.Engine.SourceCoverage
 
@@ -108,12 +109,12 @@ def dispatch (cfg : SourceConfig) (view : String) (r : Request) (workers : Nat) 
         return Ref.wire ⟨kind,id,none⟩) | return .done (failure "invalid source id")
       return batch view r.bank workers kind refs
 
-def run (r : Request) : Program := .sources fun schema views concurrency =>
-  let workers := r.concurrency.getD (clampConcurrency (concurrency.toInt?.getD (Int.ofNat defaultIndexConcurrency)))
-  match sourceConfigFromEnv schema (views.splitOn ",") with
+def run (r : Request) (inputs : Configuration.SourceInputs) : Program :=
+  let workers := r.concurrency.getD inputs.workers
+  match inputs.config with
   | none => match r.action with
     | .check => .done (ok (.mkObj [("configured",.bool false)]))
-    | _ => .done (failure "no source configured (set PROSPECTA_SOURCE_SCHEMA)" 409)
+    | _ => .done (failure s!"no source configured (set {Configuration.sourceSchema.name})" 409)
   | some (.error e) => .done (failure e.toString 409)
   | some (.ok config) => match projection config with
     | .error e => .done (failure e.toString 409)

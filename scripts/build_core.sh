@@ -147,16 +147,21 @@ done
 awk '/^LEAN_EXPORT .* prospecta_lean_engine_[a-z_]+\(.*\);$/ {sub(/^LEAN_EXPORT /,"extern "); print}' \
   "${SPEC_DIR}/.lake/build/ir/ProspectaSpec/FFI/Engine.c" > "${OBJ_DIR}/engine_exports.h"
 
-# Compile C23 native shim with strict warning flags
-for shim in prospecta_core_shim json_view; do
-  SHIM_OBJ="${OBJ_DIR}/${shim}.o"
-  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" -o "${SHIM_OBJ}" "${NATIVE_DIR}/${shim}.c"
-  OBJS+=("${SHIM_OBJ}")
-done
+# One Lean core, two host bindings. Only the entry symbol differs. Compile
+# against the declarations extracted above so mismatched signatures fail.
+compile_adapter() {
+  local name=$1 output=$2; shift 2
+  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" \
+    -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" "$@" -o "$OBJ_DIR/$output.o" "$NATIVE_DIR/$name.c"
+}
+compile_adapter json_view json_view
+OBJS+=("$OBJ_DIR/json_view.o")
+compile_adapter prospecta_core_shim hosted -Dprospecta_lean_engine_start=prospecta_lean_engine_start_hosted
+compile_adapter prospecta_core_shim stepped
 
-# Keep the exact same compiled core for native executables, without a DT_NEEDED
-# on libleanshared (its bundled OpenSSL interposes on the host TLS stack).
-"${CC_BIN}" -r -o "${OUT_SO%.so}.o" "${OBJS[@]}"
+# Native executables bind the process host and avoid libleanshared (OpenSSL interposition).
+"${CC_BIN}" -r -o "${OUT_SO%.so}.o" "${OBJS[@]}" "$OBJ_DIR/hosted.o"
+OBJS+=("$OBJ_DIR/stepped.o")
 
 # Python and standalone FFI consumers still need the shared library.
 "${CC_BIN}" -shared -fPIC   -Wl,-rpath,"${LEAN_LIB}"   -L"${LEAN_LIB}"   -lleanshared -lInit_shared   -lpthread -lm -ldl   -o "${OUT_SO}"   "${OBJS[@]}"

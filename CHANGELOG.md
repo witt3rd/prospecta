@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Native source commands use Lean process settings; the stepped shared object keeps explicit
+  per-instance source receipts. Relink custom native drivers with `libprospecta_engine.o`, not
+  `engine.c` plus `libprospecta_core.so`. See [source host bindings](docs/source-contract.md#source-host-bindings).
+
 ### Changed
 - **Breaking for compiled dream apply callers:** `POST /dream`, `dream.run` and CLI `dream --apply` now deny application without matching host grants. Previews are read-only and require no grant. Review scheduled callers before upgrading. See [scope and limitations](docs/source-contract.md#offline-dreaming-post-dream).
 
