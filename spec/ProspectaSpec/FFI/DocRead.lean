@@ -1,5 +1,6 @@
 module
-import ProspectaSpec.DocsStore.Read
+public import ProspectaSpec.DocsStore.Read
+public import LeanJson.Value
 import ProspectaSpec.FFI.DocsChunker
 import ProspectaSpec.FFI.Digest
 import VbmLlm.OpenAI.Request
@@ -27,15 +28,18 @@ private def decodeStep (row : Array String) : Except DocError Read.Step := do
     pure d
   return ⟨⟨rev, row[1]!, size, row[4]!, row[5]!⟩, delta⟩
 
-private def read (h : Array String) (rows : Array (Array String))
+public def read (h : Array String) (rows : Array (Array String))
     (rev offset limit : UInt64) : Except DocError Value := do
   let some head := h[1]!.toNat? | throw (.integrityMismatch 0)
   let some size := h[3]!.toNat? | throw (.integrityMismatch head)
   let target := (optional rev).getD head
-  if target > head || target == 0 || rows.size != head - target then
-    throw (.documentNotFound (some target))
+  if head == 0 then throw (.integrityMismatch head)
+  if target > head then throw (.documentNotFound (some target))
+  if rows.size != head - target then throw (.integrityMismatch target)
   let steps ← rows.toList.mapM decodeStep
-  let (f, text) ← Read.replay hashText target ⟨head, h[2]!, size, h[4]!, h[6]!⟩ h[8]! steps
+  -- A gap inside the committed range is corruption, not an absent request.
+  let (f, text) ← (Read.replay hashText target ⟨head, h[2]!, size, h[4]!, h[6]!⟩ h[8]! steps).mapError
+    (fun _ => .integrityMismatch target)
   let .ok slice := sliceDocLines text (optional offset) (optional limit) | throw .invalidSource
   let bank := Value.str h[10]!
   let source := Value.str h[11]!

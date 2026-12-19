@@ -345,10 +345,28 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
   `RevisionConflictError` in Python and returning `{"status":"conflict","expected_rev","actual_rev",...}`
   over HTTP). Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
   `content_sha256` checks return `{"status":"unavailable","reason":"provider",...}`.
+- On `docs.get` and `docs.put` the compiled engine also returns `outcome`. Keep checking the
+  application result even on HTTP 200. Existing `status`, `reason`, `doc`, `result` and CAS
+  fields retain their meanings. Request decoding errors can still return HTTP 400.
+  - `found` releases a verified document or slice. `not_found` means no matching head;
+    `revision_not_found` means a requested revision above the head. `unknown_bank` and
+    `invalid_source` are not document absence. A broken binding or damaged head can produce
+    `corrupt`. An incomplete or invalid reconstruction within the recorded range returns
+    `reconstruction_failed`, **not** an absent revision. Neither result releases text.
+  - `created`, `updated` and `unchanged` require a confirmed transaction commit. `conflict`
+    keeps `expected_rev` and `actual_rev`. A committed write reports `index_action` from its
+    executed plan: `indexed` (synchronous), `queued` (asynchronous), `cleared` (none), or
+    `unchanged` (no work). This describes the transaction, not current searchability.
+  - `indexing_failed` reports a rejected mode or failed indexing setup/provider. `unavailable`
+    includes storage and connection failures. `commit_unconfirmed` means no valid commit
+    receipt was received. Check the current head and revision before retrying; never assume
+    rollback or retry an unconstrained write blindly. Failed writes report no index action.
 - `POST /docs/index-status` takes `{"bank"?,"source"}` and reports `rev`, `chunks`, `expected`,
   `failures` and `status` (`pending`, `gap` or `covered`). Coverage compares chunk counts against
   the current verified head, not chunk contents or retrieval quality. Deliberately unindexed text can
-  also show a gap. `failures` counts recorded deferrals for this job, not crashes or expired leases.
+  also show a gap. A queued job remains `pending` even when counts match. `failures` counts
+  recorded deferrals for this job, not crashes or expired leases. A missing head returns 404,
+  a broken binding or invalid head returns 500, and an unavailable status read returns 503.
 - For `/docs/get`, `/docs/put`, `/docs/history` and `/docs/list`, the service reports
   `retention: "attested"` only when the operator sets `PROSPECTA_ZDR_ATTESTED=1`. All other
   values mean `unattested`. This records the operator's assertion, not an independent guarantee.

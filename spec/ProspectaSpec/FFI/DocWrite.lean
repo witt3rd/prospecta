@@ -63,8 +63,7 @@ public def plan (fields : Array String) (actual expected : UInt64) (cas explicit
         ("delta", .str ((p.delta.map fun d => (DocsChunker.reverseDeltaJson d).compress).getD ""))]
   out.compress
 
-@[export prospecta_lean_doc_write_reply]
-public def reply (fields : Array String) (rev bytes : UInt64) : String :=
+public def value (fields : Array String) (rev bytes : UInt64) : Json :=
   let bank := Json.str fields[0]!
   let source := Json.str fields[1]!
   let version := num rev.toNat
@@ -74,5 +73,9 @@ public def reply (fields : Array String) (rev bytes : UInt64) : String :=
       ("updated_at", Json.str fields[3]!)] ++ author)),
     ("result", Json.mkObj [("bank_id", bank), ("source", source), ("document_id", .str fields[2]!),
       ("rev", version), ("content_hash", .str fields[5]!), ("size_bytes", num bytes.toNat),
-      ("status", .str fields[6]!), ("versioned", .bool true)])]).compress
+      ("status", .str fields[6]!), ("versioned", .bool true)])])
+
+@[export prospecta_lean_doc_write_reply]
+public def reply (fields : Array String) (rev bytes : UInt64) : String :=
+  (value fields rev bytes).compress
 end ProspectaSpec.FFI.DocWrite

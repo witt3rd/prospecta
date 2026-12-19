@@ -30,10 +30,28 @@ structure Context extends Request where
   retention : String
   mode : Configuration.IndexMode
 
-def unavailable (c : Context) (reason : String := "provider") (detail : Cell := none) (code := 200) : Program :=
+inductive Failure where
+  | storage | connection | bank (detail : String) | source | missing | revision
+  | corrupt | reconstruction | writeIntegrity | indexing | unconfirmed
+
+def Failure.fields : Failure → String × String × Cell × Nat
+  | .storage => ("unavailable", "provider", none, 200)
+  | .connection => ("unavailable", "timeout", none, 200)
+  | .bank detail => ("unknown_bank", "scope", detail, 200)
+  | .source => ("invalid_source", "malformed", "source must be a non-empty string", 200)
+  | .missing => ("not_found", "scope", "document not found", 200)
+  | .revision => ("revision_not_found", "scope", "revision not found", 200)
+  | .corrupt => ("corrupt", "provider", "integrity check failed", 200)
+  | .reconstruction => ("reconstruction_failed", "provider", "integrity check failed", 200)
+  | .writeIntegrity => ("corrupt", "provider", "head integrity check failed", 500)
+  | .indexing => ("indexing_failed", "provider", "document indexing failed; retry the write", 503)
+  | .unconfirmed => ("commit_unconfirmed", "provider", none, 200)
+
+def unavailable (c : Context) (failure : Failure := .storage) : Program :=
+  let (outcome, reason, detail, code) := failure.fields
   let extra := match detail with | some d => [("detail", Value.str d)] | none => []
   .structured code (jsonText (.obj ([("status", .str "unavailable"), ("reason", .str reason),
-    ("retention", .str c.retention)] ++ extra)))
+    ("outcome", .str outcome), ("retention", .str c.retention)] ++ extra)))
 
 def count (c : Context) (key : String) := (nat? (get c.fields key)).getD 0
 
@@ -55,28 +73,44 @@ def page (c : Context) : Program :=
 
 def boundHead := " FROM doc_heads h JOIN documents d ON d.id = h.document_id WHERE h.bank_id = $1 AND h.source = $2 AND d.bank_id=h.bank_id AND d.source=h.source AND d.versioned"
 
+/-- Keep a broken binding visible to integrity checks, never as a clean miss.
+    Only select text from the same bank, source and versioned document. -/
+def checkedHead := " FROM doc_heads h LEFT JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id
+ AND d.source=h.source AND d.versioned AND d.content_hash=h.content_hash WHERE h.bank_id=$1 AND h.source=$2"
+
 def readSql := "SELECT h.document_id::text, h.head_rev, h.content_hash, h.size_bytes, COALESCE(h.metadata::text, '{}'), COALESCE(array_to_json(h.tags)::text, '[]'), " ++
-  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", d.original_text, d.versioned" ++ boundHead
+  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", d.original_text, d.versioned" ++ checkedHead
 
 def revisions := "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESCE(metadata::text, '{}'), " ++ stamp "created_at" ++
   " FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int AND rev < $4::int AND document_id=$5::uuid ORDER BY rev DESC"
 
 def strings (r : Row) := r.map (·.getD "")
 
+def selectRows (receipt : Option Result) : Option (Array Row) := do
+  let r ← receipt
+  guard (r.tag == "SELECT " ++ toString r.rows.size)
+  return r.rows
+
 def read (c : Context) : Program := .sql readSql [c.bank, c.source] fun result => Id.run do
-  let some r := result | return unavailable c
-  if r.rows.isEmpty then return unavailable c "scope" "document not found"
-  let #[row] := r.rows | return unavailable c
+  let some rows := selectRows result | return unavailable c
+  if rows.isEmpty then return unavailable c .missing
+  let #[row] := rows | return unavailable c
   if row.size != 10 then return unavailable c
+  if row.any Option.isNone || row[9]! != some "t" then return unavailable c .corrupt
   let h := strings row ++ #[c.bank, c.source, c.retention]
   let some actual := h[1]!.toNat? | return unavailable c
   let rev := count c "rev"
-  let render := fun rows => Program.done ⟨200, FFI.DocRead.reply h rows rev.toUInt64
-    (count c "offset").toUInt64 (count c "limit").toUInt64⟩
+  let render := fun rows => match FFI.DocRead.read h rows rev.toUInt64
+      (count c "offset").toUInt64 (count c "limit").toUInt64 with
+    | .ok doc => Program.done ⟨200, jsonText (.obj [("status",.str "ok"),("outcome",.str "found"),
+        ("doc",doc),("retention",.str c.retention)])⟩
+    | .error (.documentNotFound _) => unavailable c .revision
+    | .error _ => unavailable c (if rev > 0 && rev < actual then .reconstruction else .corrupt)
   if rev == 0 || rev ≥ actual then return render #[]
   return .sql revisions [c.bank, c.source, toString rev, h[1]!, h[0]!] fun receipt =>
-    match receipt with
-    | some rows => if rows.rows.all (·.size == 6) then render (rows.rows.map strings) else unavailable c
+    match selectRows receipt with
+    | some rs => if rs.all (fun row => row.size == 6 && row.all Option.isSome) then render (rs.map strings)
+      else unavailable c .reconstruction
     | none => unavailable c
 
 structure Write extends Context where
@@ -106,15 +140,43 @@ def bind (w : Write) (id : String) : Param → Cell
 
 def abort (result : Program) : Program := .sql "ROLLBACK" [] fun _ => result
 
-def indexingFailed (c : Context) := unavailable c "provider" "document indexing failed; retry the write" 503
+def indexingFailed (c : Context) := unavailable c .indexing
+
+inductive IndexAction where
+  | indexed | queued | cleared | unchanged
+  deriving DecidableEq
+
+def indexAction (p : Plan) : IndexAction :=
+  if p.effects.contains .enqueue then .queued else if p.effects.contains .insertChunks then .indexed
+  else if p.effects.contains .clearChunks then .cleared else .unchanged
+
+def IndexAction.code : IndexAction → String
+  | .indexed => "indexed"
+  | .queued => "queued"
+  | .cleared => "cleared"
+  | .unchanged => "unchanged"
+
+def confirmed (p : Plan) (receipt : Option Result) : Except Failure (DocsStore.PutStatus × IndexAction) :=
+  if receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty) then .ok (p.status, indexAction p)
+  else .error .unconfirmed
+
+theorem confirmed_requires_commit (p : Plan) (receipt : Option Result) (saved : DocsStore.PutStatus × IndexAction)
+    (h : confirmed p receipt = .ok saved) :
+    receipt = some ⟨"COMMIT", #[]⟩ ∧ saved = (p.status, indexAction p) := by
+  obtain _ | ⟨tag, rows⟩ := receipt
+  · contradiction
+  unfold confirmed at h
+  split at h <;> simp_all
 
 def commit (w : Write) (id : String) : Program := .utc fun stamp => Id.run do
   let some time := stamp | return abort (unavailable w.toContext)
-  let fields := #[w.bank, w.source, id, time, (bind w id .author).getD "", w.plan.digest,
-    w.plan.status.toString, w.retention]
-  let reply := FFI.DocWrite.reply fields w.plan.rev.toUInt64 w.content.utf8ByteSize.toUInt64
-  return .sql "COMMIT" [] fun receipt =>
-    if receipt.any (·.tag == "COMMIT") then .done ⟨200, reply⟩ else unavailable w.toContext
+  return .sql "COMMIT" [] fun receipt => match confirmed w.plan receipt with
+    | .error why => unavailable w.toContext why
+    | .ok (status, action) =>
+      let fields := #[w.bank, w.source, id, time, (bind w id .author).getD "", w.plan.digest,
+        status.toString, w.retention]
+      let reply := FFI.DocWrite.value fields w.plan.rev.toUInt64 w.content.utf8ByteSize.toUInt64
+      .done (ok ((reply.setObjVal! "outcome" (.str status.toString)).setObjVal! "index_action" (.str action.code)))
 
 def persistWith (w : Write) (initial : String) (model : Cell) : Program :=
   let failed := abort (unavailable w.toContext)
@@ -144,9 +206,9 @@ def choose (c : Context) (width actual : Nat) (id hash text : String) : Program 
   let tags := get c.fields "tags"
   let explicitFields := !isNull md || !isNull tags
   match decideWrite FFI.DocWrite.hashText actual (nat? (get c.fields "expected_rev")) hash text content explicitFields c.mode with
-  | .corrupt => abort (unavailable c "provider" "head integrity check failed" 500)
+  | .corrupt => abort (unavailable c .writeIntegrity)
   | .invalidMode => abort (indexingFailed c)
-  | .conflict e a => abort (.done (ok (FFI.DocWrite.conflict c.bank c.source c.retention e a)))
+  | .conflict e a => abort (.done (ok ((FFI.DocWrite.conflict c.bank c.source c.retention e a).setObjVal! "outcome" (.str "conflict"))))
   | .execute p =>
     let delta := p.delta.map fun d => (FFI.DocsChunker.reverseDeltaJson d).compress
     let tagArray := match tags with | .arr xs => pgArray (xs.filterMap str?) | _ => "{}"
@@ -159,10 +221,18 @@ def put (c : Context) (width : Nat) : Program :=
     if !begun.any (·.tag == "BEGIN") then failed else
     .sql "SELECT pg_advisory_xact_lock(hashtextextended('doc_put:' || $1::text || ':' || $2::text, 0))" key fun lock =>
       if lock.isNone then failed else
-      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, d.original_text" ++ boundHead ++ " FOR UPDATE OF h,d") key fun result =>
-        match result.map (·.rows) with
-        | some #[] => choose c width 0 "" "" ""
-        | some #[#[some id, some rev, some hash, some text]] =>
+      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, d.original_text, d.content_hash, h.size_bytes" ++ boundHead ++ " FOR UPDATE OF h,d") key fun result =>
+        match selectRows result with
+        | some #[] =>
+          -- FOR UPDATE cannot lock the nullable side of the read's outer join.
+          -- Under the same advisory lock, distinguish a new source from a broken binding.
+          .sql "SELECT 1 FROM doc_heads WHERE bank_id=$1 AND source=$2" key fun check =>
+            match selectRows check with
+            | some #[] => choose c width 0 "" "" ""
+            | some _ => abort (unavailable c .writeIntegrity)
+            | none => failed
+        | some #[#[some id, some rev, some hash, some text, some digest, some bytes]] =>
+          if digest != hash || bytes.toNat? != some text.utf8ByteSize then abort (unavailable c .writeIntegrity) else
           match rev.toNat? with
           | some n => if n > 0 then choose c width n id hash text else failed
           | none => failed
@@ -178,14 +248,14 @@ def run (request : Request) (service : Option Configuration.DocumentSettings) (f
   withSettings service fileSync fun config => Id.run do
   let c : Context := ⟨request, if config.attested then "attested" else "unattested", config.mode⟩
   let unknown := "unknown bank: " ++ c.bank
-  unless SourceContract.isValidBankId c.bank do return unavailable c "scope" unknown
+  unless SourceContract.isValidBankId c.bank do return unavailable c (.bank unknown)
   if c.op != .list && c.source.trimAscii.isEmpty then
-    return unavailable c "malformed" "source must be a non-empty string"
-  return .connect fun ready => if !ready then unavailable c "timeout" else
+    return unavailable c .source
+  return .connect fun ready => if !ready then unavailable c .connection else
     .sql "SELECT bank_id, embedding_dim, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1" [c.bank] fun result => Id.run do
-      let some info := result | return unavailable c
-      if info.rows.isEmpty then return unavailable c "scope" (if c.op == .put then "unknown bank" else unknown)
-      let #[#[some bank, some dim, _, _]] := info.rows | return unavailable c
+      let some info := selectRows result | return unavailable c
+      if info.isEmpty then return unavailable c (.bank (if c.op == .put then "unknown bank" else unknown))
+      let #[#[some bank, some dim, _, _]] := info | return unavailable c
       if bank != c.bank then return unavailable c
       match c.op with
       | .get => return read c

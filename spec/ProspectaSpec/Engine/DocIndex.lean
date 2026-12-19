@@ -99,20 +99,45 @@ def work (bank : Cell) : Program := .embeddingModel fun model =>
       if bank.any (· != b) then .done (failure "bank mismatch") else process ⟨b,source,rev,ticket⟩
     | _ => .done (failure "invalid claim")
 
+inductive Coverage where
+  | pending (failures : Nat)
+  | covered | gap
+  deriving DecidableEq
+
+def coverage (actual expected : Nat) : Option Nat → Coverage
+  | some failures => .pending failures
+  | none => if actual == expected then .covered else .gap
+
+theorem covered_iff (actual expected : Nat) (job : Option Nat) :
+    coverage actual expected job = .covered ↔ job = none ∧ actual = expected := by
+  cases job <;> simp [coverage]
+
+def Coverage.fields : Coverage → String × Nat
+  | .pending failures => ("pending", failures)
+  | .covered => ("covered", 0)
+  | .gap => ("gap", 0)
+
 def status (bank source : String) : Program :=
-  query "SELECT h.head_rev,d.original_text,h.content_hash,j.failures,
-    (SELECT count(*) FROM memory_items m WHERE m.bank_id=h.bank_id AND m.document_id=h.document_id AND m.kind='chunk')
-    FROM doc_heads h JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id AND d.source=h.source
-    LEFT JOIN doc_index_jobs j ON j.bank_id=h.bank_id AND j.source=h.source
-    WHERE h.bank_id=$1 AND h.source=$2 AND d.versioned AND d.content_hash=h.content_hash"
-    [bank,source] "status read failed" fun r => Id.run do
-      let #[#[some rev,some text,some hash,failures,some actual]] := r.rows | return .done (failure "missing head" 404)
-      unless FFI.DocWrite.hashText text == hash do return .done (failure "invalid head")
+  let offline := Program.done (failure "status read failed" 503)
+  .connect fun ready => if !ready then offline else
+  .sql ("SELECT h.head_rev,d.original_text,h.content_hash,h.size_bytes,
+    (SELECT j.failures FROM doc_index_jobs j WHERE j.bank_id=h.bank_id AND j.source=h.source),
+    (SELECT count(*) FROM memory_items m WHERE m.bank_id=h.bank_id AND m.document_id=h.document_id AND m.kind='chunk')"
+    ++ Documents.checkedHead) [bank,source] fun receipt => Id.run do
+      let some rows := Documents.selectRows receipt | return offline
+      if rows.isEmpty then return .done (failure "missing head" 404)
+      let #[#[some rev,body,some hash,some bytes,failures,some actual]] := rows | return offline
+      let corrupt := Program.done (failure "invalid head")
+      let some text := body | return corrupt
+      unless FFI.DocWrite.hashText text == hash && bytes.toNat? == some text.utf8ByteSize do return corrupt
+      let some revision := rev.toNat? | return offline
+      let some n := actual.toNat? | return offline
+      let job := failures.bind String.toNat?
+      if revision == 0 || job.isSome != failures.isSome then return offline
       let .ok chunks := chunkParagraphs text | return .done (failure "chunking failed")
-      let n := actual.toNat?.getD 0
-      let state := if failures.isSome then "pending" else if chunks.length == n then "covered" else "gap"
-      return .done (ok (.mkObj [("status",.str state),("rev",num (rev.toNat?.getD 0)),
-        ("chunks",num n),("expected",num chunks.length),("failures",num ((failures.bind String.toNat?).getD 0))]))
+      let (state, failed) := (coverage n chunks.length job).fields
+      return .done (ok (.mkObj [("status",.str state),("rev",num revision),
+        ("chunks",num n),("expected",num chunks.length),("failures",num failed)]))
 
 end
 end ProspectaSpec.Engine.DocIndex

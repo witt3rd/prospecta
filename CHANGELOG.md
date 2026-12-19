@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Document reads distinguish missing sources and future revisions from damaged history and
+  broken bindings. Confirmed writes report the indexing action separately from live coverage.
+  See [document receipts](docs/source-contract.md).
+
 - Epoch writes distinguish creation, append and replay. Reads now report authorized
   digest mismatches as HTTP 503 rather than absence; inaccessible and missing epochs
   still return the same 404. Storage failures return 503. See [epoch receipts](docs/queryable-memory.md).

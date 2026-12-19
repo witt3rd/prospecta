@@ -93,7 +93,13 @@ This checks transport wiring, not provider identity in production or model quali
 and async mode. It checks both values of the embedded caller's own flag, local sync defaults
 and idle worker decisions. `tests/native_archive_dream.sh` also checks the linked service and
 independent engine against PostgreSQL: forged request fields, CAS conflict, synchronous chunks,
-disabled indexing, invalid mode rollback and asynchronous publication.
+disabled indexing, invalid mode rollback and asynchronous publication. It exercises successful
+historical reads before injecting a missing intermediate row, malformed delta and wrong document
+binding in the disposable restore. `DocumentSettings.lean` injects missing, rolled-back and malformed
+commit receipts, a valid queued control, inconsistent SELECT counts and pending jobs with matching
+chunk counts. `Documents.confirmed_requires_commit` and `DocIndex.covered_iff` concern those Lean
+decisions, not database durability or index content. `DocsStore.Read.replay_verified` covers the
+reconstructed bytes before line slicing, given the stored facts and digest function.
 
 `tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
 the engine command decoder and continuations. It injects synthetic receipts for forbidden

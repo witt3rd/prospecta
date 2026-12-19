@@ -82,7 +82,7 @@ theorem stale_revision_rolls_back (c : Documents.Context) (width actual expected
     (id hash text : String) (cas : VbmLlm.nat? (VbmLlm.get c.fields "expected_rev") = some expected)
     (stale : expected ≠ actual) :
     Documents.choose c width actual id hash text =
-      .sql "ROLLBACK" [] (fun _ => .done (ok (FFI.DocWrite.conflict c.bank c.source c.retention expected actual))) := by
+      .sql "ROLLBACK" [] (fun _ => .done (ok ((FFI.DocWrite.conflict c.bank c.source c.retention expected actual).setObjVal! "outcome" (.str "conflict")))) := by
   simp only [Documents.choose, cas, DocsStore.Write.mismatch_has_no_effects _ _ _ _ _ _ _ _ stale]
   rfl
 

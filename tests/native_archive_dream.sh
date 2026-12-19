@@ -314,37 +314,56 @@ echo 'epoch contract: created, replayed, appended, conflicting, corrupt and inac
 # to other engine clients. Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'
 post docs/put '{"bank":"trial","source":"fixture.md","content":"First revision","retention":"attested","reindex":"none"}' |
-    jq -e '.status=="ok" and .retention=="unattested"' >/dev/null
+    jq -e '.status=="ok" and .outcome=="created" and .index_action=="indexed" and .retention=="unattested"' >/dev/null
 post docs/index-status "$ref" | jq -e '.status=="covered" and .chunks==1' >/dev/null
 start "$current" PROSPECTA_ZDR_ATTESTED=true PROSPECTA_DOCS_REINDEX_MODE=none
 post docs/get "$ref" | jq -e '.retention=="unattested"' >/dev/null
 start "$current" PROSPECTA_ZDR_ATTESTED=1 PROSPECTA_DOCS_REINDEX_MODE=none
 calls=$(wc -l <"$work/routes")
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Second revision","expected_rev":1,"reindex":"sync"}' |
-    jq -e '.status=="ok" and .retention=="attested"' >/dev/null
+    jq -e '.status=="ok" and .outcome=="updated" and .index_action=="cleared" and .retention=="attested"' >/dev/null
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Second revision","expected_rev":2}' |
+    jq -e '.outcome=="unchanged" and .index_action=="unchanged" and .result.rev==2' >/dev/null
 for op in get history list; do
     post "docs/$op" "$ref" | jq -e '.status=="ok" and .retention=="attested"' >/dev/null
 done
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Conflict","expected_rev":1}' |
-    jq -e '.status=="conflict" and .retention=="attested"' >/dev/null
-post docs/index-status "$ref" | jq -e '.rev==2 and .chunks==0' >/dev/null
+    jq -e '.status=="conflict" and .outcome=="conflict" and .retention=="attested" and (has("index_action")|not)' >/dev/null
+post docs/index-status "$ref" | jq -e '.status=="gap" and .rev==2 and .chunks==0' >/dev/null
 [[ $(wc -l <"$work/routes") == "$calls" ]]
 env -i ENGINE_FIXTURE_DB="$url" PROSPECTA_ZDR_ATTESTED=1 "$work/client" docs.get trial "$ref" >"$work/direct"
 [[ $(head -1 "$work/direct") == 200 ]]
-tail -n +2 "$work/direct" | jq -e '.doc.rev==2 and .retention=="unattested"' >/dev/null
+tail -n +2 "$work/direct" | jq -e '.outcome=="found" and .doc.rev==2 and .retention=="unattested"' >/dev/null
 start "$current" PROSPECTA_DOCS_REINDEX_MODE=invalid
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Refused","expected_rev":2}' 503 |
-    jq -e '.status=="unavailable"' >/dev/null
+    jq -e '.status=="unavailable" and .outcome=="indexing_failed" and (has("doc")|not)' >/dev/null
 post docs/get "$ref" | jq -e '.doc.rev==2 and .retention=="unattested"' >/dev/null
 start "$current" PROSPECTA_DOCS_REINDEX_MODE=' ASYNC '
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Third revision","expected_rev":2}' |
-    jq -e '.status=="ok" and .retention=="unattested"' >/dev/null
+    jq -e '.status=="ok" and .outcome=="updated" and .index_action=="queued" and .retention=="unattested"' >/dev/null
 for i in {1..100}; do
     [[ $(sql 'SELECT count(*) FROM doc_index_jobs') == 0 ]] && break
     sleep .1
 done
 post docs/index-status "$ref" | jq -e '.status=="covered" and .rev==3 and .chunks==1' >/dev/null
 echo 'document settings: service vs caller, sync, none, invalid, CAS and async passed'
+# A request above HEAD is missing. A gap below HEAD is not. Break only the
+# disposable fixture after checking a successful two-step reconstruction.
+old=$(jq -c '.rev=1' <<<"$ref")
+post docs/get "$old" | jq -e '.outcome=="found" and .doc.content=="First revision" and .doc.head_rev==3' >/dev/null
+post docs/get "$(jq -c '.rev=4' <<<"$ref")" | jq -e '.outcome=="revision_not_found" and (has("doc")|not)' >/dev/null
+post docs/get "$(jq -c '.source="absent.md"' <<<"$ref")" | jq -e '.outcome=="not_found" and (has("doc")|not)' >/dev/null
+sql "UPDATE document_revisions SET rev=9 WHERE bank_id='trial' AND source='fixture.md' AND rev=2" >/dev/null
+post docs/get "$old" | jq -e '.outcome=="reconstruction_failed" and .reason=="provider" and (has("doc")|not)' >/dev/null
+post docs/get "$ref" | jq -e '.outcome=="found" and .doc.rev==3' >/dev/null
+sql "UPDATE document_revisions SET rev=2,reverse_delta='malformed' WHERE bank_id='trial' AND source='fixture.md' AND rev=9" >/dev/null
+post docs/get "$old" | jq -e '.outcome=="reconstruction_failed" and (has("doc")|not)' >/dev/null
+sql "UPDATE documents SET source='wrong-binding.md' WHERE bank_id='trial' AND source='fixture.md'" >/dev/null
+post docs/get "$ref" | jq -e '.outcome=="corrupt" and (has("doc")|not)' >/dev/null
+post docs/index-status "$ref" 500 | jq -e '.error=="invalid head"' >/dev/null
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Replacement"}' 500 | jq -e '.outcome=="corrupt"' >/dev/null
+[[ $(sql "SELECT head_rev FROM doc_heads WHERE bank_id='trial' AND source='fixture.md'") == 3 ]]
+echo 'document outcomes: history gaps, invalid deltas and broken head bindings withheld'
 
 # A keyed provider must not even reach the cleartext fixture.
 start "$current" PROSPECTA_SYNTH_URL="http://$endpoint/checked/answer" PROSPECTA_SYNTH_MODEL=label-answer PROSPECTA_SYNTH_API_KEY=key-answer
