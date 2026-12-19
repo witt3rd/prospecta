@@ -163,7 +163,7 @@ def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 
   unless connected do IO.eprintln "DATABASE_URL required"; return 2
   let .ok o := parse (cmd == "sync-docs") args.toList.tail | IO.eprintln "invalid arguments; see --help"; return 2
   try
-    let _ ← call invoke "banks.profile" (.obj [])
+    let _ ← call invoke Routes.Route.profile.command (.obj [])
     let items ← scan invoke o false
     let statuses := items.toList.map fun i => (str? (get i "status")).getD "error"
     let count := fun k => Files.num (statuses.count k)

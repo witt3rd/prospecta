@@ -117,7 +117,12 @@ A separate control blocks retirement by profile and successfully promotes only t
 
 `bash scripts/build_serve.sh && bash tests/native_consumer.sh` runs the [agent wire contract](agent-consumers.md)
 against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
-pg_isready and socat, with no SDK or Python dependency.
+pg_isready and socat, with no SDK or Python dependency. The default curl run also links the
+standalone engine client and runs [all 25 public operations](../tests/fixtures/public-contract.sh)
+through both entry points. Compare status and canonical JSON after wrapping plain engine errors
+as HTTP errors. The fixtures include successful reads, replays, conflicts, missing resources,
+unconfigured sources and disabled probing. These are representative cases, not all inputs or
+an independent ranking oracle. The optional installed SDK run exercises its six methods only.
 
 `bash scripts/build_cli.sh && bash tests/native_import.sh` checks the Hindsight adapter against
 synthetic pgvector databases and a loopback embedding fixture. It uses the same tools as

@@ -93,21 +93,24 @@ def plan (bank cmd : String) (args : List String) : Except String Request := do
     let body := Value.obj fields
     if isNull (get body "embedding_dim") then throw "--embedding-dim is required"
     let _ ← create body
-    return make (if direct then "banks.create" else "/banks") (jsonText body)
+    return make (Routes.Route.createBank.target direct) (jsonText body)
   | "set-profile" =>
     let body := Value.obj (("bank_id",.str bank) :: fields)
     let _ ← update body bank
-    return make (if direct then "banks.set" else "/banks/profile") (jsonText body)
+    -- The local-only variant returns the profile rather than the whole bank.
+    return make (if direct then "banks.set" else Routes.Route.changeProfile.path) (jsonText body)
   | "feedback" =>
     let body := Value.obj (("bank",.str bank) :: fields)
     let _ ← Ledger.record bank body
-    return make (if direct then "feedback.record" else "/feedback") (jsonText body)
+    return make (Routes.Route.feedback.target direct) (jsonText body)
   | "stats" =>
     let only := flag "bank_only"
     let accounting := flag "accounting"
     if direct then return make "banks.stats" (jsonText (.obj [("bank_only",.bool only),("accounting",.bool accounting)]))
     let suffix := "?bank=" ++ Http.encode bank
-    return make (if accounting then "/accounting" ++ suffix else if only then "/banks/profile" ++ suffix else "/banks") ""
+    let path := if accounting then Routes.Route.accounting.path ++ suffix
+      else if only then Routes.Route.profile.path ++ suffix else Routes.Route.banks.path
+    return make path ""
   | _ => throw "unknown command"
 
 def showStats (v : Value) : IO Unit := do

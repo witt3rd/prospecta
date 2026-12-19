@@ -25,7 +25,9 @@ def main : IO Unit := do
     let [r] := table.filter (·.key == key) | throw (IO.userError key)
     let raw := if r.method == "GET" then "op=schema.migrate" else r#"{"op":"schema.migrate"}"#
     let .ok call := resolve key "fixture" raw.toUTF8 | throw (IO.userError key)
-    unless call.command == command && call.bank == "fixture" do throw (IO.userError key)
+    unless call.command == command && call.bank == "fixture" && call.route == r && ofCommand command == some r do
+      throw (IO.userError key)
+    unless r.target true == command && r.target false == r.path do throw (IO.userError "wrong client target")
     unless r.unlimited == ["/POST/docs/put", "/POST/retain", "/POST/reconcile"].contains key do
       throw (IO.userError s!"body policy changed: {key}")
     let .ok empty := resolve key "fixture" ByteArray.empty | throw (IO.userError key)

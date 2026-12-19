@@ -12,15 +12,7 @@ namespace ProspectaSpec.Engine.Documents
 open LeanJson VbmLlm DocsStore.Write FFI.Codec.Persistence
 @[expose] public section
 
-inductive Operation where
-  | get | put | history | list
-  deriving BEq
-
-def Operation.route : Operation → String
-  | .get => "/docs/get"
-  | .put => "/docs/put"
-  | .history => "/docs/history"
-  | .list => "/docs/list"
+abbrev Operation := Routes.Document
 
 structure Request where
   op : Operation
@@ -29,7 +21,7 @@ structure Request where
   fields : Value
 
 def decode (op : Operation) (fallback : String) (body : Value) : Except String Request := do
-  let v ← FFI.DocRequest.normalize body op.route fallback
+  let v ← FFI.DocRequest.normalize body op fallback
   let some bank := str? (get v "bank") | throw "missing bank"
   let key := if op == .list then "prefix" else "source"
   return ⟨op, bank, (str? (get v key)).getD "", v⟩

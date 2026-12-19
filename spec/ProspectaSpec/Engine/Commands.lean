@@ -127,38 +127,57 @@ def update (body : Value) (fallback : String) : Except String Banks.Command := d
   let cfg ← config value profile
   return .update ⟨id, profile, cfg⟩
 
+def documentAddress (body : Value) (bank : String) : Except String (String × String) := do
+  let b ← validateBank ((← optionalText body "bank").getD bank)
+  let some source ← optionalText body "source" | throw "source required"
+  if source.trimAscii.isEmpty then throw "source required"
+  return (b, source)
+
+def payload (bytes : ByteArray) := (parseFast bytes).toOption.getD .null
+
+/-- All public requests enter through this exhaustive decoder. HTTP does not
+    re-dispatch the selected operation by its string name through local commands. -/
+def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Except String Command := do
+  let body := payload bytes
+  match route with
+  | .banks => return .banks .list
+  | .createBank => return .banks (← create body)
+  | .profile => return .banks (.profile (← validateBank bank))
+  | .changeProfile => return .banks (← update body bank)
+  | .retain => return .retain (← Notes.decode body bank false)
+  | .lookup => return .lookup (← Search.decode body bank)
+  | .search | .recall => return .lookup (← Search.decode (← Search.alias body false) bank)
+  | .ask => return .lookup (← Search.decode (← Search.alias body true) bank true)
+  | .expand => return .expand (← Expansion.decode body bank)
+  | .document op => return .docs (← Documents.decode op bank body)
+  | .indexStatus =>
+    let (b,source) ← documentAddress body bank
+    return .builder (DocIndex.status b source)
+  | .source action => return .sources (← Sources.decode (some action) bank body)
+  | .feedback => return .ledger bank (← Ledger.record bank body)
+  | .accounting => return .ledger bank (← Ledger.summary body)
+  | .dream => return .dream bank body
+  | .probe => return .probe (← Probe.decode (← Compat.Json.parse (jsonText body)) bank)
+  | .putEpoch | .getEpoch =>
+    let obj ← Compat.Json.parse (jsonText body)
+    return .archive (← Archive.keyOf obj bank) obj (decide (route = .putEpoch))
+
 def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
-  let body := fun _ => (parseFast bytes).toOption.getD .null
+  if let some route := Routes.ofCommand op then return ← decodePublic route bank bytes
+  let body := fun _ => payload bytes
   match op with
-  | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
-  | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
   | "import.hindsight" => return .builder (Hindsight.run (← Hindsight.decode (← validateBank bank) (body ())))
   | "eval.run" => return .builder (Evaluate.run (← Evaluate.decode (← validateBank bank) (body ())))
   | "health" =>
     let schema ← optionalText (body ()) "schema"
     return .builder (Health.run (← validateBank bank) (schema.filter (!·.isEmpty)))
-  | "notes.retain" => return .retain (← Notes.decode (body ()) bank false)
-  | "notes.expand" => return .expand (← Expansion.decode (body ()) bank)
-  | "notes.ask" => return .lookup (← Search.decode (← Search.alias (body ()) true) bank true)
-  | "notes.search" | "notes.recall" => return .lookup (← Search.decode (← Search.alias (body ()) false) bank)
-  | "notes.lookup" => return .lookup (← Search.decode (body ()) bank)
-  | "epochs.get" | "epochs.put" | "ghost.probe" =>
-    let obj ← Compat.Json.parse (jsonText (body ()))
-    if op == "ghost.probe" then return .probe (← Probe.decode obj bank)
-    return .archive (← Archive.keyOf obj bank) obj (op == "epochs.put")
-  | "dream.run" => return .dream bank (body ())
   | "docs.work" => return .builder (DocIndex.work (some (← validateBank bank)))
   | "docs.tick" => return .docTick
-  | "docs.index_status" | "docs.reindex" =>
-    let b ← validateBank ((← optionalText (body ()) "bank").getD bank)
-    let some source ← optionalText (body ()) "source" | throw "source required"
-    if source.trimAscii.isEmpty then throw "source required"
-    if op == "docs.index_status" then return .builder (DocIndex.status b source)
+  | "docs.reindex" =>
+    let (b,source) ← documentAddress (body ()) bank
     let some rev := nat? (get (body ()) "expected_rev") | throw "expected_rev required"
     if rev == 0 then throw "invalid revision"
     return .builder (DocIndex.process ⟨b,source,toString rev,none⟩)
-  | "docs.get" => return .docs (← Documents.decode .get bank (body ()))
-  | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.sync" =>
     let obj := body ()
     let .bool preview := get obj "dry_run" | throw "dry_run required"
@@ -168,8 +187,6 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     let req ← Documents.decode .put bank obj
     let _ ← validateBank req.bank
     return .builder (Documents.sync req preview)
-  | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
-  | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
   | "schema.discover" => return .builder Migrations.discover
   | "schema.validate" =>
     unless Schema.valid bank do throw "invalid schema"
@@ -198,8 +215,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     let .arr xs := get (body ()) "sources" | throw "sources required"
     let some sources := xs.mapM Files.string | throw "invalid sources"
     return .remove (← validateBank bank) sources (op == "files.remove")
-  | "source.check" | "source.index" | "source.remove" | "source.reconcile" | "source.coverage" =>
-    return .sources (← Sources.decode op bank (body ()))
+  | "source.check" => return .sources (← Sources.decode none bank (body ()))
   | "banks.stats" =>
     let .bool bankOnly := get (body ()) "bank_only" | throw "bank_only must be a boolean"
     let .bool accounting := get (body ()) "accounting" | throw "accounting must be a boolean"
@@ -208,10 +224,6 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     let .update p ← update (body ()) bank | throw "invalid profile update"
     return .builder (Banks.change p true)
   | "banks.migrate" => return .builder (Reembed.start (← Reembed.decode (body ())))
-  | "banks.list" => return .banks .list
-  | "banks.create" => return .banks (← create (body ()))
-  | "banks.profile" => return .banks (.profile (← validateBank bank))
-  | "banks.change" => return .banks (← update (body ()) bank)
   | "banks.ensure" => return .banks (.ensure (← validateBank bank) true)
   | "banks.require" => return .banks (.ensure (← validateBank bank) false)
   | _ => throw "unknown command"
@@ -258,11 +270,20 @@ theorem idle_tick (env : Banks.Environment) (doc : Configuration.DocumentSetting
 example : (Configuration.DocumentSettings.mk (.ok .sync) false).mode ≠ .ok .async := by
   intro h; cases h
 
-def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)
-    (host : Host) : BaseIO Program :=
-  match decode op bank bytes with
+def launch (env : Banks.Environment) (host : Host) (request : Except String Command) : BaseIO Program :=
+  match request with
   | .error msg => pure (.done (failure msg 400))
   | .ok cmd => do return execute env (← settingsFor host cmd) cmd
+
+def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)
+    (host : Host) : BaseIO Program := launch env host (decode op bank bytes)
+
+/-- A07: a recognized direct name selects exactly the public decoder used
+    after HTTP input translation. This is not a claim about socket parsing. -/
+theorem shared_decoder (r : Routes.Route) (bank : String) (bytes : ByteArray) :
+    decode r.command bank bytes = decodePublic r bank bytes := by
+  unfold decode
+  rw [Routes.command_round_trip]
 
 /-- `prospecta/source.py:SourceIndexer._call` supplies “self.config.schema” and
     “self.config.views” on every invocation. A decoded stepped command uses
@@ -279,7 +300,7 @@ theorem instance_uses_receipt (env : Banks.Environment) (request : Sources.Reque
 theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)
     (host : Host) (h : decode op bank b = .error msg) :
     start env op bank b host = pure (.done (failure msg 400)) := by
-  simp [start, h]
+  simp [start, launch, h]
 
 end
 end ProspectaSpec.Engine

@@ -61,3 +61,4 @@ post expand '{"bank":"trial","prompt":"Which lantern?","gate":false}' | jq -e --
 post expand '{"bank":"trial","prompt":"Which lantern?","gate":false,"excluded_sources":["turn:demo:1"]}' |
     jq -e '.items==[] and .block=="" and .skipped==false'
 echo 'consumer contract: authentication, replay, scoped retrieval, citations and expansion passed'
+if [[ -z $client ]]; then source tests/fixtures/public-contract.sh; fi

@@ -58,7 +58,13 @@ No independent PostgreSQL stack was introduced. `pg_session.h` still serializes 
 
 [Engine.Routes](../spec/ProspectaSpec/Engine/Routes.lean) is the production table. [ServiceBinding](../spec/ServiceBinding.lean) lowers the table to static registrations and request-buffer adapters. The generated host passes a fixed key, not an engine operation chosen by the caller. The compiled Lean resolver selects the command, decodes whitelisted query fields and handles empty input. `registered_only` proves lookup membership and command binding, not correctness of the transport, generated code or the allowlist itself. The SDK generator uses the same declarations. `GET /healthz` remains a transport-specific unauthenticated check.
 
-Only `http_server.c` and the generated host are added to the engine by the service link. The old parity module is deleted. Other `ep_*` registration fixtures still serve transitional standalone C tests; do not add new routes there. Keep the generated callback context alive until workers stop. The next contract work is to align request/response shapes and client commands, not copy more path strings into clients.
+Only `http_server.c` and the generated host are added to the engine by the service link. The old parity module is deleted. Other `ep_*` registration fixtures still serve transitional standalone C tests; do not add new routes there. Keep the generated callback context alive until workers stop.
+
+### A07: typed operation identity
+
+`Routes.Route` is a closed type, not a free-form command string. Each constructor maps to a descriptor. `complete`, `wire_round_trip` and `command_round_trip` check registration and both identifiers for every constructor. [Engine.Commands](../spec/ProspectaSpec/Engine/Commands.lean) matches the operation exhaustively in `decodePublic`. `shared_decoder` and `FFI.Engine.service_dispatch` relate the decoded direct name and a successfully translated wire call under the **same** host, bytes and bank. These do not equate different hosts' authority, model responses or database state.
+
+The CLI uses the lookup operation for both forms of `search`, because it builds a questions array. Local `banks.set` and `banks.stats` retain their different response contracts. The SDK selects six typed operations; its keyword arguments and response dictionaries are not yet field-typed. Keep the legacy document FFI export as a path adapter for ABI consumers, not as a second document validator.
 
 ### Current native setting reads
 

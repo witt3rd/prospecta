@@ -80,11 +80,11 @@ def bootstrap (invoke : BankCli.Invoke) (bank : String) (o : Options) : IO UInt3
     if (← child.wait) != 0 then IO.eprintln "compose startup failed"; return 2
   IO.println (if o.compose then "substrate: compose ready" else "substrate: external")
   unless ← migrate invoke o do return 3
-  let (before,_) ← invoke "banks.profile" "{}"
+  let (before,_) ← invoke Routes.Route.profile.command "{}"
   if before != 200 && before != 404 then IO.eprintln "cannot read bank"; return 4
   if o.dim.isNone && env.isEmpty then IO.println "default embedding dimension: 1536"
   let payload := jsonText (.obj [("bank_id",.str bank),("embedding_dim",Files.num dim)])
-  let (code,_) ← invoke "banks.create" payload
+  let (code,_) ← invoke Routes.Route.createBank.command payload
   if code != 200 then IO.eprintln "bank creation failed; check the stored dimension"; return 4
   let state := if before == 200 then "already exists" else "ready"
   IO.println s!"bank: {state} (id={bank}, embedding_dim={dim})"

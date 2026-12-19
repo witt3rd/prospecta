@@ -29,8 +29,18 @@ public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) 
   if op.startsWith "/" then
     match Routes.resolve op bank payload with
     | .error message => pure (.done (failure message 400))
-    | .ok call => start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service
+    | .ok call => launch ⟨dim.toNat, embed⟩ .service (decodePublic call.route call.bank call.body)
   else start ⟨dim.toNat, embed⟩ op bank payload .service
+
+/-- After a successful HTTP translation the service runs exactly the public
+    command on those bytes and bank with the same host capabilities. This
+    does not equate the privileges of distinct deployments or transports. -/
+public theorem service_dispatch (key bank : String) (body : ByteArray) (dim : UInt32) (embed : Bool)
+    (call : Routes.Call) (wire : key.startsWith "/" = true)
+    (bound : Routes.resolve key bank body = .ok call) :
+    beginService key bank body dim embed =
+      start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service := by
+  simp [beginService, wire, bound, start, Routes.Call.command, shared_decoder]
 
 /-- The service owns one immutable snapshot until its host loop returns.
     Names drive build-time binding generation; values are runtime only. -/

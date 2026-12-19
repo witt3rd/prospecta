@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.SourceSync
+public import ProspectaSpec.Engine.Routes
 public import ProspectaSpec.Engine.Configuration
 public import VbmLlm.OpenAI.Request
 public import ProspectaSpec.Engine.SourceCoverage
@@ -20,26 +21,25 @@ structure Request where
   concurrency : Option Nat
   action : ActionRequest
 
-def actionOf (op : String) (v : Value) : Except String ActionRequest := do
+def actionOf (op : Option Routes.Source) (v : Value) : Except String ActionRequest := do
   match op with
-  | "source.check" => return .check
-  | "source.coverage" =>
+  | none => return .check
+  | some .coverage =>
     for k in ["kind", "project"] do
       unless isNull (get v k) || (text v k).isSome do throw "invalid coverage filter"
     return .coverage (text v "kind") (text v "project")
-  | "source.reconcile" =>
+  | some .reconcile =>
     let .arr (first :: rest) := get v "references" | throw "references must be a non-empty list"
     return .reconcile (first :: rest)
-  | "source.index" =>
+  | some .index =>
     let some kind := nonempty v "kind" | throw "kind is required (string)"
     match get v "reindex" with
     | .bool true => return .all kind
     | .null | .bool false => return .one (← reference v) false
     | _ => throw "reindex must be true or false"
-  | "source.remove" => return .one (← reference v) true
-  | _ => throw "unknown source command"
+  | some .remove => return .one (← reference v) true
 
-def decode (op bank : String) (v : Value) : Except String Request := do
+def decode (op : Option Routes.Source) (bank : String) (v : Value) : Except String Request := do
   let .obj _ := v | throw "request body must be a JSON object"
   unless isValidBankId bank do throw "invalid configured bank"
   for key in ["bank", "bank_id"] do

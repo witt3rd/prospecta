@@ -103,17 +103,19 @@ def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : 
   let direct := args.contains "--local"
   if direct && !connected then IO.eprintln "DATABASE_URL required for --local"; return 2
   let fields := opts.filter fun f => f.1 != "json" && f.1 != "local"
-  let (op,path) := match cmd with
-    | "retain" => ("notes.retain","/retain")
-    | "search" => ("notes.search","/lookup")
-    | _ => ("dream.run","/dream")
+  -- `search` constructs a questions array, not the single-query alias.
+  let route : Routes.Route ← match cmd with
+    | "retain" => pure .retain
+    | "search" => pure .lookup
+    | "dream" => pure .dream
+    | _ => IO.eprintln "unknown memory command"; return 2
   try
     let body ← if cmd == "retain" then retain bank fields else
       pure (if cmd == "search" then search bank fields else dream bank fields)
     match body with
     | .error msg => IO.eprintln msg; return 4
     | .ok payload =>
-      let (code,raw) ← invoke (if direct then op else path) (jsonText payload)
+      let (code,raw) ← invoke (route.target direct) (jsonText payload)
       unless 200 ≤ code && code < 300 do
         IO.eprintln s!"{cmd} failed: {raw}"
         return exitCode code
