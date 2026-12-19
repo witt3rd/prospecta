@@ -286,8 +286,8 @@ def resolveReindexMode (mode envMode : Option String) : Except String ReindexMod
       | Option.none =>
         .error s!"Invalid reindex mode '{s}'; expected one of ('sync', 'async', 'none')"
 
-/-- Native writes have no background worker: even async requests must finish
-    before commit. Explicitly disabled indexing only removes stale chunks. -/
+/-- Replacement can be inline or queued; DocsStore.Write specifies which.
+    Explicitly disabled indexing only removes stale chunks. -/
 inductive IndexAction where
   | reject | keep | clear | replace
   deriving DecidableEq

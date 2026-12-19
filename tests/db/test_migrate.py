@@ -50,7 +50,7 @@ def test_run_migrations_creates_version_table(fresh_db):
     assert 3 in result["applied"]
     assert 4 in result["applied"]
     assert 10 in result["applied"]
-    assert result["applied"] == list(range(1, 28))
+    assert result["applied"] == list(range(1, 29))
     assert get_schema_version(fresh_db) == max(result["applied"])
 
 
@@ -63,7 +63,7 @@ def test_run_migrations_idempotent(fresh_db):
     assert 3 in result["skipped"]
     assert 4 in result["skipped"]
     assert 10 in result["skipped"]
-    assert result["skipped"] == list(range(1, 28))
+    assert result["skipped"] == list(range(1, 29))
     assert get_schema_version(fresh_db) == max(result["skipped"])
 
 

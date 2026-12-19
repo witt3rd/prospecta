@@ -1,6 +1,6 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0027` build it
+The Postgres schema as the migrations `0001` to `0028` build it
 (`prospecta/db/migrations/`). It is the reference for anyone who queries or operates the
 database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
 `spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
@@ -342,3 +342,4 @@ source rather than silently moving it. Ignored or unreadable inputs are not dele
 | 0025 | `skeletal_epochs` table (deterministic session epochs + lossless byte-range `EscapePointer`s) and epoch linkage on `memory_items` (additive) |
 | 0026 | `ghost_probe_runs` table (durable trace of ACL/provenance-gated Ghost Probe runs, escalations, and timings) (additive) |
 | 0027 | `prospecta_epoch_terms` and `skeletal_epochs_active_terms`, a partial GIN index for [archive discovery](queryable-memory.md). Builds over existing active epochs and can block concurrent writes. |
+| 0028 | `doc_index_jobs`: one pending [native document index request](source-contract.md) per `(bank_id, source)`, cascading from `doc_heads`. Stores revision, digest, embedding configuration, ticket, retry time and failure count, not another text copy. No backfill. |

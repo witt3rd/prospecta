@@ -292,6 +292,10 @@ void prospecta_embed_client_destroy(prospecta_embed_client_t *client) {
     free(client);
 }
 
+const char *prospecta_embed_client_model(const prospecta_embed_client_t *client) {
+    return client ? client->model : NULL;
+}
+
 const char *prospecta_embed_client_endpoint(const prospecta_embed_client_t *client) {
     return client != NULL ? client->endpoint_url : NULL;
 }

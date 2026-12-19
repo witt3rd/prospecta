@@ -14,7 +14,7 @@ namespace Persistence
 /-- Shared libpq parameter slots. Append only. SQL is constant; external values are bound. -/
 inductive Param where
   | bank | source | content | digest | tags | «meta» | docId | size | rev | author | message | prev | delta
-  | createdOn | today | person | sourceKind
+  | createdOn | today | person | sourceKind | providerModel
 
 def statement (sql : String) (args : List Param) (op := "one") : Json :=
   let slots := args.map fun a => Json.num ⟨Int.ofNat a.ctorIdx, 0⟩

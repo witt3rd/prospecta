@@ -122,13 +122,15 @@ def commit (w : Write) (id : String) : Program := .utc fun stamp => Id.run do
   return .sql "COMMIT" [] fun receipt =>
     if receipt.any (·.tag == "COMMIT") then .done ⟨200, reply⟩ else unavailable w.toContext
 
-def persist (w : Write) (initial : String) : Program :=
+def persistWith (w : Write) (initial : String) (model : Cell) : Program :=
   let failed := abort (unavailable w.toContext)
   let onIndexError := fun (r : Reply) => if r.status == 503 then abort (indexingFailed w.toContext) else failed
   let run := w.plan.effects.foldr (fun e next id =>
     match FFI.DocWrite.sqlStep e with
     | none => Notes.index ⟨w.bank, w.content, 0, w.metadata, w.tags⟩ id w.width onIndexError (next id)
-    | some (sql, args, mode) => Program.sql sql (args.map (bind w id)) fun result => Id.run do
+    | some (sql, args, mode) => Program.sql sql (args.map fun slot => match slot with
+        | .providerModel => model
+        | _ => bind w id slot) fun result => Id.run do
       let some r := result | return failed
       if mode == "id" then
         let #[#[some key]] := r.rows | return failed
@@ -136,6 +138,11 @@ def persist (w : Write) (initial : String) : Program :=
       if mode == "one" && r.tag != "UPDATE 1" && r.tag != "INSERT 0 1" then return failed
       return next id) (commit w)
   run initial
+
+def persist (w : Write) (initial : String) : Program :=
+  if w.plan.effects.contains .enqueue then .embeddingModel fun model =>
+    if model.isNone then abort (indexingFailed w.toContext) else persistWith w initial model
+  else persistWith w initial none
 
 def choose (c : Context) (width actual : Nat) (id hash text : String) : Program :=
   let content := (str? (get c.fields "content")).getD ""

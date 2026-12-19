@@ -46,6 +46,7 @@ inductive Program where
   | migrations (next : Option (Array Row) → Program)
   | sources (next : String → String → String → Program)
   | archive (next : Bool → String → Program)
+  | embeddingModel (next : Cell → Program)
   | settings (next : String → Bool → Program)
   | connect (next : Bool → Program)
   | utc (next : Option String → Program)

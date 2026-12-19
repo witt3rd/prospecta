@@ -6,7 +6,7 @@ public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
-public import ProspectaSpec.Engine.Documents
+public import ProspectaSpec.Engine.DocIndex
 public import ProspectaSpec.Engine.Dreaming
 public import VbmLlm.Wire
 public import LeanJson.Parse
@@ -129,6 +129,19 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     if op == "ghost.probe" then return .probe (← Probe.decode obj bank)
     return .archive (← Archive.keyOf obj bank) obj (op == "epochs.put")
   | "dream.run" => return .dream bank (body ())
+  | "docs.work" => return .builder (DocIndex.work (some (← validateBank bank)))
+  | "docs.tick" => return .builder (.settings fun mode _ =>
+      match FiltersIgnore.resolveReindexMode none (some mode) with
+      | .ok .async => DocIndex.work none
+      | _ => .done ⟨204,""⟩)
+  | "docs.index_status" | "docs.reindex" =>
+    let b ← validateBank ((← optionalText (body ()) "bank").getD bank)
+    let some source ← optionalText (body ()) "source" | throw "source required"
+    if source.trimAscii.isEmpty then throw "source required"
+    if op == "docs.index_status" then return .builder (DocIndex.status b source)
+    let some rev := nat? (get (body ()) "expected_rev") | throw "expected_rev required"
+    if rev == 0 then throw "invalid revision"
+    return .builder (DocIndex.process ⟨b,source,toString rev,none⟩)
   | "docs.get" => return .docs (← Documents.decode .get bank (body ()))
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))

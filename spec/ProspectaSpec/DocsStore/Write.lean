@@ -10,7 +10,7 @@ open FiltersIgnore
 /-- Persistence obligations, in transaction order. Commit only after all succeed. -/
 inductive Effect where
   | createDocument | createHead | saveDelta | updateDocument | updateHead | appendRevision
-  | clearChunks | insertChunks
+  | clearChunks | insertChunks | enqueue
   deriving DecidableEq, Repr
 
 structure Plan where
@@ -38,7 +38,9 @@ def obligations (status : PutStatus) (mode : Except String ReindexMode) : Option
   | .reject => none
   | .keep => some (persistence status)
   | .clear => some (persistence status ++ [clearChunks])
-  | .replace => some (persistence status ++ [clearChunks, insertChunks])
+  | .replace => match mode with
+    | .ok .async => some (persistence status ++ [clearChunks, enqueue])
+    | _ => some (persistence status ++ [clearChunks, insertChunks])
 
 /-- Only the old HEAD needs a new delta. Older revisions stay in Postgres, untouched. -/
 def snapshot (rev : Nat) (digest text : String) : DocState :=

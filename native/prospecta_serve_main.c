@@ -15,6 +15,9 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,6 +32,21 @@
 #define DEFAULT_POOL_IDLE_SEC 60u
 #define DEFAULT_REQ_TIMEOUT_SEC 30u
 #define DEFAULT_MIGRATIONS_DIR "prospecta/db/migrations"
+
+/* One dedicated polling thread. The engine decides whether work is enabled,
+ * claims a durable job and fences publication. No request-owned pointers. */
+static atomic_bool worker_stop = false;
+static void *index_worker(void *arg) {
+    const struct timespec interval = {.tv_nsec = 250000000};
+    while (!atomic_load(&worker_stop)) {
+        char *body = NULL;
+        int code = prospecta_engine_run(arg, "docs.tick", "", "{}", 2, &body);
+        free(body);
+        if (code == 204) break;
+        nanosleep(&interval, NULL);
+    }
+    return NULL;
+}
 
 static volatile sig_atomic_t g_stop_requested = 0;
 static prospecta_http_server_t *g_server = NULL;
@@ -403,7 +421,22 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
 
     fprintf(stderr, "prospecta-serve listening on %s:%u\n", host, (unsigned int)prospecta_http_server_port(srv));
+    pthread_t worker;
+    engine.embed = embed_client;
+    bool background = getenv("PROSPECTA_DOCS_REINDEX_MODE") != NULL;
+    if (background && pthread_create(&worker, NULL, index_worker, &engine) != 0) {
+        fprintf(stderr, "cannot start document worker\n");
+        g_server = NULL;
+        prospecta_http_server_destroy(srv);
+        prospecta_embed_client_destroy(embed_client);
+        prospecta_pg_pool_destroy(pool);
+        return 1;
+    }
     int run_rc = prospecta_http_server_run(srv);
+    if (background) {
+        atomic_store(&worker_stop, true);
+        pthread_join(worker, NULL);
+    }
 
     g_server = NULL;
     prospecta_http_server_destroy(srv);

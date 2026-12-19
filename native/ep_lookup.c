@@ -29,6 +29,7 @@ static void handle_docs_route(const prospecta_http_request_t *req,
     }
     const char *op = !strcmp(req->path, "/docs/put") ? "docs.put" :
                      !strcmp(req->path, "/docs/get") ? "docs.get" :
+                     !strcmp(req->path, "/docs/index-status") ? "docs.index_status" :
                      !strcmp(req->path, "/docs/list") ? "docs.list" : "docs.history";
     const char *bank = ctx->default_bank_id;
     engine_host_t host = {.pool = ctx->pool, .embed = ctx->embed_client};
@@ -54,7 +55,8 @@ int prospecta_ep_lookup_register(
     if (prospecta_http_server_route(srv, "POST", "/docs/list", handle_docs_route, ctx) != 0) {
         return -1;
     }
-    if (prospecta_http_server_route(srv, "POST", "/docs/history", handle_docs_route, ctx) != 0) {
+    if (prospecta_http_server_route(srv, "POST", "/docs/index-status", handle_docs_route, ctx) != 0 ||
+        prospecta_http_server_route(srv, "POST", "/docs/history", handle_docs_route, ctx) != 0) {
         return -1;
     }
     return 0;

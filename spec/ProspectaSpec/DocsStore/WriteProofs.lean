@@ -25,6 +25,13 @@ theorem sync_obligations (status : PutStatus) (h : status ≠ .unchanged) :
     obligations status (.ok .sync) = some (persistence status ++ [clearChunks, insertChunks]) := by
   cases status <;> first | rfl | contradiction
 
+theorem async_obligations (status : PutStatus) (h : status ≠ .unchanged) :
+    obligations status (.ok .async) = some (persistence status ++ [clearChunks, enqueue]) := by
+  cases status <;> first | rfl | contradiction
+
+example : obligations .created (.ok .async) = some [createDocument, createHead,
+    appendRevision, clearChunks, enqueue] := rfl
+
 theorem update_saves_delta_first (m : ReindexMode) (xs : List Effect)
     (h : obligations .updated (.ok m) = some xs) : xs.head? = some saveDelta := by
   cases m <;> exact (congrArg (fun v : Option (List Effect) => v.bind List.head?) h).symm

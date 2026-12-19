@@ -263,7 +263,27 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
   `RevisionConflictError` in Python and returning `{"status":"conflict","expected_rev","actual_rev",...}`
   over HTTP). Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
   `content_sha256` checks return `{"status":"unavailable","reason":"provider",...}`.
-- In the native server a changed `/docs/put` commits the head, history and replacement chunks together. A failed index returns HTTP 503 (`status: unavailable`); retry the original `expected_rev`. The previous head and chunks remain intact. The native server runs both `sync` (default) and `async` inline. Explicit `PROSPECTA_DOCS_REINDEX_MODE=none` clears stale chunks without embedding. Unchanged writes do not repair historical gaps. No background retry is scheduled.
+- `POST /docs/index-status` takes `{"bank"?,"source"}` and reports `rev`, `chunks`, `expected`,
+  `failures` and `status` (`pending`, `gap` or `covered`). Coverage compares chunk counts against
+  the current verified head, not chunk contents or retrieval quality. Deliberately unindexed text can
+  also show a gap. `failures` counts recorded deferrals for this job, not crashes or expired leases.
+- Native `/docs/put` uses `PROSPECTA_DOCS_REINDEX_MODE`. Apply migration `0028` before switching
+  binaries. A changed head always clears stale chunks and cancels prior work in its transaction.
+  - `sync` (default) also embeds and replaces chunks before commit. Provider failure returns 503;
+    retry the original `expected_rev`. The previous head, chunks and pending work survive rollback.
+  - `async` commits the head, history and durable indexing request together. Success means **stored**,
+    not searchable yet. The worker processes jobs across banks in the configured schema, only for
+    its configured embedding model. Use one trusted provider deployment per schema and model label.
+    A declared bank model must match the configured identifier exactly. The worker checks the bank's
+    dimension and model, document identity, revision and digest before embedding and again before
+    publishing. A changed job ticket prevents late writes even for the same revision. Provider failure
+    defers the job for 30 seconds. After interruption, a claim becomes eligible again in five minutes;
+    an embedding request can repeat. Restart with `async` and the same model to resume processing.
+  - `none` does not request new chunks. Unchanged writes in every mode remain no-ops.
+- The local engine command `docs.work` claims one due job in the selected bank. Explicit
+  `docs.reindex` requires `source` and `expected_rev` and rebuilds the current revision without
+  writing history. Neither is a remote route. Do not repair historical data without authorization,
+  a verified backup and a rehearsal. The migration schedules no existing document.
 - In Python, chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
   `PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`), `Memory(..., docs_reindex_mode=...)`, or
   per-call `Memory.doc_put(..., reindex="sync"|"async"|"none")`:

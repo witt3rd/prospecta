@@ -26,8 +26,12 @@ public def sqlStep : Effect → Option (String × List Param × String)
     [.bank,.source,.rev,.digest,.size,.meta,.tags,.docId,.prev], "one")
   | .appendRevision => some ("INSERT INTO document_revisions (bank_id, source, rev, document_id, content_sha256, size_bytes, reverse_delta, author, message, metadata) VALUES ($1,$2,$3::int,$4::uuid,$5,$6::int,'',$7,$8,$9::jsonb)",
     [.bank,.source,.rev,.docId,.digest,.size,.author,.message,.meta], "one")
-  | .clearChunks => some ("DELETE FROM memory_items WHERE document_id = $1::uuid AND kind = 'chunk' AND bank_id=$2",
+  | .clearChunks => some ("WITH cancel AS (DELETE FROM doc_index_jobs WHERE document_id=$1::uuid AND bank_id=$2) DELETE FROM memory_items WHERE document_id = $1::uuid AND kind = 'chunk' AND bank_id=$2",
     [.docId,.bank], "many")
+  | .enqueue => some ("INSERT INTO doc_index_jobs (bank_id,source,document_id,rev,digest,embedding_dim,embedding_model_id,provider_model)
+      SELECT bank_id,$2,$3::uuid,$4::int,$5,embedding_dim,embedding_model_id,$6 FROM banks WHERE bank_id=$1
+        AND (embedding_model_id IS NULL OR embedding_model_id=$6)",
+    [.bank,.source,.docId,.rev,.digest,.providerModel], "one")
   | .insertChunks => none
 
 private def encodeEffect (e : Effect) : Json :=

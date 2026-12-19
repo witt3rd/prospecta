@@ -60,6 +60,7 @@ void prospecta_embed_client_destroy(prospecta_embed_client_t *client);
 /**
  * Return the resolved POST endpoint URL owned by `client`, or NULL if `client` is NULL.
  */
+const char *prospecta_embed_client_model(const prospecta_embed_client_t *client);
 const char *prospecta_embed_client_endpoint(const prospecta_embed_client_t *client);
 
 /**
