@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# A01: land-direct runs MAIN's copy on the rebased candidate, before area selection.
+# No line-budget offsets, rename credits, or opt-out trailer. Generated C stays in
+# build output. A new foreign effect needs a separate, reviewed boundary decision.
+set -euo pipefail
+export LC_ALL=C
+base=$(git rev-parse --verify "${LAND_BASE_REF:?missing landing base}^{tree}")
+list=$(mktemp)
+trap 'rm -f -- "$list"' EXIT
+# Keep Git errors distinct from an empty diff. -z preserves unusual pathnames.
+git diff --no-ext-diff --no-textconv --no-renames --numstat -z "$base" -- >"$list"
+blocked=0
+while IFS= read -r -d '' row; do
+    added=${row%%$'\t'*}
+    rest=${row#*$'\t'}
+    path=${rest#*$'\t'}
+    case "$path" in
+        sdk/python/*.py) continue ;;
+        *.py|*.pyi|*.pyw) reason='Python outside the optional SDK' ;;
+        vendor/*|.land/tool/*) continue ;; # pinned upstream native sources
+        native/*|*.c|*.h|*.cc|*.cpp|*.cxx|*.hpp) reason='handwritten native boundary' ;;
+        tui/src/db/*) reason='direct TUI database adapter' ;;
+        *) continue ;;
+    esac
+    # Allow deletion, including removal of binary files, but no new paths,
+    # replacements, or binary updates in these surfaces.
+    if [[ $added == 0 ]] && git cat-file -e "$base:$path" 2>/dev/null; then continue; fi
+    if [[ $added == - && ! -e $path && ! -L $path ]]; then continue; fi
+    printf 'A01: %s: additions refused in %q. See docs/roadmap.md.\n' "$reason" "$path" >&2
+    blocked=1
+done <"$list"
+exit "$blocked"

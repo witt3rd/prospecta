@@ -31,6 +31,14 @@ Logo: docs/assets/prospecta-logo.png
 - **Formal work (VBM 4194167):** Read [ETHOS.md](ETHOS.md) and `.agents/skills/lean4-vbm/SKILL.md` first. Keep `lean4-vbm/local-practice.md` for supplementary build notes; the repository toolchain pin governs. Independent reviewers use `lean4-spec-auditor` for claims and `vbm-system-auditor` for execution.
 - For each claim and each objection, put the source passage and locator beside the Lean declaration. Identify changed assumptions and scope. Report reconstruction fidelity, argument validity and conclusion status separately. A failed reconstruction or argument does not refute the conclusion. Preserve corrections. A high retrieval score does not establish that a passage supports a claim. Compare the original passage and provenance with the claim; check visibility and retraction through the serving path.
 
+## VBM boundary — before every change
+
+Follow the [architecture-first roadmap](docs/roadmap.md). Application behavior, including configuration,
+help, defaults and dispatch, belongs in executable Lean. Check compatible Init/Std, existing VBM, then
+upstream extensions before product-specific code. Generate bindings and C23; do not add handwritten
+application adapters. A missing foundation is the next task, not permission for a temporary fallback.
+Run `.land/land.d/post-rebase` with `LAND_BASE_REF=origin/main` after staging. Preserve agent workflows.
+
 ## Python boundary
 
 The destination is no Python outside an optional `sdk/python/` client. No new Python
@@ -50,7 +58,7 @@ into the SDK. Resolve vendored tooling upstream. The native engine must operate 
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- **Verified bare-metal rule (mandatory for every new feature):** All pure decision/policy/scoring/fusion/chunking/dream/docs-store/ACL/provenance/graph/overlay/epoch/ghost-probe logic MUST live in Lean 4.37.0 (`spec/ProspectaSpec/<Mod>/{Types,Proofs}.lean`), be exported via `@[export]` in `spec/ProspectaSpec/FFI/*.lean` (using vendored `vbm-json` `LeanJson.Compat`), wrapped in `native/prospecta_core_shim.c` (`libprospecta_core.so`), and called from C23 `prospecta-serve` and/or Python (`prospecta/_core_ffi.py`) with **zero duplicate pure-Python policy logic**. Keep zero `sorry`/`admit`/`axiom`/`partial` in `spec/`.
+- Prove the Lean definitions actually executed. No `sorry`, `admit`, `axiom` or `partial` in `spec/`. Existing C shims and Python callers are retirement targets, not required integration points.
 - An applied migration is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.
