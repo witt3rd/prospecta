@@ -66,27 +66,7 @@ run sync-docs "$root/intro.md" --tags edited --source-prefix repo/docs --json | 
 [[ $(sql "SELECT tags[1] FROM doc_heads WHERE source='repo/docs/intro.md'") == edited ]]
 
 # A real loopback HTTP exchange, no external provider or API key.
-cat > "$work/embedding" <<'SH'
-#!/usr/bin/env bash
-IFS=' ' read -r method route version
-while IFS= read -r line && [[ $line != $'\r' ]]; do
-  if [[ $line == Content-Length:* ]]; then len=${line#*: }; fi
-done
-LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1
-case $route in
-    /rank) body=$(jq -c '{usage:{cost:0.002},results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Copper lantern")) then 0.99 else 0.6 end)}]}' <<< "$payload") ;;
-    /answer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[{text:"Copper",n:1,quote:"Copper lantern"}]}|tojson)}}]}') ;;
-    /malformed) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:"false"}|tojson)}}]}') ;;
-    /revoke)
-        # Simulate a policy change during judge latency. No panel may escape.
-        psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "UPDATE banks SET profile='staging' WHERE bank_id='trial'" >&2
-        ;&
-    /judge) body=$(jq -cn '{usage:{cost:0.0005},choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:true}|tojson)}}]}') ;;
-    *) body='{"model":"fixture","data":[{"index":0,"embedding":[1,0,0]}]}' ;;
-esac
-printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
-SH
-chmod +x "$work/embedding"
+install -m755 tests/fixtures/provider.sh "$work/embedding"
 FIXTURE_DB="$url" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/embedding" 2>"$work/log" & mock=$!
 for i in {1..50}; do grep -q 'listening on' "$work/log" && break; sleep .1; done
 endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/log")

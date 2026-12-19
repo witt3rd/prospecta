@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prospecta-client"
+version = "0.1.0.dev0"
+description = "HTTP client for the compiled Prospecta memory service"
+requires-python = ">=3.11"
+readme = "README.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["prospecta_client"]

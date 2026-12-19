@@ -36,6 +36,10 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`bash scripts/build_serve.sh && bash tests/native_consumer.sh` runs the [agent wire contract](agent-consumers.md)
+against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
+pg_isready and socat, with no SDK or Python dependency.
+
 `bash scripts/build_cli.sh && bash tests/native_import.sh` checks the Hindsight adapter against
 synthetic pgvector databases and a loopback embedding fixture. It uses the same tools as
 `tests/native_files.sh`. The reader cannot read the webhook payload column. The test covers
