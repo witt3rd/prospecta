@@ -26,7 +26,7 @@ degradation, fallback and citation fields before using evidence. HTTP errors rai
 exceptions propagate. The timeout is a socket timeout, not an expansion deadline. No automatic
 retries, redirects, proxy discovery, database fallback or provider calls.
 
-From the full checkout, regenerate the bindings after a route change with
+From the full checkout on a Lean build host, regenerate the bindings from the service's Lean route declarations with
 `bash sdk/python/generate.sh > sdk/python/prospecta_client/_routes.py`. After building the
 native service, `bash sdk/python/check.sh` checks drift and runs an independently installed
 wheel against the same disposable service contract as `bash tests/native_consumer.sh`.

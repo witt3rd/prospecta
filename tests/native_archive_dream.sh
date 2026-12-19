@@ -124,7 +124,10 @@ state() {
         sql "SELECT to_jsonb(t)::text FROM $table t ORDER BY to_jsonb(t)::text"
     done | sha256sum
 }
+get() { curl -q --noproxy '*' -fsS --max-time 10 "http://$addr/$1"; }
 post banks '{"bank_id":"inbox","embedding_dim":3,"profile":"staging","profile_config":{"promote_to":"target"}}' >/dev/null
+get 'banks/profile?bank=in%62ox' | jq -e '.bank_id=="inbox" and .profile=="staging"' >/dev/null
+get banks | jq -e '.banks|any(.bank_id=="inbox")' >/dev/null
 post banks '{"bank_id":"target","embedding_dim":3}' >/dev/null
 post retain '{"bank":"trial","source":"second","content":"Copper lamp"}' >/dev/null
 bad=$(post retain '{"bank":"trial","source":"stale","content":"Unrelated obsolete instruction"}' | jq -er .document_id)
@@ -137,6 +140,9 @@ post feedback "{\"bank\":\"inbox\",\"document_id\":\"$key\",\"signal\":\"verifie
 late=$(post retain '{"bank":"inbox","source":"zzz","content":"Expired guidance"}' | jq -er .document_id)
 sql "UPDATE memory_items SET embedding='[0,0,1]' WHERE document_id='$late'" >/dev/null
 post feedback "{\"bank\":\"inbox\",\"document_id\":\"$late\",\"signal\":\"harmful\"}" >/dev/null
+get 'accounting?bank=inbox&limit=1' | jq -e '.accounting.notes_tracked==2' >/dev/null
+get 'accounting?bank=target' | jq -e '.accounting.notes_tracked==0' >/dev/null
+get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
 before=$(state)
 calls=$(wc -l <"$work/routes")
 for bank in trial inbox; do

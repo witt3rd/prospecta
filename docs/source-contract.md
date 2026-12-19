@@ -124,6 +124,11 @@ All idempotent; they take the record's reference, never its text.
 root `Dockerfile` (`deploy/Dockerfile.bare` is a compatibility copy checked by Tier 1). The container starts
 the native binary directly and supplies the migrations in `/usr/local/share/prospecta/migrations`.
 
+The application routes are declared in [Engine.Routes](../spec/ProspectaSpec/Engine/Routes.lean).
+The service binds those method/path pairs at build time. Unknown routes are not engine commands.
+The transport supplies `GET /healthz` separately. Missing selectors and invalid encodings are
+distinct: malformed query values must not silently select the default bank or all banks.
+
 The native listener passes the complete request head to [Engine.Http](../spec/ProspectaSpec/Engine/Http.lean).
 Lean 4.37 `Std.Http` parses request lines, header fields and URIs, selects framing and connection
 persistence, and encodes response heads. Send origin-form targets (e.g. `/lookup`), UTF-8 headers

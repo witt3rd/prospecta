@@ -13,7 +13,7 @@ awk -F ' *[|] *' '/^\| / && $2!="Directory" {
     n=split($3,a," "); for(i=1;i<=n;i++) print ($2=="." ? "" : $2 "/") a[i]
 }' docs/ownership.md | sort >"$work/record"
 git ls-files -- native prospecta tui/src scripts deploy Dockerfile docker-compose.yml .dockerignore pyproject.toml \
-    sdk/python/prospecta_client sdk/python/check.sh sdk/python/generate.sh sdk/python/pyproject.toml | sort >"$work/tracked"
+    sdk/python/prospecta_client sdk/python/check.sh sdk/python/generate.sh sdk/python/Generate.lean sdk/python/pyproject.toml | sort >"$work/tracked"
 if [[ ! -d sdk/python ]]; then
     for list in record tracked; do
         grep -v '^sdk/python/' "$work/$list" >"$work/reduced"

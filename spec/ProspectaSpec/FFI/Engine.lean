@@ -1,7 +1,8 @@
 module
 public import ProspectaSpec.Engine.Commands
 public import ProspectaSpec.Engine.ProviderSettings
-public import ProspectaSpec.Engine.ServiceSettings
+public import ProspectaSpec.Engine.ServiceOptions
+public import ProspectaSpec.Engine.Routes
 import ProspectaSpec.Engine.Http
 public import ProspectaSpec.FFI.NativeJson
 import VbmLlm.OpenAI.Request
@@ -23,7 +24,13 @@ public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (
     and stepped embedders keep their own per-call trust boundary. -/
 @[export prospecta_lean_engine_start_service]
 public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
-  start ⟨dim.toNat, embed⟩ op bank payload .service
+  -- Registered callbacks pass a constant /METHOD/path key. Internal startup
+  -- and worker commands use trusted names and are never derived from HTTP.
+  if op.startsWith "/" then
+    match Routes.resolve op bank payload with
+    | .error message => pure (.done (failure message 400))
+    | .ok call => start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service
+  else start ⟨dim.toNat, embed⟩ op bank payload .service
 
 /-- The service owns one immutable snapshot until its host loop returns.
     Names drive build-time binding generation; values are runtime only. -/
@@ -40,8 +47,13 @@ public abbrev HostFields := Array (Option String) × Array UInt32
    ("pool_idle_sec", fun x => x.1.idle.toUInt32), ("req_timeout_sec", fun x => x.1.timeout.toUInt32),
    ("embedding_dim", fun x => x.1.dimension.toUInt32), ("background", fun x => if x.1.background then 1 else 0)]
 
-@[export prospecta_lean_engine_service_config]
-public def serviceConfig (_ : Unit) : BaseIO (Except UInt32 HostFields) := do
+@[export prospecta_lean_engine_service_entry]
+public def serviceEntry (args : Array String) (version : String) : BaseIO (Except UInt32 HostFields) := do
+  if let some arg := args[0]? then
+    let (status, message) := ServiceOptions.response arg version
+    let out := if status == 0 then IO.println message else IO.eprintln message
+    let .ok _ ← out.toBaseIO | return .error 1
+    return .error status
   match ← ServiceSettings.load with
   | .error message =>
     let _ ← (IO.eprintln message).toBaseIO

@@ -24,11 +24,12 @@ bash tests/native_source_settings.sh "$server"
     if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected Lean factory ABI' "$work/out"
     lake env lean --run ../tests/ServiceSettings.lean
+    lake env lean --run ../tests/ServiceRoutes.lean
     DATABASE_URL=private-marker PROSPECTA_SCHEMA=private-marker PROSPECTA_SERVICE_TOKEN=private-marker \
-        lake env lean --run ServiceHelp.lean ../native/prospecta_serve_main.c \
+        lake env lean --run ServiceBinding.lean ../native/prospecta_serve_main.c \
         .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/service-binding"
     cmp "$work/service-binding" "$work/.serve_obj/prospecta_serve_main.c"
-    if lake env lean --run ServiceHelp.lean ../native/prospecta_serve_main.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
+    if lake env lean --run ServiceBinding.lean ../native/prospecta_serve_main.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected service configuration ABI' "$work/out"
 )
 (cd spec && env -u PROSPECTA_PROBE_MODEL PATH="$(bash ../scripts/lean_bin.sh):$PATH" \
@@ -196,16 +197,18 @@ env -i DATABASE_URL=unused PROSPECTA_SKIP_MIGRATE=1 PROSPECTA_EMBED_BASE_URL=///
 if grep -q private-marker "$work/out"; then exit 1; fi
 
 src=native/prospecta_serve_main.c
-for module in dream_feedback retain_banks lookup parity; do
-    grep -Fq "prospecta_ep_${module}_register" "$src"
-done
+# Check generated registrations, not the obsolete C endpoint modules.
+[[ $(grep -c 'prospecta_http_server_route_ex(srv,' "$work/.serve_obj/prospecta_serve_main.c") == 25 ]]
+if grep -E 'prospecta_ep_.*register|strcmp\(argv' "$src"; then exit 1; fi
+rc=0
+env -i "$server" --unknown=private-marker >"$work/out" 2>&1 || rc=$?
+[[ $rc == 2 && $(<"$work/out") == 'prospecta-serve: unknown argument' ]]
+[[ $(env -i "$server" -V --unknown) == "$(env -i "$server" --version)" ]]
 if grep -E 'handle_not_implemented|\.promote_fn' "$src"; then exit 1; fi
 grep -Fq 'prospecta_pg_migrate_run' "$src"
 grep -Fq build_engine.sh scripts/build_serve.sh
 grep -Fq pg_migrate scripts/build_engine.sh
-for unit in ep_dream_feedback ep_banks ep_retain ep_lookup; do
-    grep -Fq "$unit.c" scripts/build_serve.sh
-done
+if grep -E '/ep_(dream_feedback|banks|retain|lookup|parity)\.c' scripts/build_serve.sh; then exit 1; fi
 [[ ! -e prospecta/service.py && ! -e prospecta/cli/__main__.py ]]
 if grep -Fq 'prospecta.cli.__main__' pyproject.toml; then exit 1; fi
 [[ $(env -i "$cli" migrate-bank --help) == *'--verify-only'* ]]

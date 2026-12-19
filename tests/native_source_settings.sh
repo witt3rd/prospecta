@@ -33,6 +33,18 @@ request index 409 '{"kind":"doc","record_id":"1"}'
 request remove 409 '{"kind":"doc","record_id":"1"}'
 request reconcile 409 '{"references":[{"kind":"doc","record_id":"1"}]}'
 request coverage 409
+request 'coverage?bank=' 400
+request 'coverage?project=%00' 400
+request 'accounting?limit=%00' 400
+request 'accounting?bank=%FF' 400
+request 'accounting?limit=501' 400
+request 'banks/profile?bank=' 400
+request 'banks/profile?bank=%00' 400
+for route in docs/work docs/reindex docs/sync banks/migrate schema.migrate files/index; do
+    request "$route" 404 '{"op":"schema.migrate"}'
+done
+request retain 404
+request accounting 404 '{}'
 request index 400 '{}'
 request reconcile 400 '{"references":[]}'
 request index 400 '{"bank":"other","kind":"note","record_id":"one"}'

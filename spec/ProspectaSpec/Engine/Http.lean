@@ -75,15 +75,18 @@ def reply (code : UInt32) (mime : String) (size : USize) (keep head : Bool) : Op
 
 def encode (s : String) := toString (URI.EncodedString.encode (r := Std.Http.Internal.Char.isUnreserved) s)
 
-def parameter (raw key : String) : Option String := do
+/-- Parsing failure is not an absent selector: a missing bank can mean all banks. -/
+def checkedParameter (raw key : String) : Option (Option String) := do
   let target := (if raw.startsWith "?" then "/" else "/?") ++ raw
   let n := target.utf8ByteSize
   let uri ← ((URI.Parser.parseRequestTarget {maxQueryLength := n, maxQueryParams := n} <* eof).run target.toUTF8).toOption
-  let value ← uri.query.find? key
-  let some param := value | return ""
+  let some value := uri.query.find? key | return none
+  let some param := value | return some ""
   let decoded ← param.decode
   guard (!decoded.contains '\x00')
-  return decoded
+  return some decoded
+
+def parameter (raw key : String) : Option String := (checkedParameter raw key).join
 
 end
 end ProspectaSpec.Engine.Http

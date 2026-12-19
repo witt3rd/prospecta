@@ -7,19 +7,14 @@ source "${ROOT_DIR}/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta
 OBJ_DIR="${OUT_DIR}/.serve_obj"
 mkdir -p "$OBJ_DIR"
 
-# Compile the host with its generated settings binding and static help.
+# Compile the host with generated startup and HTTP bindings.
 bootstrap="$OBJ_DIR/prospecta_serve_main.c"
-(cd "$ROOT_DIR/spec" && lake env lean --run ServiceHelp.lean "$NATIVE_DIR/prospecta_serve_main.c" \
+(cd "$ROOT_DIR/spec" && lake env lean --run ServiceBinding.lean "$NATIVE_DIR/prospecta_serve_main.c" \
     .lake/build/ir/ProspectaSpec/FFI/Engine.c) >"$bootstrap"
 CFLAGS+=(-isystem "$(lean --print-prefix)/include")
 
 SRCS=(
   "${NATIVE_DIR}/http_server.c"
-  "${NATIVE_DIR}/ep_dream_feedback.c"
-  "${NATIVE_DIR}/ep_banks.c"
-  "${NATIVE_DIR}/ep_retain.c"
-  "${NATIVE_DIR}/ep_lookup.c"
-  "${NATIVE_DIR}/ep_parity.c"
   "$bootstrap"
 )
 

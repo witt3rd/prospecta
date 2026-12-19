@@ -42,6 +42,15 @@ gate also checks the compiled CLI's redaction and binding drift. `tests/native_f
 a working local database and embedder while the requested HTTP transport fails, then verifies
 that the attempted retain did not write locally.
 
+`tests/ServiceRoutes.lean` compares the executed resolver against an independent list of 25
+method/path and command pairs. It checks empty bodies, body-size exceptions and local-only
+refusals. `tests/native_service.sh` also counts generated registrations, rejects legacy endpoint
+objects in the service build and runs the compiled binary against invalid selectors and methods.
+`tests/native_archive_dream.sh` checks actual profile and accounting queries on populated banks.
+The old `test_native_ep_*` mock adapters are not evidence of production route registration.
+The SDK check is separate: `bash sdk/python/check.sh` verifies generated method paths and
+exercises the wheel against a disposable instance after building the service.
+
 `tests/ServiceSettings.lean` exercises startup defaults and numeric boundaries. The service gate
 also checks invalid configuration exits, redaction, generated binding stability under different
 environments, and rejection of a changed compiler signature. `tests/native_archive_dream.sh`

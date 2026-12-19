@@ -2,10 +2,6 @@
 
 #include "embed_client.h"
 #include "engine.h"
-#include "ep_dream_feedback.h"
-#include "ep_lookup.h"
-#include "ep_parity.h"
-#include "ep_retain_banks.h"
 #include "http_server.h"
 #include "pg_migrate.h"
 #include "pg_pool.h"
@@ -73,55 +69,7 @@ static bool run_startup_migrations(const char *database_url, const char *schema,
     return true;
 }
 
-typedef struct serve_state {
-    prospecta_pg_pool_t *pool;
-    prospecta_embed_client_t *embed_client;
-    const char *default_bank_id;
-    prospecta_ep_retain_banks_ctx_t retain_banks_ctx;
-    prospecta_ep_lookup_ctx_t lookup_ctx;
-    prospecta_ep_dream_feedback_ctx_t dream_feedback_ctx;
-    prospecta_ep_parity_ctx_t parity_ctx;
-} serve_state_t;
-
-static void print_usage(FILE *out) {
-    fprintf(
-        out,
-        "Usage: prospecta-serve [options]\n"
-    );
-}
-
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            print_usage(stdout);
-            return 0;
-        }
-        if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-V") == 0) {
-            int32_t ping = prospecta_core_ping();
-            printf(
-                "prospecta-serve %s (abi=%u, lean_ping=%d)\n",
-                prospecta_core_version(),
-                prospecta_core_abi_version(),
-                ping
-            );
-            return ping == 42 ? 0 : 1;
-        }
-        if (strcmp(argv[i], "--check-core") == 0) {
-            int32_t ping = prospecta_core_ping();
-            if (ping != 42) {
-                fprintf(stderr, "prospecta-serve: Lean core ping failed (%d)\n", ping);
-                return 1;
-            }
-            printf("ok abi=%u version=%s ping=%d\n",
-                   prospecta_core_abi_version(),
-                   prospecta_core_version(),
-                   ping);
-            return 0;
-        }
-        fprintf(stderr, "prospecta-serve: unknown argument: %s\n", argv[i]);
-        return 2;
-    }
-
     if (prospecta_core_init() != 0) {
         fprintf(stderr, "failed to initialize Lean 4.36 core\n");
         return 1;
@@ -174,31 +122,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "prospecta-serve embedder disabled (set PROSPECTA_EMBED_MODEL and API key / PROSPECTA_EMBED_BASE_URL)\n");
     }
 
-    serve_state_t state = {
-        .pool = pool,
-        .embed_client = embed_client,
-        .default_bank_id = default_bank,
-        .retain_banks_ctx = {
-            .pool = pool,
-            .embed_client = embed_client,
-            .default_bank_id = default_bank,
-            .default_embedding_dim = embedding_dim,
-        },
-        .lookup_ctx = {
-            .pool = pool,
-            .embed_client = embed_client,
-            .default_bank_id = default_bank,
-        },
-        .dream_feedback_ctx = {
-            .pool = pool,
-            .default_bank_id = default_bank,
-            .embed_client = embed_client,
-        },
-    };
-    state.parity_ctx.pool = pool;
-    state.parity_ctx.default_bank_id = default_bank;
-    state.parity_ctx.lookup_ctx = &state.lookup_ctx;
-
     prospecta_http_server_config_t srv_cfg = {
         .host = host,
         .port = (uint16_t)port_u32,
@@ -220,10 +143,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (prospecta_ep_dream_feedback_register(srv, &state.dream_feedback_ctx) != 0 ||
-        prospecta_ep_retain_banks_register(srv, &state.retain_banks_ctx) != 0 ||
-        prospecta_ep_lookup_register(srv, &state.lookup_ctx) != 0 ||
-        prospecta_ep_parity_register(srv, &state.parity_ctx) != 0) {
         fprintf(stderr, "failed to register HTTP routes\n");
         prospecta_http_server_destroy(srv);
         prospecta_embed_client_destroy(embed_client);
