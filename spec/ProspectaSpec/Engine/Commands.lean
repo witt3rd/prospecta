@@ -37,13 +37,13 @@ inductive Command where
   | banks (operation : Banks.Command)
   | ledger (fallback : String) (operation : Ledger.Command)
 
-def execute (env : Banks.Environment) (grants : Dream.Authority.Grants) : Command → Program
-  | .archive key body false => Archive.read key body
+def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command → Program
+  | .archive key body false => Archive.read key body cfg.ceiling
   | .archive key body true => match Archive.put key body with
     | .ok p => p
     | .error e => .done (failure e 400)
-  | .probe r => Probe.run r
-  | .dream bank body => Dreaming.run bank body grants
+  | .probe r => Probe.run r cfg
+  | .dream bank body => Dreaming.run bank body cfg.grants
   | .docs request => Documents.run request
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
@@ -211,14 +211,20 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "banks.require" => return .banks (.ensure (← validateBank bank) false)
   | _ => throw "unknown command"
 
-def grantsFor : Command → BaseIO Dream.Authority.Grants
-  | .dream _ body => if Dreaming.previewOnly body then pure [] else Configuration.readDream
-  | _ => pure []
+def settingsFor : Command → BaseIO Configuration.Inputs
+  | .dream _ body => do
+    if Dreaming.previewOnly body then return {}
+    return { grants := ← Configuration.dream.read }
+  | .archive key _ false => do return { ceiling := ← (Configuration.archiveAcl key.bank).read }
+  | .probe r => do
+    unless ← Configuration.queryable.read do return {}
+    return { probes := true, ceiling := ← (Configuration.archiveAcl r.bank).read }
+  | _ => pure {}
 
 def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray) : BaseIO Program :=
   match decode op bank bytes with
   | .error msg => pure (.done (failure msg 400))
-  | .ok cmd => do return execute env (← grantsFor cmd) cmd
+  | .ok cmd => do return execute env (← settingsFor cmd) cmd
 
 /-- Rejected input must terminate before the host receives any effects. -/
 theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)

@@ -47,7 +47,6 @@ inductive Program where
   | inputSql (text : String) (params : List Cell) (next : Option Result → Program)
   | migrations (next : Option (Array Row) → Program)
   | sources (next : String → String → String → Program)
-  | archive (next : Bool → String → Program)
   | embeddingModel (next : Cell → Program)
   | settings (next : String → Bool → Program)
   | connect (next : Bool → Program)

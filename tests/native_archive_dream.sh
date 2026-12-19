@@ -193,3 +193,29 @@ post dream '{"bank":"inbox","dry_run":false}' | jq -e '.summary.applied_promote_
 [[ $(sql "SELECT count(*) FROM memory_items WHERE bank_id='target'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded' AND document_id='$key'") == 1 ]]
 echo 'dream guard: isolated previews, scoped grants, mixed-batch refusal and apply controls passed'
+
+# The host controls opt-in and the ACL for the resolved bank. Even an allowed
+# principal cannot opt in, cross banks, or bypass a malformed configuration.
+post epochs/put '{"bank":"trial","agent_id":"unit","session_id":"private","epoch_seq":0,"visibility_scope":"confined","acl_principals":["reader"],"turns":[{"turn_index":0,"role":"user","content":"Copper lantern"}]}' >/dev/null
+restricted='{"bank":"trial","agent_id":"unit","session_id":"private","epoch_seq":0,"acl":{"principal":"reader"}}'
+ask='{"bank":"trial","query":"lantern","session_id":"private","ambient_ghost":{"enabled":true},"acl":{"principal":"reader"}}'
+calls=$(wc -l <"$work/routes")
+post epochs/get "$restricted" 404 >/dev/null
+for flag in '' unknown off; do
+    env -i PROSPECTA_QUERYABLE_MEMORY="$flag" "$work/client" ghost.probe trial "$ask" >"$work/direct"
+    tail -n +2 "$work/direct" | jq -e '.reason=="feature_disabled"' >/dev/null
+done
+start "$current" PROSPECTA_ARCHIVE_ACL=broken
+post epochs/get "$ref" 400 >/dev/null
+post ghost-probe "$ask" 400 >/dev/null
+start "$current" PROSPECTA_ARCHIVE_ACL='{"other":{"principal":"reader"}}'
+post epochs/get "$restricted" 404 >/dev/null
+post ghost-probe "$ask" | jq -e '.visible_epoch_count==0 and .degraded==false' >/dev/null
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+start "$current" PROSPECTA_QUERYABLE_MEMORY=TRUE PROSPECTA_ARCHIVE_ACL='{"trial":{"principal":"reader","allow_shared":false}}' \
+    PROSPECTA_WITNESS_URL="http://$endpoint/witness" PROSPECTA_WITNESS_MODEL=fixture
+post epochs/get "$ref" 404 >/dev/null
+post epochs/get "$restricted" | jq -e '.epoch.session_id=="private"' >/dev/null
+post ghost-probe "$ask" | jq -e '.visible_epoch_count==1 and .citations[0].session_id=="private"' >/dev/null
+[[ $(wc -l <"$work/routes") == $((calls+1)) ]]
+echo 'archive configuration: default denial, bad config, bank and principal scope passed'

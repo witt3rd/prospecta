@@ -1,0 +1,91 @@
+import ProspectaSpec.Engine.Commands
+
+open ProspectaSpec.Engine
+open LeanJson.Compat (Json)
+
+-- Exercise the real decoder, opt-in decision and continuations. Never open a
+-- database or grant a model call: unexpected effects fail the test.
+def probe (flag : Option String) : Except String Program := do
+  let cmd ← decode "ghost.probe" "trial"
+    r#"{"query":"lamp","ambient_ghost":{"enabled":true},"deadline_ms":100}"#.toUTF8
+  let cfg : Configuration.Inputs := {
+    probes := Configuration.queryable.decode flag
+    ceiling := (Configuration.archiveAcl "trial").decode none }
+  return execute ⟨3,false⟩ cfg cmd
+
+def reply (p : Program) (status : Nat) : Except String Json := do
+  let .done r := p | throw "unexpected effect"
+  unless r.status == status do throw "wrong status"
+  Json.parse r.body
+
+def discover (standing visibility : String) : Except String Program := do
+  let .connect connect ← probe (some "1") | throw "missing connection"
+  let .sql _ _ profile := connect true | throw "missing profile"
+  let .sql _ _ select := profile (some ⟨"SELECT 1", #[#["task_domain","{}","1"]]⟩) | throw "missing discovery"
+  -- Independent sha256sum of '[user#0] lamp'. Inject forbidden rows even
+  -- though the production SELECT should already have excluded them.
+  let row : Row := #["trial","unit","session","0","[user#0] lamp","4","[]",none,
+    "914dcd0047beea6256a9d1b589f174d9f845bc49697dff6a32118035b1d27eed",
+    visibility,"[\"other\"]",none,standing,"[]","1"]
+  return select (some ⟨"SELECT 1", #[row]⟩)
+
+def traceFailure (p : Program) : Except String Json := do
+  let .sql sql _ finish := p | throw "provider effect before refusal"
+  unless sql.contains "INSERT INTO ghost_probe_runs" do throw "missing trace"
+  let r ← reply (finish (some ⟨"INSERT 0 1", #[#["t"]]⟩)) 200
+  unless r.getObjValD "degraded" == .bool true && r.getObjValD "clues" == .arr #[] do
+    throw "failed probe leaked evidence"
+  return r
+
+def epoch : Except String Unit := do
+  let body := r#"{"agent_id":"agent-1","session_id":"sess-9","epoch_seq":1,"raw_wire_uri":"fixture://wire",
+    "max_tool_chars":16,"visibility_scope":"confined","acl_principals":["agent-1"],
+    "provenance_refs":[{"source_key":"src-a","content_hash":"h1"}],"turns":[
+    {"role":"compaction_summary","turn_index":0,"content":"drop me"},
+    {"role":"user","turn_index":1,"content":"check hypothesis"},
+    {"role":"tool","turn_index":2,"content":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+     "wire_uri":"fixture://wire","byte_start":10,"byte_end":90,"sha256":"fixture"}]}"#
+  let put ← decode "epochs.put" "trial" body.toUTF8
+  let .connect connect := execute ⟨3,false⟩ {} put | throw "missing storage"
+  let .sql _ params finish := connect true | throw "missing insert"
+  let saved ← reply (finish (some ⟨"INSERT 0 1", #[]⟩)) 200
+  -- sha256sum of the expected UTF-8 projection, not the engine's digest helper.
+  let digest := Json.str "be2c3ce4998a85d97e2239a7c4343803750785330037699356cf6813f5a3be66"
+  let text := "[user#1] check hypothesis\n[tool_result#2] XXXXXXXX\n...[trimmed]...\nXXXXXXXX"
+  let .arr pointers := saved.getObjValD "escape_pointers" | throw "missing pointers"
+  unless saved.getObjValD "skeletal_text" == .str text && saved.getObjValD "content_sha256" == digest && pointers.size == 1 do
+    throw "wrong projection"
+  let row := ((params.take 14).toArray.set! 10 (some "[\"agent-1\"]")).push (some "1")
+  let grants := some r#"{"trial":{"principal":"agent-1"}}"#
+  for (who, gone, status) in [("agent-1", [], 200), ("agent-2", [], 404), ("agent-1", ["src-a"], 404)] do
+    let request := Json.mkObj [("agent_id",.str "agent-1"),("session_id",.str "sess-9"),("epoch_seq",.num 1),
+      ("acl",Json.mkObj [("principal",.str who)]),("retracted_sources",.arr (gone.map Json.str).toArray)]
+    let get ← decode "epochs.get" "trial" request.compress.toUTF8
+    let cfg : Configuration.Inputs := {ceiling := (Configuration.archiveAcl "trial").decode grants}
+    let .sql _ _ resume := execute ⟨3,false⟩ cfg get | throw "missing read"
+    let .done r := resume (some ⟨"SELECT 1", #[row]⟩) | throw "unexpected read effect"
+    unless r.status == status do throw "wrong visibility"
+    if status == 200 then
+      let result ← Json.parse r.body
+      unless (result.getObjValD "epoch").getObjValD "content_sha256" == digest do throw "digest mismatch"
+    else unless r.body == "epoch not found" do throw "disclosing denial"
+
+def check : Except String Unit := do
+  epoch
+  for flag in [none, some "", some "0", some "false", some "unknown", some " true "] do
+    let r ← reply (← probe flag) 200
+    unless r.getObjValD "reason" == .str "feature_disabled" do throw "caller enabled probe"
+  for flag in ["1", "TRUE", "yes", "on"] do
+    let .connect _ ← probe (some flag) | throw "opt-in refused"
+  for (standing, visibility) in [("active","confined"),("retracted","shared"),("disputed","shared")] do
+    let _ ← traceFailure (← discover standing visibility)
+  let .model .witness configured ← discover "active" "shared" | throw "no witness selection"
+  let .elapsed tick := configured (some "fixture") | throw "missing deadline"
+  let r ← traceFailure (tick 101)
+  unless r.getObjValD "reason" == .str "deadline_exceeded" && r.getObjValD "engine" == .str "A" do
+    throw "wrong failure"
+
+def main : IO Unit := do
+  match check with
+  | .error e => throw (IO.userError e)
+  | .ok _ => IO.println "archive receipts: opt-in, visibility faults and witness deadline passed"

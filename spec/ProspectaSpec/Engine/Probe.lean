@@ -127,8 +127,8 @@ def discover (r : Request) (caller : Reader) : Program := .connect fun connected
       | none => trace ⟨r,caller,version,[]⟩ {error := some "invalid_archive_snapshot"} 0 0
       | some entries => infer ⟨r,caller,version,entries⟩
 
-def run (r : Request) : Program := .archive fun enabled grants => Id.run do
-  unless enabled do return degraded r "feature_disabled"
+def run (r : Request) (cfg : Configuration.Inputs) : Program := Id.run do
+  unless cfg.probes do return degraded r "feature_disabled"
   if let some v := FFI.Codec.getOptField? r.body "epochs" then
     let .arr rows := v | return .done (failure "epochs must be an array" 400)
     if !rows.isEmpty then
@@ -136,7 +136,7 @@ def run (r : Request) : Program := .archive fun enabled grants => Id.run do
       | .error _ => return .done (failure "invalid preview" 400)
       | .ok reply => return .done reply
   unless safe r.query || !r.compiled.questions.isEmpty do return .done (failure "query or questions required" 400)
-  match reader r.bank r.body grants with
+  match reader r.bank r.body cfg.ceiling with
   | .error _ => return .done (failure "invalid archive access" 400)
   | .ok caller => return discover r caller
 

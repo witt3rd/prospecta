@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Dream.Authority
+public import ProspectaSpec.FFI.Extensions
 
 namespace ProspectaSpec.Engine.Configuration
 @[expose] public section
@@ -18,8 +19,50 @@ def dream : Setting Dream.Authority.Grants :=
       | none | some "" => []
       | some raw => Dream.Authority.decode raw }
 
-def readDream : BaseIO Dream.Authority.Grants := do
-  return dream.decode (← IO.getEnv dream.name)
+def Setting.help (s : Setting α) := (s.name, s.description)
+
+def Setting.read (s : Setting α) : BaseIO α := do
+  return s.decode (← IO.getEnv s.name)
+
+def queryable : Setting Bool :=
+  { name := "PROSPECTA_QUERYABLE_MEMORY"
+    description := "Opt in to archive probing (default off)"
+    decode := fun raw => raw.any fun flag => ["1", "true", "yes", "on"].contains flag.toLower }
+
+abbrev Ceiling := Except String AclPolicy.AclFilter
+
+def sharedOnly : AclPolicy.AclFilter := ⟨"", [], true⟩
+
+/-- The bank is a selector inside trusted configuration, never a variable name.
+    Preserve a malformed ceiling as an error; do not fall back to shared access. -/
+def archiveAcl (bank : String) : Setting Ceiling :=
+  { name := "PROSPECTA_ARCHIVE_ACL"
+    description := "Bank-specific grant ceilings (default shared only)"
+    decode := fun raw => do
+      let some text := raw | return sharedOnly
+      if text.isEmpty then return sharedOnly
+      let all ← LeanJson.Compat.Json.parse text
+      let _ ← all.getObj?
+      match FFI.Codec.getOptField? all bank with
+      | none => return sharedOnly
+      | some cfg => FFI.Extensions.decodeAclFilter cfg }
+
+structure Inputs where
+  grants : Dream.Authority.Grants := []
+  probes : Bool := false
+  ceiling : Ceiling := .error "archive configuration not loaded"
+
+/-- docs/queryable-memory.md: “PROSPECTA_QUERYABLE_MEMORY=1 enables probes.”
+    Only the existing host opt-in vocabulary enables the engine. No request fields
+    participate. This assumes faithful process environment reads. -/
+theorem enabled_requires_opt_in (raw : Option String) (h : queryable.decode raw = true) :
+    ∃ flag, raw = some flag ∧ flag.toLower ∈ ["1", "true", "yes", "on"] := by
+  cases raw with
+  | none => contradiction
+  | some flag => exact ⟨flag, rfl, List.contains_iff_mem.mp h⟩
+
+#guard queryable.decode (some "TRUE")
+example : queryable.decode none = false := by decide
 
 /-- Decision 0002: “A schedule, a permissive profile, a high similarity score or
     the passage of time is not consent.” Absence supplies no deployment authority.

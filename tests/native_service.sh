@@ -7,6 +7,12 @@ trap 'rm -r -- "$work"' EXIT
 server=$work/prospecta-serve
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_serve.sh "$server"
 bash tests/native_ownership.sh "$work/libprospecta_engine.o"
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ArchiveSettings.lean)
+grep -Fq 'CREATE TABLE IF NOT EXISTS skeletal_epochs' db/migrations/0025_queryable_epochs.sql
+grep -Fq 'escape_pointers JSONB' db/migrations/0025_queryable_epochs.sql
+grep -Fq 'ALTER TABLE memory_items' db/migrations/0025_queryable_epochs.sql
+grep -Fq 'idx_memory_items_lineage' db/migrations/0025_queryable_epochs.sql
+grep -Fq 'USING gin' db/migrations/0027_epoch_search.sql
 [[ -s $server && $(stat -c %s "$server") -lt 16777216 ]]
 ldd "$server" > "$work/links"
 if grep -Ei 'python|libleanshared|libprospecta_core|not found' "$work/links"; then exit 1; fi
@@ -95,7 +101,10 @@ help=$(env -i PROSPECTA_DREAM_GRANTS=private-marker PROSPECTA_SERVICE_TOKEN=priv
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* && $help != *private-marker* ]]
 [[ $help == *'PROSPECTA_DREAM_GRANTS'*'default deny'* && $help == "$(env -i "$server" -h)" ]]
 [[ $(grep -c PROSPECTA_DREAM_GRANTS <<<"$help") == 1 ]]
-if grep -E 'PROSPECTA_DREAM_GRANTS|"dream_grants"' native/*.[ch]; then exit 1; fi
+for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL; do
+    [[ $(grep -c "$key" <<<"$help") == 1 ]]
+done
+if grep -E 'PROSPECTA_DREAM_GRANTS|PROSPECTA_QUERYABLE_MEMORY|PROSPECTA_ARCHIVE_ACL|"dream_grants"' native/*.[ch]; then exit 1; fi
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]
 [[ $("$server" --check-core) == *'ok abi=1'*'ping=42'* ]]
 refuses() {

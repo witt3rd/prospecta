@@ -12,6 +12,12 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 **Evidence required:** compare emitted signatures and ownership, link the standalone client and both binaries, test unset/empty/malformed/mixed and valid scope settings, CLI vs server environment isolation, invalid destination and no grant leakage to help/errors/logs. Re-run actionable previews and denied mixed batches. A process-wide grant still does not identify the caller. Do not change live grants or timers.
 
+### A05: archive settings
+
+`Configuration.queryable` and `Configuration.archiveAcl` now supply the help and runtime decoders. `Engine.Commands.settingsFor` reads the flag for probes only. Epoch reads and enabled probes select a ceiling for the **resolved** bank. Absence preserves the shared-only default; decoding errors cannot construct a reader. The `archive` receipt no longer exists, so an ABI client cannot substitute a synthetic deployment grant through that instruction. The process environment remains trusted. Inline previews do not access stored evidence.
+
+**Next boundary:** source settings are not only process defaults. `prospecta/source.py:SourceIndexer._call` passes an instance-specific schema, view list and concurrency through `prospecta/_engine.py:_drive`. The native engine currently fulfills the same `sources` instruction from its environment. Preserve those separate trusted inputs and the fixed-bank rule. Do not move them into request JSON, mutate process-global settings per call, or silently discard explicit source configuration. Document indexing also carries a caller-provided attestation independently of the process mode. Neither path is retired by the archive change.
+
 ### Current native setting reads
 
 Literal keys only, no values. `tests/native_ownership.sh` compares this list to reads via `getenv`, `env_or_default` and `parse_u32_env` in tracked native sources. It does not infer indirect keys, shell defaults, provider libraries' own environment or the separate Python and Rust clients.
@@ -22,7 +28,7 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE PROSPECTA_ZDR_ATTESTED | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
 | CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
-| Engine | PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_DOCS_REINDEX_MODE | Separate deployment ceilings from caller input. Check missing vs empty settings and worker activation. |
+| Engine | PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_DOCS_REINDEX_MODE | Separate deployment ceilings from caller input. Check missing vs empty settings and worker activation. |
 | Embedding | PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY | Preserve endpoint/model and width. Independently review credential selection for explicit endpoints. |
 | Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANKER_MODEL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
 | Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_MODEL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_MODEL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |

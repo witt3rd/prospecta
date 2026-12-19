@@ -36,6 +36,12 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
+the engine command decoder and continuations. It injects synthetic receipts for forbidden
+rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection
+against an independently computed digest. The compiled service test below separately checks
+real environment reads, malformed configuration, cross-bank isolation and provider counts.
+
 `bash scripts/build_serve.sh && bash tests/native_archive_dream.sh` seeds 14 shared epochs and a note
 in disposable PostgreSQL at schema 26. It upgrades a dump restored into another database, tests
 missing and configured archive providers, and exercises both dry-run and apply requests over HTTP.

@@ -171,6 +171,12 @@ theorem archive_grants_bounded (requested ceiling : AclPolicy.AclFilter) (bank :
       AclPolicy.canReadOn] at h ⊢ <;>
     cases hs : a.scope <;> simp [hs, AclPolicy.canRead] at h ⊢ <;> grind
 
+-- docs/queryable-memory.md, Review access: “A caller may narrow access”.
+-- A failed host decode is not an absent setting: no caller-supplied ACL can
+-- turn that error into a reader. This starts after decoding the bank ceiling.
+theorem invalid_ceiling_refuses_reader (bank reason : String) (body : LeanJson.Compat.Json) :
+    Archive.reader bank body (.error reason) = .error reason := by rfl
+
 -- P26: a failed final check must not release even previously validated clues.
 theorem missing_trace_withholds (s : Probe.Run) (o : Probe.Output) :
     Probe.release s o none = Probe.degraded s.request "trace_unavailable" := rfl

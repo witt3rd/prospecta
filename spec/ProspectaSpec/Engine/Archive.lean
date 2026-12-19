@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Notes
+public import ProspectaSpec.Engine.Configuration
 public import ProspectaSpec.FFI.EpochSkeletal
 public import ProspectaSpec.FFI.GhostProbe
 public import ProspectaSpec.FFI.DocWrite
@@ -66,18 +67,12 @@ def narrow (requested limit : AclFilter) : AclFilter :=
 
 /-- HTTP callers can narrow, not invent, the principal and grants configured
     by the operator for this bank. Empty principal is a non-matching sentinel. -/
-def reader (bank : String) (obj : Json) (grants : String) : Except String Reader := do
-  let ceiling ← if grants.isEmpty then pure (none : Option AclFilter) else do
-    let all ← Json.parse grants
-    let _ ← all.getObj?
-    match getOptField? all bank with
-    | none => pure none
-    | some cfg => some <$> decodeAclFilter cfg
+def reader (bank : String) (obj : Json) (ceiling : Configuration.Ceiling) : Except String Reader := do
+  let limit ← ceiling
   let requested ← match (obj.getObjVal? "acl").toOption with
     | none => pure (⟨"",[],true⟩ : AclFilter)
     | some v => decodeAclFilter v
   let withdrawn ← decodeStrList (field obj "retracted_sources" (.arr #[]))
-  let limit := ceiling.getD ⟨"",[],true⟩
   return ⟨bank, narrow requested limit, withdrawn⟩
 
 def allowed (r : Reader) (a : EpochAccessRecord) : Bool :=
@@ -186,8 +181,8 @@ def visible (r : Reader) (row : Row) : Option Entry := do
   guard (allowed r a && FFI.DocWrite.hashText body == digest)
   return ⟨key,body,digest,optStrJson uri,wire,version⟩
 
-def read (key : Key) (obj : Json) : Program := .archive fun _ grants =>
-  match reader key.bank obj grants with
+def read (key : Key) (obj : Json) (ceiling : Configuration.Ceiling) : Program :=
+  match reader key.bank obj ceiling with
   | .error _ => .done (failure "invalid archive access" 400)
   | .ok r => query byKey key.params "epoch_get query failed" fun result =>
     match result.rows[0]?.bind (visible r) with
