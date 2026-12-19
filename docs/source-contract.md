@@ -364,7 +364,11 @@ delegates to `Memory.record_feedback`, and `GET /accounting` delegates to
 
 ### Offline dreaming (`POST /dream`)
 
-`POST /dream` runs one offline consolidation pass (`prospecta/dream.py`) over `bank` (or
+See the [consolidation and reflection plan of record](decisions/0002-consolidation-and-reflection.md).
+This endpoint does not reflect on or rewrite versioned stories. It reads an oldest-first batch
+of ordinary notes, excluding source anchors. Repeating a request does not advance a cursor.
+
+`POST /dream` runs one offline consolidation pass ([Lean engine](../spec/ProspectaSpec/Engine/Dreaming.lean)) over `bank` (or
 `PROSPECTA_BANK`). It clusters near-duplicate notes using stored pgvector embeddings
 (`cosine_threshold`, default `0.90`) and `exact_tsv` word sets (`jaccard_threshold`, default
 `0.85`), and emits typed proposals:

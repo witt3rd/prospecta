@@ -5,6 +5,16 @@ connection, SQL fragments, model callbacks or an in-process `Memory`. A service 
 a per-bank ACL. Use a trusted deployment boundary. No consumer should fall back to another
 bank or a local database when the service is unavailable.
 
+## Cutover scope: Animus and Hermes
+
+Follow the [memory evolution plan of record](decisions/0002-consolidation-and-reflection.md).
+Keep current operations running. Replacing the service does not migrate direct library consumers.
+For Animus, test both the recall backend and the corpus delta loader against an isolated bank.
+Compare cursor recovery, duplicate provenance, source replacements, embedding compatibility and
+recall before switching. The agent's existing ingestion is not a Prospecta consolidation job.
+For Hermes, exercise the plugin paths below separately for Forge and Augur. Neither cutover
+implicitly opts a bank into maintenance or external inference.
+
 ## Exercised at the HTTP boundary
 
 `tests/native_consumer.sh` uses a fresh service, a disposable pgvector database and invented
