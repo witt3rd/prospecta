@@ -165,7 +165,7 @@ theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat)
     | false => exact False.elim (h (writable_requires_explicit_apply body he))
     | true => rfl
   unfold openSnapshot
-  simp only [dry, if_true]
+  simp only [dry, ite_true]
   exact ⟨_, rfl⟩
 
 example : VbmLlm.get (.obj []) "dry_run" ≠ .bool false := by
