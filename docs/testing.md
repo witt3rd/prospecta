@@ -36,6 +36,12 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`bash scripts/build_serve.sh && bash tests/native_archive_dream.sh` seeds 14 shared epochs and a note
+in disposable PostgreSQL at schema 26. It upgrades a dump restored into another database, tests
+missing and configured archive providers, and exercises both dry-run and apply requests over HTTP.
+An optional argument pointing to a trusted `8a29e9f` service binary also reproduces its inline-only
+probe and dream HTTP 500 before the restore. This synthetic check does not qualify a live upgrade.
+
 `bash scripts/build_serve.sh && bash tests/native_consumer.sh` runs the [agent wire contract](agent-consumers.md)
 against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
 pg_isready and socat, with no SDK or Python dependency.
