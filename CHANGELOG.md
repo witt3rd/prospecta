@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Epoch writes distinguish creation, append and replay. Reads now report authorized
+  digest mismatches as HTTP 503 rather than absence; inaccessible and missing epochs
+  still return the same 404. Storage failures return 503. See [epoch receipts](docs/queryable-memory.md).
+
 - Ghost probes distinguish inline preview, confirmed absence, inference results and failures.
   A failed inference can report an authorized positive match count after revalidation;
   missing or inconsistent trace confirmation releases neither count nor evidence.

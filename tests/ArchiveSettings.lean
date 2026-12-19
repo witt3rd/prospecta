@@ -14,7 +14,10 @@ def probe (flag : Option String) : Except String Program := do
   return execute ⟨3,false⟩ cfg cmd
 
 def reply (p : Program) (status : Nat) : Except String Json := do
-  let .done r := p | throw "unexpected effect"
+  let r ← match p with
+    | .done r => pure r
+    | .structured code body => pure (⟨code,body⟩ : Reply)
+    | _ => throw "unexpected effect"
   unless r.status == status do throw "wrong status"
   Json.parse r.body
 
@@ -49,26 +52,46 @@ def epoch : Except String Unit := do
   let .connect connect := execute ⟨3,false⟩ {} put | throw "missing storage"
   let .sql _ params finish := connect true | throw "missing insert"
   let saved ← reply (finish (some ⟨"INSERT 0 1", #[]⟩)) 200
+  unless saved.getObjValD "outcome" == .str "created" do throw "not created"
+  let .sql _ _ append := finish (some ⟨"INSERT 0 0", #[]⟩) | throw "missing extension check"
+  let .sql _ _ replay := append (some ⟨"UPDATE 0", #[]⟩) | throw "missing replay check"
+  for (program,code,outcome) in [(append (some ⟨"UPDATE 1", #[]⟩),200,"appended"),
+      (replay (some ⟨"SELECT 1", #[#["1"]]⟩),200,"replayed"),
+      (replay (some ⟨"SELECT 0", #[]⟩),409,"conflict"), (finish none,503,"unavailable"),
+      (append (some ⟨"INSERT 0 1", #[]⟩),503,"unavailable"), (replay none,503,"unavailable"),
+      (replay (some ⟨"SELECT 1", #[#["0"]]⟩),503,"unavailable")] do
+    let r ← reply program code
+    unless r.getObjValD "outcome" == .str outcome && (code == 200 || !r.compress.contains "hypothesis") do
+      throw "incorrect write receipt"
   -- sha256sum of the expected UTF-8 projection, not the engine's digest helper.
   let digest := Json.str "be2c3ce4998a85d97e2239a7c4343803750785330037699356cf6813f5a3be66"
   let text := "[user#1] check hypothesis\n[tool_result#2] XXXXXXXX\n...[trimmed]...\nXXXXXXXX"
   let .arr pointers := saved.getObjValD "escape_pointers" | throw "missing pointers"
   unless saved.getObjValD "skeletal_text" == .str text && saved.getObjValD "content_sha256" == digest && pointers.size == 1 do
     throw "wrong projection"
-  let row := ((params.take 14).toArray.set! 10 (some "[\"agent-1\"]")).push (some "1")
+  let row := (params.toArray.set! 10 (some "[\"agent-1\"]")).push (some "1")
   let grants := some r#"{"trial":{"principal":"agent-1"}}"#
   for (who, gone, status) in [("agent-1", [], 200), ("agent-2", [], 404), ("agent-1", ["src-a"], 404)] do
     let request := Json.mkObj [("agent_id",.str "agent-1"),("session_id",.str "sess-9"),("epoch_seq",.num 1),
       ("acl",Json.mkObj [("principal",.str who)]),("retracted_sources",.arr (gone.map Json.str).toArray)]
     let get ← decode "epochs.get" "trial" request.compress.toUTF8
     let cfg : Configuration.Inputs := {ceiling := (Configuration.archiveAcl "trial").decode grants}
-    let .sql _ _ resume := execute ⟨3,false⟩ cfg get | throw "missing read"
-    let .done r := resume (some ⟨"SELECT 1", #[row]⟩) | throw "unexpected read effect"
-    unless r.status == status do throw "wrong visibility"
+    let .connect openRead := execute ⟨3,false⟩ cfg get | throw "missing connection"
+    let offline ← reply (openRead false) 503
+    unless offline.getObjValD "outcome" == .str "unavailable" do throw "storage outage"
+    let .sql _ _ resume := openRead true | throw "missing read"
+    let result ← reply (resume (some ⟨"SELECT 1", #[row]⟩)) status
+    let absent ← reply (resume (some ⟨"SELECT 0", #[]⟩)) 404
+    let broken ← reply (resume (some ⟨"SELECT 1", #[row.set! 4 (some "bad projection")]⟩))
+      (if status == 200 then 503 else 404)
     if status == 200 then
-      let result ← Json.parse r.body
-      unless (result.getObjValD "epoch").getObjValD "content_sha256" == digest do throw "digest mismatch"
-    else unless r.body == "epoch not found" do throw "disclosing denial"
+      unless result.getObjValD "outcome" == .str "found" &&
+          (result.getObjValD "epoch").getObjValD "content_sha256" == digest &&
+          broken.getObjValD "outcome" == .str "corrupt" do throw "digest mismatch"
+    else unless result == absent && broken == absent do throw "disclosing denial"
+    for receipt in [none, some ⟨"SELECT 2", #[row,row]⟩, some ⟨"SELECT 1", #[row.set! 3 (some "2")]⟩] do
+      let unavailable ← reply (resume receipt) 503
+      unless unavailable.getObjValD "outcome" == .str "unavailable" do throw "wrong receipt"
 
 def receipts : Except String Unit := do
   let .model .witness configure ← discover "active" "shared" | throw "missing witness"

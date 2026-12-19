@@ -264,6 +264,52 @@ post ghost-probe "$ask" | jq -e '.visible_epoch_count==1 and .citations[0].sessi
 [[ $(wc -l <"$work/routes") == $((calls+1)) ]]
 echo 'archive configuration: default denial, bad config, bank and principal scope passed'
 
+# A growing projection is not a rewrite. Check stored versions independently
+# of response labels and keep fault injection confined to the rehearsal DB.
+start "$current"
+coordinate='{"bank":"trial","agent_id":"unit","session_id":"growth","epoch_seq":0}'
+first=$(jq -c '.+{raw_wire_uri:"fixture://wire",provenance_refs:[{source_key:"growth"}],max_tool_chars:2,
+    turns:[{role:"user",turn_index:0,content:"Café 🌙"},
+           {role:"tool",turn_index:1,content:"abcdef",wire_uri:"fixture://wire",byte_start:4,byte_end:10,sha256:"fixture"}]}' <<<"$coordinate")
+extended=$(jq -c '.turns+=[{role:"assistant",turn_index:2,content:"new turn"}]' <<<"$first")
+version() { sql "SELECT xmin::text FROM skeletal_epochs WHERE bank_id='trial' AND session_id='growth'"; }
+post epochs/put "$first" | jq -e '.outcome=="created" and (.escape_pointers|length)==1' >/dev/null
+original=$(version)
+post epochs/put "$first" | jq -e '.outcome=="replayed"' >/dev/null
+[[ -n $original && $(version) == "$original" ]]
+for change in '.raw_wire_uri="fixture://different"' '.turns[1].byte_start=2' '.turns[0].content+=" edited"' '.provenance_refs=[]'; do
+    post epochs/put "$(jq -c "$change" <<<"$extended")" 409 | jq -e '.outcome=="conflict" and (has("skeletal_text")|not)' >/dev/null
+done
+[[ $(version) == "$original" ]]
+post epochs/put "$extended" | jq -e '.outcome=="appended"' >/dev/null
+[[ $(version) != "$original" ]]
+post epochs/put "$first" 409 | jq -e '.outcome=="conflict"' >/dev/null
+post epochs/get "$coordinate" | jq -e '.outcome=="found" and .epoch.raw_wire_uri=="fixture://wire" and
+    .epoch.provenance_refs[0].source_key=="growth" and (.epoch.skeletal_text|endswith("new turn"))' >/dev/null
+# Two incompatible continuations: exactly one wins, regardless of ordering.
+for candidate in east west; do
+    next=$(jq -c --arg c "$candidate" '.turns+=[{role:"user",turn_index:3,content:$c}]' <<<"$extended")
+    curl --noproxy '*' -sS --max-time 20 --json "$next" "http://$addr/epochs/put" \
+        -o "$work/$candidate.json" -w '%{http_code}' >"$work/$candidate.code" &
+    if [[ $candidate == east ]]; then east=$!; else west=$!; fi
+done
+wait "$east"; wait "$west"
+winner=east
+if [[ $(<"$work/east.code") == 409 ]]; then winner=west; fi
+for candidate in east west; do
+    if [[ $winner == "$candidate" ]]; then code=200; expected=appended; else code=409; expected=conflict; fi
+    [[ $(<"$work/$candidate.code") == "$code" ]]
+    jq -e --arg expected "$expected" '.outcome==$expected' "$work/$candidate.json" >/dev/null
+done
+post epochs/get "$coordinate" | jq -e --arg winner "$winner" '.epoch.skeletal_text|endswith($winner)' >/dev/null
+sql "UPDATE skeletal_epochs SET skeletal_text='changed' WHERE session_id='growth'" >/dev/null
+post epochs/get "$coordinate" 503 | jq -e '.outcome=="corrupt" and (has("epoch")|not)' >/dev/null
+missing=$(post epochs/get "$(jq -c '.epoch_seq=1' <<<"$coordinate")" 404)
+withdrawn=$(post epochs/get "$(jq -c '.retracted_sources=["growth"]' <<<"$coordinate")" 404)
+[[ $withdrawn == "$missing" ]]
+jq -e '.outcome=="not_found"' <<<"$missing" >/dev/null
+echo 'epoch contract: created, replayed, appended, conflicting, corrupt and inaccessible projections passed'
+
 # Service deployment attestation is not a request field or an ambient grant
 # to other engine clients. Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'

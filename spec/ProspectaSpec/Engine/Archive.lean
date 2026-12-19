@@ -110,10 +110,17 @@ def boundaries (ts : List SkeletalTurn) : String := Id.run do
 
 def insertSql := "INSERT INTO skeletal_epochs AS e (bank_id,agent_id,session_id,epoch_seq,skeletal_text,token_estimate,escape_pointers,raw_wire_uri,content_sha256,visibility_scope,acl_principals,scope_id,standing,provenance_refs)
  VALUES ($1,$2,$3,$4::int,$5,$6::int,$7::jsonb,$8,$9,$10,$11::text[],$12,$13,$14::jsonb)
- ON CONFLICT (bank_id,agent_id,session_id,epoch_seq) DO UPDATE SET
+ ON CONFLICT (bank_id,agent_id,session_id,epoch_seq) DO NOTHING"
+
+/-- An upsert reports INSERT for both operations. Instead, only a confirmed
+    no-op proceeds to this guarded update. No pre-read or xmax heuristic:
+    competing writers must still satisfy the prefix guard on the locked row. -/
+def appendSql := "UPDATE skeletal_epochs AS e SET
    skeletal_text=excluded.skeletal_text, token_estimate=excluded.token_estimate,
    escape_pointers=excluded.escape_pointers, content_sha256=excluded.content_sha256
- WHERE e.standing='active' AND
+ FROM (VALUES ($5::text,$6::int,$7::jsonb,$8::text,$9::text,$10::text,$11::text[],$12::text,$13::text,$14::jsonb))
+ AS excluded(skeletal_text,token_estimate,escape_pointers,raw_wire_uri,content_sha256,visibility_scope,acl_principals,scope_id,standing,provenance_refs)
+ WHERE e.bank_id=$1 AND e.agent_id=$2 AND e.session_id=$3 AND e.epoch_seq=$4::int AND e.standing='active' AND
    (e.raw_wire_uri,e.visibility_scope,e.acl_principals,e.scope_id,e.standing,e.provenance_refs)
    IS NOT DISTINCT FROM (excluded.raw_wire_uri,excluded.visibility_scope,excluded.acl_principals,
                         excluded.scope_id,excluded.standing,excluded.provenance_refs)
@@ -132,6 +139,60 @@ def insertSql := "INSERT INTO skeletal_epochs AS e (bank_id,agent_id,session_id,
 def replaySql := "SELECT 1 FROM skeletal_epochs WHERE bank_id=$1 AND agent_id=$2 AND session_id=$3 AND epoch_seq=$4::int
  AND (skeletal_text,token_estimate,escape_pointers,raw_wire_uri,content_sha256,visibility_scope,acl_principals,scope_id,standing,provenance_refs)
  IS NOT DISTINCT FROM ($5::text,$6::int,$7::jsonb,$8::text,$9::text,$10::text,$11::text[],$12::text,$13::text,$14::jsonb)"
+
+inductive Change where
+  | created | appended | replayed
+  deriving DecidableEq
+
+def Change.code : Change → String
+  | .created => "created"
+  | .appended => "appended"
+  | .replayed => "replayed"
+
+inductive Outcome where
+  | saved (change : Change) (projection : Json)
+  | found (entry : Entry)
+  | hidden | conflict | corrupt | unavailable
+
+def refusal (status : Nat) (code message : String) : Program :=
+  .structured status (Json.mkObj [("outcome",.str code),("error",.str message)]).compress
+
+def respond : Outcome → Program
+  | .saved change projection => .done (ok (projection.setObjVal! "outcome" (.str change.code)))
+  | .found ep => .done (ok (Json.mkObj [("outcome",.str "found"),("epoch",ep.wire)]))
+  | .hidden => refusal 404 "not_found" "epoch not found"
+  | .conflict => refusal 409 "conflict" "epoch identity already bound"
+  | .corrupt => refusal 503 "corrupt" "epoch projection invalid"
+  | .unavailable => refusal 503 "unavailable" "epoch storage unavailable"
+
+def replayReceipt (projection : Json) : Option Result → Outcome
+  | some result =>
+    if result.tag = "SELECT 1" ∧ result.rows = #[#[some "1"]] then .saved .replayed projection
+    else if result.tag = "SELECT 0" ∧ result.rows = #[] then .conflict else .unavailable
+  | none => .unavailable
+
+theorem replay_requires_match (projection : Json) (receipt : Option Result) (change : Change) (data : Json)
+    (h : replayReceipt projection receipt = .saved change data) :
+    receipt = some ⟨"SELECT 1", #[#[some "1"]]⟩ ∧ change = .replayed ∧ data = projection := by
+  obtain _ | ⟨tag, rows⟩ := receipt
+  · contradiction
+  simp only [replayReceipt] at h
+  split at h
+  · rename_i eq
+    obtain ⟨rfl, rfl⟩ := eq
+    simp_all
+  · split at h <;> contradiction
+
+def write (args : List Cell) (limits : String) (projection : Json) : Program :=
+  .connect fun ready => if !ready then respond .unavailable else
+  .sql insertSql args fun inserted => match inserted with
+  | some ⟨"INSERT 0 1", #[]⟩ => respond (.saved .created projection)
+  | some ⟨"INSERT 0 0", #[]⟩ =>
+    .sql appendSql (args ++ [some limits]) fun appended => match appended with
+    | some ⟨"UPDATE 1", #[]⟩ => respond (.saved .appended projection)
+    | some ⟨"UPDATE 0", #[]⟩ => .sql replaySql args fun replay => respond (replayReceipt projection replay)
+    | _ => respond .unavailable
+  | _ => respond .unavailable
 
 def put (key : Key) (obj : Json) : Except String Program := do
   let turns ← (← (obj.getObjValD "turns").getArr?).toList.mapM FFI.EpochSkeletal.decodeRawTurn
@@ -153,14 +214,10 @@ def put (key : Key) (obj : Json) : Except String Program := do
   let refs := field obj "provenance_refs" (.arr #[])
   let args := key.params ++ [some body,some (toString tokens),some pointers.compress,uri,some digest,
     some vis,some (pgArray principals),sid,some standing,some refs.compress]
-  let reply := ok (Json.mkObj (key.fields ++ [("skeletal_text", .str body),("token_estimate", .num tokens),
+  let projection := Json.mkObj (key.fields ++ [("skeletal_text", .str body),("token_estimate", .num tokens),
     ("escape_pointers", pointers),("raw_wire_uri", optStrJson uri),("content_sha256", .str digest),
-    ("visibility_scope", .str vis),("standing", .str standing)]))
-  return .connect fun ready => if !ready then .done (failure "epoch storage unavailable" 503) else
-    query insertSql (args ++ [some (boundaries epoch.turns)]) "epoch_put DB error" fun result =>
-      if result.tag == "INSERT 0 1" then .done reply else
-      query replaySql args "epoch replay check failed" fun rows =>
-        if rows.rows.size == 1 then .done reply else .done (failure "epoch identity already bound" 409)
+    ("visibility_scope", .str vis),("standing", .str standing)])
+  return write args (boundaries epoch.turns) projection
 
 def selectSql := "SELECT bank_id,agent_id,session_id,epoch_seq,skeletal_text,token_estimate,escape_pointers::text,raw_wire_uri,content_sha256,visibility_scope,to_json(acl_principals)::text,scope_id,standing,provenance_refs::text,e.xmin::text
  FROM skeletal_epochs e WHERE e.bank_id=$1 AND standing='active'
@@ -168,7 +225,7 @@ def selectSql := "SELECT bank_id,agent_id,session_id,epoch_seq,skeletal_text,tok
 
 def byKey := selectSql ++ " AND agent_id=$2 AND session_id=$3 AND epoch_seq=$4::int"
 
-def visible (r : Reader) (row : Row) : Option Entry := do
+def decodeEntry (r : Reader) (row : Row) : Option (Entry × EpochAccessRecord) := do
   let #[some bank,some agent,some session,some seq,some body,some tokens,some pointers,uri,
     some digest,some vis,some ps,sid,some standing,some refs,some version] := row | none
   guard (bank == r.bank)
@@ -178,16 +235,44 @@ def visible (r : Reader) (row : Row) : Option Entry := do
     ("content_sha256", .str digest),("visibility_scope", .str vis),("acl_principals", ← (Json.parse ps).toOption),
     ("scope_id", optStrJson sid),("standing", .str standing),("provenance_refs", ← (Json.parse refs).toOption)])
   let a ← (access wire).toOption
-  guard (allowed r a && FFI.DocWrite.hashText body == digest)
-  return ⟨key,body,digest,optStrJson uri,wire,version⟩
+  return (⟨key,body,digest,optStrJson uri,wire,version⟩,a)
+
+/-- Check authorization before reporting corruption. A digest mismatch in
+    somebody else's archive must not distinguish it from an absent key. -/
+def inspectEntry (r : Reader) (ep : Entry) (a : EpochAccessRecord) : Outcome :=
+  if !allowed r a then .hidden
+  else if FFI.DocWrite.hashText ep.body != ep.digest || !(ep.wire.getObjValD "escape_pointers").getArr?.isOk then .corrupt
+  else .found ep
+
+def visible (r : Reader) (row : Row) : Option Entry := do
+  let (ep,a) ← decodeEntry r row
+  let .found checked := inspectEntry r ep a | none
+  return checked
+
+def readReceipt (r : Reader) (key : Key) : Option Result → Outcome
+  | some ⟨"SELECT 0", #[]⟩ => .hidden
+  | some ⟨"SELECT 1", #[row]⟩ =>
+    match decodeEntry r row with
+    | none => .unavailable
+    | some (ep,a) => if ep.key.label == key.label then inspectEntry r ep a else .unavailable
+  | _ => .unavailable
+
+theorem denial_hides_digest (r : Reader) (ep : Entry) (a : EpochAccessRecord)
+    (denied : allowed r a = false) : inspectEntry r ep a = .hidden := by
+  simp [inspectEntry, denied]
+
+theorem found_requires_integrity (r : Reader) (ep released : Entry) (a : EpochAccessRecord)
+    (h : inspectEntry r ep a = .found released) :
+    allowed r a = true ∧ FFI.DocWrite.hashText released.body = released.digest ∧ released = ep := by
+  unfold inspectEntry at h
+  split at h <;> simp_all
+  split at h <;> simp_all
 
 def read (key : Key) (obj : Json) (ceiling : Configuration.Ceiling) : Program :=
   match reader key.bank obj ceiling with
   | .error _ => .done (failure "invalid archive access" 400)
-  | .ok r => query byKey key.params "epoch_get query failed" fun result =>
-    match result.rows[0]?.bind (visible r) with
-    | some ep => .done (ok (Json.mkObj [("epoch",ep.wire)]))
-    | none => .done (failure "epoch not found" 404)
+  | .ok r => .connect fun ready => if !ready then respond .unavailable else
+    .sql byKey key.params fun result => respond (readReceipt r key result)
 
 end
 end ProspectaSpec.Engine.Archive

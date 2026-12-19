@@ -100,6 +100,14 @@ the engine command decoder and continuations. It injects synthetic receipts for 
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection
 against an independently computed digest. The compiled service test below separately checks
 real environment reads, malformed configuration, cross-bank isolation and provider counts.
+For epoch storage the Lean checks inject failed or inconsistent database receipts, a
+wrong-coordinate row, and the same damaged projection under granted and denied ACLs.
+`tests/native_archive_dream.sh` independently checks PostgreSQL row versions, a Unicode
+append, forbidden pointer, URI, provenance and text edits, competing continuations with one
+winner, and corruption versus withdrawal.
+The direct/HTTP comparison pre-seeds a row so both operations exercise replay, not one insert
+followed by one replay.
+
 The receipt matrix crosses successful, failed, invalid, late and abstaining witnesses with
 current, changed, missing, truncated, wrong-command and inconsistent trace replies. The
 PostgreSQL rehearsal distinguishes 14 confirmed matches without a provider from zero matches,

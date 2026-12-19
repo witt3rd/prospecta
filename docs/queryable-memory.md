@@ -4,6 +4,25 @@ The archive is separate from note retrieval. `epochs.put` (`POST /epochs/put`) s
 
 `epochs.get` (`POST /epochs/get`) reads by those coordinates. Inaccessible and missing entries both return 404. `ghost.probe` (`POST /ghost-probe`) additionally requires a recall-enabled bank. An inline `epochs` array with entries requests metadata preview, not a search or model call.
 
+## Epoch receipts
+
+`outcome` distinguishes the following results. Successful writes keep the projection fields at the top level; a successful read keeps them inside `epoch`. Validation errors remain HTTP 400.
+
+| Command | HTTP | `outcome` | Meaning |
+|---|---|---|---|
+| `epochs.put` | 200 | `created` | Inserted a new key. |
+| `epochs.put` | 200 | `appended` | Extended an active projection at a complete turn boundary. |
+| `epochs.put` | 200 | `replayed` | Matched the stored projection without replacing its row version. |
+| `epochs.put` | 409 | `conflict` | Neither an allowed extension nor an exact replay. Do not overwrite. |
+| `epochs.get` | 200 | `found` | Authorized projection returned with a matching text digest. |
+| `epochs.get` | 404 | `not_found` | Missing, withdrawn or outside the reader's access. These look identical. |
+| `epochs.get` | 503 | `corrupt` | Authorized row failed its text digest or pointer-array shape check. No content returned. |
+| Either | 503 | `unavailable` | Storage failed or its receipt could not be confirmed. Not evidence of absence. |
+
+`Archive.write` in [`Archive.lean`](../spec/ProspectaSpec/Engine/Archive.lean) uses insert-if-absent, then a conditional update only on conflict, then an equality check only if nothing changed. At most one statement mutates a row. A replay can incur two extra database round trips; it does not change `xmin` or invalidate an in-flight probe. Receipts describe each statement's observation, not a lock against subsequent writes. If a response is lost, retry the same projection: another writer may already have extended it. Do not assume that `unavailable` means nothing committed.
+
+`replay_requires_match`, `denial_hides_digest` and `found_requires_integrity` cover the Lean receipt and release decisions. They assume truthful database results and the configured ACL. The digest covers projected text, not pointer contents, provenance, or external bytes. This does not verify raw-wire availability or prove SQL concurrency semantics.
+
 ## Before enabling
 
 1. Rehearse migration **0027** on a verified restore. It creates a function and a partial GIN index on active skeletal text. An ordinary index build blocks concurrent writes to that table; measure lock time and disk usage before a live upgrade. No transcript rewrite or embedding backfill is required.

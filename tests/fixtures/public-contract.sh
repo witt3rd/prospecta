@@ -45,7 +45,11 @@ compare source.index POST:index '{"kind":"note","record_id":"1"}' 409
 compare source.remove POST:remove '{"kind":"note","record_id":"1"}' 409
 compare source.reconcile POST:reconcile '{"references":[{"kind":"note","record_id":"1"}]}' 409
 compare source.coverage 'GET:coverage?kind=note' '{"bank":null,"kind":"note","project":null}' 409
-compare epochs.put POST:epochs/put '{"bank":"trial","agent_id":"unit","session_id":"demo","epoch_seq":0,"turns":[{"role":"user","turn_index":0,"content":"Copper lantern"}]}'
+# Both calls must start from the same state. Otherwise one creates and one replays.
+epoch='{"bank":"trial","agent_id":"unit","session_id":"demo","epoch_seq":0,"turns":[{"role":"user","turn_index":0,"content":"Copper lantern"}]}'
+post epochs/put "$epoch" | jq -e '.outcome=="created"' >/dev/null
+compare epochs.put POST:epochs/put "$epoch"
+jq -e '.outcome=="replayed"' "$work/direct-json" >/dev/null
 compare epochs.get POST:epochs/get '{"bank":"trial","agent_id":"unit","session_id":"demo","epoch_seq":0}'
 compare ghost.probe POST:ghost-probe '{"bank":"trial","query":"lantern"}'
 post docs/put '{"bank":"trial","source":"guide","content":"Silver harp"}' | jq -e '.status=="ok"' >/dev/null

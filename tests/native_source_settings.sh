@@ -54,7 +54,9 @@ request healthz 200
 jq -e '.status=="ok"' "$work/reply" >/dev/null
 for route in search recall ask; do request "$route" 400 '{}'; done
 request epochs/put 503 '{"agent_id":"unit","session_id":"demo","epoch_seq":0,"raw_wire_uri":"fixture://wire","max_tool_chars":100,"turns":[{"role":"user","turn_index":0,"content":"Check status"},{"role":"assistant","turn_index":1,"content":"All green"}]}'
-jq -e '.=={"error":"epoch storage unavailable"}' "$work/reply" >/dev/null
+jq -e '.=={"error":"epoch storage unavailable","outcome":"unavailable"}' "$work/reply" >/dev/null
+request epochs/get 503 '{"agent_id":"unit","session_id":"demo","epoch_seq":0}'
+jq -e '.outcome=="unavailable" and (has("epoch")|not)' "$work/reply" >/dev/null
 request ghost-probe 200 '{"query":"status"}'
 jq -e '.degraded and .reason=="archive_probe_unavailable" and .outcome=="unavailable" and .count_source=="unknown" and (has("visible_epoch_count")|not)' "$work/reply" >/dev/null
 request ghost-probe 200 '{"acl":{"principal":"reader","authorized_scopes":["s1"],"allow_shared":true},
