@@ -27,7 +27,7 @@ IMPORTS = {
 }
 MEMORY_METHODS = ["retain", "search", "recall", "ask", "expand_and_recall", "recall_for_task",
                   "create_bank", "set_channel_config", "set_recall_config", "bank_stats", "close", "shutdown",
-                  "index_directory", "remove_documents", "start_sweeper", "stop_sweeper"]
+                  "index_directory", "remove_documents"]
 # what the plugin passes to Memory(...): its own, and `_stage_kwargs()` / `_recall_stage_kwargs()` of it
 MEMORY_KWARGS = ["database_url", "llm", "embed", "bank_id", "tracer", "shadow_bank_id", "shadow_embed",
                  "synth_llm", "jev", "rerank_transport", "reranker_model", "decision_model", "schema"]

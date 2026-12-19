@@ -3,7 +3,7 @@
 The tracer is the observability fan-out for prospecta. Five named events
 fire from canonical call sites:
 
-  retain | recall | index_single_file | sweep_pass | llm_call
+  retain | recall | llm_call
 
 Callers may supply any callable matching the Tracer Protocol (see _types.py).
 The default tracer is `PostgresSink` when a database_url is configured (it

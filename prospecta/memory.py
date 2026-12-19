@@ -1,6 +1,6 @@
 """prospecta.Memory — the public API: write (retain, index_directory), read (search, recall, ask,
 expand_and_recall, recall_for_task), banks (create_bank, set_channel_config, set_recall_config,
-set_profile_config, bank_profile, bank_stats, record_feedback, recall_accounting, dream) and the sweeper.
+set_profile_config, bank_profile, bank_stats, record_feedback, recall_accounting, dream).
 docs/postgres-hybrid.md is the design."""
 from __future__ import annotations
 
@@ -179,9 +179,6 @@ class Memory:
         else:
             from prospecta.observability import PostgresSink
             self._tracer = PostgresSink(pool=self._pool, bank_id=bank_id)
-        # T14: sweeper thread state (lazy; created in start_sweeper).
-        self._sweeper_thread = None  # type: ignore[assignment]
-        self._sweeper_config = None  # type: ignore[assignment]
         from prospecta.docs_reindex import resolve_reindex_mode
         self._docs_reindex_mode = resolve_reindex_mode(docs_reindex_mode)
         self._docs_reindexer = None  # type: ignore[assignment]
@@ -636,7 +633,7 @@ class Memory:
         return _index.index_directory(self, path, **kwargs)
 
     def index_single_file(self, path, **kwargs):
-        """Index ONE file. P7 single write path (used by retain AND sweeper).
+        """Index ONE file. P7 single write path.
 
         See prospecta._index.index_single_file for full signature.
         """
@@ -1237,64 +1234,12 @@ class Memory:
         self._emit_calls(calls)
         return gate, sufficient
 
-    # ------------------------------------------------------------------
-    # The background sweeper (P14 filesystem drift safety net)
-    # ------------------------------------------------------------------
-
-    def start_sweeper(
-        self,
-        *,
-        corpus_paths,
-        sweep_interval_seconds: float = 86400.0,
-        file_extensions: tuple = (".md", ".markdown"),
-        ignore_patterns: list | None = None,
-    ) -> None:
-        """Start the background sweeper. Raises RuntimeError if already running.
-
-        Sweeper is the implicit-file-change write path (P14 safety net). Per
-        the substrate-opacity rule, sweeper is the legitimate home for
-        filesystem awareness inside the library.
-        """
-        from pathlib import Path
-        from prospecta._sweeper import SweeperConfig, SweeperThread
-
-        if self._sweeper_thread is not None and self._sweeper_thread.is_alive():
-            raise RuntimeError("sweeper is already running; call stop_sweeper first")
-
-        config = SweeperConfig(
-            corpus_paths=[Path(p) for p in corpus_paths],
-            sweep_interval_seconds=float(sweep_interval_seconds),
-            file_extensions=tuple(file_extensions),
-            ignore_patterns=list(ignore_patterns) if ignore_patterns else None,
-        )
-        self._sweeper_config = config
-        thread = SweeperThread(self, config)
-        self._sweeper_thread = thread
-        thread.start()
-
-    def stop_sweeper(self, *, timeout: float = 5.0) -> bool:
-        """Stop the background sweeper. Returns True iff thread exited cleanly.
-
-        Idempotent: if no sweeper is running, returns True.
-        """
-        thread = self._sweeper_thread
-        if thread is None:
-            return True
-        ok = thread.stop(timeout=timeout)
-        if ok:
-            self._sweeper_thread = None
-        return ok
-
     def shutdown(self) -> None:
-        """Stop sweeper (if running) + close tracer + pool. Idempotent."""
-        try:
-            if self._sweeper_thread is not None:
-                self.stop_sweeper(timeout=5.0)
-        finally:
-            close_fn = getattr(self._tracer, "close", None)
-            if callable(close_fn):
-                try:
-                    close_fn()
-                except Exception:  # pragma: no cover
-                    logger.exception("tracer.close() raised; ignoring")
-            self.close()
+        """Close the tracer and pool. Idempotent."""
+        close_fn = getattr(self._tracer, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:  # pragma: no cover
+                logger.exception("tracer.close() raised; ignoring")
+        self.close()

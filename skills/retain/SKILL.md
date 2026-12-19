@@ -46,7 +46,7 @@ happened. Pass the real date whenever you know it (a backfill, an import). *Evid
   `metadata_filter`, and `person` / `source_kind` (frontmatter or metadata) become the filters and the
   cited `kind`.
 - **`index_directory`** walks a corpus with the same write path and frontmatter rules (chunk overlap 200
-  there by default); the sweeper is the drift safety net, never the hot path (`PRINCIPLES.md` P14).
+  there by default); run `prospecta-cli sweep PATH --watch` separately for drift, never on the hot path (`PRINCIPLES.md` P14).
 
 ## The `exact_tsv` column
 

@@ -157,21 +157,3 @@ def _resolve_embedder(dimensions: int | None = None):
         file=sys.stderr,
     )
     raise SystemExit(1)
-
-
-# ---------------------------------------------------------------------------
-# Redaction
-# ---------------------------------------------------------------------------
-
-def pretty_print_sweep_result(result) -> None:
-    """Pretty-print a single SweepResult."""
-    print(f"--- corpus: {result.corpus_path}")
-    print(f"  files_scanned: {result.files_scanned}")
-    print(f"  files_indexed: {result.files_indexed}")
-    print(f"  files_skipped: {result.files_skipped}")
-    print(f"  errors:        {result.errors}")
-    print(f"  duration_ms:   {result.duration_ms}")
-    if result.error_paths:
-        print(f"  error_paths:")
-        for path, err in result.error_paths:
-            print(f"    {path}: {err}")

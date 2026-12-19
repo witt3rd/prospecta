@@ -2,6 +2,7 @@ module
 public import ProspectaCli.Memory
 public import ProspectaCli.Database
 public import ProspectaCli.Backup
+public import ProspectaCli.Sweep
 
 /-! Local client only. Paths come from argv, never from the command dispatcher.
     One file snapshot at a time; the engine, not this client, owns persistence. -/
@@ -86,6 +87,7 @@ def send (invoke : Invoke) (o : Options) (path : FilePath) (rel : String) : IO V
   let item := fun status => Value.obj [("source",.str source),("path",.str path.toString),("status",.str status)]
   try
     if !o.sync && !Files.eligible path.toString rel "" false then return item "skipped"
+    unless (← path.symlinkMetadata).type == .file do return item "error"
     let some text := String.fromUTF8? (← IO.FS.readBinFile path) | return item "skipped"
     if text.contains '\x00' then return item "skipped"
     if !o.sync then
@@ -98,6 +100,16 @@ def send (invoke : Invoke) (o : Options) (path : FilePath) (rel : String) : IO V
     let .obj fields := get reply "result" | return item "error"
     return .obj (("path",.str path.toString) :: ("source",.str source) :: fields.filter (·.1 != "source"))
   catch _ => return item "error"
+
+def scan (invoke : Invoke) (o : Options) (sweep : Bool) : IO (Array Value) := do
+  let mut items := #[]
+  for (path,rel) in ← candidates o do
+    if sweep && !Files.eligible path.toString rel "" false then continue
+    let reply ← send invoke o path rel
+    if o.sync then items := items.push reply else
+      items := items.push (.obj [("path",.str path.toString),("status",get reply "status"),
+        ("items_added",Files.num ((nat? (get reply "items_added")).getD 0))])
+  return items
 
 def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 := do
   let connected := !env[0]!.isEmpty
@@ -127,6 +139,14 @@ def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 
     return ← MemoryCli.health invoke bank env[1]! (args.contains "--json")
   if ["retain","search","dream"].contains cmd then
     return ← MemoryCli.run invoke bank cmd args.toList.tail connected
+  if cmd == "sweep" then
+    if args.contains "--help" || args.contains "-h" then
+      IO.println "Usage: prospecta-cli sweep PATH... [--once|--watch] [--interval SECONDS] [--json]"
+      return 0
+    unless SourceContract.isValidBankId bank do IO.eprintln "invalid bank"; return 4
+    unless connected do IO.eprintln "DATABASE_URL required"; return 2
+    return ← SweepCli.run args.toList.tail (fun root => scan invoke {root, sync := false} true)
+      (call invoke "files.sweep")
   unless cmd == "index" || cmd == "sync-docs" do
     return ← BankCli.run invoke bank cmd args.toList.tail connected
   if args.contains "--help" then
@@ -137,23 +157,19 @@ def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 
   unless connected do IO.eprintln "DATABASE_URL required"; return 2
   let .ok o := parse (cmd == "sync-docs") args.toList.tail | IO.eprintln "invalid arguments; see --help"; return 2
   try
-    let paths ← candidates o
     let _ ← call invoke "banks.profile" (.obj [])
-    let mut items := #[]
-    for (path,rel) in paths do items := items.push (← send invoke o path rel)
+    let items ← scan invoke o false
     let statuses := items.toList.map fun i => (str? (get i "status")).getD "error"
     let count := fun k => Files.num (statuses.count k)
     let report ← if o.sync then pure (Value.obj [("bank_id",.str bank),("root",.str o.root.toString),
-      ("dry_run",.bool o.preview),("files_scanned",Files.num paths.size),
+      ("dry_run",.bool o.preview),("files_scanned",Files.num items.size),
       ("created",count (if o.preview then "would_create" else "created")),
       ("updated",count (if o.preview then "would_update" else "updated")),
       ("unchanged",count "unchanged"),("skipped",count "skipped"),("errors",count "error"),
       ("items",.arr items.toList)]) else do
-        let outcomes := items.toList.map fun i => Value.obj [("status",get i "status"),
-          ("items_added",Files.num ((nat? (get i "items_added")).getD 0))]
-        call invoke "files.summary" (.obj [("files",.arr outcomes)])
+        call invoke "files.summary" (.obj [("files",.arr items.toList)])
     if o.json || !o.sync then IO.println (jsonText report) else
-      IO.println s!"sync-docs bank={bank} scanned={paths.size} errors={statuses.count "error"}"
+      IO.println s!"sync-docs bank={bank} scanned={items.size} errors={statuses.count "error"}"
       for item in items do
         IO.println s!"  [{(str? (get item "status")).getD "error"}] {(str? (get item "source")).getD ""}"
     return if statuses.contains "error" then 2 else 0

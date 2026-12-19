@@ -72,21 +72,6 @@ def _build_parser() -> argparse.ArgumentParser:
     hs.add_argument("--batch", type=int, default=1000, help="Rows per batch (default 1000)")
     hs.add_argument("--json", action="store_true", help="Emit report as JSON")
 
-    # ---- sweep (T15) ----------------------------------------------------
-    sw = sub.add_parser("sweep", help="Run sweeper")
-    sw.add_argument("path", type=Path, nargs="+", help="Corpus path(s)")
-    sw.add_argument(
-        "--once",
-        action="store_true",
-        help="Run one pass synchronously, exit",
-    )
-    sw.add_argument(
-        "--watch",
-        action="store_true",
-        help="Start daemon; block until SIGINT",
-    )
-    sw.add_argument("--interval", type=float, default=86400.0)
-
     return parser
 
 
@@ -104,9 +89,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "import":
         from prospecta.cli.import_ import cmd_import
         return cmd_import(args)
-    if args.command == "sweep":
-        from prospecta.cli.sweep import cmd_sweep
-        return cmd_sweep(args)
     return 1
 
 

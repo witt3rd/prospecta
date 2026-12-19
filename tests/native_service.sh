@@ -15,7 +15,7 @@ if grep -F 'prospecta_' "$work/imports"; then exit 1; fi
 
 cli=$work/prospecta-cli
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli"
-for op in sync-docs index; do
+for op in sync-docs index sweep; do
     [[ $("$cli" --help) == *"$op"* ]]
     [[ $(env -i "$cli" "$op" --help) == *"$op PATH"* ]]
     rc=0
@@ -24,6 +24,12 @@ for op in sync-docs index; do
     grep -Fq DATABASE_URL "$work/out"
 done
 
+for bad in 0 -1 nan 0.0001 4294967.296; do
+    rc=0
+    env -i DATABASE_URL=unused "$cli" sweep "$work" --interval "$bad" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 2 ]]
+    grep -Fq -- '--interval' "$work/out"
+done
 for op in init backup restore; do
     [[ $(env -i "$cli" "$op" --help) == *"prospecta-cli $op"* ]]
     rc=0

@@ -99,30 +99,12 @@ def test_tracer_fires_on_recall_and_ask(populated_corpus_with_recording_tracer):
     assert "formulate_queries" not in {e[0] for e in mem._tracer.events}
 
 
-def test_tracer_fires_on_sweep(memory_with_recording_tracer, tmp_corpus):
-    from prospecta._sweeper import SweeperConfig, run_one_pass
-    mem = memory_with_recording_tracer
-    run_one_pass(mem, SweeperConfig(corpus_paths=[tmp_corpus]))
-    sweeps = mem._tracer.by_name("sweep_pass")
-    assert len(sweeps) == 1
-    assert sweeps[0]["files_scanned"] == 2
-    # per-file index_single_file events also fire
-    per_file = mem._tracer.by_name("index_single_file")
-    assert len(per_file) >= 2
-
-
-def test_five_events_fire_end_to_end(memory_with_recording_tracer, tmp_corpus):
-    """Smoke that all five named events fire from real call sites."""
-    from prospecta._sweeper import SweeperConfig, run_one_pass
-
+def test_tracer_events_end_to_end(memory_with_recording_tracer):
     mem = memory_with_recording_tracer
     # retain → fires 'retain' (no model call)
     mem.retain("body content", source="t1")
     # ask → fires 'recall' + 'llm_call'
     mem._mock_llm.set_response(lambda messages, *, json_mode: "synth out [1]")
     mem.ask("body")
-    # sweep → fires 'sweep_pass' + 'index_single_file' for each file
-    run_one_pass(mem, SweeperConfig(corpus_paths=[tmp_corpus]))
-
     seen = {e[0] for e in mem._tracer.events}
-    assert {"retain", "recall", "sweep_pass", "index_single_file", "llm_call"} <= seen
+    assert {"retain", "recall", "llm_call"} <= seen

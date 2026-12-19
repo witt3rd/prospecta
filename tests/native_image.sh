@@ -53,9 +53,12 @@ docker exec "$web" prospecta-cli --bank trial feedback --document-id "$id" --sig
 docker exec "$web" prospecta-cli --bank trial stats --accounting --json | jq -e '.accounting.by_status.verified == 1'
 docker exec "$web" prospecta-cli --bank trial stats --local --bank-only --accounting --json |
     jq -e '.profile == "lived_experience" and .accounting.by_status.verified == 1 and .counters.documents == 1'
+docker exec "$web" mkdir /tmp/empty-corpus
+docker exec "$web" prospecta-cli --bank trial sweep /tmp/empty-corpus --once --json |
+    jq -e '.files_scanned == 0 and .files_pruned == 0 and .scan_failed == false'
 docker exec "$pg" createdb -U postgres fresh_copy
 docker exec "$web" prospecta-cli backup /tmp/check.sql
 docker exec -e DATABASE_URL=postgresql://postgres@db/fresh_copy "$web" prospecta-cli restore /tmp/check.sql
 docker exec -e DATABASE_URL=postgresql://postgres@db/fresh_copy "$web" prospecta-cli --bank trial stats --local --bank-only --accounting --json |
-    jq -e '.counters.documents == 1 and .accounting.by_status.verified == 1'
+    jq -e '.counters.documents == 1 and .counters.sweep_passes == 1 and .accounting.by_status.verified == 1'
 echo "native image: healthy, $count migrations replayed, revisions and accounting restored without Python"

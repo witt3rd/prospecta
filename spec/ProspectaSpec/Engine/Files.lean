@@ -16,20 +16,50 @@ def selectFile (v : Value) : Except String Reply := do
   let ignore ← opt (get v "ignore") ""
   return ok (.mkObj [("selected",.bool (eligible path rel ignore (get v "plugin" == .bool true)))])
 
-def summary (v : Value) : Except String Reply := do
-  let .arr files := get v "files" | throw "files required"
-  let mut added := 0
-  let mut statuses := #[]
+structure Counts where
+  created : Nat := 0
+  replaced : Nat := 0
+  unchanged : Nat := 0
+  skipped : Nat := 0
+  errors : Nat := 0
+  items : Nat := 0
+
+def Counts.indexed (c : Counts) := c.created + c.replaced
+def Counts.seen (c : Counts) := c.indexed + c.unchanged + c.skipped + c.errors
+
+def record (c : Counts) (status : String) (items : Nat) : Option Counts :=
+  match status with
+  | "new" => some {c with created := c.created+1, items := c.items+items}
+  | "replaced" => some {c with replaced := c.replaced+1, items := c.items+items}
+  | "unchanged" => some {c with unchanged := c.unchanged+1}
+  | "skipped" => some {c with skipped := c.skipped+1}
+  | "error" => some {c with errors := c.errors+1}
+  | _ => none
+
+-- _sweeper.py:run_one_pass at 14a99e9: each file is counted once,
+-- including a parser failure. Assumes one honest receipt per attempted file.
+theorem recorded_once (c d : Counts) (s : String) (n : Nat) (h : record c s n = some d) :
+    d.seen = c.seen + 1 := by
+  unfold record at h
+  split at h <;> cases h <;> simp [Counts.seen, Counts.indexed] <;> omega
+
+example : record {} "error" 0 = some {errors := 1} := rfl
+
+def tally (files : List Value) : Except String Counts := do
+  let mut c : Counts := {}
   for file in files do
     let some status := string (get file "status") | throw "invalid file outcome"
-    unless ["new", "replaced", "unchanged", "skipped", "error"].contains status do throw "unknown file status"
     let some n := nat? (get file "items_added") | throw "invalid item count"
-    added := added + n
-    statuses := statuses.push status
-  let count := fun k => num (statuses.toList.count k)
-  return ⟨200,jsonText (.obj [("documents_added",count "new"),("documents_replaced",count "replaced"),
-    ("files_unchanged",count "unchanged"),("files_skipped",count "skipped"),("errors",count "error"),
-    ("files_scanned",num statuses.size),("memory_items_added",num added)])⟩
+    let some next := record c status n | throw "unknown file status"
+    c := next
+  return c
+
+def summary (v : Value) : Except String Reply := do
+  let .arr files := get v "files" | throw "files required"
+  let c ← tally files
+  return ⟨200,jsonText (.obj [("documents_added",num c.created),("documents_replaced",num c.replaced),
+    ("files_unchanged",num c.unchanged),("files_skipped",num c.skipped),("errors",num c.errors),
+    ("files_scanned",num c.seen),("memory_items_added",num c.items)])⟩
 
 def chunkMetadata (p : Part) (path : String) (c : ParagraphChunk) : String :=
   let fields := match p.metadata with | .obj entries => entries | _ => []

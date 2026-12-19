@@ -46,6 +46,7 @@ static void print_usage(FILE *out) {
         "Commands:\n"
         "  health                 Check database + embedder; non-zero if down\n"
         "  sync-docs              Sync a local tree to versioned documents\n"
+        "  sweep                  Refresh local Markdown once or on a schedule\n"
         "  index                  Index local Markdown snapshots\n"
         "  init                   Migrate and initialize a bank; --compose starts local Postgres\n"
         "  backup FILE            Create a new private whole-database SQL dump\n"
@@ -322,7 +323,7 @@ int main(int argc, char **argv) {
 
     if (!strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
         !strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
-        !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
+        !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sweep") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
         !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {
         return local_cli(&globals, argc - cmd_idx, argv + cmd_idx);
     }

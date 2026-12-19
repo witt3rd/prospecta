@@ -136,6 +136,19 @@ LIMIT 10;
 
 ### Sweeper status
 
+`prospecta-cli --bank ID sweep PATH... --json` emits one report per root. `--watch` runs
+sequential passes. The compiled engine appends history and updates the latest state in
+one SQL statement; a failed report does not undo independently committed file writes.
+The duration uses a monotonic clock. Start time is estimated from the database statement
+time minus that duration. Only completed reports appear here.
+
+`pass_metadata.files_unseen` counts distinct previously indexed native file sources under
+that root absent from the scan, excluding prefixed imports, notes and versioned documents.
+It is null on a failed root scan. This is not a deletion count: a file can be ignored,
+renamed or temporarily inaccessible. Use consistent path spelling across passes.
+`files_pruned` stays zero. `pass_metadata.error_paths` records failed file paths, not
+file contents or provider responses. A root failure sets `pass_metadata.scan_failed`.
+
 One row per `(bank_id, corpus_path)` reflecting the last completed sweep:
 
 ```sql
@@ -177,7 +190,7 @@ ORDER BY b.bank_id;
 
 ### Default behavior
 
-When `Memory(database_url=..., bank_id=..., llm=..., embed=...)` is constructed without an explicit `tracer=` kwarg, the default tracer is `PostgresSink(pool=<memory's pool>, bank_id=<memory's bank>)`. All five event types persist automatically — no opt-in needed.
+When `Memory(database_url=..., bank_id=..., llm=..., embed=...)` is constructed without an explicit `tracer=` kwarg, the default tracer is `PostgresSink(pool=<memory's pool>, bank_id=<memory's bank>)`. The native sweep does not require or use this tracer.
 
 ### Disable verbose LLM payloads
 
@@ -237,7 +250,7 @@ def my_tracer(event: str, payload: dict) -> None:
 m = Memory(..., tracer=my_tracer)
 ```
 
-The five event names are stable: `retain`, `recall`, `sweep_pass`, `index_single_file`, `llm_call`. The payload dicts for each are documented in `prospecta/observability/postgres_sink.py` — the `_handle_*` methods are the canonical reference for which payload keys land in which columns.
+The legacy Python tracer receives `retain`, `recall` and `llm_call`. The native sweep writes directly through the engine; custom Python tracers do not intercept it.
 
 ## What is NOT persisted
 
@@ -255,7 +268,7 @@ Event-table writes are append-only INSERTs (`sweeper_state` is the one UPSERT). 
 If trace volume becomes a concern long-term, you have three levers:
 
 1. Set `persist_llm_text=False` to drop the largest columns from `llm_calls`.
-2. Implement a custom tracer that filters by event name (e.g., persist only `recall` + `retain`, drop `llm_call` + `index_single_file`).
+2. Implement a custom tracer that filters by event name (e.g., persist only `recall` + `retain`, drop `llm_call`).
 3. Schedule periodic pruning of old event rows via SQL (`DELETE FROM recall_events WHERE created_at < now() - INTERVAL '90 days'`). Out of scope for v0.1.
 
 ## See also

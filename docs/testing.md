@@ -30,7 +30,7 @@ The second check needs Docker, Git and jq. It starts a disposable pgvector datab
 isolated network, waits for the native health check, checks the migration ledger and replays
 the native CLI against that database. It never takes a database URL from the caller.
 
-`bash scripts/build_cli.sh && bash tests/native_files.sh` checks bank creation, profile changes, feedback, scoped accounting, `sync-docs`, `index`, repeatable initialization, backup, guarded restore and retrieval from the restored bank
+`bash scripts/build_cli.sh && bash tests/native_files.sh` checks bank creation, profile changes, feedback, scoped accounting, `sync-docs`, `index`, one-shot and watched sweeps, repeatable initialization, backup, guarded restore and retrieval from the restored bank
 against disposable pgvector with an offline loopback embedding fixture. It needs Bash, Docker,
 PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To include the TUI write path, build it with
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute

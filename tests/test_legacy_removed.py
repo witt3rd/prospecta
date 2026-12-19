@@ -103,7 +103,7 @@ def test_memory_has_only_the_surface_the_design_needs():
         assert not hasattr(Memory, name), name
     for name in ("retain", "search", "recall", "ask", "expand_and_recall", "recall_for_task", "create_bank",
                  "set_channel_config", "set_recall_config", "index_directory", "index_single_file",
-                 "remove_documents", "bank_stats", "start_sweeper", "stop_sweeper", "shutdown", "close"):
+                 "remove_documents", "bank_stats", "shutdown", "close"):
         assert hasattr(Memory, name), name
     init = set(inspect.signature(Memory.__init__).parameters)
     assert not {"linker", "rerank_llm", "rerank_model"} & init

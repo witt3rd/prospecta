@@ -11,34 +11,6 @@ from __future__ import annotations
 import pytest
 
 
-def test_cli_help(capsys):
-    """`prospecta --help` lists all subcommands."""
-    from prospecta.cli.__main__ import main
-
-    with pytest.raises(SystemExit) as exc:
-        main(["--help"])
-    assert exc.value.code == 0
-    out = capsys.readouterr().out
-    for sub in [
-        "sweep",
-    ]:
-        assert sub in out
-
-
-def test_cli_sweep_once(
-    memory_with_bank_and_mock_llm, tmp_corpus, capsys, monkeypatch
-):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    mem = memory_with_bank_and_mock_llm
-    monkeypatch.setattr(_common, "make_memory", lambda args: mem)
-    rc = main(["sweep", str(tmp_corpus), "--once"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "files_indexed" in out or "indexed" in out.lower()
-
-
 def test_resolve_embedder_default_is_litellm(monkeypatch):
     """Unset PROSPECTA_EMBEDDER routes to the LiteLLM default factory."""
     from prospecta.cli import _common

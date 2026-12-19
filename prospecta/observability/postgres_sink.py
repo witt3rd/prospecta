@@ -1,14 +1,11 @@
 """PostgresSink — canonical persistence tracer.
 
-Dispatches each of the five prospecta events to the corresponding
+Dispatches legacy tracer events to the corresponding
 append_*_event helper in prospecta.db.queries.
 
 Architecture (per T16 spec, stance (a)):
   - PostgresSink is the default tracer when Memory is constructed with a
-    database_url and no explicit tracer is supplied. The direct
-    append_*_event calls that used to live in _retain.py / memory.py /
-    _sweeper.py have migrated INTO PostgresSink — this is now the canonical
-    write path for events. Callers who want to intercept events (for tests,
+    database_url and no explicit tracer is supplied. Native sweeps persist their own reports. Callers who want to intercept events (for tests,
     extra observability, etc.) supply their own tracer (NoOpTracer,
     RecordingTracer, or CompositeTracer(PostgresSink, ...)).
 
@@ -18,9 +15,6 @@ Architecture (per T16 spec, stance (a)):
   - Events:
       'retain'             → append_retain_event
       'recall'             → append_recall_event
-      'sweep_pass'         → append_sweep_pass + upsert_sweeper_state
-                              (docs/observability.md; one txn)
-      'index_single_file'  → no-op for v0.1 (no index_events table)
       'llm_call'           → append_llm_call
 """
 from __future__ import annotations
@@ -32,8 +26,6 @@ from prospecta.db.queries import (
     append_llm_call,
     append_recall_event,
     append_retain_event,
-    append_sweep_pass,
-    upsert_sweeper_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -143,52 +135,6 @@ class PostgresSink:
             )
             conn.commit()
 
-    def _handle_sweep_pass(self, p: dict[str, Any]) -> None:
-        """Co-write: sweep_passes + sweeper_state in one txn (docs/observability.md)."""
-        error_paths = list(p.get("error_paths", []) or [])
-        error_summary = p.get("error")
-        if error_summary is None and error_paths:
-            first = error_paths[0]
-            error_summary = f"{len(error_paths)} file(s) failed; first: {first}"
-        pass_metadata = (
-            {"error_paths": [{"path": ep[0], "error": ep[1]} for ep in error_paths]}
-            if error_paths
-            else None
-        )
-        with self._connection() as conn:
-            append_sweep_pass(
-                conn,
-                bank_id=p["bank_id"],
-                corpus_path=p["corpus_path"],
-                started_at=p["started_at"],
-                ended_at=p["finished_at"],
-                files_seen=int(p["files_scanned"]),
-                files_indexed=int(p["files_indexed"]),
-                files_pruned=int(p.get("files_pruned", 0)),
-                errors_count=int(p["errors"]),
-                duration_ms=int(p["duration_ms"]),
-                error=error_summary,
-                pass_metadata=pass_metadata,
-            )
-            upsert_sweeper_state(
-                conn,
-                bank_id=p["bank_id"],
-                corpus_path=p["corpus_path"],
-                last_pass_started_at=p["started_at"],
-                last_pass_ended_at=p["finished_at"],
-                last_pass_files_seen=int(p["files_scanned"]),
-                last_pass_files_indexed=int(p["files_indexed"]),
-                last_pass_files_pruned=int(p.get("files_pruned", 0)),
-                last_pass_errors=int(p["errors"]),
-                last_pass_duration_ms=int(p["duration_ms"]),
-                last_error=error_summary,
-            )
-            conn.commit()
-
-    def _handle_index_single_file(self, p: dict[str, Any]) -> None:
-        """v0.1: no index_events table; tracer fires but PostgresSink no-ops."""
-        return None
-
     def _handle_llm_call(self, p: dict[str, Any]) -> None:
         if self._persist_llm_text:
             prompt_text = p.get("prompt_text")
@@ -222,8 +168,6 @@ class PostgresSink:
 _HANDLERS = {
     "retain": PostgresSink._handle_retain,
     "recall": PostgresSink._handle_recall,
-    "sweep_pass": PostgresSink._handle_sweep_pass,
-    "index_single_file": PostgresSink._handle_index_single_file,
     "llm_call": PostgresSink._handle_llm_call,
 }
 

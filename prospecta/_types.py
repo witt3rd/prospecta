@@ -208,6 +208,6 @@ class DocumentSourceConflictError(Exception):
 Tracer = Callable[[str, dict[str, Any]], None]
 """Observability primitive. Default no-op.
 
-Fires on five named events:
-  retain, recall, index_single_file, sweep_pass, llm_call
+Fires on three named events:
+  retain, recall, llm_call
 """

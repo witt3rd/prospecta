@@ -328,8 +328,6 @@ def _make_memory(*, embed=None, docs_reindex_mode="sync"):
     mem._default_bank_id = "ctx"
     mem._embed = embed
     mem._pool = _FakePool()
-    mem._sweeper_thread = None
-    mem._sweeper_config = None
     mem._tracer = None
     mem._docs_reindex_mode = resolve_reindex_mode(docs_reindex_mode)
     mem._docs_reindexer = None

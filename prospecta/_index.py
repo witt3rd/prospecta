@@ -103,7 +103,7 @@ def index_single_file(
     """Index ONE file. Same write semantics as index_directory's per-file body.
 
     P7: this is the single write path for filesystem-derived indexing. Both
-    index_directory (loop) and the sweeper (drift detection) call this.
+    index_directory calls this for each candidate.
 
     `root` supplies ignore patterns and the relative source string when
     `source_prefix` is supplied. When `root` is None, `source_prefix` falls

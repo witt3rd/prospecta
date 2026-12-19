@@ -133,7 +133,7 @@ got.searches, got.items, got.fallbacks, got.timings_ms, got.accounting    # what
 Mode 1 runs on every bank: it needs Stage 1's `hybrid_chunk`, which a bank with an empty `channel_config` runs with its defaults. (Only a config that disables it, `{"name": "hybrid_chunk", "enabled": false}`, makes `expand_and_recall` return an `error`.)
 
 Other entry points:
-- **Corpus & indexing:** `Memory.index_directory` (walks a corpus; frontmatter `created`, `person`, `source_kind` become the note's date, person and kind), `Memory.start_sweeper` (drift safety net), `Memory.set_channel_config` / `set_recall_config` (`docs/recall-stages.md`), `Memory.bank_stats`. The `SourceIndexer` indexes a host's records in place from database views (`docs/source-contract.md`).
+- **Corpus & indexing:** `Memory.index_directory` (walks a corpus; frontmatter `created`, `person`, `source_kind` become the note's date, person and kind), `prospecta-cli sweep PATH --watch` (separate drift safety net), `Memory.set_channel_config` / `set_recall_config` (`docs/recall-stages.md`), `Memory.bank_stats`. The `SourceIndexer` indexes a host's records in place from database views (`docs/source-contract.md`).
 - **Bank profiles (migration `0021`):** `Memory.bank_profile`, `Memory.set_profile_config` (`task_domain`, `lived_experience`, `staging`). `staging` banks refuse recall by default (`recall_allowed: false`); `lived_experience` banks never auto-retire.
 - **Recall feedback & accounting (migration `0022`):** `Memory.record_feedback` and `Memory.recall_accounting` maintain an append-only signal ledger (`recall_feedback`) and per-note counters (`note_accounting`). Stage 1 excludes `superseded` notes by default unless `include_superseded=True`.
 - **Offline dreaming:** `Memory.dream` (`prospecta/dream.py`) clusters near-duplicates via pgvector cosine and `exact_tsv` Jaccard similarity and emits `merge`, `retire` (gated by `auto_retire`), and `promote_from_staging` proposals (`dry_run=True` by default).
@@ -159,7 +159,7 @@ prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
 prospecta-cli feedback --local --document-id UUID --signal used|harmful|superseded|... [--context JSON]
 prospecta-cli dream --local [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
 prospecta import hindsight postgres://...   # docs/import-hindsight.md
-prospecta sweep ./corpus --watch         # background sweeper for filesystem drift
+prospecta-cli sweep ./corpus --watch     # run separately; omit --watch for one pass
 prospecta-cli stats --local [--bank-only] [--accounting] [--json]
 prospecta-cli health                         # database + embedder; non-zero if down
 prospecta-cli config                         # show loaded config (passwords redacted)

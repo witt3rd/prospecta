@@ -1,7 +1,7 @@
 module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Sources
-public import ProspectaSpec.Engine.Files
+public import ProspectaSpec.Engine.Sweep
 public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Stats
 public import ProspectaSpec.Engine.Health
@@ -180,6 +180,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "build.lexical" => return .builder Builders.lexical
   | "build.exact" => return .builder (Builders.exact (get (body ()) "rebuild" == .bool true))
   | "files.select" => return .localReply (← Files.selectFile (body ()))
+  | "files.sweep" => return .builder (← Sweep.run (← validateBank bank) (body ()))
   | "files.summary" => return .localReply (← Files.summary (body ()))
   | "files.index" => return .file (← Files.decode bank (body ()))
   | "files.remove" | "notes.remove" =>

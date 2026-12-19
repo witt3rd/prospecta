@@ -251,6 +251,7 @@ Invalid arguments exit 4, forbidden/missing/conflicting resources exit 3, and op
 
 - `prospecta-cli [--bank ID] sync-docs PATH [--source-prefix PREFIX] [--ext md,txt|*] [--tags t1,t2] [--author NAME] [--message TEXT] [--dry-run] [--json]`
 - `prospecta-cli [--bank ID] index PATH [--source-prefix PREFIX] [--json]`
+- `prospecta-cli [--bank ID] sweep PATH... [--once|--watch] [--interval SECONDS] [--json]`
 
 These are native local commands, not Python entry points or remote filesystem operations.
 They use `DATABASE_URL` and an existing bank. Run them only on a trusted local tree. Directory
@@ -260,6 +261,14 @@ compares content, relative path metadata and ordered tags. `--dry-run` previews 
 comparison without writing. Each changed document commits separately against its observed
 revision; an intervening edit reports an error rather than being overwritten. Exit 2 means
 an operational failure, possibly after other files committed. Replay is idempotent.
+
+`sweep` replaces `Memory.start_sweeper` and `stop_sweeper`. Run it as a separate process.
+It scans Markdown once by default, or immediately and then after each interval with `--watch`
+(default 86400 seconds, positive whole milliseconds fitting the UInt32 timer). Stop the process
+to end watch mode. Completed file transactions survive interruption. A pass interrupted before
+recording has no completed-pass entry. A failed file or root does not cancel later ones. A
+one-shot sweep exits 2 on errors; watch mode retries on the next pass. `--json` emits one
+object per root per pass. See [sweep history](observability.md) for drift semantics.
 
 `sync-docs` defaults to no embedding (a changed head clears stale chunks). Set
 `PROSPECTA_DOCS_REINDEX_MODE=sync` for atomic indexing or `async` with a matching running

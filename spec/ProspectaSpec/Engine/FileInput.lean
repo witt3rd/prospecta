@@ -79,7 +79,7 @@ def decodePart (v : Value) (hash : String) (multiple : Bool) (size overlap : Nat
   return ⟨digest,body,md,tags,filterFields [filters],chunks⟩
 
 def eligible (path rel ignore : String) (plugin : Bool) : Bool :=
-  (plugin || path.endsWith ".md" || path.endsWith ".markdown") &&
+  (plugin || path.toLower.endsWith ".md" || path.toLower.endsWith ".markdown") &&
     !(path.splitOn "/").any (defaultIgnoreDirs.contains ·) &&
     !shouldIgnore (rel.splitOn "/") [] (parseIgnorePatterns ignore)
 

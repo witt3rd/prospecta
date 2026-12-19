@@ -6,6 +6,7 @@ cli=$PWD/native/build/prospecta-cli
 if [[ ! -x $cli ]]; then bash scripts/build_cli.sh; fi
 work=$(mktemp -d)
 cleanup() {
+  if [[ -n ${watcher:-} ]]; then kill "$watcher" 2>/dev/null || true; wait "$watcher" || true; fi
   if [[ -n ${mock:-} ]]; then kill "$mock" 2>/dev/null || true; fi
   if [[ -n ${pg:-} ]]; then docker rm -fv "$pg" >/dev/null; fi
   rm -r -- "$work"
@@ -198,4 +199,46 @@ expect_exit 2 admin rollback_target "$cli" restore "$work/truncated.sql"
 admin rollback_target psql -XAtc 'CREATE TABLE unrelated(x int)'
 expect_exit 2 admin rollback_target "$cli" restore "$file"
 [[ $(admin rollback_target psql -XAtc "SELECT to_regclass('banks') IS NULL AND to_regclass('unrelated') IS NOT NULL") == t ]]
-echo 'native engine: file sync, profiles, accounting, health, retain, search, dream, init, backup and restore passed'
+# A conflicting file must not block its sibling or damage the original note.
+corpus=$work/drift
+mkdir "$corpus"
+printf 'Copper lantern' > "$corpus/conflict.md"
+printf 'first drift' > "$corpus/guide.MD"
+printf 'do not read' > "$corpus/ignored.md"
+printf 'ignored.md\n' > "$corpus/.memoryignore"
+ln -s "$corpus/ignored.md" "$corpus/link.md"
+mkdir "$work/outside"
+printf 'outside corpus' > "$work/outside/other.md"
+ln -s "$work/outside" "$corpus/linked-tree"
+expect_exit 2 with_embed sweep "$work/missing" "$corpus" --once --json
+jq -se 'length==2 and .[0].scan_failed and .[0].files_unseen==null and
+    .[1].files_scanned==2 and .[1].errors==1 and .[1].files_indexed==1 and
+    (.[1].error_paths[0].path|endswith("conflict.md"))' "$work/out"
+[[ $(sql "SELECT count(*) FROM documents WHERE source='lantern' AND original_text='Copper lantern'") == 1 ]]
+rm "$corpus/conflict.md"
+with_embed sweep "$corpus" --json | jq -e '.files_indexed==0 and .files_skipped==1 and .errors==0'
+printf 'second drift' > "$corpus/guide.MD"
+with_embed sweep "$corpus" --json | jq -e '.files_indexed==1 and .files_unseen==0'
+rm "$corpus/guide.MD"
+with_embed sweep "$corpus" --json | jq -e '.files_scanned==0 and .files_unseen==1 and .files_pruned==0'
+[[ $(sql "SELECT count(*) FROM documents WHERE original_text='second drift'") == 1 ]]
+[[ $(sql "SELECT count(*) FROM sweep_passes WHERE bank_id='trial'") == 5 ]]
+[[ $(sql "SELECT last_pass_files_seen FROM sweeper_state WHERE corpus_path='$corpus'") == 0 ]]
+# A failed projection must not leave an orphan pass row.
+sql 'ALTER TABLE sweeper_state ADD CONSTRAINT stop_pass CHECK (false) NOT VALID'
+expect_exit 2 with_embed sweep "$corpus"
+[[ $(sql 'SELECT count(*) FROM sweep_passes') == 5 ]]
+sql 'ALTER TABLE sweeper_state DROP CONSTRAINT stop_pass'
+# A long-lived client must re-read policy on the next pass.
+env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
+    PROSPECTA_EMBED_MODEL=fixture "$cli" --bank trial sweep "$corpus" --watch --interval 0.1 --json > "$work/watch" &
+watcher=$!
+for i in {1..100}; do [[ -s $work/watch ]] && break; sleep .05; done
+[[ -s $work/watch ]]
+: > "$corpus/.memoryignore"
+for i in {1..100}; do grep -q '"files_indexed":1' "$work/watch" && break; sleep .05; done
+grep -q '"files_indexed":1' "$work/watch"
+kill "$watcher"; wait "$watcher" || true; watcher=
+[[ $(sql "SELECT count(*) FROM documents WHERE original_text='do not read'") == 1 ]]
+with_embed retain --local 'hot path still working' --source independent --json | jq -e '.status=="created"'
+echo 'native engine: file sync, profiles, accounting, health, retain, search, dream, init, backup, restore and sweep passed'

@@ -31,20 +31,6 @@ def test_postgres_sink_writes_recall_events(populated_corpus):
         assert _count(conn, "recall_events", "test") >= 1
 
 
-def test_postgres_sink_writes_sweep_pass(memory_with_bank_and_mock_llm, tmp_corpus):
-    from prospecta._sweeper import SweeperConfig, run_one_pass
-    mem = memory_with_bank_and_mock_llm
-    run_one_pass(mem, SweeperConfig(corpus_paths=[tmp_corpus]))
-    with psycopg.connect(mem.database_url) as conn:
-        assert _count(conn, "sweep_passes", "test") == 1
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) FROM sweeper_state WHERE bank_id = %s",
-                ("test",),
-            )
-            assert int(cur.fetchone()[0]) == 1
-
-
 def test_postgres_sink_writes_llm_call(memory_with_bank_and_mock_llm):
     mem = memory_with_bank_and_mock_llm
     mem.retain("kelly was born in march", source="kelly")
