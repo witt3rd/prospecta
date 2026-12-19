@@ -80,16 +80,24 @@ def cut (cfg : RerankConfig) (hits : List Hit) (scores : Scores) (automatic : Bo
     let (_, n) ← scores[i]?
     return { h with relevance := some n }
 
-abbrev Ranked := List Hit → Option String → Program
+inductive Fallback where
+  | invalidConfig | unavailable | failed
+
+def Fallback.code : Fallback → String
+  | .invalidConfig => "invalid_rerank_config"
+  | .unavailable => "reranker_unavailable"
+  | .failed => "reranker_failed"
+
+abbrev Ranked := List Hit → Option Fallback → Program
 
 def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (depth : Option RecallDepth) (query : String) (hits : List Hit)
     (next : Ranked) (automatic := false) : Program := Id.run do
   if hits.isEmpty || isDateOnly (hits.map stageItem) then return next hits none
   let .ok cfg := FFI.Stages.parseRerankSection (config.getObjValD "rerank")
-    | return next hits (some "invalid_rerank_config")
+    | return next hits (some .invalidConfig)
   if !cfg.enabled || cfg.stage != some "cross_encoder" then return next hits none
   return .model .rerank fun configured => Id.run do
-    let some model := configured | return next hits (some "reranker_unavailable")
+    let some model := configured | return next hits (some .unavailable)
     let model := Provider.rerank.selectModel (overrideModel.or cfg.model) model
     let q := instruction ++ query
     let bankDepth := (config.getObjValD "depth").getStr?.toOption.bind RecallDepth.ofString?
@@ -97,7 +105,7 @@ def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (
       (poolMinRel depth cfg.minRelScore bankDepth) hits
     let texts := (pool.map stageItem).map fun it => it.header ++ "\n" ++ it.evidence
     let parts := splitBatches estimateTokens (rerankBatchTokens - estimateTokens q) texts
-    return batches post cfg model q (next hits (some "reranker_failed")) (fun scores => next (cut cfg pool scores automatic) none) parts []
+    return batches post cfg model q (next hits (some .failed)) (fun scores => next (cut cfg pool scores automatic) none) parts []
 
 end
 end ProspectaSpec.Engine.Rerank

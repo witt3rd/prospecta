@@ -142,6 +142,12 @@ retry, resume, verification without a provider, target conflicts, rollback after
 chunk failure, a visibility change during embedding and source isolation. It uses
 the same tools as `tests/native_files.sh`.
 
+`tests/AnswerContract.lean` runs under the service gate. It checks healthy and degraded
+abstention, invalid claims mixed with valid ones, and no model effect for empty evidence.
+`tests/native_archive_dream.sh` also runs `tests/fixtures/answer-contract.sh` against a
+throwaway bank. Compare direct and HTTP JSON, then verify evaluation counts and independent
+judge and retrieval failures against the calls actually observed by the loopback fixture.
+
 ## Read-only document integrity check
 
 With the target connection and schema search path set, run `psql -X -f scripts/audit_docs.sql`.

@@ -50,7 +50,10 @@ Share counts and metrics, not raw reports.
 - `--synth` additionally runs the production ask path, including its optional
   sufficiency retry and verbatim citation checks. It reports citation hits and
   abstentions. An unavailable answer is counted separately, not as an abstention.
-  A citation hit does not demonstrate that the answer is true.
+  The evaluator consumes the same typed outcome as `/ask`, not the displayed answer text.
+  `synthesis_reason` describes the answer outcome independently of a judge failure in `reason`.
+  `semantic_degraded` and `fallback_reason` describe this synthesis retrieval, which can differ
+  from the separate ranking trial. A citation hit does not demonstrate that the answer is true.
 - `--judge` implies `--synth`. Only available answers with a reference answer
   are eligible. It sends the question, reference and answer to the separately
   configured judge. Only a completed response with a boolean `correct` counts as

@@ -290,6 +290,7 @@ post banks '{"bank_id":"routing","embedding_dim":3}' >/dev/null
 post retain '{"bank":"routing","source":"lamp","content":"Copper lantern"}' >/dev/null
 post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.status=="unavailable"' >/dev/null
 if grep -Fxq /checked/answer "$work/routes"; then exit 1; fi
+source tests/fixtures/answer-contract.sh
 
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.

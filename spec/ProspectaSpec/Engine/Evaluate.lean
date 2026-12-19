@@ -38,8 +38,8 @@ theorem no_judge_no_verdict : verdict none = none := rfl
 def judge (r : Search.Request) (rows : Array Row) (q : ParsedQuestion) (s : Synthesis)
     (next : Synthesis → Program) : Program := Id.run do
   let some expected := q.answer | return next s
-  let some answer := s.answer | return next s
-  let unavailable := fun _ : Unit => next {s with reason := some "judge_unavailable"}
+  let some answer := s.outcome.text | return next s
+  let unavailable := fun _ : Unit => next {s with judgement := .unavailable}
   return .model .judge fun model => Id.run do
     let some name := model | return unavailable ()
     if name.isEmpty then return unavailable ()
@@ -49,18 +49,24 @@ def judge (r : Search.Request) (rows : Array Row) (q : ParsedQuestion) (s : Synt
     return Search.guarded r rows .judge (jsonText req.encode) 30000 fun response =>
       match verdict response.body with
       | none => unavailable ()
-      | some correct => next {s with correct := some correct, judgeMs := response.elapsedMs}
+      | some correct => next {s with judgement := .scored correct response.elapsedMs}
+
+/-- docs/eval.md: “Only available answers with a reference answer are eligible.”
+    No model lookup or provider request for an unavailable synthesis. -/
+theorem unavailable_skips_judge (r : Search.Request) (rows : Array Row) (q : ParsedQuestion)
+    (s : Synthesis) (why : Answer.Failure) (h : s.outcome = .unavailable why) (next : Synthesis → Program) :
+    judge r rows q s next = next s := by
+  cases e : q.answer <;> simp [judge, e, h, Answer.Outcome.text]
 
 def ask (p : Panel) (r : Search.Request) (dim : Nat) (q : ParsedQuestion)
     (next : Option Synthesis → Array Row → Program) : Program :=
   if !p.synth then next none #[] else
   let req := {r with limit := 8, answer := true}
   .elapsed fun start => Search.retrieve req dim q.text fun selection =>
-    Search.respond req dim q.text selection fun output _ rows => .elapsed fun stop =>
-      let cited := match get output "citations" with
-        | .arr cs => cs.filterMap fun c => if get c "known" == .bool true then str? (get c "source") else none
-        | _ => []
-      let s : Synthesis := ⟨str? (get output "answer"), cited, str? (get output "reason"),none,stop-start,0⟩
+    Search.respondAnswer req dim q.text selection fun result => .elapsed fun stop =>
+      let rows := result.selection.rows
+      let s : Synthesis := { outcome := result.outcome, askMs := stop-start
+                             semanticMissing := result.selection.degraded, fallback := result.selection.fallback }
       if p.judge then judge req rows q s (fun result => next (some result) rows)
       else next (some s) rows
 

@@ -76,9 +76,19 @@ never copies an embedding credential. Local fixtures may use keyless `http://127
 The reranker must score every candidate once. `fallback_reason` reports a missing or failed reranker;
 `score` retains the fusion score and `relevance_score` carries the cross-encoder score when available.
 `/ask` also returns `results`, `answer`, `citations`, `rendered`, `sufficient`, `gate`, and `retried`.
-No hits means `not in memory` unless the semantic search failed. Missing synthesis configuration, incomplete
-responses or invalid citation bindings yield `status: unavailable`, a null answer and a reason, not invented
-answers. The engine requests JSON `claims`, each with `text`, a one-based `n`, and a `quote` found verbatim
+The compiled engine distinguishes a cited answer, a clean abstention and unavailability:
+
+| Evidence and provider outcome | `/ask` response |
+|---|---|
+| Complete retrieval, no hits or no supported claims | `status: ok`, `answer: "not in memory"`, no citations |
+| Semantic retrieval failed and no supported claims remain | `status: unavailable`, `answer: null`, `reason: semantic_unavailable` |
+| Lexical evidence supports claims while semantic retrieval is down | `status: ok`, cited answer, `degraded: true`, `reason: semantic_unavailable` |
+| Missing synthesis configuration, failed call or invalid citation | `status: unavailable`, `answer: null`, no citations; `reason` is `synthesis_unavailable`, `synthesis_failed` or `invalid_cited_answer` |
+
+`semantic_degraded: true` records a semantic outage even when a more specific synthesis failure
+occupies `reason`. Reranker fallback is independent and reported in `fallback_reason`. No hits
+means no synthesis call. Failure to bind even one claim withholds the whole answer, not the
+retrieval results. These outcomes can all have HTTP status 200; inspect the body. The engine requests JSON `claims`, each with `text`, a one-based `n`, and a `quote` found verbatim
 in that evidence chunk. It supplies the actual source and document ID. This checks **passage occurrence, not
 entailment**. It rechecks scope and evidence after model calls and rejects changed evidence with HTTP 503.
 

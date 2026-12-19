@@ -22,6 +22,11 @@ if [[ $route == /checked/* ]]; then
     route=/$role
 fi
 case $route in
+    /down/v1/embeddings|/failed-answer)
+        printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+        exit 0 ;;
+    /abstain) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[]}|tojson)}}]}') ;;
+    /invalid-cite) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[{text:"Copper",n:1,quote:"Copper lantern"},{text:"Other",n:1,quote:"unrelated text"}]}|tojson)}}]}') ;;
     /decision) body='{"answers":{"needs_memory":{"noul":1}}}' ;;
     /writer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({searches:[{query:"lantern"}]}|tojson)}}]}') ;;
     /probe) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({unlisted_clue:"NONE",answers:[{question_id:"q1",chosen_option:"yes",confidence_pct:100,needs_analysis_pct:0,entropy_pct:0,quote:"Copper lantern"}]}|tojson)}}]}') ;;

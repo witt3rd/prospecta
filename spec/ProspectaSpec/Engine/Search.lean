@@ -156,7 +156,7 @@ def askOne (r : Request) (dim : Nat) (q : String) (next : Array Row → Bool →
 structure Selection where
   hits : List Hit
   rows : Array Row
-  fallback : Cell := none
+  fallback : Option Rerank.Fallback := none
   degraded : Bool := false
 
 /-- The same ordered candidate list and score cut feed explicit search and
@@ -176,23 +176,29 @@ def retrieve (r : Request) (dim : Nat) (q : String) (next : Selection → Progra
 def trace (s : Selection) : List (String × Value) :=
   match s.fallback with
   | none => []
-  | some reason => [("fallback_reason", .str reason)]
+  | some reason => [("fallback_reason", .str reason.code)]
 
 def question (r : Request) (q : String) (s : Selection) : Value :=
   match FFI.Lookup.question q s.hits s.hits.length r.explain with
   | .obj fields => .obj (fields ++ trace s)
   | other => other
 
-abbrev Complete := Value → Bool → Array Row → Program
+structure Answered where
+  selection : Selection
+  verdict : Sufficiency.Verdict
+  retried : Bool
+  outcome : Answer.Outcome
+
+def Answered.wire (a : Answered) (r : Request) (q : String) : Value :=
+  let info : List (String × Value) := [("sufficient", (a.verdict.sufficient.map Value.bool).getD .null),
+    ("gate", a.verdict.gate), ("retried", .bool a.retried), ("results", .arr [question r q a.selection])]
+  -- A more specific synthesis failure must not hide a simultaneous outage.
+  let partialSearch := if a.selection.degraded then [("semantic_degraded", Value.bool true)] else []
+  .obj (info ++ trace a.selection ++ a.outcome.fields ++ partialSearch)
 
 def answer (r : Request) (q : String) (s : Selection) (v : Sufficiency.Verdict) (retried : Bool)
-    (next : Complete) : Program :=
-  let send := fun fields =>
-    let info : List (String × Value) := [("sufficient", (v.sufficient.map Value.bool).getD .null),
-      ("gate", v.gate), ("retried", .bool retried), ("results", .arr [question r q s])]
-    next (.obj (info ++ trace s ++ fields)) s.degraded s.rows
-  if s.degraded && s.hits.isEmpty then send (Answer.unavailable "semantic_unavailable") else
-  Answer.synthesize (guarded r s.rows) q s.hits send
+    (next : Answered → Program) : Program :=
+  Answer.synthesize (guarded r s.rows) q s.hits s.degraded fun outcome => next ⟨s,v,retried,outcome⟩
 
 /-- Memory.ask: under the threshold, ONE deep retry without a date window.
     The same exclusions, bank, metadata scope and supersession rule still apply. -/
@@ -206,10 +212,8 @@ def combine (first second : Selection) : Selection := Id.run do
   return ⟨distinctFrom [] (first.hits ++ second.hits), rows, first.fallback.or second.fallback,
     first.degraded || second.degraded⟩
 
-def respond (r : Request) (dim : Nat) (q : String) (s : Selection) (next : Complete) : Program := Id.run do
-  if r.limit == 0 then
-    return next (FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits) s.degraded s.rows
-  if !r.answer then return next (question r q s) s.degraded s.rows
+def respondAnswer (r : Request) (dim : Nat) (q : String) (s : Selection)
+    (next : Answered → Program) : Program := Id.run do
   let cfg := r.config.getObjValD "stage3_sufficiency"
   let enabled := r.sufficiency.getD (cfg.getObjValD "enabled" == .bool true)
   if !enabled || s.hits.isEmpty then return answer r q s {} false next
@@ -228,10 +232,10 @@ def respond (r : Request) (dim : Nat) (q : String) (s : Selection) (next : Compl
         judge wider joined fun finalVerdict => answer wider q joined finalVerdict true next
 
 def results (r : Request) (values : Array Value) (degraded : Bool) : Program :=
-  let base := if r.limit == 0 || r.answer then values[0]?.getD .null else .obj [("results", .arr values.toList)]
+  let base := if r.limit == 0 then values[0]?.getD .null else .obj [("results", .arr values.toList)]
   let output := match base with
-    | .obj fields => if degraded && isNull (get base "reason") then Value.obj (fields ++ [("degraded", .bool true),
-        ("reason", .str "semantic_unavailable")]) else base
+    | .obj fields => if degraded then Value.obj (fields ++ [("degraded", .bool true),
+        ("reason", .str Answer.Failure.semantic.code)]) else base
     | _ => base
   finish ⟨200, jsonText output⟩
 
@@ -241,9 +245,16 @@ def questions (r : Request) (dim : Option Nat) : List String → Array Value →
     prior.foldr (fun rows rest => recheck r rows (fun _ => rest)) (results r acc degraded)
   | q :: qs, acc, degraded, prior =>
     let serve := fun (s : Selection) =>
-      respond r (dim.getD 0) q s fun v failed rows =>
-        let earlier := if qs.isEmpty || rows.isEmpty then prior else rows :: prior
-        questions r dim qs (acc.push v) (degraded || failed) earlier
+      -- `decode` requires exactly one question for ask. Never serialize an
+      -- answer for a malformed batch or bypass revalidation of earlier rows.
+      if r.answer then
+        if !qs.isEmpty || !acc.isEmpty || !prior.isEmpty then finish (failure "ask requires one question" 400)
+        else respondAnswer r (dim.getD 0) q s fun a => finish ⟨200, jsonText (a.wire r q)⟩
+      else
+        let v := if r.limit == 0 then FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits
+          else question r q s
+        let earlier := if qs.isEmpty || s.rows.isEmpty then prior else s.rows :: prior
+        questions r dim qs (acc.push v) (degraded || s.degraded) earlier
     match dim with
     | none => serve ⟨[], #[], none, false⟩
     | some width => retrieve r width q serve

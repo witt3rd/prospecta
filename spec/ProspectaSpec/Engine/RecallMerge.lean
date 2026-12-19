@@ -8,7 +8,7 @@ open LeanJson VbmLlm Expand Lookup
 
 /-- Only candidate rows selected by the compiled child cross the join. Preserve
     the original row so scope and content can be checked again after fan-out. -/
-def pack (p : Plan) (rows : Array Row) (hits : List Hit) (semantic : Bool) (failure : Cell) : Program := Id.run do
+def pack (p : Plan) (rows : Array Row) (hits : List Hit) (semantic : Bool) (failure : Option Rerank.Fallback) : Program := Id.run do
   let dateOnly := Stages.isDateOnly (hits.map Rerank.stageItem)
   let fallback := !hits.isEmpty && !dateOnly && hits.all (·.relevance.isNone)
   let selected := if fallback then Scorecut.relCut (fun h : Hit => (Rerank.score h.score).getD ExactRat.zero) p.fallback hits else hits
@@ -16,8 +16,8 @@ def pack (p : Plan) (rows : Array Row) (hits : List Hit) (semantic : Bool) (fail
     let row ← rows.find? (fun r => r[0]?.join == some h.itemId)
     return Value.arr [.arr (row.toList.map (fun col => (col.map Value.str).getD .null)),
       (h.relevance.map Value.num).getD .null]
-  let reasons := (if semantic then ["semantic_unavailable"] else []) ++
-    (if fallback then [failure.getD "rerank_disabled"] else [])
+  let reasons := (if semantic then [Answer.Failure.semantic.code] else []) ++
+    (if fallback then [failure.elim "rerank_disabled" Rerank.Fallback.code] else [])
   return Search.finish ⟨200, jsonText (.obj [("items", .arr items), ("fallbacks", .arr (reasons.map Value.str))])⟩
 
 def restrict (p : Plan) (spec : SearchSpec) : Search.Request :=

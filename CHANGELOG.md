@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `/ask` no longer reports a clean `not in memory` when semantic retrieval failed and
+  synthesis returned no supported claims from the remaining lexical evidence. It reports
+  `unavailable` with a null answer. The evaluator no longer scores that outcome as abstention.
+  See [answer and degradation semantics](docs/recall-stages.md).
+
 - Native source commands use Lean process settings; the stepped shared object keeps explicit
   per-instance source receipts. Relink custom native drivers with `libprospecta_engine.o`, not
   `engine.c` plus `libprospecta_core.so`. See [source host bindings](docs/source-contract.md#source-host-bindings).

@@ -140,6 +140,22 @@ theorem accepted_claim_has_passage (hits : List Lookup.Hit) (raw : String) (clai
   obtain ⟨n, _, bound⟩ := Option.bind_eq_some_iff.mp p
   exact Answer.bound_quote hits text quote n c bound
 
+-- Extend the passage guarantee to the outcome consumed by HTTP and eval.
+-- tests/fixtures/answer-contract.sh supplies a nonempty positive witness and
+-- a mixed valid/invalid response. This does not prove the quoted claim true.
+theorem outcome_claim_has_passage (hits : List Lookup.Hit) (raw : Cell) (failed : Bool)
+    (c : Answer.Claim) (member : c ∈ (Answer.fromProvider hits failed raw).claims) :
+    c.number > 0 ∧ hits[c.number - 1]? = some c.hit ∧ c.hit.content.contains c.quote = true := by
+  cases raw with
+  | none => simp [Answer.fromProvider, Answer.Outcome.claims] at member
+  | some body =>
+    cases h : Answer.decode hits body with
+    | none => simp [Answer.fromProvider, h, Answer.Outcome.claims] at member
+    | some claims =>
+      apply accepted_claim_has_passage hits body claims h c
+      cases claims <;> cases failed <;>
+        simp_all [Answer.fromProvider, Answer.conclude, Answer.Outcome.claims]
+
 -- skills/recall/SKILL.md §1: "A task is never gated". This is the actual
 -- dispatch branch, not only the interpretation of a hypothetical verdict.
 theorem task_bypasses_gate (p : Expansion.Plan) (task : p.input.task = true) :

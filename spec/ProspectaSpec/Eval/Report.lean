@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Eval.Questions
+public import ProspectaSpec.Engine.Answer
 public import LeanJson.Compat
 
 namespace ProspectaSpec.Eval.Report
@@ -16,19 +17,35 @@ def decimal (r : ExactRat) : Json :=
 
 def rate (n d : Nat) : Json := if d == 0 then .null else decimal ((ExactRat.ofNat n).divNat d)
 
+inductive Judgement where
+  | skipped
+  | unavailable
+  | scored (correct : Bool) (elapsedMs : Nat)
+
 structure Synthesis where
-  answer : Option String
-  citations : List String
-  reason : Option String
-  correct : Option Bool
+  outcome : Engine.Answer.Outcome
+  semanticMissing : Bool
+  fallback : Option Engine.Rerank.Fallback
   askMs : Nat
-  judgeMs : Nat
+  judgement : Judgement := .skipped
+
+/-- docs/eval.md: “An unavailable answer is counted separately, not as an
+    abstention.” Do not classify a model response by comparing display text. -/
+def abstention : Engine.Answer.Outcome → Option AbstentionRow
+  | .unavailable _ => none
+  | .abstained => some ⟨true, some true⟩
+  | .cited .. => some ⟨false, some true⟩
+
+theorem unavailable_not_abstention (reason : Engine.Answer.Failure) :
+    abstention (.unavailable reason) = none := rfl
+
+example : (abstention .abstained).isSome = true := rfl
 
 structure Trial where
   question : ParsedQuestion
   ranked : List String
   baseline : List String
-  fallback : Option String
+  fallback : Option Engine.Rerank.Fallback
   degraded : Bool
   channelMs : Nat
   rerankMs : Nat
@@ -56,7 +73,7 @@ def variant (xs : List Trial) (off : Bool) : EvalSummary × Json := Id.run do
   let rows := xs.map fun t => Json.mkObj [("id",.str t.question.id),("cls",.str t.question.cls),
     ("gold",score (primary t)),("gold2",(secondary t).elim .null score),("top",strings ((ranked t).take evalTop)),
     ("abstained",.bool (ranked t).isEmpty),("degraded",.bool t.degraded),
-    ("fallback_reason",if off then .null else t.fallback.elim .null Json.str)]
+    ("fallback_reason",if off then .null else t.fallback.elim .null (fun f => Json.str f.code))]
   let abst := abstentions (xs.map fun t => ⟨(ranked t).isEmpty,some true⟩)
   let summary := Json.mkObj [("gold",metrics s.gold),("gold2",metrics s.gold2),("n",num xs.length),
     ("by_class",.mkObj byClass),("abstention",abst),("multinote_cover10",s.multinoteCover10.elim .null decimal)]
@@ -77,21 +94,33 @@ def synthesis (xs : List Trial) : Json := Id.run do
   let mut judged := 0
   let mut askMs := 0
   let mut judgeMs := 0
+  let mut judgeFailures := 0
   for t in xs do
     let some s := t.synthesis | continue
     askMs := askMs + s.askMs
-    judgeMs := judgeMs + s.judgeMs
-    let hit := (dedupNorm s.citations).any (dedupNorm t.question.gold).contains
+    let sources := s.outcome.claims.map (·.hit.source)
+    let hit := (dedupNorm sources).any (dedupNorm t.question.gold).contains
     if hit then cited := cited+1
-    if let some text := s.answer then abst := (⟨text == "not in memory",some true⟩ : AbstentionRow) :: abst
-    if let some verdict := s.correct then
+    if let some row := abstention s.outcome then abst := row :: abst
+    let issue := s.outcome.reason.map (·.code)
+    let mut reason := issue
+    let mut grade := Json.null
+    match s.judgement with
+    | .skipped => pure ()
+    | .unavailable =>
+      judgeFailures := judgeFailures + 1
+      reason := some "judge_unavailable"
+    | .scored verdict elapsed =>
+      judgeMs := judgeMs + elapsed
       judged := judged+1
+      grade := .bool verdict
       if verdict then correct := correct+1
-    rows := rows.push (Json.mkObj [("id",.str t.question.id),("synthesis",s.answer.elim .null Json.str),
-      ("citations",strings s.citations),("cited_gold",.bool hit),("correct",s.correct.elim .null Json.bool),
-      ("latency_ms",num s.askMs),("reason",s.reason.elim .null Json.str)])
+    rows := rows.push (Json.mkObj [("id",.str t.question.id),("synthesis",s.outcome.text.elim .null Json.str),
+      ("citations",strings sources),("cited_gold",.bool hit),("correct",grade),
+      ("latency_ms",num s.askMs),("reason",reason.elim .null Json.str),
+      ("synthesis_reason",issue.elim .null Json.str), ("semantic_degraded",.bool s.semanticMissing),
+      ("fallback_reason",s.fallback.elim .null (fun f => Json.str f.code))])
   let counts := abstentionCounts abst
-  let judgeFailures := (xs.filter fun t => t.synthesis.any (·.reason == some "judge_unavailable")).length
   return .mkObj [("questions",.arr rows),("n",num rows.size),("unavailable",num (rows.size-abst.length)),
     ("not_in_memory",num counts.abstained),("false_abstain",counts.falseAbstain.elim .null num),
     ("cited_gold_rate",rate cited abst.length),("judged",num judged),("judge_unavailable",num judgeFailures),("answer_correct",num correct),

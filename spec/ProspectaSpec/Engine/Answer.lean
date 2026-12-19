@@ -73,31 +73,84 @@ def Claim.wire (c : Claim) : Value := .obj [
   ("snippet", .str c.quote), ("exact_snippet", (c.hit.snippet.map Value.str).getD .null),
   ("claim", .str c.text)]
 
-def output (claims : List Claim) : List (String × Value) :=
-  let answer := if claims.isEmpty then "not in memory" else
-    String.intercalate "\n" (claims.map fun c => s!"{c.text} [{c.number}]")
+inductive Failure where
+  | semantic | noModel | provider | invalidCitation
+  deriving DecidableEq
+
+def Failure.code : Failure → String
+  | .semantic => "semantic_unavailable"
+  | .noModel => "synthesis_unavailable"
+  | .provider => "synthesis_failed"
+  | .invalidCitation => "invalid_cited_answer"
+
+/-- docs/recall-stages.md, explicit recall: “No hits means `not in memory`
+    unless the semantic search failed.” A positive answer requires at least
+    one bound claim. A failed operation carries neither claims nor answer text. -/
+inductive Outcome where
+  | abstained
+  | cited (first : Claim) (rest : List Claim) (semanticMissing : Bool)
+  | unavailable (failure : Failure)
+
+def conclude (semanticMissing : Bool) : List Claim → Outcome
+  | [] => if semanticMissing then .unavailable .semantic else .abstained
+  | first :: rest => .cited first rest semanticMissing
+
+def Outcome.claims : Outcome → List Claim
+  | .cited first rest _ => first :: rest
+  | _ => []
+
+def Outcome.text (o : Outcome) : Option String := match o with
+  | .unavailable _ => none
+  | .abstained => some "not in memory"
+  | .cited .. => some (String.intercalate "\n" (o.claims.map fun c => s!"{c.text} [{c.number}]"))
+
+def Outcome.reason : Outcome → Option Failure
+  | .unavailable why => some why
+  | .cited _ _ true => some .semantic
+  | _ => none
+
+def Outcome.fields (o : Outcome) : List (String × Value) := Id.run do
+  let detail : List (String × Value) := match o.reason with
+    | none => []
+    | some reason => [("degraded", .bool true), ("reason", .str reason.code)]
+  let some answer := o.text | return [("status", .str "unavailable"), ("answer", .null), ("citations", .arr [])] ++ detail
+  let claims := o.claims
   let citations := claims.map fun c =>
     { c.citation with source := some (header c.hit.source), snippet := some (c.quote.replace "\n" "\n    ") }
-  [("status", .str "ok"), ("answer", .str answer), ("citations", .arr (claims.map Claim.wire)),
-   ("rendered", .str (Cited.renderAnswer answer citations)), ("citation_check", .str "verbatim_passage")]
+  return [("status", .str "ok"), ("answer", .str answer), ("citations", .arr (claims.map Claim.wire)),
+    ("rendered", .str (Cited.renderAnswer answer citations)), ("citation_check", .str "verbatim_passage")] ++ detail
 
-def unavailable (reason : String) : List (String × Value) :=
-  [("status", .str "unavailable"), ("answer", .null), ("citations", .arr []),
-   ("degraded", .bool true), ("reason", .str reason)]
+def fromProvider (hits : List Hit) (semanticMissing : Bool) (body : Cell) : Outcome :=
+  match body with
+  | none => .unavailable .provider
+  | some raw => match decode hits raw with
+    | none => .unavailable .invalidCitation
+    | some claims => conclude semanticMissing claims
 
-def synthesize (post : Remote) (q : String) (hits : List Hit) (next : List (String × Value) → Program) : Program :=
-  if hits.isEmpty then next (output []) else
+def synthesize (post : Remote) (q : String) (hits : List Hit) (semanticMissing : Bool)
+    (next : Outcome → Program) : Program :=
+  if hits.isEmpty then next (conclude semanticMissing []) else
   .model .synth fun model => match model with
-    | none | some "" => next (unavailable "synthesis_unavailable")
+    | none | some "" => next (.unavailable .noModel)
     | some name => post .synth (request name q hits) 30000 fun receipt =>
-      match receipt.body with
-      | none => next (unavailable "synthesis_failed")
-      | some raw => match decode hits raw with
-        | none => next (unavailable "invalid_cited_answer")
-        | some claims => next (output claims)
+      next (fromProvider hits semanticMissing receipt.body)
 
-theorem empty_skips_synthesis (post : Remote) (q : String) (next : List (String × Value) → Program) :
-    synthesize post q [] next = next (output []) := rfl
+-- skills/search-and-ask/SKILL.md, ask(): “With no evidence ... no model is called.”
+theorem empty_skips_synthesis (post : Remote) (q : String) (failed : Bool) (next : Outcome → Program) :
+    synthesize post q [] failed next = next (conclude failed []) := rfl
+
+-- Empty claims are not evidence of absence after incomplete retrieval.
+theorem abstained_iff (failed : Bool) (cs : List Claim) :
+    conclude failed cs = .abstained ↔ failed = false ∧ cs = [] := by
+  cases cs <;> cases failed <;> simp [conclude]
+
+example : conclude false [] = .abstained := rfl
+example : conclude true [] = .unavailable .semantic := rfl
+
+-- docs/recall-stages.md: “status: unavailable, a null answer and a reason”.
+theorem unavailable_fields (why : Failure) : (Outcome.unavailable why).fields =
+    [("status", .str "unavailable"), ("answer", .null), ("citations", .arr []),
+     ("degraded", .bool true), ("reason", .str why.code)] := rfl
 
 end
 end ProspectaSpec.Engine.Answer
