@@ -238,6 +238,9 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
             const char *flag = getenv("PROSPECTA_QUERYABLE_MEMORY");
             const char *acl[] = {getenv("PROSPECTA_ARCHIVE_ACL")};
             p = engine_advance(p, true, flag ? flag : "", acl, 1, 1, 0);
+        } else if (!strcmp(kind, "dream_grants")) {
+            const char *raw = getenv("PROSPECTA_DREAM_GRANTS");
+            p = engine_advance(p, raw != NULL, raw ? raw : "", NULL, 0, 0, 0);
         } else if (!strcmp(kind, "embedding_model")) {
             const char *model = prospecta_embed_client_model(host->embed);
             p = engine_advance(p, model != NULL, model ? model : "", NULL, 0, 0, 0);

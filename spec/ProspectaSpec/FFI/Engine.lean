@@ -25,6 +25,7 @@ private def instruction : Program → Value
   | .migrations _ => .obj [("op",.str "migrations")]
   | .sources _ => .obj [("op", .str "sources")]
   | .archive _ => .obj [("op", .str "archive")]
+  | .dreamGrants _ => .obj [("op", .str "dream_grants")]
   | .embeddingModel _ => .obj [("op", .str "embedding_model")]
   | .settings _ => .obj [("op", .str "settings")]
   | .connect _ => .obj [("op", .str "connect")]
@@ -62,6 +63,7 @@ public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bo
     let field := fun (i : Nat) => (rows[0]?.bind fun row => row[i]?.join).getD ""
     next tag (field 0) (field 1)
   | .archive next => next (["1", "true", "yes", "on"].contains tag.toLower) ((rows[0]?.bind fun row => row[0]?.join) |>.getD "")
+  | .dreamGrants next => next (if success then tag else "")
   | .embeddingModel next => next (if success then some tag else none)
   | .settings next => next tag success
   | .connect next => next success

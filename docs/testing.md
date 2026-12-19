@@ -50,6 +50,12 @@ server must fail and PostgreSQL must report a read-only violation, not just undo
 rollback. A writable control fires the same insert. Explicit apply controls must then change the
 expected rows, including the promotion target. No configured database or live provider is used.
 
+The same test denies apply without host authority through the standalone client, local CLI,
+remote CLI and HTTP. It checks malformed grants, wrong source, partial action sets and wrong
+promotion destinations. In a mixed staging plan, the first proposal is a permitted promotion
+and the last is a denied retirement. Neither a provider call nor a database mutation is allowed.
+A separate control blocks retirement by profile and successfully promotes only the eligible note.
+
 `bash scripts/build_serve.sh && bash tests/native_consumer.sh` runs the [agent wire contract](agent-consumers.md)
 against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
 pg_isready and socat, with no SDK or Python dependency.

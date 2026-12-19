@@ -80,7 +80,8 @@ post ghost-probe '{"bank":"trial","query":"lantern","questions":[{"id":"q1","pro
 [[ $(grep -cx /witness "$work/routes") == 14 && $(grep -cx /probe "$work/routes") == 14 ]]
 post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 and all(.proposals[]; .applied==false)'
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
-post dream '{"bank":"trial","dry_run":false}' | jq -e '.status=="ok" and .dry_run==false and .notes_scanned==1'
+# An empty plan is still an apply request. The service has no grant.
+post dream '{"bank":"trial","dry_run":false}' 403 | jq -e '.error=="dream apply not authorized"'
 echo 'service: persisted epoch discovery, witness configuration, dry run and scheduled dream passed'
 
 # P01: all three front doors must agree on nonempty, actionable previews.
@@ -109,6 +110,11 @@ sql "UPDATE memory_items SET embedding='[0,1,0]' WHERE document_id='$bad'" >/dev
 post feedback "{\"bank\":\"trial\",\"document_id\":\"$bad\",\"signal\":\"harmful\"}" >/dev/null
 key=$(post retain '{"bank":"inbox","source":"verified","content":"Amber switch"}' | jq -er .document_id)
 post feedback "{\"bank\":\"inbox\",\"document_id\":\"$key\",\"signal\":\"verified\"}" >/dev/null
+# Sort the promotion first. A per-item guard would leak it to the provider
+# before learning that retirement of the later item is not authorized.
+late=$(post retain '{"bank":"inbox","source":"zzz","content":"Expired guidance"}' | jq -er .document_id)
+sql "UPDATE memory_items SET embedding='[0,0,1]' WHERE document_id='$late'" >/dev/null
+post feedback "{\"bank\":\"inbox\",\"document_id\":\"$late\",\"signal\":\"harmful\"}" >/dev/null
 before=$(state)
 calls=$(wc -l <"$work/routes")
 for bank in trial inbox; do
@@ -145,13 +151,45 @@ sql 'SELECT count(*) FROM documents' >/dev/null
 sql 'DROP VIEW documents; ALTER TABLE original_documents RENAME TO documents' >/dev/null
 [[ $(state) == "$before" ]]
 
+# Intent is not authority. Neither JSON nor the HTTP client's environment
+# can grant privileges to the service. A local process needs its own ceiling.
+apply='{"bank":"trial","dry_run":false}'
+all='[["trial","merge"],["trial","retire"],["inbox","promote_from_staging","target"]]'
+post dream '{"bank":"trial","dry_run":false,"grants":[["trial","merge"],["trial","retire"]]}' 403 >/dev/null
+rc=0
+env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial dream --local --apply >"$work/refusal" 2>&1 || rc=$?
+[[ $rc == 3 ]] && grep -q 'dream apply not authorized' "$work/refusal" || exit 1
+rc=0
+env -i PATH="$PATH" PROSPECTA_DREAM_GRANTS="$all" "$cli" --service-url "http://$addr" --bank trial dream --apply >"$work/refusal" 2>&1 || rc=$?
+[[ $rc == 3 ]] && grep -q 'dream apply not authorized' "$work/refusal" || exit 1
+for grant in '' 'broken' '[["trial","merge"],["trial","retire"],["*","merge"]]' \
+    '[["other","merge"],["other","retire"]]' '[["trial","merge"]]' '[["trial","retire"]]'; do
+    env -i ENGINE_FIXTURE_DB="$url" PROSPECTA_DREAM_GRANTS="$grant" "$work/client" dream.run trial "$apply" >"$work/direct"
+    [[ $(head -1 "$work/direct") == 403 ]]
+done
+# Fail the *whole* mixed batch, and reject both a stored and an overridden destination.
+start "$current" PROSPECTA_DREAM_GRANTS='[["trial","merge"],["inbox","promote_from_staging","other"]]'
+post dream "$apply" 403 >/dev/null
+post dream '{"bank":"inbox","dry_run":false}' 403 >/dev/null
+post dream '{"bank":"inbox","target_bank":"trial","dry_run":false}' 403 >/dev/null
+[[ $(state) == "$before" && $(wc -l <"$work/routes") == "$calls" ]]
+
 # Positive controls: synthetic apply changes the rows the detector protects.
+start "$current" PROSPECTA_DREAM_GRANTS="$all"
+post dream '{"bank":"inbox","target_bank":"trial","dry_run":false}' 403 >/dev/null
+post dream '{"bank":"inbox"}' | jq -e '.dry_run and .summary.applied_total==0 and
+    [.proposals[].kind]==["promote_from_staging","retire"]' >/dev/null
+post dream '{"bank":"inbox","dry_run":false}' 403 >/dev/null
+[[ $(state) == "$before" && $(wc -l <"$work/routes") == "$calls" ]]
 post dream '{"bank":"trial","dry_run":false}' | jq -e '.summary.applied_merge==1 and .summary.applied_retire==1' >/dev/null
 [[ $(state) != "$before" && $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded'") == 2 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE document_metadata ? 'merged_from_ids'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 0 ]]
-post dream '{"bank":"inbox","dry_run":false}' | jq -e '.summary.applied_total==1' >/dev/null
+# When bank policy independently blocks retirement it needs no write grant.
+sql "UPDATE banks SET profile_config=profile_config || '{\"auto_retire\":false}'::jsonb WHERE bank_id='inbox'" >/dev/null
+post dream '{"bank":"inbox","dry_run":false}' | jq -e '.summary.applied_promote_from_staging==1 and .summary.applied_total==1' >/dev/null
+[[ $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded' AND document_id='$late'") == 0 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM memory_items WHERE bank_id='target'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded' AND document_id='$key'") == 1 ]]
-echo 'dream guard: HTTP, local CLI and independent engine previews, fault injection and apply controls passed'
+echo 'dream guard: isolated previews, scoped grants, mixed-batch refusal and apply controls passed'

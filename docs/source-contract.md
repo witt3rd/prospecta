@@ -382,8 +382,31 @@ read-only PostgreSQL transaction. Source and target profiles and notes share tha
 The preview terminates with rollback and does not request embeddings for promotion. Duplicate
 top-level fields (including conflicting bank or dry-run values) and non-boolean, non-null
 flags are rejected with HTTP 400. Only literal `false` requests a writable transaction.
-Use an idle database session for a directly embedded engine. This is a transaction boundary,
-not proof of caller authorization. Do not schedule `dry_run: false` as a preview.
+Use an idle database session for a directly embedded engine. Do not schedule `dry_run: false` as a preview.
+
+**Compiled engine: apply is denied by default.** `dry_run: false` or CLI `--apply` is intent,
+not permission. The engine host supplies `PROSPECTA_DREAM_GRANTS`, a JSON array of exact
+operations. These are example tuples for synthetic banks, not a production recommendation:
+
+```json
+[["trial","merge"],["trial","retire"],["inbox","promote_from_staging","target"]]
+```
+
+- Missing, empty or malformed settings grant nothing. One bad entry invalidates the list.
+  No wildcard. Even an empty apply needs a grant for the resolved source. A resolved
+  promotion destination (including a profile default) requires the exact source/destination
+  grant before the engine reads the target profile.
+- Before writing or embedding, the engine checks **all** actions that would be applied.
+  A missing grant refuses the entire operation (HTTP 403, CLI exit 3), not a partial apply.
+  Merge covers canonical annotation and superseding duplicates. Promotion covers creating
+  the target and superseding its origin. Neither permits unrelated retirement. Grants never
+  override a policy block. Previews need no grants.
+- This is a process-wide ceiling, not per-user authorization, one-time approval or a database
+  access control. Anyone able to issue requests to a granted service shares that ceiling.
+  Leave shared services ungranted. HTTP request fields and client environment cannot raise
+  server grants. For `--local`, the operator controls both the process and database access.
+  Changing the service setting requires restarting it. Do not deploy over existing apply
+  callers without reviewing compatibility and obtaining separate approval.
 
 Even when `dry_run` is `false`, auto-retirement is gated by
 `effective_profile_config(profile, profile_config)['auto_retire']`, so `lived_experience` banks
@@ -398,12 +421,12 @@ the bank's timezone; invalid strings return `400` on `POST /dream` or `ValueErro
 `include_superseded` is `false` and `include_harmful` is `true`; `limit` accepts `1..5000` (default
 `500`).
 
-Python callers have the same operation on `Memory`:
+The transitional Python application still has a separate database path:
 `Memory.dream(bank_id=None, *, target_bank_id=None, dry_run=True, cosine_threshold=0.90, jaccard_threshold=0.85, promote_used_min=1, limit=500, include_superseded=False, include_harmful=True, as_of_date=None)`
 returns a `DreamReport` (`dry_run=True` rolls back the transaction; `dry_run=False` commits and
 promotes qualified staging notes via `Memory.retain` using `self`'s `embed` callable, raising
-`RuntimeError` if promotion is needed without an embedder), and `POST /dream` delegates directly to
-`Memory.dream` (`403` on `PermissionError`, `404` for an unknown bank, `400` on other `ValueError` inputs, and `503` on `RuntimeError`).
+`RuntimeError` if promotion is needed without an embedder). `POST /dream` does **not** call
+`Memory.dream`. The legacy Python adapter does not enforce the compiled engine's grant check.
 
 ### Reconcile
 

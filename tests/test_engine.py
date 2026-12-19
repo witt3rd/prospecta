@@ -152,7 +152,8 @@ def test_standalone_dream(fresh_db, client):
     from tests.test_native_ep_lookup import _MockEmbedServer
 
     provider = _MockEmbedServer(dims=3)
-    env = {'ENGINE_FIXTURE_DB': fresh_db, 'ENGINE_FIXTURE_EMBED_URL': provider.base_url}
+    env = {'ENGINE_FIXTURE_DB': fresh_db, 'ENGINE_FIXTURE_EMBED_URL': provider.base_url,
+           'PROSPECTA_DREAM_GRANTS': '[["inbox","promote_from_staging","archive"]]'}
 
     def call(op, status=200, **payload):
         raw = subprocess.check_output([client, op, 'inbox', json.dumps(payload)], env=env, text=True)

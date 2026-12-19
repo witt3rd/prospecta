@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from typing import Any
 
@@ -716,6 +717,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         finally:
             self._stop_stack(pg, pool, srv)
 
+    @patch.dict(os.environ, PROSPECTA_DREAM_GRANTS='[["default","merge"],["default","retire"],["lived-bank","merge"]]')
     def test_post_dream_validation_dry_run_merge_and_retire(self) -> None:
         d1 = "10000000-0000-0000-0000-000000000001"
         d2 = "10000000-0000-0000-0000-000000000002"
@@ -817,6 +819,7 @@ class TestNativeEpDreamFeedback(unittest.TestCase):
         finally:
             self._stop_stack(pg, pool, srv)
 
+    @patch.dict(os.environ, PROSPECTA_DREAM_GRANTS='[["staging-bank","promote_from_staging","prod-bank"]]')
     def test_post_dream_staging_promotion(self) -> None:
         staging_doc = "20000000-0000-0000-0000-000000000001"
         promoted_uuid = "30000000-0000-0000-0000-000000000009"

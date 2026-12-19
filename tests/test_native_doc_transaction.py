@@ -21,6 +21,7 @@ def native_store(fresh_db, tmp_path):
         embed = http_fixture._MockEmbedServer(dims=3)
         proc = subprocess.Popen([binary], stderr=subprocess.PIPE, text=True, env={
             'DATABASE_URL': fresh_db, 'PROSPECTA_SKIP_MIGRATE': '1', 'PROSPECTA_BANK': 'trial',
+            'PROSPECTA_DREAM_GRANTS': '[["trial","merge"],["trial","retire"],["trial","promote_from_staging","target"]]',
             'PROSPECTA_EMBED_MODEL': 'stub', 'PROSPECTA_EMBED_BASE_URL': embed.base_url,
             'PROSPECTA_SERVICE_PORT': '0', 'PROSPECTA_SERVICE_HOST': '127.0.0.1',
         })

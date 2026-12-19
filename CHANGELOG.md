@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+### Changed
+- **Breaking for compiled dream apply callers:** `POST /dream`, `dream.run` and CLI `dream --apply` now deny application without matching host grants. Previews are read-only and require no grant. Review scheduled callers before upgrading. See [scope and limitations](docs/source-contract.md#offline-dreaming-post-dream).
+
 ## [2.0.1] - 2026-12-12
 
 ### Fixed

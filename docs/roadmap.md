@@ -6,7 +6,7 @@ This is the execution order for [Decision 0002](decisions/0002-consolidation-and
 
 ## Start here
 
-**In progress: P01. Next: scope mutation authority independently of caller intent.** Work from the top, choosing the first unfinished item whose prerequisites are met. `Needs` means engineering prerequisites, not permission to deploy. Independent work may proceed in parallel; an upstream dependency or pending owner decision should not stall unrelated work. Do not queue the entire table at once.
+**In progress: P01. Next: close the legacy direct-apply gap and finish caller compatibility review.** Work from the top, choosing the first unfinished item whose prerequisites are met. `Needs` means engineering prerequisites, not permission to deploy. Independent work may proceed in parallel; an upstream dependency or pending owner decision should not stall unrelated work. Do not queue the entire table at once.
 
 **Preserve current operations and memories.** Leave agent capture, ingestion, corpus synchronization, recall, backups, authored writes and existing schedules alone. Do not stop an agent's feed to control Prospecta. No automatic consolidation, retirement, merging, supersession, promotion, pruning, hiding or narrative rewriting. No profile edits, historical backfills, provider disclosure or consumer switches on the authority of this roadmap. Test against invented data; use verified isolated restores and counts-only reports for approved compatibility rehearsals.
 
@@ -38,12 +38,13 @@ Items are open unless marked otherwise. Each row must end in executable evidence
 | **P14 — Agent-owned reflection** | P05 | Work with Lumen and Continuum on an agent-authored, cited story revision and a decision about an open thread. Reject stale writes, reconstruct history and demonstrate recovery. Prove this works without granting background maintenance narrative authority. Use P13 only where episodic evidence is needed. |
 | **P15 — Independent release audit** | P03, P04, P08, P10, P12, P13, P14 | Audit actual execution against claims, including proofs, assumptions, persisted SQL, remaining foreign effects, retrieval quality, latency, resource use and privacy. Repeat clean builds and restore/rollback drills. Record unresolved gaps and require a separate release and deployment decision. |
 
-## P01 progress — preview isolation, not authorization
+## P01 progress — preview isolation and scoped engine authorization
 
 - The compiled [dream engine](../spec/ProspectaSpec/Engine/Dreaming.lean) now opens previews read-only. [Native checks](testing.md) challenge that boundary on both actionable proposals and a database-side write attempt. This also supplies non-Python evidence for P09. No production change is implied.
 - Known callers: `POST /dream` and `prospecta-cli dream` (HTTP or `--local`) reach `dream.run`, as does the independent engine client. The CLI maps `--apply` to `dry_run: false`. Legacy `Memory.dream` and `prospecta.dream.run_dream` still execute via their own database adapter; do not infer coverage of those paths from an engine proof.
 - Compatibility finding: `beings/systemd/being-dream@.service` invokes `bin/being_archive.py dream` without `--dry-run`, so the scheduled request currently asks for apply. An empty eligible set today is not a safety guarantee. No equivalent scheduled consolidation was found for Animus or Hermes in the reviewed configuration. Existing corpus ingestion and turn capture are not dream callers.
-- **Still open:** distinguish authorized operation, bank, action and promotion destination from a caller merely requesting apply. Exercise refusals and permitted changes independently, check remaining external callers, and resolve the timer compatibility issue before any deployment. Do not change schedules or bank profiles to make tests pass.
+- [Compiled dream authority](../spec/ProspectaSpec/Dream/Authority.lean) now requires a host grant for the source, action and promotion destination. The [wire contract](source-contract.md#offline-dreaming-post-dream) describes the process-wide trust boundary. Native mixed-plan tests verify all-or-nothing refusal before provider disclosure. This is not proposal-specific approval (P03).
+- **Still open:** the legacy Python adapter, remaining caller inventory and the timer compatibility decision. Without a grant the existing scheduled apply would now receive 403. Do not deploy over it, grant it access, or change schedules or profiles on the authority of this work.
 
 ## How to work the dependencies
 

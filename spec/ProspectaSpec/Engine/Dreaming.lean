@@ -2,6 +2,7 @@ module
 public import ProspectaSpec.Engine.Notes
 public import ProspectaSpec.Engine.Ledger
 public import ProspectaSpec.FFI.Dream
+public import ProspectaSpec.Dream.Authority
 public import Std.Data.HashMap
 
 namespace ProspectaSpec.Engine.Dreaming
@@ -85,10 +86,20 @@ def complete (s : Snapshot) (ids : List String) : Program :=
   | .error e => abort e
   | .ok report => closeTransaction (ok report)
 
-def execute (s : Snapshot) : Program :=
+def denied := failure "dream apply not authorized" 403
+
+def execute (s : Snapshot) (g : Authority.Grants) : Program :=
   if s.request.dry then
     query "ROLLBACK" [] "failed to finish dream transaction" fun _ => .done (ok s.report)
-  else s.items.foldr (applyItem s) (complete s) []
+  else if Authority.covers g s.request.bank s.items then
+    s.items.foldr (applyItem s) (complete s) []
+  else closeTransaction denied
+
+/-- P01: refuse the whole batch before any item, including provider effects. -/
+theorem uncovered_rolls_back (s : Snapshot) (g : Authority.Grants)
+    (apply : s.request.dry = false) (missing : Authority.covers g s.request.bank s.items = false) :
+    execute s g = .sql "ROLLBACK" [] (fun _ => .done denied) := by
+  simp [execute, apply, missing]; rfl
 
 /-- Decision 0002, Preserve current operations: “Keep proposals separate from application.”
     A writable transaction is necessary, not sufficient, for apply. Read intent from
@@ -112,13 +123,13 @@ example : previewOnly (.obj [("dry_run", .bool false)]) = false := by rfl
 def profileSql (dry : Bool) := "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" ++
   if dry then "" else " FOR SHARE"
 
-def load (r : Request) (limit : Nat) : Program :=
+def load (r : Request) (limit : Nat) (g : Authority.Grants) : Program :=
   query (FFI.Dream.snapshotSql "libpq") [r.bank, toString limit] "failed to load notes for dreaming" (fun rows =>
     match snapshot r rows.rows with
     | .error _ => abort "invalid dream snapshot"
-    | .ok s => execute s) closeTransaction
+    | .ok s => execute s g) closeTransaction
 
-def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) : Program :=
+def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) (g : Authority.Grants) : Program :=
   query (profileSql dry) [bank] "failed to load bank profile" (fun result => Id.run do
     if result.rows.isEmpty then return abort ("no such bank: " ++ bank) 404
     let #[#[some profile, some cfg]] := result.rows | return abort "invalid bank profile"
@@ -126,16 +137,20 @@ def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) : Program :=
     let .ok bound := FFI.Dream.bindConfig raw profile cfg | return abort "invalid bank profile config"
     let .ok r := FFI.Dream.decodeRun bound | return abort "invalid dream policy"
     unless r.bank == bank && r.dry == dry do return abort "dream request binding changed"
-    let some target := r.target | return load r limit
+    let some target := r.target | return load r limit g
+    if !dry && (bank, Authority.Action.promote target) ∉ g then return closeTransaction denied
     return query (profileSql dry) [target] "failed to load target profile" (fun row => Id.run do
       if row.rows.isEmpty then return abort ("no such target bank: " ++ target) 404
       let #[#[some name, _]] := row.rows | return abort "invalid target profile"
       unless FFI.Dream.targetAllowed name do return abort ("target bank cannot be staging: " ++ target) 400
-      return load r limit) closeTransaction) closeTransaction
+      return load r limit g) closeTransaction) closeTransaction
 
 def openSnapshot (body v : Value) (bank : String) (limit : Nat) : Program :=
-  let dry := previewOnly body
-  beginChecked dry fun _ => resolve v bank limit dry
+  if previewOnly body then beginChecked true fun _ => resolve v bank limit true []
+  else .dreamGrants fun raw =>
+    let grants := Authority.decode raw
+    if grants.any (·.1 == bank) then beginChecked false fun _ => resolve v bank limit false grants
+    else .done denied
 
 /-- Roadmap P01: “ordinary operation and previews do not initiate consolidation.”
     After validation, every non-apply input starts only a read-only snapshot,
@@ -150,7 +165,7 @@ theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat)
     | false => exact False.elim (h (writable_requires_explicit_apply body he))
     | true => rfl
   unfold openSnapshot
-  rw [dry]
+  simp only [dry, if_true]
   exact ⟨_, rfl⟩
 
 example : VbmLlm.get (.obj []) "dry_run" ≠ .bool false := by

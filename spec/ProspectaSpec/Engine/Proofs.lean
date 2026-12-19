@@ -89,8 +89,9 @@ theorem stale_revision_rolls_back (c : Documents.Context) (width actual expected
 -- `prospecta/memory.py:Memory.dream`: "When dry_run=True (default)"
 -- rolls back. At the snapshot boundary the only effect is rollback, even
 -- if the supplied plan contains actions that would otherwise write.
-theorem dream_preview_rolls_back (s : Dreaming.Snapshot) (dry : s.request.dry = true) :
-    Dreaming.execute s = query "ROLLBACK" [] "failed to finish dream transaction"
+theorem dream_preview_rolls_back (s : Dreaming.Snapshot) (g : Dream.Authority.Grants)
+    (dry : s.request.dry = true) :
+    Dreaming.execute s g = query "ROLLBACK" [] "failed to finish dream transaction"
       (fun _ => .done (ok s.report)) := by
   simp [Dreaming.execute, dry]
 

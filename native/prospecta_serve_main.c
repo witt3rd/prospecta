@@ -177,6 +177,7 @@ static void print_usage(FILE *out) {
         "  PROSPECTA_SYNTH_URL        Optional chat completions endpoint; requires PROSPECTA_SYNTH_MODEL\n"
         "  PROSPECTA_QUERYABLE_MEMORY  Opt in to archive probing (default off)\n"
         "  PROSPECTA_ARCHIVE_ACL      Bank-specific grant ceilings (default shared only)\n"
+        "  PROSPECTA_DREAM_GRANTS     Process-wide JSON grants for dream apply (default deny)\n"
         "  PROSPECTA_PROBE_URL        MCQ chat endpoint; requires PROSPECTA_PROBE_MODEL\n"
         "  PROSPECTA_WITNESS_URL      Witness chat endpoint; requires PROSPECTA_WITNESS_MODEL\n"
         "  PROSPECTA_{RERANK,DECISION,QUERY_WRITER,SYNTH,PROBE,WITNESS}_API_KEY  Separate provider credentials\n"
