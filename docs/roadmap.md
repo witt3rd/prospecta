@@ -1,0 +1,50 @@
+# Prospecta roadmap
+
+**Goal:** remove every client and wrapper and still have one functioning, verified PostgreSQL memory engine. Application decisions belong in Lean 4, using shared VBM libraries, compiled to C23. Handwritten foreign code is for irreducible effects, not a second implementation. The engine protects memory integrity; agents own interpretation.
+
+This is the execution order for [Decision 0002](decisions/0002-consolidation-and-reflection.md), the [consumer cutover](agent-consumers.md) and native convergence. The decision governs ownership and approval. The [retrieval design](postgres-hybrid.md) governs retrieval semantics. An implementation plan is not a production instruction.
+
+## Start here
+
+**Next: P01.** Work from the top, choosing the first unfinished item whose prerequisites are met. `Needs` means engineering prerequisites, not permission to deploy. Independent work may proceed in parallel; an upstream dependency or pending owner decision should not stall unrelated work. Do not queue the entire table at once.
+
+**Preserve current operations and memories.** Leave agent capture, ingestion, corpus synchronization, recall, backups, authored writes and existing schedules alone. Do not stop an agent's feed to control Prospecta. No automatic consolidation, retirement, merging, supersession, promotion, pruning, hiding or narrative rewriting. No profile edits, historical backfills, provider disclosure or consumer switches on the authority of this roadmap. Test against invented data; use verified isolated restores and counts-only reports for approved compatibility rehearsals.
+
+### Starting evidence, not a completion claim
+
+- `9339b08`: standalone engine, native service and CLI deployed on Roger; schema 28. Existing state survived the restore rehearsal and in-place upgrade. That does not migrate applications accessing PostgreSQL directly.
+- `45f874e`: six HTTP bindings in the optional Python SDK passed the same [consumer contract](../tests/native_consumer.sh) as curl. Not full Animus or Hermes parity.
+- At `f59a55b`: 48 legacy application and 125 test Python files; 11 more Python files in pinned tooling/vendor trees. 7,610 tracked lines of project C/headers; 1,227 lines in the Rust TUI database layer. These locate work, not proof or quality metrics.
+
+## Ordered backlog
+
+All items below are open. Each row must end in executable evidence at the named boundary, not just a specification, pin or demonstration client.
+
+| ID | Needs | Work and completion test |
+|---|---|---|
+| **P01 — Protect existing memories** | — | Inventory every dream/apply caller including direct library and scheduled calls. Exercise the actual engine, HTTP and CLI on disposable banks. Prove and test that ordinary operation and previews do not initiate consolidation. Require explicit scope and authorization for mutation; test merge, retirement, promotion and target-bank effects separately. `auto_retire=false` is not a universal guard. Report compatibility issues before changing existing caller behavior. |
+| **P02 — Complete dream coverage** | P01 | Deliver proposal-only, bank-scoped resumable passes. Exercise more than 5,000 notes, equal timestamps, interruptions, concurrent changes, a cross-batch duplicate and the last eligible row. Account for every member, without double effects, starvation or granting apply rights. Keep one-shot dry runs non-mutating. |
+| **P03 — Reviewable consolidation** | P02 | Preserve contrary evidence, provenance, reinforcement and corrections. Test salience and decay without silent hiding. Bind any authorized apply to the reviewed proposals and current versions, recheck policy and standing, and demonstrate audit, rollback and undo without overwriting later edits. Separate review before any activation. |
+| **P04 — Review Cookie's memory policy** | P01 | With agent and owner, distinguish autobiographical, task-domain and ambiguous material. Deliver reviewed ownership, retention, correction and recovery rules. Default to preservation for uncertain classifications. No reclassification or profile change implied. |
+| **P05 — Canonical public contract** | P01 | Declare commands, routes, defaults, scope, errors and degradation in Lean. Generate service registration and client bindings from that source, not C route text. Exercise a separately linked engine and HTTP against the same fixtures, including rejected inputs, provider failure and citations. Inventory downstream dependencies and preserve regression evidence before deleting any legacy code. |
+| **P06 — Animus parity** | P05 | Exercise both recall and corpus ingestion against the shared engine. Verify delta cursor recovery, duplicate provenance, replacement semantics, embeddings and retrieval. Demonstrate rollback without losing new writes. Do not change Cookie's policy as part of the transport migration. |
+| **P07 — Hermes parity** | P05 | Exercise actual plugin paths for Forge and Augur separately: turn capture, restart exclusions, prefetch deadlines, search, ask, tracing, shadow reads, dual writes, health and administrative tools. Meet the [consumer checklist](agent-consumers.md) without SDK SQL or ranking. |
+| **P08 — TUI as client** | P05 | Expose required read-only diagnostics and canonical search through the engine. Preserve deliberate lexical inspection as a named operation if needed. Replace `tui/src/db` queries. Test the TUI without database credentials; Rust owns presentation and interaction only. |
+| **P09 — Independent non-Python gates** | — | Start now alongside P01. Map each transitional check to Lean proofs, native integration tests, SQL fixtures or other non-Python evidence. Cover documentation, builds, containers, migrations and consumers. Resolve Python-bearing vendor and landing packages upstream, then update pins. Demonstrate equivalent failure detection before retiring a gate. |
+| **P10 — Retire Python outside the SDK** | P06, P07, P09 | After separately approved cutovers and verification of all remaining consumers, delete the legacy application and transitional tests. A clean checkout without `sdk/python/` or a Python interpreter must build, verify, test, package, deploy and operate. Do not move legacy code into the SDK. |
+| **P11 — Generate the native boundary** | P05 | Replace manual ABI declarations and wrappers with compiler-derived bindings. Test ownership, failure and concurrent calls; remove exports as consumers disappear. Move service and CLI defaults, provider selection, batching decisions and worker scheduling policy into Lean. Keep the existing ABI until callers move. |
+| **P12 — Shared runtime adoption** | P11 | Adopt compatible HTTP client/server, PostgreSQL and typed effect infrastructure in independently testable slices. Exercise deadlines, pooling, cancellation, rollback, concurrency and malformed receipts. Delete each superseded implementation after parity. Account for every remaining handwritten native unit and its foreign assumption. |
+| **P13 — Episodic memory for all four agents** | P05 | Offer scoped archival and probing for Cookie, Forge, Augur and Lumen. Test retraction, isolation, denial, missing providers and abstention. Require separate per-agent approval for capture, audience, retention and external inference. Availability is not activation. |
+| **P14 — Agent-owned reflection** | P05 | Work with Lumen and Continuum on an agent-authored, cited story revision and a decision about an open thread. Reject stale writes, reconstruct history and demonstrate recovery. Prove this works without granting background maintenance narrative authority. Use P13 only where episodic evidence is needed. |
+| **P15 — Independent release audit** | P03, P04, P08, P10, P12, P13, P14 | Audit actual execution against claims, including proofs, assumptions, persisted SQL, remaining foreign effects, retrieval quality, latency, resource use and privacy. Repeat clean builds and restore/rollback drills. Record unresolved gaps and require a separate release and deployment decision. |
+
+## How to work the dependencies
+
+- **First implementation:** P01 starts with `Engine/Dreaming.lean`, `Dream/Run.lean`, `FFI/Dream.lean` and `tests/native_archive_dream.sh`. Use a fixture that actually produces actionable proposals, not just an empty bank. Compare before/after document identities, content, metadata, chunks, feedback, accounting and target state. Include negative controls proving the checks detect a mutation. Separately show ordinary retain and recall still work.
+- **Do not wait for one giant rewrite.** P02–P03 and P05 can advance independently after P01. P04 is a policy review, not a blocker for preserving the existing Animus contract. P06–P08 may proceed in parallel. Start P09 immediately and retire checks incrementally. P10 waits for real consumer adoption, not just green mocks. Finish obsolete ABI cleanup after P10 even if P11 started earlier.
+- **Investigate shared infrastructure early.** Check Lean `Init`/`Std`, existing VBM implementations and specializations, then upstream extensions before adding product-specific Lean. Coordinate HTTP with VBM and Lung. Preserve optimized JSON/SIMD and measured retrieval semantics. A pin is not adoption; verify the production call path and remove the replaced copy. See [family boundaries](vbm-family-extractions.md).
+- **Keep deployment independent.** Test and land on a build host. Rehearse on an isolated restore, preserve rollback and verify the actual consumer before requesting a switch. Report each bank and deployment separately. Never treat a landing as consent to activate maintenance, send historical material to a provider or upgrade another environment.
+
+## Tracking
+
+Update this file when an item changes state. Use `open`, `in progress`, `blocked` (name the dependency or decision), or `accepted` (link the landed change and evidence). Record deployment and activation separately. For each accepted slice, identify the executed path, proved property and assumptions, independent exercise, removed duplicate and any still-active legacy consumer. Keep the next ready item visible above.
