@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Notes
+public import VbmLlm.OpenAI.Request
 public import ProspectaSpec.FFI.DocRequest
 public import ProspectaSpec.FFI.DocRead
 public import ProspectaSpec.FFI.DocPage
@@ -174,7 +175,9 @@ def put (c : Context) (width : Nat) : Program :=
           | none => failed
         | _ => failed
 
-def run (request : Request) : Program := .settings fun mode attested => Id.run do
+def run (request : Request) (fileSync := false) : Program := .settings fun configured attested => Id.run do
+  -- The local sync command historically required no embedding credentials.
+  let mode := if fileSync && configured.trimAscii.isEmpty then "none" else configured
   let c : Context := ⟨request, if attested then "attested" else "unattested", mode⟩
   let unknown := "unknown bank: " ++ c.bank
   unless SourceContract.isValidBankId c.bank do return unavailable c "scope" unknown
@@ -193,6 +196,37 @@ def run (request : Request) : Program := .settings fun mode attested => Id.run d
         let some n := dim.toNat? | return unavailable c
         if n == 0 || n > 2147483647 then return unavailable c
         return put c n
+
+/-- One-way sync compares metadata and tags as well as bytes, unlike a normal
+    explicit metadata edit. A preview never constructs a write continuation. -/
+def syncResult (preview same : Bool) (rev : Nat) : Option String :=
+  if same then some "unchanged" else if preview then
+    some (if rev == 0 then "would_create" else "would_update") else none
+
+theorem preview_without_write (same : Bool) (rev : Nat) :
+    (syncResult true same rev).isSome := by cases same <;> simp [syncResult]
+
+def sync (req : Request) (preview : Bool) : Program :=
+  let text := (str? (get req.fields "content")).getD ""
+  let digest := FFI.DocWrite.hashText text
+  let md := jsonText (get req.fields "metadata")
+  let tags := jsonText (get req.fields "tags")
+  let num := fun n => Value.num (VbmLlm.OpenAI.natNumber n)
+  let decide := fun (rev : Nat) (same : Bool) => match syncResult preview same rev with
+    | some status => Program.done ⟨200,jsonText (.obj [("status",.str "ok"),("result",.obj [
+        ("status",.str status),("content_hash",.str digest),("size_bytes",num text.utf8ByteSize),
+        ("rev",if preview then .null else num rev)])])⟩
+    | none => match req.fields with
+      | .obj fields => run {req with fields := .obj (("expected_rev",num rev) :: fields)} true
+      | _ => .done (failure "invalid sync document" 400)
+  query ("SELECT h.head_rev,h.content_hash,d.original_text,h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ boundHead)
+    [req.bank,req.source,md,tags] "cannot read document head" fun r => match r.rows with
+    | #[] => decide 0 false
+    | #[#[some rev,some hash,some old,some equal]] => match rev.toNat? with
+      | some n => if FFI.DocWrite.hashText old != hash then .done (failure "head integrity check failed")
+        else decide n (hash == digest && equal == "t")
+      | none => .done (failure "invalid head revision")
+    | _ => .done (failure "invalid document head")
 
 end
 end ProspectaSpec.Engine.Documents

@@ -315,40 +315,14 @@ int main(int argc, char **argv) {
     }
     free(source_check);
 
-    const char *embed_url = getenv("PROSPECTA_EMBED_BASE_URL");
-    const char *embed_model = getenv("PROSPECTA_EMBED_MODEL");
-    const char *openrouter_key = getenv("OPENROUTER_API_KEY");
-    const char *openai_key = getenv("OPENAI_API_KEY");
-    const char *api_key = NULL;
-    if (embed_url == NULL || embed_url[0] == '\0') {
-        if (openrouter_key != NULL && openrouter_key[0] != '\0') {
-            embed_url = "https://openrouter.ai/api/v1";
-            api_key = openrouter_key;
-        } else if (openai_key != NULL && openai_key[0] != '\0') {
-            embed_url = "https://api.openai.com/v1";
-            api_key = openai_key;
-        }
-    } else {
-        api_key = (openrouter_key != NULL && openrouter_key[0] != '\0')
-            ? openrouter_key
-            : ((openai_key != NULL && openai_key[0] != '\0') ? openai_key : NULL);
+    if (!prospecta_embed_from_env(&embed_client)) {
+        fprintf(stderr, "failed to initialize embed client\n");
+        prospecta_pg_pool_destroy(pool);
+        return 1;
     }
-    if (embed_url != NULL && embed_url[0] != '\0' && embed_model != NULL && embed_model[0] != '\0') {
-        prospecta_embed_config_t ecfg = {
-            .base_url = embed_url,
-            .api_key = api_key,
-            .model = embed_model,
-            .batch_size = 64u,
-            .timeout_ms = 30000u,
-            .connect_timeout_ms = 10000u,
-        };
-        embed_client = prospecta_embed_client_create(&ecfg);
-        if (embed_client == NULL) {
-            fprintf(stderr, "failed to initialize embed client\n");
-            prospecta_pg_pool_destroy(pool);
-            return 1;
-        }
-        fprintf(stderr, "prospecta-serve embedder enabled: %s (%s)\n", embed_url, embed_model);
+    if (embed_client) {
+        fprintf(stderr, "prospecta-serve embedder enabled: %s (%s)\n",
+                prospecta_embed_client_endpoint(embed_client), prospecta_embed_client_model(embed_client));
     } else {
         fprintf(stderr, "prospecta-serve embedder disabled (set PROSPECTA_EMBED_MODEL and API key / PROSPECTA_EMBED_BASE_URL)\n");
     }

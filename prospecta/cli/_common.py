@@ -231,17 +231,6 @@ def recalled_to_json(results) -> str:
     return json.dumps(payload, indent=2, default=str)
 
 
-def pretty_print_index_stats(stats) -> None:
-    """Pretty-print an IndexStats dataclass."""
-    print(f"Files scanned:       {stats.files_scanned}")
-    print(f"Files unchanged:     {stats.files_unchanged}")
-    print(f"Files skipped:       {stats.files_skipped}")
-    print(f"Documents added:     {stats.documents_added}")
-    print(f"Documents replaced:  {stats.documents_replaced}")
-    print(f"Memory items added:  {stats.memory_items_added}")
-    print(f"Errors:              {stats.errors}")
-
-
 def pretty_print_sweep_result(result) -> None:
     """Pretty-print a single SweepResult."""
     print(f"--- corpus: {result.corpus_path}")

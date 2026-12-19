@@ -13,6 +13,17 @@ for lib in libcurl.so libpq.so; do grep -Fq "$lib" "$work/links"; done
 nm -u "$server" > "$work/imports"
 if grep -F 'prospecta_' "$work/imports"; then exit 1; fi
 
+cli=$work/prospecta-cli
+PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli"
+for op in sync-docs index; do
+    [[ $("$cli" --help) == *"$op"* ]]
+    [[ $(env -i "$cli" "$op" --help) == *"$op PATH"* ]]
+    rc=0
+    env -i "$cli" "$op" . >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 2 ]]
+    grep -Fq DATABASE_URL "$work/out"
+done
+
 help=$("$server" --help)
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* ]]
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]

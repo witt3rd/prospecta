@@ -1,93 +1,25 @@
 #!/usr/bin/env bash
-# Build the bare-metal prospecta-cli binary (zero Python runtime) against libprospecta_core.so,
-# libpq, libcurl, pthread, and math.
-# Usage: bash scripts/build_cli.sh [output_path]
-# Default output: native/build/prospecta-cli
+# Link the local Lean client separately so no filesystem command enters the server.
 set -euo pipefail
-export LC_ALL=C
-
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NATIVE_DIR="${ROOT_DIR}/native"
-OUT_BIN="${1:-${NATIVE_DIR}/build/prospecta-cli}"
-OUT_DIR="$(dirname "${OUT_BIN}")"
-CORE_SO="${PROSPECTA_CORE_SO:-${OUT_DIR}/libprospecta_core.so}"
-OBJ_DIR="${OUT_DIR}/.cli_obj"
-
-LEAN_BIN="$(bash "${ROOT_DIR}/scripts/lean_bin.sh")"
-export PATH="${LEAN_BIN}:${PATH}"
-
-if [ ! -f "${CORE_SO%.so}.o" ]; then
-  bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
-fi
-
-CC_BIN="${CC:-}"
-if [ -z "${CC_BIN}" ]; then
-  if [ -x /usr/bin/clang ]; then
-    CC_BIN="/usr/bin/clang"
-  elif [ -x /usr/bin/gcc ]; then
-    CC_BIN="/usr/bin/gcc"
-  elif command -v clang >/dev/null 2>&1; then
-    CC_BIN="$(command -v clang)"
-  elif command -v gcc >/dev/null 2>&1; then
-    CC_BIN="$(command -v gcc)"
-  else
-    echo "error: no C compiler (clang/gcc) found in PATH" >&2
-    exit 1
-  fi
-fi
-
-LIBPQ_CFLAGS=()
-if [ -d /usr/include/postgresql ] && [ ! -f /usr/include/libpq-fe.h ]; then
-  LIBPQ_CFLAGS+=(-I/usr/include/postgresql)
-elif command -v pg_config >/dev/null 2>&1; then
-  PG_INC="$(pg_config --includedir)"
-  if [ -n "${PG_INC}" ] && [ "${PG_INC}" != "/usr/include" ]; then
-    LIBPQ_CFLAGS+=(-I"${PG_INC}")
-  fi
-fi
-
-CURL_CFLAGS=()
-if command -v curl-config >/dev/null 2>&1; then
-  read -r -a CURL_CFLAGS <<< "$(curl-config --cflags || true)"
-fi
-
-
-mkdir -p "${OUT_DIR}" "${OBJ_DIR}"
-
-CFLAGS=(
-  -std=c23
-  -O2
-  -Wall
-  -Wextra
-  -Werror
-  -Wpedantic
-  -I"${NATIVE_DIR}"
-  "${LIBPQ_CFLAGS[@]}"
-  "${CURL_CFLAGS[@]}"
-)
-
-SRCS=(
-  "${NATIVE_DIR}/json_min.c"
-  "${NATIVE_DIR}/pg_pool.c"
-  "${NATIVE_DIR}/embed_client.c"
-  "${NATIVE_DIR}/pg_migrate.c"
-  "${NATIVE_DIR}/cli_http.c"
-  "${NATIVE_DIR}/cli_migrate.c"
-  "${NATIVE_DIR}/prospecta_cli_main.c"
-)
-
-OBJS=()
-for src in "${SRCS[@]}"; do
-  base="$(basename "${src}" .c)"
-  obj="${OBJ_DIR}/${base}.o"
-  "${CC_BIN}" -c "${CFLAGS[@]}" -o "${obj}" "${src}"
-  OBJS+=("${obj}")
+OUT_BIN="${1:-${ROOT_DIR}/native/build/prospecta-cli}"
+source "$ROOT_DIR/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta_engine.o"
+OBJ_DIR="$OUT_DIR/.cli_obj"
+mkdir -p "$OBJ_DIR"
+(cd "$ROOT_DIR/spec" && lake build ProspectaCli)
+client="$ROOT_DIR/spec/.lake/build/ir/ProspectaCli.c"
+inc="$(lean --print-prefix)/include"
+awk '/^LEAN_EXPORT lean_object\* (prospecta_cli_files\(.*\);|initialize_ProspectaSpec_ProspectaCli\(.*\) \{)$/ {
+       sub(/^LEAN_EXPORT /,"extern "); sub(/ \{$/,";"); print
+     }
+     /^lean_object\* prospecta_cli_invoke\(.*\);$/ {print}' "$client" > "$OBJ_DIR/cli_exports.h"
+"$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "$client" -o "$OBJ_DIR/client.o"
+OBJS=("$OBJ_DIR/client.o")
+for unit in cli_http cli_migrate prospecta_cli_main; do
+  obj="$OBJ_DIR/$unit.o"
+  "$CC_BIN" -c "${CFLAGS[@]}" -isystem "$inc" -I"$OBJ_DIR" -o "$obj" "$NATIVE_DIR/$unit.c"
+  OBJS+=("$obj")
 done
-
-bash "${ROOT_DIR}/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "${CORE_SO%.so}.o" "${OBJS[@]}"
-
-if command -v strip >/dev/null 2>&1; then
-  strip --strip-unneeded "${OUT_BIN}" 2>/dev/null || true
-fi
-
-echo "built ${OUT_BIN}"
+bash "$ROOT_DIR/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "$ENGINE_OBJ" "${OBJS[@]}"
+if command -v strip >/dev/null 2>&1; then strip --strip-unneeded "$OUT_BIN"; fi
+echo "built $OUT_BIN"

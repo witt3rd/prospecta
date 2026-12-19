@@ -1,6 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "cli_http.h"
+#include "engine.h"
+#include "pg_pool.h"
+#include <lean/lean.h>
+#include "cli_exports.h"
 #include "cli_migrate.h"
 #include "json_min.h"
 #include "prospecta_core.h"
@@ -40,6 +44,8 @@ static void print_usage(FILE *out) {
         "\n"
         "Commands:\n"
         "  health                 Check database + embedder; non-zero if down\n"
+        "  sync-docs              Sync a local tree to versioned documents\n"
+        "  index                  Index local Markdown snapshots\n"
         "  migrate                Apply pending database migrations locally\n"
         "  create-bank            Create a bank with given embedding dimensionality\n"
         "  set-profile            Update a bank's profile and/or profile_config\n"
@@ -1048,6 +1054,46 @@ static int cmd_config(const cli_globals_t *g, int argc, char **argv) {
  * Entrypoint
  * ========================================================================= */
 
+/* Only the local CLI links this callback. The opaque handle is borrowed for
+ * one synchronous invocation. File paths never enter the HTTP transport. */
+typedef struct { engine_host_t engine; const char *bank; } local_client_t;
+
+lean_object *prospecta_cli_invoke(size_t handle, lean_object *op, lean_object *body) {
+    local_client_t *c = (local_client_t *)handle;
+    char *reply = NULL;
+    int status = prospecta_engine_run(&c->engine, lean_string_cstr(op), c->bank,
+        lean_string_cstr(body), lean_string_size(body) - 1, &reply);
+    lean_object *result = lean_mk_string(status == 200 && reply ? reply : "");
+    free(reply);
+    return lean_io_result_mk_ok(result);
+}
+
+static int local_cli(const cli_globals_t *g, int argc, char **argv) {
+    if (!init_core_or_die()) return 2;
+    lean_object *init = initialize_ProspectaSpec_ProspectaCli(1);
+    bool ok = lean_io_result_is_ok(init);
+    lean_dec(init);
+    if (!ok) return 2;
+    local_client_t c = {.bank = g->bank_id};
+    prospecta_pg_pool_config_t pg = {.conninfo = g->database_url, .schema = g->schema, .max_size = 1};
+    if (g->database_url && prospecta_pg_pool_create(&pg, &c.engine.pool) != PROSPECTA_PG_POOL_OK) {
+        fprintf(stderr, "invalid database configuration\n");
+        return 2;
+    }
+    if (!prospecta_embed_from_env(&c.engine.embed)) {
+        if (c.engine.pool) prospecta_pg_pool_destroy(c.engine.pool);
+        return 2;
+    }
+    lean_object *args = lean_mk_empty_array_with_capacity(lean_box(argc));
+    for (int i = 0; i < argc; ++i) args = lean_array_push(args, lean_mk_string(argv[i]));
+    lean_object *res = prospecta_cli_files((size_t)&c, lean_mk_string(c.bank), args, c.engine.pool != NULL);
+    int code = lean_io_result_is_ok(res) ? (int)lean_unbox_uint32(lean_io_result_get_value(res)) : 2;
+    lean_dec(res);
+    prospecta_embed_client_destroy(c.engine.embed);
+    if (c.engine.pool) prospecta_pg_pool_destroy(c.engine.pool);
+    return code;
+}
+
 int main(int argc, char **argv) {
     cli_globals_t globals = {
         .database_url = nonempty_or_null(getenv("DATABASE_URL")),
@@ -1085,6 +1131,9 @@ int main(int argc, char **argv) {
     int sub_argc = argc - (cmd_idx + 1);
     char **sub_argv = argv + (cmd_idx + 1);
 
+    if (!strcmp(cmd, "sync-docs") || !strcmp(cmd, "index")) {
+        return local_cli(&globals, argc - cmd_idx, argv + cmd_idx);
+    }
     if (strcmp(cmd, "health") == 0) {
         return cmd_health(&globals, sub_argc, sub_argv);
     }

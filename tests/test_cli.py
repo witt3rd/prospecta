@@ -23,7 +23,6 @@ def test_cli_help(capsys):
     for sub in [
         "migrate",
         "create-bank",
-        "index",
         "search",
         "retain",
         "stats",

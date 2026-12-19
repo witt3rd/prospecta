@@ -225,7 +225,22 @@ superseded controls:
 - `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; rejects an explicit empty `--bank ""` instead of defaulting to `prospecta`, exiting `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
 - `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, rejecting an explicit empty `--bank ""` instead of defaulting to `prospecta`; exits `4` on invalid inputs, `3` on `ValueError` or `PermissionError` from `bank_profile`/`recall_accounting` or `prospecta.cli.bank.run_stats`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`; `prospecta.cli.bank.run_stats` likewise returns `bank_id`, `profile`, `profile_config`, and `effective_profile_config`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]` (exits `4` on invalid inputs/arguments, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
-- `prospecta [--bank <bank>] sync-docs PATH [--source-prefix <prefix>] [--ext .md,.txt|*] [--tags t1,t2] [--author <name>] [--message <msg>] [--dry-run] [--json]` (one-way sync of local UTF-8 files into `docs_store` via `doc_put`, skipping binary/non-UTF-8 files and `.gitignore`/default ignores; `--dry-run` diffs against `doc_list` without writing; exits `0` on success, `4` on invalid `--bank` or `--ext`, and `2` on missing path, missing `DATABASE_URL`, or per-file errors)
+- `prospecta-cli [--bank ID] sync-docs PATH [--source-prefix PREFIX] [--ext md,txt|*] [--tags t1,t2] [--author NAME] [--message TEXT] [--dry-run] [--json]`
+- `prospecta-cli [--bank ID] index PATH [--source-prefix PREFIX] [--json]`
+
+These are native local commands, not Python entry points or remote filesystem operations.
+They use `DATABASE_URL` and an existing bank. Run them only on a trusted local tree. Directory
+traversal skips symlinks and honors `.memoryignore`; it does not remove absent documents.
+`sync-docs` defaults to Markdown, text and reStructuredText. It preserves UTF-8 bytes and
+compares content, relative path metadata and ordered tags. `--dry-run` previews the same
+comparison without writing. Each changed document commits separately against its observed
+revision; an intervening edit reports an error rather than being overwritten. Exit 2 means
+an operational failure, possibly after other files committed. Replay is idempotent.
+
+`sync-docs` defaults to no embedding (a changed head clears stale chunks). Set
+`PROSPECTA_DOCS_REINDEX_MODE=sync` for atomic indexing or `async` with a matching running
+worker. `index` always uses the ordinary file snapshot engine for Markdown. Configure
+`PROSPECTA_EMBED_MODEL` and the same provider settings as the native service for indexing.
 
 **`POST /retain`** writes a note that no host view holds (the chunk-only write path of
 `docs/schema.md`; no model is called). `source` is the key and is required:

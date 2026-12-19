@@ -31,6 +31,9 @@ typedef struct prospecta_embed_config {
 
 typedef struct prospecta_embed_client prospecta_embed_client_t;
 
+/* Caller owns the client. Success with NULL means embedding is disabled. */
+bool prospecta_embed_from_env(prospecta_embed_client_t **out);
+
 /* Host-only URL and credential, response bytes owned by caller. */
 char *prospecta_provider_post(const char *url, const char *key, const char *body,
                              long timeout, long *status, size_t *length);

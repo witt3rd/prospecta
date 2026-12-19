@@ -144,6 +144,15 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     return .builder (DocIndex.process ⟨b,source,toString rev,none⟩)
   | "docs.get" => return .docs (← Documents.decode .get bank (body ()))
   | "docs.put" => return .docs (← Documents.decode .put bank (body ()))
+  | "docs.sync" =>
+    let obj := body ()
+    let .bool preview := get obj "dry_run" | throw "dry_run required"
+    let .obj _ := get obj "metadata" | throw "metadata required"
+    let .arr _ := get obj "tags" | throw "tags required"
+    unless isNull (get obj "expected_rev") do throw "sync determines expected_rev"
+    let req ← Documents.decode .put bank obj
+    let _ ← validateBank req.bank
+    return .builder (Documents.sync req preview)
   | "docs.list" => return .docs (← Documents.decode .list bank (body ()))
   | "docs.history" => return .docs (← Documents.decode .history bank (body ()))
   | "schema.discover" => return .builder Migrations.discover

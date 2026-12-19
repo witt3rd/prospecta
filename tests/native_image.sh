@@ -31,4 +31,19 @@ count=$(docker exec "$pg" psql -U postgres -Atc 'SELECT count(*) FROM prospecta_
 [[ $count == "$(git ls-files 'db/migrations/*.sql' | wc -l)" && $count -gt 0 ]]
 docker exec "$web" prospecta-cli migrate --json | jq -e --argjson n "$count" \
     '.ok and (.applied == []) and (.skipped == [range(1; $n+1)])'
-echo "native image: healthy, $count migrations applied and replayed without Python"
+docker exec "$pg" psql -U postgres -v ON_ERROR_STOP=1 -c "INSERT INTO banks(bank_id,embedding_dim) VALUES ('trial',3)"
+for text in copper amber; do
+    docker exec "$web" bash -ec 'printf %s "$1" > /tmp/guide.md; prospecta-cli --bank trial sync-docs /tmp/guide.md --json' _ "$text" |
+        jq -e '.errors == 0 and (.created + .updated == 1)'
+done
+# Recover the earlier revision over the server API, not via the CLI that wrote it.
+docker exec -i "$web" bash -es <<'SH' | jq -e '.doc.rev == 1 and .doc.content == "copper"'
+body='{"source":"guide.md","bank":"trial","rev":1}'
+exec 3<>/dev/tcp/127.0.0.1/8080
+printf 'POST /docs/get HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" >&3
+read -r _ code _ <&3
+[[ $code == 200 ]]
+while IFS= read -r line <&3 && [[ $line != $'\r' ]]; do :; done
+cat <&3
+SH
+echo "native image: healthy, $count migrations replayed, prior revision recovered without Python"

@@ -156,8 +156,8 @@ prospecta create-bank --id alice --embedding-dim 1536 [--profile task_domain|liv
 prospecta set-profile [--profile ...] [--profile-config JSON]
 prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
 prospecta retain "content..." --source X --tags a,b      # or "@path/to/file"
-prospecta index ./corpus                 # walk a directory; chunk + embed
-prospecta sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
+prospecta-cli index ./corpus                 # walk a directory; chunk + embed
+prospecta-cli sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
 prospecta search "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
 prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
 prospecta feedback --document-id UUID --signal used|harmful|superseded|... [--context JSON]
