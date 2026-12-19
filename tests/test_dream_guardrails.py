@@ -17,7 +17,6 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from prospecta.cli.__main__ import _build_parser, main as cli_main
 from prospecta.dream import (
     NoteSnapshot,
     cluster_near_duplicates,
@@ -105,23 +104,6 @@ def _guardrail_state() -> dict:
 
 
 class TestDreamGuardrails(unittest.TestCase):
-    def test_cli_parser_defaults_and_flags(self):
-        parser = _build_parser()
-        args_default = parser.parse_args(["dream"])
-        self.assertFalse(args_default.include_superseded)
-        self.assertTrue(args_default.include_harmful)
-
-        args_inc_sup = parser.parse_args(["dream", "--include-superseded"])
-        self.assertTrue(args_inc_sup.include_superseded)
-        self.assertTrue(args_inc_sup.include_harmful)
-
-        args_no_harm = parser.parse_args(["dream", "--no-include-harmful"])
-        self.assertFalse(args_no_harm.include_superseded)
-        self.assertFalse(args_no_harm.include_harmful)
-
-        args_explicit_harm = parser.parse_args(["dream", "--include-harmful"])
-        self.assertTrue(args_explicit_harm.include_harmful)
-
     def test_cluster_and_plan_guardrails(self):
         active = NoteSnapshot(
             bank_id="b",
@@ -214,40 +196,6 @@ class TestDreamGuardrails(unittest.TestCase):
         self.assertEqual(s_no_harm["harmful_excluded"], 2)
         self.assertEqual(s_no_harm["clusters_found"], 0)
         self.assertEqual(s_no_harm["total_proposals"], 0)
-
-    def test_cli_dream_json_and_text_summary_counts(self):
-        state = _guardrail_state()
-        mem = _FakeMemory(state, bank_id="harbour-notes")
-
-        buf_json = io.StringIO()
-        with patch("prospecta.cli._common.make_memory", return_value=mem):
-            with redirect_stdout(buf_json):
-                rc = cli_main(["dream", "--include-superseded", "--no-include-harmful", "--json"])
-        self.assertEqual(rc, 0)
-        payload = json.loads(buf_json.getvalue())
-        self.assertTrue(payload["include_superseded"])
-        self.assertFalse(payload["include_harmful"])
-        self.assertEqual(payload["summary"]["notes_scanned"], 4)
-        self.assertEqual(payload["summary"]["notes_active"], 3)
-        self.assertEqual(payload["summary"]["notes_superseded"], 1)
-        self.assertEqual(payload["summary"]["notes_harmful"], 2)
-        self.assertEqual(payload["summary"]["superseded_excluded"], 0)
-        self.assertEqual(payload["summary"]["harmful_excluded"], 2)
-        self.assertEqual(payload["summary"]["clusters_found"], 1)
-
-        buf_txt = io.StringIO()
-        with patch("prospecta.cli._common.make_memory", return_value=mem):
-            with redirect_stdout(buf_txt):
-                rc2 = cli_main(["dream", "--no-include-harmful"])
-        self.assertEqual(rc2, 0)
-        out = buf_txt.getvalue()
-        self.assertIn("notes=4", out)
-        self.assertIn("active=3", out)
-        self.assertIn("superseded=1", out)
-        self.assertIn("harmful=2", out)
-        self.assertIn("excluded_superseded=1", out)
-        self.assertIn("excluded_harmful=2", out)
-
 
 if __name__ == "__main__":
     unittest.main()

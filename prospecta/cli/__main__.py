@@ -1,9 +1,4 @@
-"""Entry point for the `prospecta` CLI.
-
-T15 — full surface: migrate, search, retain,
-config, sweep. Each subcommand is its own module; this dispatcher only
-wires argparse and routes args.command to the right handler.
-"""
+"""Legacy commands awaiting native cutover."""
 from __future__ import annotations
 
 import argparse
@@ -54,9 +49,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Max seconds to wait for docker compose healthcheck (default: 60)",
     )
 
-    # ---- migrate (T3) ---------------------------------------------------
-    sub.add_parser("migrate", help="Apply pending database migrations")
-
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(
         "migrate-bank",
@@ -75,23 +67,6 @@ def _build_parser() -> argparse.ArgumentParser:
     mb.add_argument("--batch-size", type=int, default=128)
     mb.add_argument("--max-documents", type=int, default=None)
 
-    # ---- search (T15) ---------------------------------------------------
-    sr = sub.add_parser("search", help="Search: Stage 1 (hybrid_chunk) + Stage 2")
-    sr.add_argument("query")
-    sr.add_argument("--limit", type=int, default=10)
-    sr.add_argument("--rrf-k", type=int, default=60)
-    sr.add_argument("--depth", choices=("standard", "deep"), default=None,
-                    help="Recall depth = rerank pool cut: standard 0.15, deep 0.05 "
-                         "(default: the bank's recall_config.depth, else standard)")
-    sr.add_argument(
-        "--include-superseded",
-        action="store_true",
-        help="Include notes marked superseded (default: excluded)",
-    )
-    sr.add_argument(
-        "--json", action="store_true", help="Emit JSON (else pretty output)"
-    )
-
     # ---- eval (design 8.10) --------------------------------------------
     ev = sub.add_parser(
         "eval", help="Score recall on a questions.md file; ablate Stage 2; cost and latency per stage")
@@ -107,13 +82,6 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="Recall depth = rerank pool cut: standard 0.15, deep 0.05 "
                          "(default: the bank's recall_config.depth, else standard)")
 
-    # ---- retain (T15) ---------------------------------------------------
-    rt = sub.add_parser("retain", help="Write a note (chunks, no model call)")
-    rt.add_argument("content", help="Body content, or @path/to/file")
-    rt.add_argument("--source", default=None)
-    rt.add_argument("--path", default=None, type=Path)
-    rt.add_argument("--tags", default=None, help="Comma-separated tags")
-
     # ---- import ---------------------------------------------------------
     im = sub.add_parser("import", help="Import memories from another system")
     im_sub = im.add_subparsers(dest="import_kind", required=True)
@@ -126,73 +94,6 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="Import every Hindsight bank into a same-named prospecta bank")
     hs.add_argument("--batch", type=int, default=1000, help="Rows per batch (default 1000)")
     hs.add_argument("--json", action="store_true", help="Emit report as JSON")
-
-    # ---- health ---------------------------------------------------------
-    sub.add_parser("health", help="Check database + embedder; non-zero if down")
-
-    # ---- config (T15) ---------------------------------------------------
-    sub.add_parser("config", help="Print loaded config (redacted)")
-
-    # ---- dream (PROSPECTA-P0 Slice 3) ----------------------------------
-    dr = sub.add_parser(
-        "dream",
-        help="Offline dreaming/consolidation pass (dry-run by default)",
-    )
-    dr.add_argument(
-        "--apply",
-        action="store_true",
-        help="Apply eligible proposals (default: dry-run only; lived_experience never auto-retires)",
-    )
-    dr.add_argument(
-        "--target-bank",
-        default=None,
-        help="Target bank for promote_from_staging proposals",
-    )
-    dr.add_argument(
-        "--cosine-threshold",
-        type=float,
-        default=0.90,
-        help="pgvector cosine threshold for near-duplicate clustering (default: 0.90)",
-    )
-    dr.add_argument(
-        "--jaccard-threshold",
-        type=float,
-        default=0.85,
-        help="exact_tsv Jaccard threshold for near-duplicate clustering (default: 0.85)",
-    )
-    dr.add_argument(
-        "--promote-used-min",
-        type=int,
-        default=1,
-        help="Minimum `used` count for promote_from_staging proposals (default: 1)",
-    )
-    dr.add_argument(
-        "--limit",
-        type=int,
-        default=500,
-        help="Max notes to scan (default: 500)",
-    )
-    dr.add_argument(
-        "--include-superseded",
-        action="store_true",
-        help="Include notes already marked superseded (default: excluded)",
-    )
-    dr.add_argument(
-        "--include-harmful",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include harmful notes for retirement/clustering (default: true; use --no-include-harmful to exclude)",
-    )
-    dr.add_argument(
-        "--as-of-date",
-        default=None,
-        help="Reference date (ISO YYYY-MM-DD) for windowed/retention passes (default: today)",
-    )
-    dr.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit full DreamReport as JSON",
-    )
 
     # ---- sweep (T15) ----------------------------------------------------
     sw = sub.add_parser("sweep", help="Run sweeper")
@@ -228,33 +129,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         from prospecta.cli.init import cmd_init
         return cmd_init(args)
-    if args.command == "migrate":
-        from prospecta.cli import migrate as migrate_cmd
-        return migrate_cmd.run(args)
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)
-    if args.command == "search":
-        from prospecta.cli.search import cmd_search
-        return cmd_search(args)
     if args.command == "eval":
         from prospecta.cli.evaluate import cmd_eval
         return cmd_eval(args)
-    if args.command == "retain":
-        from prospecta.cli.retain import cmd_retain
-        return cmd_retain(args)
     if args.command == "import":
         from prospecta.cli.import_ import cmd_import
         return cmd_import(args)
-    if args.command == "health":
-        from prospecta.cli.health import cmd_health
-        return cmd_health(args)
-    if args.command == "config":
-        from prospecta.cli.config import cmd_config
-        return cmd_config(args)
-    if args.command == "dream":
-        from prospecta.cli.dream import cmd_dream
-        return cmd_dream(args)
     if args.command == "sweep":
         from prospecta.cli.sweep import cmd_sweep
         return cmd_sweep(args)

@@ -5,7 +5,7 @@ description: Writing notes into a Prospecta bank. Use when deciding what to reta
 
 # retain
 
-`Memory.retain(content, source=..., tags=..., metadata=...)` and `prospecta retain` write one note. The
+`Memory.retain(content, source=..., tags=..., metadata=...)` and `prospecta-cli retain --local` write one note. The
 reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics"; the code is
 `prospecta/_retain.py`.
 

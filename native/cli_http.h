@@ -106,79 +106,15 @@ const char *prospecta_cli_http_status_str(prospecta_cli_http_status_t status);
 const char *prospecta_cli_http_error_detail(const prospecta_cli_http_response_t *res);
 
 /**
- * Map an HTTP status code (e.g. 400/403/404/409/5xx) and client status to a
- * prospecta CLI exit code:
- *   - 0 on PROSPECTA_CLI_HTTP_OK
- *   - 3 on 403 / 404 / 409 (permission / missing bank or doc / conflict)
- *   - 4 on 400 / 422 (invalid argument / validation error)
- *   - 2 on transport, timeout, 5xx, or other error
- */
-int prospecta_cli_http_exit_code(const prospecta_cli_http_response_t *res);
-
-/* =========================================================================
- * Arg / File / URL / Output Helpers
- * ========================================================================= */
-
-/**
  * Return `getenv(name)` if non-NULL and non-empty, else `def_val`.
  */
 const char *prospecta_cli_env_or_default(const char *name, const char *def_val);
-
-/**
- * Parse a signed 64-bit integer within `[min_val, max_val]`.
- */
-bool prospecta_cli_parse_i64(const char *s, int64_t min_val, int64_t max_val, int64_t *out);
-
-/**
- * Parse a finite double within `[min_val, max_val]`.
- */
-bool prospecta_cli_parse_f64(const char *s, double min_val, double max_val, double *out);
 
 /**
  * URL-encode `s` (RFC 3986 unreserved characters kept literal) into a newly
  * allocated NUL-terminated string (caller must free()). Returns NULL on OOM/NULL.
  */
 char *prospecta_cli_url_encode(const char *s);
-
-/**
- * Read a whole file into a newly allocated NUL-terminated buffer (caller must free()).
- * If `out_len` is non-NULL, stores the byte length. Returns NULL on I/O error or OOM.
- */
-char *prospecta_cli_read_file(const char *path, size_t *out_len);
-
-/**
- * Resolve a `retain` content argument: if `arg` starts with '@', read the file
- * at `arg + 1`; otherwise duplicate `arg`. Returns NULL on error/OOM.
- */
-char *prospecta_cli_resolve_content_arg(const char *arg, size_t *out_len);
-
-/**
- * Append a comma-separated tag list (e.g. "a, b , c") as a JSON array `[...]`
- * into `sb`. Empty tokens are skipped. Returns false on OOM.
- */
-bool prospecta_cli_append_tags_json(jmin_sb_t *sb, const char *csv_tags);
-
-/**
- * Redact password in a postgres:// / postgresql:// URL into a newly allocated
- * string (caller must free()): `postgres://user:secret@host/db` ->
- * `postgres://user:****@host/db`. If `url` is NULL or empty, returns `"(unset)"`.
- */
-char *prospecta_cli_redact_url(const char *url);
-
-/**
- * Pretty-print a `POST /lookup` search response to `out`.
- */
-void prospecta_cli_print_search_results(FILE *out, const jmin_val_t *json_root);
-
-/**
- * Pretty-print a `POST /dream` response to `out`.
- */
-void prospecta_cli_print_dream_report(FILE *out, const jmin_val_t *json_root);
-
-/**
- * Print a `jmin_val_t` as indented JSON (2-space indent) to `out`.
- */
-bool prospecta_cli_print_json_pretty(FILE *out, const jmin_val_t *val);
 
 #ifdef __cplusplus
 }

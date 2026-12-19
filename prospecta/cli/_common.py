@@ -8,11 +8,9 @@ Tests monkeypatch make_memory to inject pre-built Memory fixtures.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse, urlunparse
 
 if TYPE_CHECKING:
     from prospecta.memory import Memory
@@ -164,72 +162,6 @@ def _resolve_embedder(dimensions: int | None = None):
 # ---------------------------------------------------------------------------
 # Redaction
 # ---------------------------------------------------------------------------
-
-def redact_database_url(url: str | None) -> str:
-    """Redact password in a postgres URL.
-
-    postgres://user:password@host/db → postgres://user:****@host/db
-    """
-    if not url:
-        return "(unset)"
-    try:
-        parsed = urlparse(url)
-        if parsed.password:
-            # Reconstruct netloc with redacted password
-            new_netloc = parsed.username or ""
-            new_netloc += ":****"
-            new_netloc += f"@{parsed.hostname}"
-            if parsed.port:
-                new_netloc += f":{parsed.port}"
-            return urlunparse(parsed._replace(netloc=new_netloc))
-        return url
-    except Exception:
-        return url
-
-
-# ---------------------------------------------------------------------------
-# Pretty printers
-# ---------------------------------------------------------------------------
-
-def pretty_print_recalled(results) -> None:
-    """Pretty-print a list[RecalledMemory] for `prospecta search` output.
-
-    P5: full content, no truncation.
-    """
-    if not results:
-        print("(no results)")
-        return
-    for i, r in enumerate(results, start=1):
-        scores = r.scores or {}
-        score_parts = []
-        for k in ("rrf", "rerank"):
-            v = scores.get(k)
-            if v is not None:
-                score_parts.append(f"{k}={v:.4f}")
-        score_str = " ".join(score_parts) or f"score={r.score:.4f}"
-        print(f"--- [{i}] {score_str}  source={r.source}")
-        print(r.content)
-        print()
-
-
-def recalled_to_json(results) -> str:
-    """Serialize list[RecalledMemory] to JSON."""
-    payload = []
-    for r in results:
-        payload.append(
-            {
-                "content": r.content,
-                "original_chunk": r.original_chunk,
-                "source": r.source,
-                "score": r.score,
-                "scores": dict(r.scores or {}),
-                "metadata": dict(r.metadata or {}),
-                "bank_id": r.bank_id,
-                "document_id": r.document_id,
-            }
-        )
-    return json.dumps(payload, indent=2, default=str)
-
 
 def pretty_print_sweep_result(result) -> None:
     """Pretty-print a single SweepResult."""

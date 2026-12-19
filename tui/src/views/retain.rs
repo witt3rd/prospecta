@@ -1,7 +1,7 @@
-//! Retain form — manual write path via shell-out to `prospecta retain`.
+//! Retain form — manual write path via shell-out to `prospecta-cli retain --local`.
 //!
 //! A modal overlay (opened from the search tab with `R`) with three text
-//! fields and a submit action. On submit the app shells out to the Python
+//! fields and a submit action. On submit the app shells out to the native
 //! CLI; this view renders the honest outcome — the document UUID on success
 //! or the verbatim CLI stderr on failure. It never fabricates success.
 
@@ -209,7 +209,7 @@ fn render_status(frame: &mut Frame, area: Rect, state: &RetainState) {
         ),
         RetainStatus::Running => (
             " result · running ",
-            "shelling out to `prospecta retain`…".to_string(),
+            "shelling out to `prospecta-cli retain --local`…".to_string(),
             theme::accent(),
         ),
         RetainStatus::Ok(id) => (

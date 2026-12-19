@@ -5,7 +5,7 @@ description: Direct search (Mode 2A) and question answering (Mode 2B), and the t
 
 # search-and-ask
 
-`Memory.search` / `recall`, `prospecta search` and `POST /lookup {"questions": [...]}` are Mode 2A: Stage 1 +
+`Memory.search` / `recall`, `prospecta-cli search --local` and `POST /lookup {"questions": [...]}` are Mode 2A: Stage 1 +
 Stage 2, no gate, no writer. `Memory.ask` is Mode 2B. Mode 1 ([`recall`](../recall/SKILL.md)) runs the same
 two stages once per search. Design: [`docs/postgres-hybrid.md`](../../docs/postgres-hybrid.md); settings:
 [`docs/recall-stages.md`](../../docs/recall-stages.md); numbers: [`docs/limits.md`](../../docs/limits.md).
@@ -27,7 +27,7 @@ Three retrievers over the chunks in **one statement**, each with its own reserve
 into the top 50 (RRF, weights 0.45 / 0.25 / 0.30), each hit with an `exact_snippet` (`ts_headline`). The date
 window, `excluded_sources`, scope and the `superseded` filter (`include_superseded=False` by default) are
 pushed into **every** retriever before its slots are cut. Notes marked `verification_status = 'superseded'`
-in `note_accounting` stay out unless `include_superseded=True` (`--include-superseded` on `prospecta search`,
+in `note_accounting` stay out unless `include_superseded=True` (`--include-superseded` on `prospecta-cli search --local`,
 `"include_superseded": true` on `POST /lookup`).
 *Why reserved slots:* in pure RRF a note that is first in exact search but missing from the semantic list
 loses to a mediocre note that is 15th in both, so an exact hit could never reach the reranker; the

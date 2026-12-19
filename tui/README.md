@@ -14,7 +14,7 @@ bank browsing, document drill-down, manual retain, and lexical search.
 
 **v0.1.** Five tabs, all four feature axes live (manage · use · search ·
 observability). Read paths go direct via `sqlx` (compile-time-checked against
-the schema); the retain write path shells out to the Python `prospecta` CLI so
+the schema); the retain write path shells out to the compiled `prospecta-cli` so
 the write path stays library-owned. The schema is the
 contract; the TUI never mutates it.
 
@@ -26,7 +26,7 @@ clean checkout:
 ```bash
 # From the repo root, in a sibling shell — stand up the substrate:
 docker compose up -d
-prospecta migrate
+prospecta-cli migrate
 prospecta-cli create-bank --local --id default --embedding-dim 32
 
 # In tui/:
@@ -68,7 +68,7 @@ what `cargo build` needs; builds offline via the committed `.sqlx/` cache.
 | 2 | **docs** | Documents in a bank → `Enter` descends into a document's `memory_items` (its chunks; an older bank may also hold question items) |
 | 3 | **events** | Live tail across the five event tables (retain, recall, formulate, llm_calls, sweep passes); `Enter` on a recall/retain row opens the full **thread** (the preceding formulate event — then recall, synthesis and the llm_calls of the ±10 s window; or retain → document → items → the `index_text` call: both only in rows written before those calls were removed) |
 | 4 | **dashboard** | Per-bank 24h health: substrate counts, retain/recall rates, latency, the `parse_fallback` signal of the removed formulate path (empty on a new database), per-purpose llm_calls, and the **sweep status** panel (latest pass per corpus, ok/error/running + age) |
-| 5 | **search** | Free-text over the two stemmed lexical columns — `content_tsv` (the item's `content`: the chunk text, or the question of an older bank's question item) and `body_tsv` (the source chunk). Each hit is labelled `both` / `question` / `body`; for a chunk item the two are the same text, so it is `both`. This is **not** Stage 1: no embedding, no exact retriever, no rerank. Use `prospecta search` for the production path. `R` opens the **retain** form |
+| 5 | **search** | Free-text over the two stemmed lexical columns — `content_tsv` (the item's `content`: the chunk text, or the question of an older bank's question item) and `body_tsv` (the source chunk). Each hit is labelled `both` / `question` / `body`; for a chunk item the two are the same text, so it is `both`. This is **not** Stage 1: no embedding, no exact retriever, no rerank. Use `prospecta-cli search --local` for the production path. `R` opens the **retain** form |
 
 ## Keybindings
 
@@ -85,7 +85,7 @@ what `cargo build` needs; builds offline via the committed `.sqlx/` cache.
 | **search tab** — type + `Enter` | run search; `Esc` toggles edit / browse |
 | **search tab** — `R` | open the retain form |
 | **retain form** — `Tab`/`↑↓` | move between fields |
-| **retain form** — `Ctrl-S` | submit (shell-out to `prospecta retain`) |
+| **retain form** — `Ctrl-S` | submit (shell-out to `prospecta-cli retain --local`) |
 | **retain form** — `Esc` | cancel |
 | `?` | toggle the keybinding help overlay |
 | `q` / `Ctrl-C` | quit |
@@ -94,20 +94,11 @@ Color output honors `NO_COLOR`.
 
 ## Manual retain (the write path)
 
-The retain form shells out to the Python `prospecta retain` CLI. Connection +
-embedder env inherit from the TUI; only the bank is pinned per-form. Two
-variables configure the invocation so the same binary works in dev and
-deployed:
-
-- `PROSPECTA_CLI` — command prefix (default `prospecta`; e.g.
-  `PROSPECTA_CLI="uv run prospecta"` when running against a co-located checkout)
-- `PROSPECTA_CLI_CWD` — working directory for the child (lets `uv run` resolve
-  the project)
-
-`retain` makes no model call, so a fully **offline, keyless** retain needs only
-`PROSPECTA_EMBEDDER=sentence-transformers` (see the library README's
-"Offline / keyless retain" section). The form writes the note as chunks, like
-every other write.
+The form invokes `prospecta-cli --bank ID retain --local --stdin`. It supplies the database
+selected by the TUI via the child environment and sends the note on standard input. Neither
+note text nor database credentials are put on the child command line. Set the native embedding
+endpoint and model as in the root quickstart. Set `PROSPECTA_CLI` to override the executable
+(default `prospecta-cli` on PATH) and `PROSPECTA_CLI_CWD` for a different working directory.
 
 The form reports the honest CLI outcome: the document UUID on success, or the
 verbatim CLI error on failure. It never fabricates success.
@@ -130,8 +121,8 @@ prospecta-tui --dump-retain "default:some content" # retain shell-out
 ## Architecture
 
 Read paths via `sqlx` direct against Postgres, checked against the live schema
-at compile time (`docs/schema.md`). Write paths (retain) shell out to the Python
-`prospecta` CLI — keeps the write path owned by the library. The schema is the
+at compile time (`docs/schema.md`). Write paths (retain) shell out to the compiled
+`prospecta-cli` — keeps the write path owned by the library. The schema is the
 contract; the TUI does not introduce schema changes. If a query needs schema it
 doesn't have, that's a coordination issue against the library, not a TUI-side
 migration.

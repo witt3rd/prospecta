@@ -354,7 +354,7 @@ async fn main() -> Result<()> {
             source: Some("dump-retain-verifier".to_string()),
             tags: None,
         };
-        let out = prospecta_tui::shell::retain(&args)
+        let out = prospecta_tui::shell::retain(&args, &cli.database_url)
             .await
             .wrap_err("retain shell-out")?;
         println!(
@@ -378,7 +378,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    let result = run_tui(pool, redacted).await;
+    let result = run_tui(pool, redacted, cli.database_url).await;
     // Always restore the terminal on the way out, even on error.
     let _ = restore_terminal();
     result
@@ -395,14 +395,14 @@ fn truncate_dump(s: &str, max: usize) -> String {
     }
 }
 
-async fn run_tui(pool: sqlx::PgPool, redacted_url: String) -> Result<()> {
+async fn run_tui(pool: sqlx::PgPool, redacted_url: String, database_url: String) -> Result<()> {
     enable_raw_mode().wrap_err("enable raw mode")?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).wrap_err("enter alt screen")?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).wrap_err("init ratatui terminal")?;
 
-    let mut app = app::App::new(pool, redacted_url).await;
+    let mut app = app::App::new(pool, redacted_url, database_url).await;
     let res = app.run(&mut terminal).await;
 
     // Best-effort terminal restoration; surface app error if present.

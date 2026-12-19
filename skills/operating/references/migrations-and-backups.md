@@ -27,8 +27,8 @@ verified one. `prospecta backup` / `restore` are the plain-SQL variant (`docs/ba
 2. Back up (above). Check free disk against the pre-flight (about the current size of `memory_items`
    plus the new column).
 3. Stop every gateway and service that touches `memory_items`.
-4. `prospecta migrate` by hand. The rewrite holds `ACCESS EXCLUSIVE` first, then the GIN index builds
-   concurrently with no lock. An interrupted index build is repaired by running `prospecta migrate` again.
+4. `prospecta-cli migrate` by hand. The rewrite holds `ACCESS EXCLUSIVE` first, then the GIN index builds
+   concurrently with no lock. An interrupted index build is repaired by running `prospecta-cli migrate` again.
 5. Verify (`attgenerated = 's'`, the index valid and ready, no NULL `exact_tsv`), then start the gateways.
 
 Rollback of the migration: drop the index and the column, delete version 20 from `prospecta_schema_version`

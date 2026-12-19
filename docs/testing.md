@@ -32,7 +32,9 @@ the native CLI against that database. It never takes a database URL from the cal
 
 `bash scripts/build_cli.sh && bash tests/native_files.sh` checks bank creation, profile changes, feedback, scoped accounting, `sync-docs` and `index`
 against disposable pgvector with an offline loopback embedding fixture. It needs Bash, Docker,
-PostgreSQL client tools, jq and socat. It never uses a configured database or provider.
+PostgreSQL client tools, jq and socat. To include the TUI write path, build it with
+`cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
+path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
 ## Read-only document integrity check
 

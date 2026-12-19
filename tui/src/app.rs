@@ -43,6 +43,7 @@ impl Tab {
 pub struct App {
     pool: PgPool,
     redacted_url: String,
+    database_url: String,
     tab: Tab,
 
     // Banks view state
@@ -90,10 +91,11 @@ const DOCS_PAGE_LIMIT: i64 = 200;
 const DASHBOARD_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 impl App {
-    pub async fn new(pool: PgPool, redacted_url: String) -> Self {
+    pub async fn new(pool: PgPool, redacted_url: String, database_url: String) -> Self {
         let mut app = Self {
             pool,
             redacted_url,
+            database_url,
             tab: Tab::Banks,
             banks: Vec::new(),
             banks_error: None,
@@ -434,7 +436,7 @@ impl App {
             tags: opt(&self.retain_state.tags),
         };
 
-        match crate::shell::retain(&args).await {
+        match crate::shell::retain(&args, &self.database_url).await {
             Ok(out) if out.ok => {
                 let id = out
                     .document_id
@@ -1064,8 +1066,8 @@ fn stderr_tail(stderr: &str, code: Option<i32>) -> String {
         return last.clone();
     }
     match code {
-        Some(c) => format!("prospecta retain exited with code {c}"),
-        None => "prospecta retain failed (no output)".to_string(),
+        Some(c) => format!("prospecta-cli retain exited with code {c}"),
+        None => "prospecta-cli retain failed (no output)".to_string(),
     }
 }
 
@@ -1116,8 +1118,8 @@ litellm: could not pre-load bedrock-runtime response stream shape";
     fn stderr_tail_falls_back_to_code_when_empty() {
         assert_eq!(
             stderr_tail("Batches: 50%\n", Some(3)),
-            "prospecta retain exited with code 3"
+            "prospecta-cli retain exited with code 3"
         );
-        assert_eq!(stderr_tail("", None), "prospecta retain failed (no output)");
+        assert_eq!(stderr_tail("", None), "prospecta-cli retain failed (no output)");
     }
 }

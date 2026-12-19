@@ -1,22 +1,7 @@
-//! Shell-out to the Python `prospecta` CLI for write paths.
-//!
-//! Read paths go direct via sqlx. Write paths (retain) shell out to the
-//! library CLI so the LLM-in-the-loop work and the spine stay Python-owned —
-//! the schema is the contract, the CLI is the writer (handoff decision 3).
-//!
-//! Invocation is configurable so the same binary works in dev (co-located
-//! repo, `uv run prospecta` from the library root) and in a deployed setup
-//! (`prospecta` on PATH):
-//!   - `PROSPECTA_CLI`     — whitespace-split command prefix; default
-//!                           `prospecta`. e.g. `PROSPECTA_CLI="uv run prospecta"`.
-//!   - `PROSPECTA_CLI_CWD` — working dir for the child (lets `uv run` resolve
-//!                           the project); default: inherit the TUI's cwd.
-//!
-//! Connection + embedder env (DATABASE_URL, PROSPECTA_EMBEDDER,
-//! PROSPECTA_EMBED_MODEL) inherit from the TUI's own environment, so the CLI
-//! retains into the same substrate the TUI is inspecting. Only PROSPECTA_BANK
-//! is overridden per-call to pin the form's selected bank.
-
+//! Retain through the compiled engine CLI. Send the note on stdin so that
+//! arbitrary text is neither a flag, a file reference nor part of argv.
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Inputs for a single retain shell-out.
@@ -42,19 +27,19 @@ pub struct RetainOutcome {
 }
 
 /// Resolve the CLI command prefix from `PROSPECTA_CLI` (whitespace-split),
-/// defaulting to a bare `prospecta` on PATH.
+/// defaulting to a bare `prospecta-cli` on PATH.
 fn cli_prefix() -> Vec<String> {
     std::env::var("PROSPECTA_CLI")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.split_whitespace().map(String::from).collect::<Vec<_>>())
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| vec!["prospecta".to_string()])
+        .unwrap_or_else(|| vec!["prospecta-cli".to_string()])
 }
 
-/// Shell out to `prospecta retain`. Returns the real child outcome — caller
+/// Shell out to `prospecta-cli retain --local`. Returns the real child outcome — caller
 /// renders success (document_id) or the verbatim stderr on failure.
-pub async fn retain(args: &RetainArgs) -> std::io::Result<RetainOutcome> {
+pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<RetainOutcome> {
     let prefix = cli_prefix();
     let (program, base) = prefix
         .split_first()
@@ -62,7 +47,8 @@ pub async fn retain(args: &RetainArgs) -> std::io::Result<RetainOutcome> {
 
     let mut cmd = Command::new(program);
     cmd.args(base);
-    cmd.arg("retain").arg(&args.content);
+    cmd.args(["--bank", &args.bank_id, "retain", "--local", "--stdin"]);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     if let Some(s) = &args.source {
         if !s.trim().is_empty() {
@@ -75,8 +61,8 @@ pub async fn retain(args: &RetainArgs) -> std::io::Result<RetainOutcome> {
         }
     }
 
-    // Pin the form's bank; connection + embedder env inherit from the TUI.
-    cmd.env("PROSPECTA_BANK", &args.bank_id);
+    // Honor --database-url even if the parent has a different DATABASE_URL.
+    cmd.env("DATABASE_URL", database_url);
 
     if let Ok(dir) = std::env::var("PROSPECTA_CLI_CWD") {
         if !dir.trim().is_empty() {
@@ -84,26 +70,36 @@ pub async fn retain(args: &RetainArgs) -> std::io::Result<RetainOutcome> {
         }
     }
 
-    let out = cmd.output().await?;
+    let mut child = cmd.spawn()?;
+    let mut input = child.stdin.take().expect("piped stdin");
+    let (sent, output) = tokio::join!(
+        async move { input.write_all(args.content.as_bytes()).await },
+        child.wait_with_output()
+    );
+    let out = output?;
+    if out.status.success() {
+        sent?;
+    }
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let ok = out.status.success();
+    let success = out.status.success();
 
     // On success the CLI prints the document UUID as its stdout. Take the last
     // non-empty stdout line (progress bars / warnings go to stderr).
-    let document_id = if ok {
+    let document_id = if success {
         stdout
             .lines()
             .rev()
             .map(str::trim)
             .find(|l| !l.is_empty())
-            .map(String::from)
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .map(|id| id.to_string())
     } else {
         None
     };
 
     Ok(RetainOutcome {
-        ok,
+        ok: success && document_id.is_some(),
         document_id,
         stdout,
         stderr,

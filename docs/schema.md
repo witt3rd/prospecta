@@ -39,14 +39,14 @@ files and orders them numerically. Duplicate versions are refused before applyin
 [Schema.lean](../spec/ProspectaSpec/Engine/Schema.lean) checks shared-schema privileges,
 rolls back a write probe and qualifies shared version reads to avoid falling through to public.
 
-`prospecta migrate` applies the numbered SQL
+`prospecta-cli migrate` applies the numbered SQL
 files in order, once each, recording them in `prospecta_schema_version`. Concurrent runners
 serialise on one advisory lock. Hand-written SQL, no ORM; a migration is additive unless it
 says otherwise (only `0020` rewrites a table).
 
 Three migrations have a second half that cannot run inside a transaction
 (`CREATE INDEX CONCURRENTLY`); `run_migrations` does it right after the commit and on every
-later run, so re-running `prospecta migrate` repairs an interrupted build: `0004` (backfill of
+later run, so re-running `prospecta-cli migrate` repairs an interrupted build: `0004` (backfill of
 `kind`, the `(bank_id, kind)` index and the per-bank chunk HNSW index), `0005` (the
 `created_on` / `person` indexes) and `0020` (the `exact_tsv` GIN index). (`0018`, the keyword
 index, had one too; it is no longer built.) `0020` also has a placeholder,

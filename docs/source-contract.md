@@ -17,7 +17,7 @@ extension is installed).
 
 - `run_migrations` creates the schema when missing (an existing one is left alone).
 - A configuration check runs before any start (`Memory(...)`, migrations,
-  `prospecta health`, the service): the schema must exist, the role needs
+  `prospecta-cli health`, the service): the schema must exist, the role needs
   USAGE and CREATE on it, a probe `CREATE TABLE`/`INSERT` (rolled back) must
   succeed, and `vector` must be installed. Otherwise it raises `SchemaError`
   and nothing starts.
@@ -226,13 +226,26 @@ A configured `DATABASE_URL` alone does not change the transport. There is no aut
 
 Invalid arguments exit 4, forbidden/missing/conflicting resources exit 3, and operational errors exit 2.
 
+**Native memory commands.** Use `prospecta-cli --bank ID` before each command. Omit
+`--local` to use the configured HTTP service. Both paths return the engine envelope with
+`--json`, not the retired Python CLI's flattened result list.
+
+- `retain --local (CONTENT|@FILE|--stdin) [--source ID] [--path FILE] [--tags a,b] [--create]`.
+  Use `--stdin` for literal text including a leading `@` or `--`. Without an explicit source,
+  use `--path`, the input filename, or a content-derived identity. `--path` creates a local
+  copy after success, never overwriting an existing file.
+- `search --local QUERY [--depth standard|deep] [--limit N] [--include-superseded]`.
+  The engine uses fixed RRF k=60; other `--rrf-k` values are refused.
+- `dream --local [--apply] [--target-bank ID] [--as-of-date DATE] [--limit N] [--promote-used-min N]`
+  also accepts `--cosine-threshold`, `--jaccard-threshold`, `--include-superseded` and
+  `--no-include-harmful`. It previews by default. Only `--apply` requests changes.
+
+`prospecta-cli health`, `config` and `migrate` are local operations, without `--local`.
+
 **Remaining legacy commands:**
 
 - `prospecta migrate-bank --source-bank <bank> [--target-bank <bank>] ...` (validates both source and resolved target bank IDs via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict`, `PermissionError`, or unknown bank, and `2` on unexpected errors)
-- `prospecta --bank <bank> retain <content> [--source ...] [--path ...] [--tags ...]` (exits `4` on invalid inputs / `ValueError`, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
-- `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging`, and `2` on unexpected errors)
 - `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging` or unknown bank `ValueError`, and `2` on unexpected errors)
-- `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]` (exits `4` on invalid inputs/arguments, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
 
 **Native filesystem commands:**
 

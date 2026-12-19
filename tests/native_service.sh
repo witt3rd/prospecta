@@ -24,7 +24,7 @@ for op in sync-docs index; do
     grep -Fq DATABASE_URL "$work/out"
 done
 
-for op in create-bank set-profile feedback stats; do
+for op in create-bank set-profile feedback stats retain search dream; do
     [[ $(env -i "$cli" --help) == *"$op"* ]]
     [[ $(env -i "$cli" "$op" --help) == *'--local'* ]]
 done
@@ -34,6 +34,16 @@ invalid() {
     env -i "$cli" "$@" >"$work/out" 2>&1 || rc=$?
     [[ $rc == 4 ]]
 }
+invalid search text --depth shallow
+invalid search text --mode semantic
+invalid search text --limit 0
+invalid dream --promote-used-min 0
+invalid dream --as-of-date 2026-02-29
+invalid dream --target-bank prospecta
+invalid dream --jaccard-threshold 1.01
+invalid dream --include-harmful --no-include-harmful
+invalid retain text --index-text obsolete
+invalid retain text --stdin
 invalid create-bank --local --id 'bad bank' --embedding-dim 3
 invalid create-bank --id trial --embedding-dim 3 --profile bogus
 invalid create-bank --id trial --embedding-dim 3 --profile-config '[]'
@@ -48,6 +58,10 @@ invalid feedback --document-id bad --signal recalled
 invalid feedback --document-id 11111111-2222-3333-4444-555555555555 --signal bogus
 invalid feedback --document-id 11111111-2222-3333-4444-555555555555 --signal harmful --context '[]'
 
+for url in 'postgresql://example:private-marker@localhost/db?password=private-marker' 'host=localhost password=private-marker'; do
+    report=$(env -i DATABASE_URL="$url" PROSPECTA_SERVICE_URL='https://localhost/private-marker?token=private-marker' "$cli" config)
+    [[ $report != *private-marker* ]]
+done
 help=$("$server" --help)
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* ]]
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]

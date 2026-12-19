@@ -108,4 +108,30 @@ run --bank other stats --local --accounting --json | jq -e '.accounting.notes_tr
 run stats --local --bank-only --accounting > "$work/report"
 grep -q 'files/intro.md' "$work/report"
 grep -q 'harmful_feedback' "$work/report"
-echo 'native files: sync, history, indexing, bank profiles, feedback and scoped counters passed'
+with_embed() { env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
+    PROSPECTA_EMBED_MODEL=fixture "$cli" --bank trial "$@"; }
+with_embed health --json | jq -e '.ok and .bank_dim==3 and .embed_dim==3'
+run create-bank --local --id mismatch --embedding-dim 4
+expect_exit 1 with_embed --bank mismatch health --json
+jq -e '.database_ok and (.embedder_ok|not) and .embed_dim==null and .bank_dim==4' "$work/out"
+printf 'Amber lantern' > "$work/note"
+with_embed retain --local "@$work/note" --source lantern --path "$work/copy" --tags amber,light --json |
+    jq -e '.status=="created"'
+cmp "$work/note" "$work/copy"
+with_embed retain --local 'Copper lantern' --source lantern --path "$work/copy" --json | jq -e '.status=="replaced"'
+cmp "$work/note" "$work/copy"
+with_embed search --local lantern --depth deep --json | jq -e '.results[0].results | any(.source=="lantern" and .content=="Copper lantern")'
+expect_exit 3 with_embed --bank other search --local lantern
+run dream --local --json --no-include-harmful --include-superseded --as-of-date 2026-04-15 \
+    --cosine-threshold 0.9 --jaccard-threshold 0.85 --promote-used-min 2 --limit 120 |
+    jq -e '.dry_run and .bank_id=="trial" and .summary.applied_total==0'
+[[ $(sql 'SELECT count(*) FROM recall_feedback') == 7 ]]
+printf '@literal\n--help\n' | with_embed retain --local --stdin --source literal --json | jq -e '.status=="created"'
+[[ $(sql "SELECT original_text FROM documents WHERE source='literal'") == $'@literal\n--help' ]]
+if [[ -n ${PROSPECTA_TEST_TUI:-} ]]; then
+    env -i PATH="$PATH" PROSPECTA_CLI="$cli" DATABASE_URL=unused PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
+        PROSPECTA_EMBED_MODEL=fixture "$PROSPECTA_TEST_TUI" --database-url "$url" --dump-retain 'trial:@unreadable.md' > "$work/tui"
+    grep -q 'ok=true' "$work/tui"
+    [[ $(sql "SELECT original_text FROM documents WHERE source='dump-retain-verifier'") == '@unreadable.md' ]]
+fi
+echo 'native engine: file sync, profiles, accounting, health, retain, search and dream passed'

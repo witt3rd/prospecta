@@ -1,5 +1,5 @@
 module
-public import ProspectaCli.Bank
+public import ProspectaCli.Memory
 
 /-! Local client only. Paths come from argv, never from the command dispatcher.
     One file snapshot at a time; the engine, not this client, owns persistence. -/
@@ -97,8 +97,19 @@ def send (invoke : Invoke) (o : Options) (path : FilePath) (rel : String) : IO V
     return .obj (("path",.str path.toString) :: ("source",.str source) :: fields.filter (·.1 != "source"))
   catch _ => return item "error"
 
-def run (invoke : Invoke) (bank : String) (args : Array String) (connected : Bool) : IO UInt32 := do
+def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 := do
+  let connected := !env[0]!.isEmpty
   let cmd := args[0]!
+  if cmd == "config" || cmd == "health" then
+    if args.contains "--help" || args.contains "-h" then IO.println s!"Usage: prospecta-cli {cmd}"; return 0
+    if cmd == "config" then
+      unless args.size == 1 do return 2
+      MemoryCli.config bank env
+      return 0
+    unless args.toList.tail.all (· == "--json") do return 2
+    return ← MemoryCli.health invoke bank env[1]! (args.contains "--json")
+  if ["retain","search","dream"].contains cmd then
+    return ← MemoryCli.run invoke bank cmd args.toList.tail connected
   unless cmd == "index" || cmd == "sync-docs" do
     return ← BankCli.run invoke bank cmd args.toList.tail connected
   if args.contains "--help" then
@@ -137,7 +148,7 @@ end
 opaque invokeHost (host : USize) (op body : @& String) : IO (Nat × String)
 
 @[export prospecta_cli_run]
-public def files (host : USize) (bank : String) (args : Array String) (connected : Bool) : IO UInt32 :=
-  run (invokeHost host) bank args connected
+public def client (host : USize) (bank : String) (args env : Array String) : IO UInt32 :=
+  run (invokeHost host) bank args env
 
 end ProspectaSpec.LocalCli

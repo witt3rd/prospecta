@@ -1,10 +1,9 @@
 """F4/F6/F10/F14: embedder dimensions, health mismatch, accounted LLM contract."""
 from __future__ import annotations
 
-import argparse
 
 from prospecta._llmutil import accepts_model, llm_call_record, llm_text
-from prospecta.cli import _common, health
+from prospecta.cli import _common
 from prospecta.stages import LLMResult
 
 
@@ -38,18 +37,6 @@ def test_default_embedder_is_large_1536(monkeypatch):
     assert got["model"] == "openai/text-embedding-3-large" and got["dimensions"] == 1536
     make_default_embedder(dimensions=3072)(["x"])
     assert got["dimensions"] == 3072
-
-
-def test_health_dim_mismatch_is_down(monkeypatch, capsys):
-    monkeypatch.setattr(health, "_check_db", lambda url: "ok")
-    monkeypatch.setattr(health, "_bank_dim", lambda args: 1536)
-    monkeypatch.setattr(health, "_check_embedder", lambda d=None: ("litellm", 3072))
-    args = argparse.Namespace(database_url="x", bank="b")
-    assert health.cmd_health(args) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("PROSPECTA DOWN:") and "3072" in out and "1536" in out
-    monkeypatch.setattr(health, "_check_embedder", lambda d=None: ("litellm", 1536))
-    assert health.cmd_health(args) == 0
 
 
 def test_stage_kwargs_need_key(monkeypatch):

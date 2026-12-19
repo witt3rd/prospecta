@@ -18,6 +18,6 @@ live database (a 495,368-chunk bank beside two banks of 11,746 and 78,831 chunks
 
 `create_bank` builds the bank's two GIN indexes after its HNSW index (`CREATE INDEX CONCURRENTLY`, so writes are
 never blocked); `run_migrations` builds any that are missing and rebuilds an invalid leftover, so a bank created
-by raw SQL, or before this change, is covered by the next `prospecta migrate`. The shared GIN indexes stay: a bank
+by raw SQL, or before this change, is covered by the next `prospecta-cli migrate`. The shared GIN indexes stay: a bank
 without its own indexes still searches, slower in proportion to the other banks' size. Dropping a bank leaves its
 indexes to be dropped by hand, like its HNSW index.

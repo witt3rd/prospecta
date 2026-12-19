@@ -4,6 +4,7 @@ public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Files
 public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Stats
+public import ProspectaSpec.Engine.Health
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
 public import ProspectaSpec.Engine.DocIndex
@@ -119,6 +120,9 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   match op with
   | "feedback.record" => return .ledger bank (← Ledger.record bank (body ()))
   | "accounting.summary" => return .ledger bank (← Ledger.summary (body ()))
+  | "health" =>
+    let schema ← optionalText (body ()) "schema"
+    return .builder (Health.run (← validateBank bank) (schema.filter (!·.isEmpty)))
   | "notes.retain" => return .retain (← Notes.decode (body ()) bank false)
   | "notes.expand" => return .expand (← Expansion.decode (body ()) bank)
   | "notes.ask" => return .lookup (← Search.decode (← Search.alias (body ()) true) bank true)

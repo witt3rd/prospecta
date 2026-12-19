@@ -21,7 +21,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 | | mode | entry points | what runs |
 |---|---|---|---|
 | **Mode 1** | automatic recall for a chat message or a task brief | `Memory.expand_and_recall`, `Memory.recall_for_task`, `POST /lookup {"task": ...}` | Optional Stage 0 gate (chat only) → query writer expands the prompt into N structured searches (`query`, verbatim `terms`, date window) → Stage 1 + Stage 2 in parallel → one merged, cited block inside a 7 s deadline |
-| **Mode 2A** | direct lookup: keywords, phrases, filters | `Memory.search`, `Memory.recall`, `prospecta search`, `POST /lookup {"questions": ...}` | Stage 1 + Stage 2, no gate, no writer |
+| **Mode 2A** | direct lookup: keywords, phrases, filters | `Memory.search`, `Memory.recall`, `prospecta-cli search --local`, `POST /lookup {"questions": ...}` | Stage 1 + Stage 2, no gate, no writer |
 | **Mode 2B** | a question answered from memory | `Memory.ask` | Stage 1 + Stage 2, optional Stage 3 sufficiency check, then an answer with `[n]` citations tied to `[source \| date] "verbatim snippet"` |
 
 ## Status & Requirements
@@ -36,59 +36,53 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 
 ## Install
 
+Build on Linux with the Lean version in `spec/lean-toolchain`, a C23 compiler, libpq and
+libcurl development headers. The native commands do not require Python. From the repository root:
+
 ```bash
-pip install prospecta                       # the library and the CLI (this also installs litellm)
-
-# Capable defaults via LiteLLM (any provider it supports)
-pip install 'prospecta[defaults]'
-
-# Or single-provider minimal-deps embedders
-pip install 'prospecta[embedder]'                      # local sentence-transformers, no API key
-                                                       # (embed-sentence-transformers is a backward-compatible alias)
-pip install 'prospecta[embed-openai]'                  # direct OpenAI HTTP
-pip install 'prospecta[embed-openai-compatible]'       # infinity-emb, vLLM, etc.
+bash scripts/build_core.sh
+bash scripts/build_cli.sh
+bash scripts/build_serve.sh
+export PATH="$PWD/native/build:$PATH"
 ```
 
-The library code imports no provider SDK; `prospecta.defaults` and `prospecta.embed.*` do (`PRINCIPLES.md`, P3, P17).
+Alternatively `docker build -t prospecta-service .` packages both executables and the SQL
+migrations. Use `--entrypoint prospecta-cli` to run the client instead of the service.
 
 ## Quickstart
 
-Three commands from `pip install` to the first useful recall, once the environment is set (run from a checkout that has the bundled `docker-compose.yml`; `.env.example` has the two database variables):
+For a **new** local database, set `POSTGRES_PASSWORD` and the matching `DATABASE_URL`
+(see `.env.example`). Configure an OpenAI-compatible embedding endpoint and model; use the
+provider's key from the environment if required. The example assumes a 1536-dimensional
+`text-embedding-3-small` endpoint. Do not change an existing bank's embedding space.
 
 ```bash
-export OPENAI_API_KEY="sk-..."
-export POSTGRES_PASSWORD=changeme
-export DATABASE_URL="postgresql://prospecta:changeme@localhost:5432/prospecta"
-prospecta init                    # docker compose up + migrate + create the default bank
-prospecta retain "Kelly was born March 4th 1990" --source kelly.md
-prospecta search "Kelly birthday"
+docker compose up -d --wait
+export PROSPECTA_EMBED_MODEL=text-embedding-3-small
+export PROSPECTA_EMBED_BASE_URL=https://api.openai.com/v1
+prospecta-cli migrate
+prospecta-cli create-bank --local --id prospecta --embedding-dim 1536
+prospecta-cli retain --local "The beacon uses copper" --source beacon.md
+prospecta-cli search --local "beacon material"
 ```
 
-`prospecta init` is idempotent — re-runs detect already-up containers, already-applied migrations, and the already-created default bank. For a database you already have, `prospecta init --no-substrate` with its `DATABASE_URL`; when sharing a Postgres database, set `PROSPECTA_SCHEMA` (e.g. `PROSPECTA_SCHEMA=prospecta`) to scope Prospecta tables to their own schema. `docs/deployment.md` covers Docker, a local Postgres, Neon and Azure.
+These calls run the engine directly. Omit `--local` on retain and search to use
+`prospecta-serve` over HTTP. See `docs/deployment.md` for shared databases and provider setup.
 
 ### Offline / keyless retain
 
-The CLI embedder is selectable via `PROSPECTA_EMBEDDER`. `retain` makes no model call, so the write path needs **no API key** with local sentence-transformers embeddings:
-
-```bash
-pip install 'prospecta[embedder]'
-prospecta-cli create-bank --local --id local --embedding-dim 384   # all-MiniLM-L6-v2 is 384-dim
-PROSPECTA_EMBEDDER=sentence-transformers \
-PROSPECTA_BANK=local \
-prospecta retain "Kelly was born March 4th 1990" --source kelly.md
-```
-
-`PROSPECTA_EMBEDDER` accepts `default`/`litellm` (the LiteLLM multi-provider default) or `sentence-transformers`/`st` (offline). `PROSPECTA_EMBED_MODEL` selects the model id (sentence-transformers default `all-MiniLM-L6-v2`).
-
-**One default embedder:** the LiteLLM default is `openai/text-embedding-3-large` cut to **1536** dimensions, also what `migrate-bank` writes and the width of new banks. The CLI reads the bank's `embedding_dim` and embeds queries at that width (`PROSPECTA_EMBED_DIM` overrides); `prospecta health` prints `PROSPECTA DOWN` if the embedder's width differs from the bank's. A bank's `embedding_dim` is fixed at creation and must match the embedder's output dimensionality: a sentence-transformers bank is **not** interchangeable with an OpenAI (1536-dim) bank.
-
-With `OPENROUTER_API_KEY` set the CLI also builds the Stage 2 rerank transport, the decision model (Jev, System One) and the accounted LLM that writes the `ask` answer. `PROSPECTA_JEV=off` opts out of Jev.
+Point `PROSPECTA_EMBED_BASE_URL` at a local compatible `/v1` endpoint, set
+`PROSPECTA_EMBED_MODEL` to its model name, and use a separate bank with the matching width.
+Unset cloud provider keys for a keyless endpoint. Retain embeds verbatim chunks without a
+chat model. The native CLI does not load Python embedding plugins. Reranking is separately
+configured; absent a reranker, the engine keeps Stage 1 order and reports the fallback.
 
 **Note dates:** every retained note gets `documents.created_on`: its own date (frontmatter `created` / `created_on` / `date`, or the `metadata=` kwarg), else today's date in the zone named by `PROSPECTA_TIMEZONE` (an IANA name such as `America/Los_Angeles`; UTC when unset).
 
 ### Health check
 
-`prospecta health` probes the database (`DATABASE_URL`) and the configured embedder (including that `sentence_transformers` imports when selected). It prints one line and exits 0 with `PROSPECTA OK: ...` (naming the embedder probed), or exits 1 with `PROSPECTA DOWN: ...`.
+`prospecta-cli health [--json]` probes PostgreSQL and the embedding endpoint. An existing
+bank is probed at its stored width. The command exits 0 on success and 1 when unavailable.
 
 ---
 
@@ -149,24 +143,28 @@ Other entry points:
 
 ## The CLI
 
+`prospecta-cli` is the native client. Commands still shown with `prospecta` alone are
+legacy Python tools awaiting cutover; installing the Python package does not install the
+native client. Set global options before the command and `--local` after it.
+
 ```bash
 prospecta init                           # docker compose up + migrate + create the default bank
-prospecta migrate                        # apply pending migrations (0001–0026)
+prospecta-cli migrate                        # apply pending migrations
 prospecta-cli create-bank --local --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
 prospecta-cli set-profile --local [--profile ...] [--profile-config JSON]
 prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
-prospecta retain "content..." --source X --tags a,b      # or "@path/to/file"
+prospecta-cli retain --local "content..." --source X --tags a,b      # or "@path/to/file" or --stdin
 prospecta-cli index ./corpus                 # walk a directory; chunk + embed
 prospecta-cli sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
-prospecta search "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
+prospecta-cli search --local "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
 prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
 prospecta-cli feedback --local --document-id UUID --signal used|harmful|superseded|... [--context JSON]
-prospecta dream [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
+prospecta-cli dream --local [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
 prospecta import hindsight postgres://...   # docs/import-hindsight.md
 prospecta sweep ./corpus --watch         # background sweeper for filesystem drift
 prospecta-cli stats --local [--bank-only] [--accounting] [--json]
-prospecta health                         # database + embedder; non-zero if down
-prospecta config                         # show loaded config (passwords redacted)
+prospecta-cli health                         # database + embedder; non-zero if down
+prospecta-cli config                         # show loaded config (passwords redacted)
 prospecta backup FILE / restore FILE     # docs/backup-restore.md
 ```
 

@@ -23,7 +23,6 @@ from contextlib import contextmanager, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from prospecta.cli.__main__ import _build_parser, main as cli_main
 from prospecta.dream import (
     DEFAULT_PROMOTE_USED_MIN,
     NoteSnapshot,
@@ -467,28 +466,6 @@ class TestDreamEngine(unittest.TestCase):
         self.assertFalse(p.applied)
         self.assertEqual(p.blocked_reason, "lived_experience_protected")
         self.assertEqual(state["feedback"], [])
-
-    def test_cli_dream_parser_and_dry_run_default(self):
-        parser = _build_parser()
-        args_default = parser.parse_args(["dream"])
-        self.assertFalse(args_default.apply)
-        self.assertEqual(args_default.cosine_threshold, 0.90)
-        self.assertEqual(args_default.jaccard_threshold, 0.85)
-
-        state = _sample_state()
-        mem = _FakeMemory(state, bank_id="harbour-notes")
-        buf = io.StringIO()
-        with patch("prospecta.cli._common.make_memory", return_value=mem):
-            with redirect_stdout(buf):
-                rc = cli_main(["dream", "--json"])
-        self.assertEqual(rc, 0)
-        payload = json.loads(buf.getvalue())
-        self.assertTrue(payload["dry_run"])
-        self.assertEqual(payload["summary"]["applied_total"], 0)
-        self.assertEqual(mem._pool.last_conn.rollbacks, 1)
-        self.assertEqual(mem._pool.last_conn.commits, 0)
-
-
 
 if __name__ == "__main__":
     unittest.main()

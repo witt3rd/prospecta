@@ -7,7 +7,6 @@ tests fast.
 """
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -21,111 +20,9 @@ def test_cli_help(capsys):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     for sub in [
-        "migrate",
-        "search",
-        "retain",
-        "config",
         "sweep",
     ]:
         assert sub in out
-
-
-def test_cli_config_redacts_secrets(capsys, monkeypatch):
-    monkeypatch.setenv(
-        "DATABASE_URL", "postgres://alice:supersecret@localhost:5432/proddb"
-    )
-    from prospecta.cli.__main__ import main
-
-    rc = main(["config"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "supersecret" not in out
-    assert "alice" in out  # username NOT redacted
-    assert "****" in out or "***" in out
-
-
-def test_cli_config_no_database_url(capsys, monkeypatch):
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    from prospecta.cli.__main__ import main
-
-    rc = main(["config"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    # Should still print something (the active bank, etc.)
-    assert "bank" in out.lower()
-
-
-def test_cli_search(populated_corpus, capsys, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    monkeypatch.setattr(_common, "make_memory", lambda args: populated_corpus)
-    rc = main(["search", "Kelly"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "kelly" in out.lower()
-
-
-def test_cli_search_json(populated_corpus, capsys, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    monkeypatch.setattr(_common, "make_memory", lambda args: populated_corpus)
-    rc = main(["search", "Kelly", "--json"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    parsed = json.loads(out)
-    assert isinstance(parsed, list)
-    if parsed:
-        # Check shape
-        assert "content" in parsed[0]
-        assert "source" in parsed[0]
-        assert "scores" in parsed[0]
-
-
-def test_cli_retain(memory_with_bank_and_mock_llm, capsys, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    mem = memory_with_bank_and_mock_llm
-    monkeypatch.setattr(_common, "make_memory", lambda args: mem)
-    rc = main(
-        ["retain", "long content body", "--source", "test", "--tags", "foo,bar"]
-    )
-    assert rc == 0
-    out = capsys.readouterr().out.strip()
-    # Output should include the UUID (UUIDs are 36 chars w/ hyphens, 32 hex)
-    assert len(out) >= 32
-
-
-def test_cli_retain_calls_no_model(memory_with_bank_and_mock_llm, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    mem = memory_with_bank_and_mock_llm
-    monkeypatch.setattr(_common, "make_memory", lambda args: mem)
-    rc = main(["retain", "body", "--source", "t"])
-    assert rc == 0
-    assert mem._llm.calls == []  # type: ignore[attr-defined]
-
-
-def test_cli_retain_at_file(memory_with_bank_and_mock_llm, tmp_path, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    mem = memory_with_bank_and_mock_llm
-    monkeypatch.setattr(_common, "make_memory", lambda args: mem)
-    body_file = tmp_path / "body.txt"
-    body_file.write_text("loaded-from-disk")
-    rc = main(
-        [
-            "retain",
-            f"@{body_file}",
-            "--source",
-            "disk-test",
-        ]
-    )
-    assert rc == 0
 
 
 def test_cli_sweep_once(
@@ -140,28 +37,6 @@ def test_cli_sweep_once(
     assert rc == 0
     out = capsys.readouterr().out
     assert "files_indexed" in out or "indexed" in out.lower()
-
-
-def test_redact_database_url():
-    from prospecta.cli._common import redact_database_url
-
-    assert (
-        redact_database_url("postgres://alice:secret@localhost/db")
-        == "postgres://alice:****@localhost/db"
-    )
-    # No password — passthrough
-    assert (
-        redact_database_url("postgres://alice@localhost/db")
-        == "postgres://alice@localhost/db"
-    )
-    # None or empty
-    assert redact_database_url(None) == "(unset)"
-    assert redact_database_url("") == "(unset)"
-
-
-# ---------------------------------------------------------------------------
-# Embedder selection (PROSPECTA_EMBEDDER) — issue #2
-# ---------------------------------------------------------------------------
 
 
 def test_resolve_embedder_default_is_litellm(monkeypatch):
@@ -303,18 +178,8 @@ def test_make_memory_st_missing_extra_propagates_systemexit(monkeypatch):
     assert exc.value.code == 1
 
 
-def test_cli_search_and_eval_take_depth(populated_corpus, capsys, monkeypatch):
-    from prospecta.cli import _common
+def test_eval_rejects_invalid_depth():
     from prospecta.cli.__main__ import main
 
-    monkeypatch.setattr(_common, "make_memory", lambda args: populated_corpus)
-    seen = {}
-    real = populated_corpus.search
-    monkeypatch.setattr(populated_corpus, "search",
-                        lambda *a, **k: (seen.update(k) or real(*a, **k)))
-    assert main(["search", "Kelly", "--depth", "deep"]) == 0
-    assert seen["depth"] == "deep"
-    with pytest.raises(SystemExit):
-        main(["search", "Kelly", "--depth", "shallow"])
     with pytest.raises(SystemExit):
         main(["eval", "q.md", "--depth", "shallow"])

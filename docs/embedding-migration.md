@@ -24,7 +24,7 @@ scratch restore. Nothing proceeds without a verified dump. (`prospecta backup`
 ## 2. Rehearse on the scratch restore
 
 Point `DATABASE_URL` at the **scratch** database, apply additive migrations
-(`prospecta migrate`), then run the backfill below. Check the report and
+(`prospecta-cli migrate`), then run the backfill below. Check the report and
 counts. Only then repeat on live, in a window with writers paused.
 
 ## 3. Backfill

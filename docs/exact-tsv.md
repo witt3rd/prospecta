@@ -30,7 +30,7 @@ included), all under an **`ACCESS EXCLUSIVE` lock held for the whole rewrite (17
 commits.** Nothing can query the table while it runs, so on augur-v2 and forge-v2 the migration runs
 **with the gateways STOPPED, inside the restart window**, never against a serving gateway: a recall
 that arrives during the rewrite hangs until its request timeout. Every process that calls
-`run_migrations` with this release (`prospecta migrate`, `prospecta init`, `prospecta-serve`
+`run_migrations` with this release (`prospecta-cli migrate`, `prospecta init`, `prospecta-serve`
 at start-up) runs it, so a gateway must not start on this release before the migration has been run by
 hand, and the live window length is a **measurement on a copy** (pre-flight below), not an estimate.
 
@@ -113,7 +113,7 @@ numbers are carried to the go-live. Remove the scratch and the dump when done (t
    rewrite's `ACCESS EXCLUSIVE` lock makes every query wait) for the whole window. **No gateway or
    service starts on this release before step 3 has finished.**
 3. **Migrate by hand**, with the new release's CLI and the database URL in the environment:
-   `prospecta migrate`. It prints `Applied: [20]`. Expect the pre-flight's seconds: the rewrite first (the
+   `prospecta-cli migrate`. It prints `Applied: [20]`. Expect the pre-flight's seconds: the rewrite first (the
    lock), then the index build (no lock). Optionally `ANALYZE memory_items;` afterwards (autovacuum does
    it in due course; the Stage 1 plan does not depend on it).
 4. **Verify.**
@@ -126,7 +126,7 @@ numbers are carried to the go-live. Remove the scratch and the dump when done (t
    ```
    and one `the` question through Stage 1 (about 0.1 to 0.7 s, not seconds).
 5. **Start the gateways** on the new release (the end of the window).
-6. **Interrupted index build** (the migration was killed after the rewrite): run `prospecta migrate`
+6. **Interrupted index build** (the migration was killed after the rewrite): run `prospecta-cli migrate`
    again. It sees the invalid or missing index, drops the leftover and rebuilds it concurrently.
    The rewrite is never repeated: the migration is recorded as applied, and the column add is
    `IF NOT EXISTS`.
@@ -184,7 +184,7 @@ index, `memory_items_keyword_gin`, over the word rule of the `keyword` channel (
 text-search configuration, stemming off, plus path pieces split at slashes): the same rule
 `exact_tsv` is generated from (`Engine.Migrations.render`). The
 `keyword` channel and `prospecta keyword-index` were removed, and
-`prospecta migrate` no longer builds the index.
+`prospecta-cli migrate` no longer builds the index.
 
 - **A database that has it keeps it.** It is not dropped by any code. It costs disk and write time
   on every row written, shared by all banks of the database; the operator may drop it when

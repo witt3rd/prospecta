@@ -19,6 +19,9 @@ def usage (cmd : String) : String :=
   let options := match cmd with
     | "create-bank" => "--id ID --embedding-dim N [--embedding-model-id ID] [--mission TEXT] [--retain-mission TEXT] [--profile NAME] [--profile-config JSON]"
     | "set-profile" => "[--profile NAME] [--profile-config JSON]"
+    | "retain" => "(CONTENT|@FILE|--stdin) [--source ID] [--path FILE] [--tags a,b] [--create]"
+    | "search" => "QUERY [--limit N] [--depth standard|deep] [--include-superseded]"
+    | "dream" => "[--apply] [--target-bank ID] [--as-of-date DATE] [--limit N] [--promote-used-min N] [--cosine-threshold N] [--jaccard-threshold N] [--include-superseded] [--no-include-harmful]"
     | "feedback" => "--document-id UUID --signal SIGNAL [--context JSON]"
     | _ => "[--bank-only] [--accounting]"
   s!"Usage: prospecta-cli {cmd} {options} [--json] [--local]\n--local uses PostgreSQL directly; otherwise use the configured service."
@@ -27,9 +30,17 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
   let keys := match cmd with
     | "create-bank" => ["id","embedding-dim","embedding-model-id","mission","retain-mission","profile","profile-config"]
     | "set-profile" => ["profile","profile-config"]
+    | "retain" => ["source","tags","path"]
+    | "search" => ["limit","depth","rrf-k"]
+    | "dream" => ["target-bank","cosine-threshold","jaccard-threshold","limit","promote-used-min","as-of-date"]
     | "feedback" => ["document-id","signal","context"]
     | _ => []
-  let flags := ["local","json"] ++ if cmd == "stats" then ["bank-only","accounting"] else []
+  let flags := ["local","json"] ++ match cmd with
+    | "stats" => ["bank-only","accounting"]
+    | "retain" => ["create","stdin"]
+    | "search" => ["include-superseded"]
+    | "dream" => ["apply","include-superseded","include-harmful","no-include-harmful"]
+    | _ => []
   let mut result : List (String × Value) := []
   let mut pending : Option String := none
   for arg in args do
@@ -40,6 +51,11 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
         | "profile_config" | "context" => do
           let .ok (.obj kv) := parseFast arg.toUTF8 | throw s!"{key} must be a valid JSON object"
           pure (Value.obj kv)
+        | "rrf_k" =>
+          if arg != "60" then throw "the engine uses fixed RRF k=60" else pure (Files.num 60)
+        | "limit" | "promote_used_min" | "cosine_threshold" | "jaccard_threshold" => do
+          let .ok (.num n) := parseFast arg.toUTF8 | throw s!"invalid {key}"
+          pure (.num n)
         | "embedding_dim" => do
           let msg := "--embedding-dim must be an integer in 1..4096"
           let some n := arg.toNat? | throw msg
@@ -51,7 +67,10 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
         | _ => pure (.str arg)
       result := (key,value) :: result
     else
-      unless arg.startsWith "--" do throw "unexpected argument"
+      unless arg.startsWith "--" do
+        unless (cmd == "retain" || cmd == "search") && !result.any (·.1 == "input") do throw "unexpected argument"
+        result := ("input",.str arg) :: result
+        continue
       let flag := (arg.drop 2).toString
       let key := if flag == "id" then "bank_id" else flag.replace "-" "_"
       if result.any (·.1 == key) then throw s!"duplicate {arg}"
@@ -109,6 +128,9 @@ def showStats (v : Value) : IO Unit := do
       IO.println s!"review_candidates: {candidates.length}"
       for item in candidates do IO.println (jsonText item)
 
+def exitCode (status : Nat) : UInt32 :=
+  if [403,404,409].contains status then 3 else if [400,422].contains status then 4 else 2
+
 def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : Bool) : IO UInt32 := do
   if args.contains "--help" || args.contains "-h" then IO.println (usage cmd); return 0
   match plan bank cmd args with
@@ -119,7 +141,7 @@ def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : 
     let (status,raw) ← invoke req.op req.body
     unless 200 ≤ status && status < 300 do
       IO.eprintln s!"{cmd} failed: {raw}"
-      return if [403,404,409].contains status then 3 else if [400,422].contains status then 4 else 2
+      return exitCode status
     let .ok obj := parseFast raw.toUTF8 | IO.eprintln "invalid response"; return 2
     if req.json || cmd == "set-profile" then IO.println raw
     else if cmd == "create-bank" then

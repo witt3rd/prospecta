@@ -19,9 +19,10 @@ Postgres, Neon and Azure Database for PostgreSQL.
 
   A provider that ships an older pgvector cannot run Prospecta: Stage 1 needs 0.8
   (`ALTER EXTENSION vector UPDATE;` after the provider offers it).
-- **Python 3.11 or newer**, and an embedder: `pip install 'prospecta[defaults]'` (LiteLLM, any
-  provider), `'prospecta[embedder]'` (local sentence-transformers, no API key),
-  `'prospecta[embed-openai]'` or `'prospecta[embed-openai-compatible]'`.
+- **`prospecta-cli` and an embedding endpoint.** Use `PROSPECTA_EMBED_BASE_URL` and
+  `PROSPECTA_EMBED_MODEL` with an OpenAI-compatible embedding service. A local service
+  can be keyless; for a hosted endpoint configure its corresponding API key. Python
+  plugins are not loaded by the native binaries.
 - **`DATABASE_URL`**, and the role it names may `CREATE EXTENSION` (or the extension is already
   installed: in shared-database mode, `PROSPECTA_SCHEMA`, Prospecta never creates extensions,
   `docs/source-contract.md`).
@@ -29,45 +30,29 @@ Postgres, Neon and Azure Database for PostgreSQL.
 ### Choose the embedding width once
 
 A bank's `embedding_dim` is fixed when it is created and the embedder must produce exactly
-that width (`prospecta health` prints `PROSPECTA DOWN` if it does not).
+that width (`prospecta-cli health` prints `PROSPECTA DOWN` if it does not).
 
-| embedder | model | width |
-|---|---|---|
-| LiteLLM default (`prospecta[defaults]`) | `openai/text-embedding-3-large` cut to 1536 | 1536 |
-| `prospecta[embed-openai]` | `text-embedding-3-small` | 1536 |
-| `PROSPECTA_EMBEDDER=sentence-transformers` | `all-MiniLM-L6-v2` | 384 |
-
-`prospecta init` defaults to 1536 (`--embedding-dim` or `PROSPECTA_EMBEDDING_DIM` changes it).
+The native engine requests the stored dimension. Choose a model that supports it.
+Use a new bank for a different model even when the width is the same.
 
 ### Configure, migrate, create the bank
 
 ```bash
 export DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/prospecta'
-prospecta init --no-substrate --embedding-dim 1536     # migrate + create the default bank
-# or, step by step:
-prospecta migrate
+export PROSPECTA_BANK=mybank
+prospecta-cli migrate
 prospecta-cli create-bank --local --id mybank --embedding-dim 1536
 ```
 
-`prospecta init` without `--no-substrate` first brings up `docker-compose.yml` if it finds one
-(below).
-A bank created this way **runs the full architecture with no further configuration**: Stage 1
-`hybrid_chunk`, Stage 2 `cross_encoder`, no linker, no entity extraction
-(`prospecta/bank_defaults.py`; `docs/schema.md` for what is stored).
-
-What the models need on top of the database:
-
-| piece | needs | without it |
-|---|---|---|
-| write (`retain`, `index`) | the embedder only; no model call | n/a |
-| Stage 2 cross-encoder | `OPENROUTER_API_KEY` (the CLI builds the rerank transport from it) or `Memory(rerank_transport=...)` | the Stage 1 order stands; the recall records why |
-| Mode 1 writer and gate, Mode 2B `ask` | `Memory(llm=...)` / the CLI's LiteLLM LLM; the decision model needs `OPENROUTER_API_KEY` (`Memory(jev=...)`) | the writer falls back to one search with the prompt itself; no gate runs |
+`create-bank` stores hybrid retrieval and cross-encoder defaults. Set the provider URLs,
+models and keys separately (see [recall stages](recall-stages.md)). Without a reranker
+Stage 1 order stands. Retain requires embeddings but not chat inference.
 
 ### Smoke test
 
 ```bash
-prospecta retain "Kelly was born March 4th 1990" --source kelly.md
-prospecta search "Kelly birthday"
+prospecta-cli retain --local "Kelly was born March 4th 1990" --source kelly.md
+prospecta-cli search --local "Kelly birthday"
 ```
 
 Expected: one hit, `source` `kelly.md`, the note's chunk text unchanged. (A note retained
