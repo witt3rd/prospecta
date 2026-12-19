@@ -243,10 +243,3 @@ def pretty_print_sweep_result(result) -> None:
         print(f"  error_paths:")
         for path, err in result.error_paths:
             print(f"    {path}: {err}")
-
-
-def pretty_print_stats_table(stats: dict) -> None:
-    """Pretty-print a stats dict (key=value, one per line)."""
-    width = max((len(k) for k in stats), default=0)
-    for k, v in stats.items():
-        print(f"  {k.ljust(width)}  {v}")

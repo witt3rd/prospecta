@@ -30,7 +30,7 @@ The second check needs Docker, Git and jq. It starts a disposable pgvector datab
 isolated network, waits for the native health check, checks the migration ledger and replays
 the native CLI against that database. It never takes a database URL from the caller.
 
-`bash scripts/build_cli.sh && bash tests/native_files.sh` runs local `sync-docs` and `index`
+`bash scripts/build_cli.sh && bash tests/native_files.sh` checks bank creation, profile changes, feedback, scoped accounting, `sync-docs` and `index`
 against disposable pgvector with an offline loopback embedding fixture. It needs Bash, Docker,
 PostgreSQL client tools, jq and socat. It never uses a configured database or provider.
 

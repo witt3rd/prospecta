@@ -46,7 +46,7 @@ export DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/prospecta'
 prospecta init --no-substrate --embedding-dim 1536     # migrate + create the default bank
 # or, step by step:
 prospecta migrate
-prospecta create-bank --id mybank --embedding-dim 1536
+prospecta-cli create-bank --local --id mybank --embedding-dim 1536
 ```
 
 `prospecta init` without `--no-substrate` first brings up `docker-compose.yml` if it finds one

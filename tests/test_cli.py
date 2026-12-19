@@ -22,10 +22,8 @@ def test_cli_help(capsys):
     out = capsys.readouterr().out
     for sub in [
         "migrate",
-        "create-bank",
         "search",
         "retain",
-        "stats",
         "config",
         "sweep",
     ]:
@@ -128,18 +126,6 @@ def test_cli_retain_at_file(memory_with_bank_and_mock_llm, tmp_path, monkeypatch
         ]
     )
     assert rc == 0
-
-
-def test_cli_stats(populated_corpus, capsys, monkeypatch):
-    from prospecta.cli import _common
-    from prospecta.cli.__main__ import main
-
-    monkeypatch.setattr(_common, "make_memory", lambda args: populated_corpus)
-    rc = main(["stats"])
-    assert rc == 0
-    out = capsys.readouterr().out
-    for label in ["documents", "memory_items"]:
-        assert label in out.lower()
 
 
 def test_cli_sweep_once(

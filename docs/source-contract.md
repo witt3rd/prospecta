@@ -214,17 +214,28 @@ values via `validate_bank_id` (so an empty or invalid `bank_id` raises `ValueErr
 database call), and raising `ValueError` (`No such bank: ...`, rolling back the transaction) when
 the target bank does not exist.
 
-**CLI equivalents.** The `prospecta` CLI exposes the same bank-profile, dream, accounting, and
-superseded controls:
-- `prospecta create-bank --id <bank> --embedding-dim <dim> [--profile task_domain|lived_experience|staging] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id` and `--profile` via `validate_bank_profile`, rejecting an explicit empty `--profile ""` instead of defaulting to `task_domain`; exits `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict` or `PermissionError`, and `2` on unexpected errors)
+**Native bank commands.** Place global options such as `--bank`, `--database-url` and
+`--service-url` before the command. These commands use the HTTP service by default. Pass
+`--local` after the command to call the same compiled engine directly using PostgreSQL.
+A configured `DATABASE_URL` alone does not change the transport. There is no automatic fallback.
+
+- `prospecta-cli create-bank --local --id ID --embedding-dim N [--profile NAME] [--profile-config JSON]`
+- `prospecta-cli --bank ID set-profile --local [--profile NAME] [--profile-config JSON]` preserves omitted fields under lock and returns the effective configuration.
+- `prospecta-cli --bank ID feedback --local --document-id UUID --signal SIGNAL [--context JSON] [--json]` records the signal and projection atomically.
+- `prospecta-cli --bank ID stats --local [--bank-only] [--accounting] [--json]` reads six counters and optional accounting in one repeatable-read snapshot. **Without `--bank-only` this covers every bank**, even if `--bank` is set. With `--bank-only` the report includes the bank's profile, stored settings and effective settings. Remote `stats` retains the existing service views: bank list, selected profile (`--bank-only`) or selected bank accounting (`--accounting`).
+
+Invalid arguments exit 4, forbidden/missing/conflicting resources exit 3, and operational errors exit 2.
+
+**Remaining legacy commands:**
+
 - `prospecta migrate-bank --source-bank <bank> [--target-bank <bank>] ...` (validates both source and resolved target bank IDs via `validate_bank_id`, exiting `4` on invalid inputs / `ValueError`, `3` on `BankConfigConflict`, `PermissionError`, or unknown bank, and `2` on unexpected errors)
 - `prospecta --bank <bank> retain <content> [--source ...] [--path ...] [--tags ...]` (exits `4` on invalid inputs / `ValueError`, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
-- `prospecta --bank <bank> set-profile [--profile ...] [--profile-config '<json>']` (validates the bank ID via `validate_bank_id`, rejecting an explicit empty `--bank ""` instead of defaulting to `prospecta`; exits `4` on invalid inputs, `3` on `PermissionError`, and `2` on unexpected errors; prints JSON `{"bank_id", "profile", "profile_config", "effective_profile_config"}`)
 - `prospecta --bank <bank> search <query> [--include-superseded]` (excludes `superseded` notes unless set, and enforces `effective_profile_config['recall_allowed']`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging`, and `2` on unexpected errors)
 - `prospecta --bank <bank> eval ...` (enforces `effective_profile_config['recall_allowed']` via `Memory`, exiting `4` on `ValueError`, `3` on `PermissionError` for disallowed banks such as `staging` or unknown bank `ValueError`, and `2` on unexpected errors)
-- `prospecta --bank <bank> feedback --document-id <uuid> --signal <signal> [--context '<json>'] [--json]` (records a recall/verification feedback signal via `record_recall_feedback`; rejects an explicit empty `--bank ""` instead of defaulting to `prospecta`, exiting `3` on `PermissionError` or unknown bank/document, `4` on invalid inputs, and `2` on unexpected errors)
-- `prospecta --bank <bank> stats [--bank-only] [--accounting] [--json]` (validates the bank ID via `validate_bank_id`, rejecting an explicit empty `--bank ""` instead of defaulting to `prospecta`; exits `4` on invalid inputs, `3` on `ValueError` or `PermissionError` from `bank_profile`/`recall_accounting` or `prospecta.cli.bank.run_stats`, and `2` on unexpected errors; prints recall accounting totals, `by_status` counts, and evidence-gated `review_candidates` by delegating `--accounting` to `Memory.recall_accounting(bank_id=..., all_banks=not bank_only)`; `--bank-only` also includes `profile` and `effective_profile_config` in pretty output, and `--json` emits `{"bank", "bank_only", "counters", "profile"?, "profile_config"?, "effective_profile_config"?, "accounting"?}`; `prospecta.cli.bank.run_stats` likewise returns `bank_id`, `profile`, `profile_config`, and `effective_profile_config`)
 - `prospecta --bank <bank> dream [--apply] [--target-bank <bank>] [--cosine-threshold 0.90] [--jaccard-threshold 0.85] [--promote-used-min 1] [--limit 500] [--include-superseded] [--no-include-harmful] [--as-of-date YYYY-MM-DD] [--json]` (exits `4` on invalid inputs/arguments, `3` on `PermissionError` or unknown bank, and `2` on unexpected errors)
+
+**Native filesystem commands:**
+
 - `prospecta-cli [--bank ID] sync-docs PATH [--source-prefix PREFIX] [--ext md,txt|*] [--tags t1,t2] [--author NAME] [--message TEXT] [--dry-run] [--json]`
 - `prospecta-cli [--bank ID] index PATH [--source-prefix PREFIX] [--json]`
 

@@ -1,6 +1,6 @@
 """Entry point for the `prospecta` CLI.
 
-T15 — full surface: migrate, create-bank, search, retain, stats,
+T15 — full surface: migrate, search, retain,
 config, sweep. Each subcommand is its own module; this dispatcher only
 wires argparse and routes args.command to the right handler.
 """
@@ -56,44 +56,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # ---- migrate (T3) ---------------------------------------------------
     sub.add_parser("migrate", help="Apply pending database migrations")
-
-    # ---- create-bank (T4) -----------------------------------------------
-    cb = sub.add_parser(
-        "create-bank", help="Create a bank with given embedding dimensionality"
-    )
-    cb.add_argument("--id", required=True, help="Bank id")
-    cb.add_argument("--embedding-dim", type=int, required=True)
-    cb.add_argument("--embedding-model-id", default=None)
-    cb.add_argument("--mission", default=None)
-    cb.add_argument("--retain-mission", default=None)
-    cb.add_argument(
-        "--profile",
-        choices=("task_domain", "lived_experience", "staging"),
-        default="task_domain",
-        help="Bank profile (default: task_domain)",
-    )
-    cb.add_argument(
-        "--profile-config",
-        default=None,
-        help='Optional JSON object for profile_config (e.g. {"promote_to": "main"})',
-    )
-
-    # ---- set-profile ----------------------------------------------------
-    sp = sub.add_parser(
-        "set-profile",
-        help="Update a bank's profile and/or profile_config",
-    )
-    sp.add_argument(
-        "--profile",
-        choices=("task_domain", "lived_experience", "staging"),
-        default=None,
-        help="New bank profile (task_domain, lived_experience, staging)",
-    )
-    sp.add_argument(
-        "--profile-config",
-        default=None,
-        help='JSON object for profile_config (e.g. {"promote_to": "main"})',
-    )
 
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(
@@ -165,58 +127,11 @@ def _build_parser() -> argparse.ArgumentParser:
     hs.add_argument("--batch", type=int, default=1000, help="Rows per batch (default 1000)")
     hs.add_argument("--json", action="store_true", help="Emit report as JSON")
 
-    # ---- stats (T15) ----------------------------------------------------
-    st = sub.add_parser("stats", help="Show counters across substrate")
-    st.add_argument(
-        "--bank-only",
-        action="store_true",
-        help="Stats for active bank only",
-    )
-    st.add_argument(
-        "--accounting",
-        action="store_true",
-        help="Show recall accounting counters and evidence-gated review candidates",
-    )
-    st.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit JSON (else pretty output)",
-    )
-
     # ---- health ---------------------------------------------------------
     sub.add_parser("health", help="Check database + embedder; non-zero if down")
 
     # ---- config (T15) ---------------------------------------------------
     sub.add_parser("config", help="Print loaded config (redacted)")
-
-    # ---- feedback (PROSPECTA-P0) ---------------------------------------
-    from prospecta.db.queries import RECALL_FEEDBACK_SIGNALS
-
-    fb = sub.add_parser(
-        "feedback",
-        help="Record a recall/verification feedback signal for a document",
-    )
-    fb.add_argument(
-        "--document-id",
-        required=True,
-        help="Target document UUID",
-    )
-    fb.add_argument(
-        "--signal",
-        required=True,
-        choices=RECALL_FEEDBACK_SIGNALS,
-        help="Feedback signal (" + ", ".join(RECALL_FEEDBACK_SIGNALS) + ")",
-    )
-    fb.add_argument(
-        "--context",
-        default=None,
-        help='Optional JSON object for feedback context (e.g. {"reason": "stale"})',
-    )
-    fb.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit JSON (else pretty output)",
-    )
 
     # ---- dream (PROSPECTA-P0 Slice 3) ----------------------------------
     dr = sub.add_parser(
@@ -316,12 +231,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         from prospecta.cli import migrate as migrate_cmd
         return migrate_cmd.run(args)
-    if args.command == "create-bank":
-        from prospecta.cli.bank import run_create_bank
-        return run_create_bank(args)
-    if args.command == "set-profile":
-        from prospecta.cli.bank import run_set_profile
-        return run_set_profile(args)
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)
@@ -337,18 +246,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "import":
         from prospecta.cli.import_ import cmd_import
         return cmd_import(args)
-    if args.command == "stats":
-        from prospecta.cli.stats import cmd_stats
-        return cmd_stats(args)
     if args.command == "health":
         from prospecta.cli.health import cmd_health
         return cmd_health(args)
     if args.command == "config":
         from prospecta.cli.config import cmd_config
         return cmd_config(args)
-    if args.command == "feedback":
-        from prospecta.cli.bank import run_feedback
-        return run_feedback(args)
     if args.command == "dream":
         from prospecta.cli.dream import cmd_dream
         return cmd_dream(args)

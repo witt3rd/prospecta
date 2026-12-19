@@ -24,6 +24,30 @@ for op in sync-docs index; do
     grep -Fq DATABASE_URL "$work/out"
 done
 
+for op in create-bank set-profile feedback stats; do
+    [[ $(env -i "$cli" --help) == *"$op"* ]]
+    [[ $(env -i "$cli" "$op" --help) == *'--local'* ]]
+done
+# Check rejection before opening a database or contacting a service.
+invalid() {
+    local rc=0
+    env -i "$cli" "$@" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 4 ]]
+}
+invalid create-bank --local --id 'bad bank' --embedding-dim 3
+invalid create-bank --id trial --embedding-dim 3 --profile bogus
+invalid create-bank --id trial --embedding-dim 3 --profile-config '[]'
+invalid set-profile --profile-config 'not-json'
+invalid create-bank --id trial --embedding-dim 3 --mission --local
+invalid set-profile --profile-config '{"window":-1}'
+invalid set-profile --profile ''
+invalid --bank '' set-profile --profile staging
+invalid --bank '' stats --local --bank-only
+invalid --bank '  ' feedback --document-id 11111111-2222-3333-4444-555555555555 --signal used
+invalid feedback --document-id bad --signal recalled
+invalid feedback --document-id 11111111-2222-3333-4444-555555555555 --signal bogus
+invalid feedback --document-id 11111111-2222-3333-4444-555555555555 --signal harmful --context '[]'
+
 help=$("$server" --help)
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* ]]
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]

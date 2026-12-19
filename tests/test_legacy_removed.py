@@ -183,7 +183,7 @@ def test_the_cli_commands_and_options_of_removed_code_are_gone(argv):
 
 def test_the_cli_commands_that_stay_parse():
     for argv in (["retain", "x"], ["search", "x", "--limit", "3"], ["eval", "q.md", "--ablate"],
-                 ["migrate-bank", "--source-bank", "a"], ["create-bank", "--id", "a", "--embedding-dim", "8"]):
+                 ["migrate-bank", "--source-bank", "a"]):
         _build_parser().parse_args(argv)
 
 

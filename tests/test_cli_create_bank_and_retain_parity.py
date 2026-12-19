@@ -1,20 +1,4 @@
-"""Unit tests for `create-bank` and `retain` CLI error/exit-code parity.
-
-Covers:
-  - `prospecta.cli.bank.run_create_bank`:
-    - `BankConfigConflict` -> exit 3
-    - `PermissionError` -> exit 3
-    - `ValueError` -> exit 4
-    - unexpected `Exception` (e.g. `RuntimeError`) -> exit 2 with `create-bank failed:`
-    - `mem.close()` called in `finally` on all paths
-  - `prospecta.cli.retain.cmd_retain`:
-    - `PermissionError` -> exit 3
-    - `ValueError("No such ...")` -> exit 3
-    - `ValueError` (other validation) -> exit 4
-    - unexpected `Exception` (e.g. `RuntimeError`) -> exit 2 with `retain failed:`
-
-Uses unittest + invented examples only (pytest-compatible without Postgres).
-"""
+"""Retain exit codes."""
 from __future__ import annotations
 
 import argparse
@@ -60,55 +44,8 @@ def _ensure_cli_importable():
 _ensure_cli_importable()
 
 from prospecta.cli import _common  # noqa: E402
-from prospecta.cli import bank as cli_bank  # noqa: E402
 from prospecta.cli.__main__ import main  # noqa: E402
 from prospecta.cli.retain import cmd_retain  # noqa: E402
-from prospecta.memory import BankConfigConflict  # noqa: E402
-
-
-class TestCreateBankExitCodeParity(unittest.TestCase):
-    def test_create_bank_maps_conflict_permission_value_and_unexpected_errors(self):
-        cases = [
-            (BankConfigConflict("dim mismatch"), 3, "error: dim mismatch"),
-            (PermissionError("bank creation locked"), 3, "error: bank creation locked"),
-            (ValueError("invalid embedding_dim"), 4, "error: invalid embedding_dim"),
-            (RuntimeError("db down"), 2, "error: create-bank failed: db down"),
-        ]
-
-        for err, expected_rc, expected_err in cases:
-            opened = []
-
-            class _ErrMem:
-                def __init__(self, *, database_url, bank_id):
-                    self.closed = False
-                    opened.append(self)
-
-                def create_bank(self, bank_id, **kwargs):
-                    raise err
-
-                def close(self):
-                    self.closed = True
-
-            args = argparse.Namespace(
-                database_url="postgres://u:p@localhost/db",
-                id="harbour-notes",
-                embedding_dim=32,
-                embedding_model_id=None,
-                mission=None,
-                retain_mission=None,
-                profile="task_domain",
-                profile_config=None,
-            )
-            stderr = io.StringIO()
-            with (
-                patch.object(cli_bank, "_open_memory", side_effect=lambda **kw: _ErrMem(**kw)),
-                contextlib.redirect_stderr(stderr),
-            ):
-                rc = cli_bank.run_create_bank(args)
-
-            self.assertEqual(rc, expected_rc, f"expected rc={expected_rc} for {err!r}")
-            self.assertTrue(opened and opened[-1].closed)
-            self.assertIn(expected_err, stderr.getvalue())
 
 
 class TestRetainExitCodeParity(unittest.TestCase):

@@ -1,28 +1,4 @@
-"""Unit tests for profile/bank-id validation and exit-code parity in
-`create-bank`, `migrate-bank`, `feedback`, and `eval` CLI subcommands.
-
-Covers:
-  - `prospecta.cli.bank.run_create_bank`:
-    - empty `""` or invalid `--profile` rejected with exit code 4 before `_open_memory`
-    - omitted / `None` `--profile` still defaults to `DEFAULT_BANK_PROFILE` (`"task_domain"`)
-  - `prospecta.cli.bank.run_migrate_bank`:
-    - invalid `--source-bank` or `--target-bank` rejected with exit code 4 before `_open_memory`
-    - `BankConfigConflict` / `PermissionError` -> exit 3
-    - `ValueError("source bank ... does not exist")` / `"No such ..."` -> exit 3
-    - other `ValueError` (e.g. `target bank must differ`, `batch_size must be positive`) -> exit 4
-    - unexpected `Exception` (e.g. `RuntimeError`) -> exit 2
-    - `mem.close()` called in `finally` on all paths
-  - `prospecta.cli.bank.run_feedback`:
-    - `ValueError("No such bank: ...")` -> exit 3 (parity with `No such document ...`)
-    - other `ValueError` -> exit 4
-  - `prospecta.cli.evaluate.cmd_eval` and `main(["eval", ...])`:
-    - `ValueError` (e.g. invalid `depth`) -> exit 4 with `error: ...` (not `eval failed:`)
-    - `ValueError("No such bank: ...")` -> exit 3
-    - `PermissionError` -> exit 3
-    - unexpected `Exception` -> exit 2 with `eval failed:`
-
-Uses unittest + invented examples only (pytest-compatible without Postgres).
-"""
+"""Embedding migration and evaluation exit codes."""
 from __future__ import annotations
 
 import argparse
@@ -92,64 +68,6 @@ QUESTIONS_MD = """# Questions
 Where are the harbour lanterns stored?
 gold: harbour-lanterns.md
 """
-
-
-class TestCreateBankProfileValidation(unittest.TestCase):
-    def test_empty_and_invalid_profile_rejected_early_with_exit_4(self):
-        def _never_open(*a, **kw):
-            raise AssertionError("_open_memory should not be called on invalid profile")
-
-        for bad_profile in ("", "   ", "bogus_profile"):
-            args = argparse.Namespace(
-                database_url="postgres://u:p@localhost/db",
-                id="harbour-notes",
-                embedding_dim=32,
-                embedding_model_id=None,
-                mission=None,
-                retain_mission=None,
-                profile=bad_profile,
-                profile_config=None,
-            )
-            stderr = io.StringIO()
-            with (
-                patch.object(cli_bank, "_open_memory", side_effect=_never_open),
-                contextlib.redirect_stderr(stderr),
-            ):
-                rc = cli_bank.run_create_bank(args)
-            self.assertEqual(rc, 4, f"expected rc=4 for profile={bad_profile!r}")
-            self.assertIn("Invalid bank profile", stderr.getvalue())
-
-    def test_none_profile_still_defaults_to_task_domain(self):
-        calls = []
-
-        class _FakeMem:
-            def __init__(self, *, database_url, bank_id):
-                self.closed = False
-
-            def create_bank(self, bank_id, **kwargs):
-                calls.append((bank_id, kwargs))
-
-            def close(self):
-                self.closed = True
-
-        args = argparse.Namespace(
-            database_url="postgres://u:p@localhost/db",
-            id="harbour-notes",
-            embedding_dim=32,
-            embedding_model_id=None,
-            mission=None,
-            retain_mission=None,
-            profile=None,
-            profile_config=None,
-        )
-        stdout = io.StringIO()
-        with (
-            patch.object(cli_bank, "_open_memory", side_effect=lambda **kw: _FakeMem(**kw)),
-            contextlib.redirect_stdout(stdout),
-        ):
-            rc = cli_bank.run_create_bank(args)
-        self.assertEqual(rc, 0)
-        self.assertEqual(calls[0][1]["profile"], "task_domain")
 
 
 class TestMigrateBankValidationAndExitParity(unittest.TestCase):
@@ -231,45 +149,6 @@ class TestMigrateBankValidationAndExitParity(unittest.TestCase):
             self.assertEqual(rc, expected_rc, f"expected rc={expected_rc} for {err!r}")
             self.assertTrue(opened and opened[-1].closed)
             self.assertIn(expected_err, stderr.getvalue())
-
-
-class TestFeedbackNoSuchBankExitParity(unittest.TestCase):
-    def test_feedback_no_such_bank_returns_3_and_other_value_error_returns_4(self):
-        for err, expected_rc in (
-            (ValueError("No such bank: 'ghost-bank'"), 3),
-            (ValueError("invalid context field"), 4),
-        ):
-            opened = []
-
-            class _ErrMem:
-                def __init__(self, *, database_url, bank_id):
-                    self.closed = False
-                    opened.append(self)
-
-                def record_feedback(self, *a, **kw):
-                    raise err
-
-                def close(self):
-                    self.closed = True
-
-            args = argparse.Namespace(
-                database_url="postgres://u:p@localhost/db",
-                bank="ghost-bank",
-                document_id=SAMPLE_DOC_ID,
-                signal="used",
-                context=None,
-                json=False,
-            )
-            stderr = io.StringIO()
-            with (
-                patch.object(cli_bank, "_open_memory", side_effect=lambda **kw: _ErrMem(**kw)),
-                contextlib.redirect_stderr(stderr),
-            ):
-                rc = cli_bank.run_feedback(args)
-
-            self.assertEqual(rc, expected_rc, f"expected rc={expected_rc} for {err!r}")
-            self.assertTrue(opened and opened[-1].closed)
-            self.assertIn("error:", stderr.getvalue())
 
 
 class TestEvalExitCodeParity(unittest.TestCase):

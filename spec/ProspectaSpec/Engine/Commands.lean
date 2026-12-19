@@ -3,7 +3,7 @@ public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Files
 public import ProspectaSpec.Engine.Migrations
-public import ProspectaSpec.Engine.Ledger
+public import ProspectaSpec.Engine.Stats
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
 public import ProspectaSpec.Engine.DocIndex
@@ -184,6 +184,13 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     return .remove (← validateBank bank) sources (op == "files.remove")
   | "source.check" | "source.index" | "source.remove" | "source.reconcile" | "source.coverage" =>
     return .sources (← Sources.decode op bank (body ()))
+  | "banks.stats" =>
+    let .bool bankOnly := get (body ()) "bank_only" | throw "bank_only must be a boolean"
+    let .bool accounting := get (body ()) "accounting" | throw "accounting must be a boolean"
+    return .builder (Stats.run (← validateBank bank) bankOnly accounting)
+  | "banks.set" =>
+    let .update p ← update (body ()) bank | throw "invalid profile update"
+    return .builder (Banks.change p true)
   | "banks.list" => return .banks .list
   | "banks.create" => return .banks (← create (body ()))
   | "banks.profile" => return .banks (.profile (← validateBank bank))

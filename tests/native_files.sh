@@ -21,7 +21,23 @@ done
 sql() { psql -XAt -v ON_ERROR_STOP=1 -d "$url" -c "$1"; }
 run() { env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial "$@"; }
 run migrate --json | jq -e .ok
-sql "INSERT INTO banks(bank_id,embedding_dim) VALUES ('trial',3)"
+expect_exit() {
+    local expected=$1 rc=0
+    shift
+    "$@" >"$work/out" 2>&1 || rc=$?
+    if [[ $rc != "$expected" ]]; then echo "expected $expected, got $rc" >&2; exit 1; fi
+}
+run create-bank --local --id trial --embedding-dim 3 --json | jq -e '.bank.profile=="task_domain"'
+run create-bank --local --id other --embedding-dim 3 --profile staging --profile-config '{"window":7}' --json |
+    jq -e '.bank.profile_config.window == 7'
+sql "SELECT json_build_array(channel_config,recall_config,link_config) FROM banks WHERE bank_id='trial'" |
+    jq -e '. == [[{"name":"hybrid_chunk","enabled":true,"weight":1,"params":{}}],{"rerank":{"enabled":true,"stage":"cross_encoder"}},{}]'
+expect_exit 3 run create-bank --local --id trial --embedding-dim 8
+run set-profile --local --profile-config '{"recall_allowed":false}' | jq -e '.profile=="task_domain"'
+run set-profile --local --profile lived_experience | jq -e '.profile_config.recall_allowed==false and .effective_profile_config.recall_allowed==false'
+run set-profile --local --profile task_domain --profile-config '{}' | jq -e '.effective_profile_config.recall_allowed==true'
+expect_exit 3 run --bank missing stats --local --bank-only
+expect_exit 4 run --bank '' stats --local --bank-only
 root=$work/docs
 mkdir -p "$root/guides" "$root/.git"
 printf '# Intro\nhello\n' > "$root/intro.md"
@@ -68,4 +84,28 @@ index() { env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http
 index | jq -e '.documents_added==1 and .errors==0'
 index | jq -e '.files_unchanged==1 and .errors==0'
 [[ $(sql "SELECT count(*) FROM memory_items m JOIN documents d ON m.document_id=d.id WHERE d.source='files/intro.md'") == 1 ]]
-echo 'native files: sync, preview, revision history, isolation, indexing and replay passed'
+id=$(sql "SELECT id FROM documents WHERE source='files/intro.md'")
+expect_exit 3 run --bank other feedback --local --document-id "$id" --signal used
+expect_exit 4 run feedback --local --document-id "$id" --signal used --context '[]'
+# The ledger and projection must both roll back when the projection fails.
+sql 'ALTER TABLE note_accounting ADD CONSTRAINT reject_projection CHECK (false)'
+expect_exit 2 run feedback --local --document-id "$id" --signal used
+[[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
+[[ $(sql 'SELECT count(*) FROM note_accounting') == 0 ]]
+sql 'ALTER TABLE note_accounting DROP CONSTRAINT reject_projection'
+for signal in considered recalled used verified unverified superseded harmful; do
+    run feedback --local --document-id "$id" --signal "$signal" --context '{"reason":"fixture"}' --json |
+        jq -e --arg id "$id" '.status=="ok" and .accounting.document_id==$id'
+done
+[[ $(sql "SELECT count(*) FROM recall_feedback WHERE context->>'reason'='fixture'") == 7 ]]
+run stats --local --json | jq -e '.counters.banks==2 and (.counters|length)==6 and (has("accounting")|not)'
+documents=$(sql "SELECT count(*) FROM documents WHERE bank_id='trial'")
+run stats --local --accounting --bank-only --json | jq -e --argjson docs "$documents" '.bank=="trial" and .bank_only and .profile=="task_domain" and
+    .counters.banks==1 and .counters.documents==$docs and .counters.memory_items==1 and .accounting.notes_tracked==1 and
+    .accounting.review_candidates[0].reasons==["harmful_feedback"]'
+run --bank other stats --local --bank-only --accounting --json | jq -e '.counters.documents==0 and .accounting.notes_tracked==0 and .profile=="staging"'
+run --bank other stats --local --accounting --json | jq -e '.accounting.notes_tracked==1 and .bank_only==false'
+run stats --local --bank-only --accounting > "$work/report"
+grep -q 'files/intro.md' "$work/report"
+grep -q 'harmful_feedback' "$work/report"
+echo 'native files: sync, history, indexing, bank profiles, feedback and scoped counters passed'

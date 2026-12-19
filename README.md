@@ -72,7 +72,7 @@ The CLI embedder is selectable via `PROSPECTA_EMBEDDER`. `retain` makes no model
 
 ```bash
 pip install 'prospecta[embedder]'
-prospecta create-bank --id local --embedding-dim 384   # all-MiniLM-L6-v2 is 384-dim
+prospecta-cli create-bank --local --id local --embedding-dim 384   # all-MiniLM-L6-v2 is 384-dim
 PROSPECTA_EMBEDDER=sentence-transformers \
 PROSPECTA_BANK=local \
 prospecta retain "Kelly was born March 4th 1990" --source kelly.md
@@ -152,19 +152,19 @@ Other entry points:
 ```bash
 prospecta init                           # docker compose up + migrate + create the default bank
 prospecta migrate                        # apply pending migrations (0001–0026)
-prospecta create-bank --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
-prospecta set-profile [--profile ...] [--profile-config JSON]
+prospecta-cli create-bank --local --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
+prospecta-cli set-profile --local [--profile ...] [--profile-config JSON]
 prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
 prospecta retain "content..." --source X --tags a,b      # or "@path/to/file"
 prospecta-cli index ./corpus                 # walk a directory; chunk + embed
 prospecta-cli sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
 prospecta search "query" [--limit N] [--depth standard|deep] [--include-superseded] [--json]
 prospecta eval questions.md [--ablate]   # score recall; docs/eval.md
-prospecta feedback --document-id UUID --signal used|harmful|superseded|... [--context JSON]
+prospecta-cli feedback --local --document-id UUID --signal used|harmful|superseded|... [--context JSON]
 prospecta dream [--apply] [--target-bank B] [--as-of-date YYYY-MM-DD] [--promote-used-min N] [--json]
 prospecta import hindsight postgres://...   # docs/import-hindsight.md
 prospecta sweep ./corpus --watch         # background sweeper for filesystem drift
-prospecta stats [--bank-only] [--accounting] [--json]
+prospecta-cli stats --local [--bank-only] [--accounting] [--json]
 prospecta health                         # database + embedder; non-zero if down
 prospecta config                         # show loaded config (passwords redacted)
 prospecta backup FILE / restore FILE     # docs/backup-restore.md

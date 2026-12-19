@@ -171,16 +171,6 @@ char *prospecta_cli_redact_url(const char *url);
 void prospecta_cli_print_search_results(FILE *out, const jmin_val_t *json_root);
 
 /**
- * Pretty-print a `GET /banks` response (`{"banks": [...]}`) to `out`.
- */
-void prospecta_cli_print_banks(FILE *out, const jmin_val_t *json_root);
-
-/**
- * Pretty-print a `GET /accounting` response to `out`.
- */
-void prospecta_cli_print_accounting(FILE *out, const jmin_val_t *json_root);
-
-/**
  * Pretty-print a `POST /dream` response to `out`.
  */
 void prospecta_cli_print_dream_report(FILE *out, const jmin_val_t *json_root);

@@ -52,6 +52,7 @@ static void print_usage(FILE *out) {
         "  retain                 Write a note (chunks, no model call)\n"
         "  search                 Search: Stage 1 (hybrid_chunk) + Stage 2\n"
         "  dream                  Offline dreaming/consolidation pass (dry-run by default)\n"
+        "  feedback               Record a document feedback signal\n"
         "  stats                  Show counters / accounting / banks across substrate\n"
         "  config                 Print loaded configuration (redacted)\n"
     );
@@ -128,14 +129,6 @@ static bool append_kv_bool(jmin_sb_t *sb, bool *first, const char *key, bool val
     return jmin_sb_append_json_str(sb, key) &&
            jmin_sb_append_char(sb, ':') &&
            jmin_sb_append_json_bool(sb, val);
-}
-
-static bool append_kv_raw(jmin_sb_t *sb, bool *first, const char *key, const char *raw_json) {
-    if (!*first && !jmin_sb_append_char(sb, ',')) return false;
-    *first = false;
-    return jmin_sb_append_json_str(sb, key) &&
-           jmin_sb_append_char(sb, ':') &&
-           jmin_sb_append(sb, raw_json);
 }
 
 static bool parse_global_opt(
@@ -351,223 +344,6 @@ static int cmd_migrate(const cli_globals_t *g, int argc, char **argv) {
         .json_output = json_out,
     };
     return prospecta_cli_cmd_migrate(&opts);
-}
-
-/* =========================================================================
- * Subcommand: create-bank
- * ========================================================================= */
-
-static int cmd_create_bank(const cli_globals_t *g, int argc, char **argv) {
-    const char *bank_id = nullptr;
-    const char *dim_str = nullptr;
-    const char *model_id = nullptr;
-    const char *mission = nullptr;
-    const char *retain_mission = nullptr;
-    const char *profile = "task_domain";
-    const char *profile_config_raw = nullptr;
-    bool json_out = false;
-
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf(
-                "Usage: prospecta-cli create-bank --id ID --embedding-dim N [options]\n"
-                "Options:\n"
-                "  --id ID                      Bank id (required)\n"
-                "  --embedding-dim N            Vector dimension 1..4096 (required)\n"
-                "  --embedding-model-id ID      Optional embedding model id\n"
-                "  --mission TEXT               Optional bank mission\n"
-                "  --retain-mission TEXT        Optional retain mission\n"
-                "  --profile NAME               task_domain | lived_experience | staging\n"
-                "  --profile-config JSON        Optional JSON object\n"
-                "  --json                       Emit JSON response\n"
-            );
-            return 0;
-        }
-        if (is_flag(argv[i], "--id")) {
-            if (!require_next_arg(argc, argv, &i, "--id", &bank_id)) return 2;
-        } else if (is_flag(argv[i], "--embedding-dim")) {
-            if (!require_next_arg(argc, argv, &i, "--embedding-dim", &dim_str)) return 2;
-        } else if (is_flag(argv[i], "--embedding-model-id")) {
-            if (!require_next_arg(argc, argv, &i, "--embedding-model-id", &model_id)) return 2;
-        } else if (is_flag(argv[i], "--mission")) {
-            if (!require_next_arg(argc, argv, &i, "--mission", &mission)) return 2;
-        } else if (is_flag(argv[i], "--retain-mission")) {
-            if (!require_next_arg(argc, argv, &i, "--retain-mission", &retain_mission)) return 2;
-        } else if (is_flag(argv[i], "--profile")) {
-            if (!require_next_arg(argc, argv, &i, "--profile", &profile)) return 2;
-        } else if (is_flag(argv[i], "--profile-config")) {
-            if (!require_next_arg(argc, argv, &i, "--profile-config", &profile_config_raw)) return 2;
-        } else if (strcmp(argv[i], "--json") == 0) {
-            json_out = true;
-        } else {
-            fprintf(stderr, "error: create-bank: unknown argument: %s\n", argv[i]);
-            return 2;
-        }
-    }
-
-    if (bank_id == nullptr || dim_str == nullptr) {
-        fprintf(stderr, "error: create-bank requires --id and --embedding-dim\n");
-        return 2;
-    }
-    if (!validate_bank_id_or_err(bank_id)) {
-        return 4;
-    }
-
-    int64_t embedding_dim = 0;
-    if (!prospecta_cli_parse_i64(dim_str, 1, 4096, &embedding_dim)) {
-        fprintf(stderr, "error: --embedding-dim must be an integer in 1..4096\n");
-        return 4;
-    }
-
-    if (prospecta_validate_bank_profile(profile) != 1) {
-        fprintf(stderr, "error: invalid --profile %s (expected task_domain, lived_experience, or staging)\n", profile);
-        return 4;
-    }
-
-    jmin_val_t *cfg_dom = nullptr;
-    if (profile_config_raw != nullptr) {
-        cfg_dom = jmin_parse_cstr(profile_config_raw, nullptr);
-        if (cfg_dom == nullptr || jmin_type(cfg_dom) != JMIN_OBJ) {
-            jmin_free(cfg_dom);
-            fprintf(stderr, "error: --profile-config must be a valid JSON object\n");
-            return 4;
-        }
-        jmin_free(cfg_dom);
-    }
-
-    jmin_sb_t body;
-    jmin_sb_init(&body);
-    jmin_sb_append_char(&body, '{');
-    bool first = true;
-    append_kv_str(&body, &first, "bank_id", bank_id);
-    append_kv_i64(&body, &first, "embedding_dim", embedding_dim);
-    append_kv_str(&body, &first, "profile", profile);
-    if (model_id != nullptr) append_kv_str(&body, &first, "embedding_model_id", model_id);
-    if (mission != nullptr) append_kv_str(&body, &first, "mission", mission);
-    if (retain_mission != nullptr) append_kv_str(&body, &first, "retain_mission", retain_mission);
-    if (profile_config_raw != nullptr) append_kv_raw(&body, &first, "profile_config", profile_config_raw);
-    jmin_sb_append_char(&body, '}');
-
-    char *payload = jmin_sb_take(&body);
-    if (payload == nullptr) {
-        fprintf(stderr, "error: out of memory building create-bank request\n");
-        return 2;
-    }
-
-    prospecta_cli_http_client_t *client = make_http_client(g);
-    if (client == nullptr) {
-        free(payload);
-        return 2;
-    }
-
-    prospecta_cli_http_response_t res;
-    prospecta_cli_http_post_json(client, "/banks", payload, &res);
-    free(payload);
-    prospecta_cli_http_client_destroy(client);
-
-    if (res.status != PROSPECTA_CLI_HTTP_OK) {
-        fprintf(stderr, "error: create-bank failed: %s\n", prospecta_cli_http_error_detail(&res));
-        int rc = prospecta_cli_http_exit_code(&res);
-        prospecta_cli_http_response_free(&res);
-        return rc;
-    }
-
-    if (json_out && res.json != nullptr) {
-        prospecta_cli_print_json_pretty(stdout, res.json);
-    } else {
-        printf("Bank '%s' ready (embedding_dim=%" PRId64 ", profile=%s)\n", bank_id, embedding_dim, profile);
-    }
-    prospecta_cli_http_response_free(&res);
-    return 0;
-}
-
-/* =========================================================================
- * Subcommand: set-profile
- * ========================================================================= */
-
-static int cmd_set_profile(const cli_globals_t *g, int argc, char **argv) {
-    const char *profile = nullptr;
-    const char *profile_config_raw = nullptr;
-
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf(
-                "Usage: prospecta-cli set-profile [--profile NAME] [--profile-config JSON]\n"
-                "At least one of --profile or --profile-config is required.\n"
-            );
-            return 0;
-        }
-        if (is_flag(argv[i], "--profile")) {
-            if (!require_next_arg(argc, argv, &i, "--profile", &profile)) return 2;
-        } else if (is_flag(argv[i], "--profile-config")) {
-            if (!require_next_arg(argc, argv, &i, "--profile-config", &profile_config_raw)) return 2;
-        } else {
-            fprintf(stderr, "error: set-profile: unknown argument: %s\n", argv[i]);
-            return 2;
-        }
-    }
-
-    if (profile == nullptr && profile_config_raw == nullptr) {
-        fprintf(stderr, "error: at least one of --profile or --profile-config is required\n");
-        return 4;
-    }
-    if (!validate_bank_id_or_err(g->bank_id)) {
-        return 4;
-    }
-    if (profile != nullptr && prospecta_validate_bank_profile(profile) != 1) {
-        fprintf(stderr, "error: invalid --profile %s (expected task_domain, lived_experience, or staging)\n", profile);
-        return 4;
-    }
-    if (profile_config_raw != nullptr) {
-        jmin_val_t *cfg_dom = jmin_parse_cstr(profile_config_raw, nullptr);
-        if (cfg_dom == nullptr || jmin_type(cfg_dom) != JMIN_OBJ) {
-            jmin_free(cfg_dom);
-            fprintf(stderr, "error: --profile-config must be a valid JSON object\n");
-            return 4;
-        }
-        jmin_free(cfg_dom);
-    }
-
-    jmin_sb_t body;
-    jmin_sb_init(&body);
-    jmin_sb_append_char(&body, '{');
-    bool first = true;
-    append_kv_str(&body, &first, "bank_id", g->bank_id);
-    if (profile != nullptr) append_kv_str(&body, &first, "profile", profile);
-    if (profile_config_raw != nullptr) append_kv_raw(&body, &first, "profile_config", profile_config_raw);
-    jmin_sb_append_char(&body, '}');
-
-    char *payload = jmin_sb_take(&body);
-    if (payload == nullptr) {
-        fprintf(stderr, "error: out of memory building set-profile request\n");
-        return 2;
-    }
-
-    prospecta_cli_http_client_t *client = make_http_client(g);
-    if (client == nullptr) {
-        free(payload);
-        return 2;
-    }
-
-    prospecta_cli_http_response_t res;
-    prospecta_cli_http_post_json(client, "/banks/profile", payload, &res);
-    free(payload);
-    prospecta_cli_http_client_destroy(client);
-
-    if (res.status != PROSPECTA_CLI_HTTP_OK) {
-        fprintf(stderr, "error: set-profile failed: %s\n", prospecta_cli_http_error_detail(&res));
-        int rc = prospecta_cli_http_exit_code(&res);
-        prospecta_cli_http_response_free(&res);
-        return rc;
-    }
-
-    if (res.json != nullptr) {
-        prospecta_cli_print_json_pretty(stdout, res.json);
-    } else if (res.body != nullptr) {
-        printf("%s\n", res.body);
-    }
-    prospecta_cli_http_response_free(&res);
-    return 0;
 }
 
 /* =========================================================================
@@ -941,92 +717,6 @@ static int cmd_dream(const cli_globals_t *g, int argc, char **argv) {
 }
 
 /* =========================================================================
- * Subcommand: stats
- * ========================================================================= */
-
-static int cmd_stats(const cli_globals_t *g, int argc, char **argv) {
-    bool bank_only = false;
-    bool accounting = false;
-    bool json_out = false;
-
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: prospecta-cli stats [--bank-only] [--accounting] [--json]\n");
-            return 0;
-        }
-        if (strcmp(argv[i], "--bank-only") == 0) {
-            bank_only = true;
-        } else if (strcmp(argv[i], "--accounting") == 0) {
-            accounting = true;
-        } else if (strcmp(argv[i], "--json") == 0) {
-            json_out = true;
-        } else {
-            fprintf(stderr, "error: stats: unknown argument: %s\n", argv[i]);
-            return 2;
-        }
-    }
-
-    if ((bank_only || accounting) && !validate_bank_id_or_err(g->bank_id)) {
-        return 4;
-    }
-
-    char *encoded_bank = prospecta_cli_url_encode(g->bank_id);
-    if (encoded_bank == nullptr) {
-        fprintf(stderr, "error: out of memory encoding bank id\n");
-        return 2;
-    }
-
-    jmin_sb_t path;
-    jmin_sb_init(&path);
-    if (accounting) {
-        jmin_sb_append(&path, "/accounting?bank=");
-        jmin_sb_append(&path, encoded_bank);
-    } else if (bank_only) {
-        jmin_sb_append(&path, "/banks/profile?bank=");
-        jmin_sb_append(&path, encoded_bank);
-    } else {
-        jmin_sb_append(&path, "/banks");
-    }
-    free(encoded_bank);
-
-    char *req_path = jmin_sb_take(&path);
-    if (req_path == nullptr) {
-        fprintf(stderr, "error: out of memory building stats path\n");
-        return 2;
-    }
-
-    prospecta_cli_http_client_t *client = make_http_client(g);
-    if (client == nullptr) {
-        free(req_path);
-        return 2;
-    }
-
-    prospecta_cli_http_response_t res;
-    prospecta_cli_http_get(client, req_path, &res);
-    free(req_path);
-    prospecta_cli_http_client_destroy(client);
-
-    if (res.status != PROSPECTA_CLI_HTTP_OK) {
-        fprintf(stderr, "error: stats failed: %s\n", prospecta_cli_http_error_detail(&res));
-        int rc = prospecta_cli_http_exit_code(&res);
-        prospecta_cli_http_response_free(&res);
-        return rc;
-    }
-
-    if (res.json != nullptr) {
-        if (json_out || bank_only) {
-            prospecta_cli_print_json_pretty(stdout, res.json);
-        } else if (accounting) {
-            prospecta_cli_print_accounting(stdout, res.json);
-        } else {
-            prospecta_cli_print_banks(stdout, res.json);
-        }
-    }
-    prospecta_cli_http_response_free(&res);
-    return 0;
-}
-
-/* =========================================================================
  * Subcommand: config
  * ========================================================================= */
 
@@ -1054,18 +744,43 @@ static int cmd_config(const cli_globals_t *g, int argc, char **argv) {
  * Entrypoint
  * ========================================================================= */
 
-/* Only the local CLI links this callback. The opaque handle is borrowed for
- * one synchronous invocation. File paths never enter the HTTP transport. */
-typedef struct { engine_host_t engine; const char *bank; } local_client_t;
+/* Lean chooses a command or a service path, never both. No transport fallback. */
+typedef struct { engine_host_t engine; const cli_globals_t *globals; } local_client_t;
+
+static lean_object *receipt(int code, const char *body) {
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box(code));
+    lean_ctor_set(pair, 1, lean_mk_string(body ? body : ""));
+    return lean_io_result_mk_ok(pair);
+}
 
 lean_object *prospecta_cli_invoke(size_t handle, lean_object *op, lean_object *body) {
     local_client_t *c = (local_client_t *)handle;
+    const char *target = lean_string_cstr(op), *payload = lean_string_cstr(body);
+    if (*target == '/') {
+        prospecta_cli_http_client_t *client = make_http_client(c->globals);
+        if (!client) return receipt(0, "HTTP unavailable");
+        prospecta_cli_http_response_t res;
+        if (*payload) prospecta_cli_http_post_json(client, target, payload, &res);
+        else prospecta_cli_http_get(client, target, &res);
+        lean_object *result = receipt((int)res.http_status, res.status == PROSPECTA_CLI_HTTP_OK
+                                      ? res.body : prospecta_cli_http_error_detail(&res));
+        prospecta_cli_http_response_free(&res);
+        prospecta_cli_http_client_destroy(client);
+        return result;
+    }
+    if (!c->engine.pool) {
+        prospecta_pg_pool_config_t pg = {.conninfo = c->globals->database_url, .schema = c->globals->schema, .max_size = 1};
+        if (prospecta_pg_pool_create(&pg, &c->engine.pool) != PROSPECTA_PG_POOL_OK)
+            return receipt(0, "invalid database configuration");
+        if (!prospecta_embed_from_env(&c->engine.embed)) return receipt(0, "invalid embedding configuration");
+    }
     char *reply = NULL;
-    int status = prospecta_engine_run(&c->engine, lean_string_cstr(op), c->bank,
-        lean_string_cstr(body), lean_string_size(body) - 1, &reply);
-    lean_object *result = lean_mk_string(status == 200 && reply ? reply : "");
+    int code = prospecta_engine_run(&c->engine, target, c->globals->bank_id,
+        payload, lean_string_size(body) - 1, &reply);
+    lean_object *result = receipt(code, reply);
     free(reply);
-    return lean_io_result_mk_ok(result);
+    return result;
 }
 
 static int local_cli(const cli_globals_t *g, int argc, char **argv) {
@@ -1074,19 +789,10 @@ static int local_cli(const cli_globals_t *g, int argc, char **argv) {
     bool ok = lean_io_result_is_ok(init);
     lean_dec(init);
     if (!ok) return 2;
-    local_client_t c = {.bank = g->bank_id};
-    prospecta_pg_pool_config_t pg = {.conninfo = g->database_url, .schema = g->schema, .max_size = 1};
-    if (g->database_url && prospecta_pg_pool_create(&pg, &c.engine.pool) != PROSPECTA_PG_POOL_OK) {
-        fprintf(stderr, "invalid database configuration\n");
-        return 2;
-    }
-    if (!prospecta_embed_from_env(&c.engine.embed)) {
-        if (c.engine.pool) prospecta_pg_pool_destroy(c.engine.pool);
-        return 2;
-    }
+    local_client_t c = {.globals = g};
     lean_object *args = lean_mk_empty_array_with_capacity(lean_box(argc));
     for (int i = 0; i < argc; ++i) args = lean_array_push(args, lean_mk_string(argv[i]));
-    lean_object *res = prospecta_cli_files((size_t)&c, lean_mk_string(c.bank), args, c.engine.pool != NULL);
+    lean_object *res = prospecta_cli_run((size_t)&c, lean_mk_string(g->bank_id), args, g->database_url != NULL);
     int code = lean_io_result_is_ok(res) ? (int)lean_unbox_uint32(lean_io_result_get_value(res)) : 2;
     lean_dec(res);
     prospecta_embed_client_destroy(c.engine.embed);
@@ -1131,7 +837,8 @@ int main(int argc, char **argv) {
     int sub_argc = argc - (cmd_idx + 1);
     char **sub_argv = argv + (cmd_idx + 1);
 
-    if (!strcmp(cmd, "sync-docs") || !strcmp(cmd, "index")) {
+    if (!strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
+        !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {
         return local_cli(&globals, argc - cmd_idx, argv + cmd_idx);
     }
     if (strcmp(cmd, "health") == 0) {
@@ -1139,12 +846,6 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "migrate") == 0) {
         return cmd_migrate(&globals, sub_argc, sub_argv);
-    }
-    if (strcmp(cmd, "create-bank") == 0) {
-        return cmd_create_bank(&globals, sub_argc, sub_argv);
-    }
-    if (strcmp(cmd, "set-profile") == 0) {
-        return cmd_set_profile(&globals, sub_argc, sub_argv);
     }
     if (strcmp(cmd, "retain") == 0) {
         return cmd_retain(&globals, sub_argc, sub_argv);
@@ -1154,9 +855,6 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "dream") == 0) {
         return cmd_dream(&globals, sub_argc, sub_argv);
-    }
-    if (strcmp(cmd, "stats") == 0) {
-        return cmd_stats(&globals, sub_argc, sub_argv);
     }
     if (strcmp(cmd, "config") == 0) {
         return cmd_config(&globals, sub_argc, sub_argv);

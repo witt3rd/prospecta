@@ -1,5 +1,5 @@
 module
-public import ProspectaSpec.Engine.Commands
+public import ProspectaCli.Bank
 
 /-! Local client only. Paths come from argv, never from the command dispatcher.
     One file snapshot at a time; the engine, not this client, owns persistence. -/
@@ -7,7 +7,7 @@ namespace ProspectaSpec.LocalCli
 open System LeanJson VbmLlm Engine FiltersIgnore
 @[expose] public section
 
-abbrev Invoke := String → String → IO String
+abbrev Invoke := BankCli.Invoke
 
 structure Options where
   root : FilePath
@@ -74,7 +74,8 @@ def candidates (o : Options) : IO (Array (FilePath × String)) := do
   return files.qsort fun a b => a.2 < b.2
 
 def call (invoke : Invoke) (op : String) (body : Value) : IO Value := do
-  let raw ← invoke op (jsonText body)
+  let (status,raw) ← invoke op (jsonText body)
+  unless status == 200 do throw (IO.userError s!"{op} failed ({status})")
   let .ok result := parseFast raw.toUTF8 | throw (IO.userError "engine command failed")
   return result
 
@@ -98,6 +99,8 @@ def send (invoke : Invoke) (o : Options) (path : FilePath) (rel : String) : IO V
 
 def run (invoke : Invoke) (bank : String) (args : Array String) (connected : Bool) : IO UInt32 := do
   let cmd := args[0]!
+  unless cmd == "index" || cmd == "sync-docs" do
+    return ← BankCli.run invoke bank cmd args.toList.tail connected
   if args.contains "--help" then
     IO.println s!"Usage: prospecta-cli {cmd} PATH [--source-prefix PREFIX] [--json]"
     if cmd == "sync-docs" then IO.println "  [--dry-run] [--ext md,txt|*] [--tags a,b] [--author NAME] [--message TEXT]"
@@ -129,12 +132,11 @@ def run (invoke : Invoke) (bank : String) (args : Array String) (connected : Boo
   catch e => IO.eprintln s!"{cmd}: {e}"; return 2
 end
 
--- The only foreign operation available to this local client invokes the
--- same command interface as a separately linked engine client.
+-- The callback returns a status and body from the engine or HTTP adapter.
 @[extern "prospecta_cli_invoke"]
-opaque invokeHost (host : USize) (op body : @& String) : IO String
+opaque invokeHost (host : USize) (op body : @& String) : IO (Nat × String)
 
-@[export prospecta_cli_files]
+@[export prospecta_cli_run]
 public def files (host : USize) (bank : String) (args : Array String) (connected : Bool) : IO UInt32 :=
   run (invokeHost host) bank args connected
 

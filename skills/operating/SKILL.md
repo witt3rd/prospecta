@@ -56,9 +56,9 @@ default changes only banks that do not pin their own. A new bank stores only `hy
 one bank is a one-row update (`Memory.set_recall_config`; it replaces the whole value) and is read on every
 recall, so it needs no restart. Bank profiles (`task_domain`, `lived_experience`, `staging`) and
 `profile_config` (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) are updated live
-via `prospecta set-profile`, `POST /banks/profile`, or `Memory.set_profile_config` (`lived_experience` never
+via `prospecta-cli set-profile --local`, `POST /banks/profile`, or `Memory.set_profile_config` (`lived_experience` never
 allows `auto_retire = true`). Offline consolidation (`prospecta dream` / `POST /dream`) is dry-run by default
-(`--apply` / `dry_run: false`); inspect `prospecta stats --accounting` before applying. *Evidence:*
+(`--apply` / `dry_run: false`); inspect `prospecta-cli stats --local --accounting` before applying. *Evidence:*
 `docs/recall-stages.md` (top), `read_recall_config` in `prospecta/stages.py`, `docs/schema.md` (banks),
 `prospecta/bank_defaults.py`, `docs/source-contract.md`. Resolution order: per call, bank, environment, default.
 

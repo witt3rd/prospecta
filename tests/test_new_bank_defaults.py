@@ -166,14 +166,6 @@ def test_mode_1_works_on_a_fresh_bank(fresh_db):
 
 # ---------------------------------------------------------------- every path that creates a bank
 
-def test_create_bank_cli_gives_the_new_defaults(fresh_db, capsys):
-    from prospecta.cli.bank import run_create_bank
-    args = argparse.Namespace(database_url=fresh_db, id="cli-bank", embedding_dim=EMBED_DIM,
-                              embedding_model_id=None, mission=None, retain_mission=None)
-    assert run_create_bank(args) == 0
-    assert config_of(fresh_db, "cli-bank") == (HYBRID, CROSS_ENCODER, {})
-
-
 def test_init_creates_the_default_bank_with_the_new_defaults(fresh_db):
     from prospecta.cli.init import cmd_init
     args = argparse.Namespace(database_url=fresh_db, no_substrate=True, embedding_dim=EMBED_DIM,

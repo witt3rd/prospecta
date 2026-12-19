@@ -31,7 +31,8 @@ count=$(docker exec "$pg" psql -U postgres -Atc 'SELECT count(*) FROM prospecta_
 [[ $count == "$(git ls-files 'db/migrations/*.sql' | wc -l)" && $count -gt 0 ]]
 docker exec "$web" prospecta-cli migrate --json | jq -e --argjson n "$count" \
     '.ok and (.applied == []) and (.skipped == [range(1; $n+1)])'
-docker exec "$pg" psql -U postgres -v ON_ERROR_STOP=1 -c "INSERT INTO banks(bank_id,embedding_dim) VALUES ('trial',3)"
+docker exec "$web" prospecta-cli create-bank --id trial --embedding-dim 3 --json | jq -e '.bank.bank_id == "trial"'
+docker exec "$web" prospecta-cli --bank trial set-profile --profile lived_experience | jq -e '.bank.profile == "lived_experience"'
 for text in copper amber; do
     docker exec "$web" bash -ec 'printf %s "$1" > /tmp/guide.md; prospecta-cli --bank trial sync-docs /tmp/guide.md --json' _ "$text" |
         jq -e '.errors == 0 and (.created + .updated == 1)'
@@ -46,4 +47,10 @@ read -r _ code _ <&3
 while IFS= read -r line <&3 && [[ $line != $'\r' ]]; do :; done
 cat <&3
 SH
-echo "native image: healthy, $count migrations replayed, prior revision recovered without Python"
+id=$(docker exec "$pg" psql -U postgres -Atc "SELECT document_id FROM doc_heads WHERE bank_id='trial' AND source='guide.md'")
+docker exec "$web" prospecta-cli --bank trial feedback --document-id "$id" --signal verified --json |
+    jq -e '.accounting.verification_status == "verified"'
+docker exec "$web" prospecta-cli --bank trial stats --accounting --json | jq -e '.accounting.by_status.verified == 1'
+docker exec "$web" prospecta-cli --bank trial stats --local --bank-only --accounting --json |
+    jq -e '.profile == "lived_experience" and .accounting.by_status.verified == 1 and .counters.documents == 1'
+echo "native image: healthy, $count migrations replayed, revision and accounting checks passed without Python"

@@ -57,24 +57,27 @@ def readBack (bank : String) (finish : Finish := .done) : Program :=
     | none => finish (failure "invalid bank row")
     | some obj => finish (ok (Json.mkObj [("bank", obj)]))) finish
 
-def getProfile (bank : String) : Program :=
+def profileFields (p raw : String) : Option (List (String × Json)) := do
+  let profile ← BankProfile.ofString? p
+  let cfg ← (decodeStoredProfileConfig raw).toOption
+  return [("profile", .str p),("profile_config", profileConfigJson cfg),
+    ("effective_profile_config", effectiveProfileConfigJson (effectiveProfileConfig profile cfg))]
+
+def getProfile (bank : String) (finish : Finish := .done) : Program :=
   query "SELECT bank_id, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1"
-    [bank] "failed to read bank profile" fun r => Id.run do
-      if r.rows.isEmpty then return .done (missing bank)
-      let bad := Program.done (failure "invalid stored bank profile")
+    [bank] "failed to read bank profile" (fun r => Id.run do
+      if r.rows.isEmpty then return finish (missing bank)
+      let bad := finish (failure "invalid stored bank profile")
       let #[#[some id, some p, some raw]] := r.rows | return bad
-      let some profile := BankProfile.ofString? p | return bad
-      let .ok cfg := decodeStoredProfileConfig raw | return bad
-      return .done (ok (Json.mkObj [("bank_id", .str id), ("profile", .str p),
-        ("profile_config", profileConfigJson cfg),
-        ("effective_profile_config", effectiveProfileConfigJson (effectiveProfileConfig profile cfg))]))
+      let some fields := profileFields p raw | return bad
+      return finish (ok (Json.mkObj (("bank_id", .str id) :: fields)))) finish
 
 /-- A partial change is checked against the locked value, never defaults. -/
 def resolve (p : Patch) (old : BankProfile) (stored : ProfileConfig) : Except ValidationError (BankProfile × ProfileConfig) := do
   let profile := p.profile.getD old
   return (profile, ← validateProfileConfig (p.config.getD stored) (some profile))
 
-def change (p : Patch) : Program := transaction fun finish =>
+def change (p : Patch) (profileOnly := false) : Program := transaction fun finish =>
   query "SELECT COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1 FOR UPDATE"
     [p.bank] "failed to read bank" (fun r => Id.run do
       if r.rows.isEmpty then return finish (missing p.bank)
@@ -87,7 +90,7 @@ def change (p : Patch) : Program := transaction fun finish =>
       | .ok (profile, cfg) =>
         return query "UPDATE banks SET profile = $1, profile_config = $2::jsonb, updated_at = now() WHERE bank_id = $3"
           [profile.toString, (profileConfigJson cfg).compress, p.bank] "failed to update bank profile" (fun u =>
-            if u.tag == "UPDATE 1" then readBack p.bank finish else finish (failure "bank profile update not confirmed")) finish) finish
+            if u.tag == "UPDATE 1" then (if profileOnly then getProfile p.bank finish else readBack p.bank finish) else finish (failure "bank profile update not confirmed")) finish) finish
 
 def checkSql := "SELECT embedding_dim FROM banks WHERE bank_id = $1"
 

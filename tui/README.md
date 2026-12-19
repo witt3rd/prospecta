@@ -27,7 +27,7 @@ clean checkout:
 # From the repo root, in a sibling shell — stand up the substrate:
 docker compose up -d
 prospecta migrate
-prospecta create-bank --id default --embedding-dim 32
+prospecta-cli create-bank --local --id default --embedding-dim 32
 
 # In tui/:
 cp .env.example .env          # then set DATABASE_URL

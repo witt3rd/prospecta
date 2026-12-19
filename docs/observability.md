@@ -158,7 +158,7 @@ LIMIT 20;
 
 ### Bank stats one-liner
 
-The CLI: `prospecta stats`. Or in SQL:
+The CLI: `prospecta-cli stats --local`. Or in SQL:
 
 ```sql
 SELECT
