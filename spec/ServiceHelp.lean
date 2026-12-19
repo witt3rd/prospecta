@@ -1,4 +1,6 @@
-import ProspectaSpec.Engine.Configuration
+import ProspectaSpec.Engine.ProviderSettings
+
+open ProspectaSpec.Engine (Provider)
 
 open ProspectaSpec.Engine.Configuration
 
@@ -18,14 +20,7 @@ def environment : List (String × String) := [
   ("PROSPECTA_EMBED_BASE_URL", "Optional OpenAI-compatible embeddings base URL"),
   sourceSchema.help, sourceViews.help, sourceConcurrency.help,
   ("PROSPECTA_EMBED_MODEL", "Embedding model name (when embedder configured)"),
-  ("PROSPECTA_RERANK_URL", "Optional full cross-encoder endpoint; PROSPECTA_RERANKER_MODEL"),
-  ("PROSPECTA_DECISION_URL", "Optional System One endpoint; PROSPECTA_DECISION_MODEL"),
-  ("PROSPECTA_QUERY_WRITER_URL", "Optional chat completions endpoint; PROSPECTA_QUERY_WRITER_MODEL"),
-  ("PROSPECTA_SYNTH_URL", "Optional chat completions endpoint; requires PROSPECTA_SYNTH_MODEL"),
-  queryable.help, (archiveAcl "").help, dream.help,
-  ("PROSPECTA_PROBE_URL", "MCQ chat endpoint; requires PROSPECTA_PROBE_MODEL"),
-  ("PROSPECTA_WITNESS_URL", "Witness chat endpoint; requires PROSPECTA_WITNESS_MODEL"),
-  ("PROSPECTA_{RERANK,DECISION,QUERY_WRITER,SYNTH,PROBE,WITNESS}_API_KEY", "Separate provider credentials"),
+  queryable.help, (archiveAcl "").help, dream.help] ++ Provider.roles.flatMap Provider.help ++ [
   ("PROSPECTA_EMBEDDING_DIM", "Optional default embedding dimension override"),
   ("OPENROUTER_API_KEY", "Optional Bearer key for embeddings client"),
   ("OPENAI_API_KEY", "Optional OpenAI embedding credential"),

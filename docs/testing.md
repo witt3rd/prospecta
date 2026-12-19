@@ -44,6 +44,16 @@ server, checking invalid startup, unconfigured source routes, input validation, 
 and storage failures. Run `tests/test_engine_source.py` and `tests/test_source_contract.py`
 for the remaining transitional PostgreSQL integration evidence on both hosts.
 
+`tests/ProviderSettings.lean` exercises the hosted and stepped model receipts under the service
+gate. The archive rehearsal checks that a keyed provider cannot use plain HTTP, even on loopback.
+For the seven-role model and credential test, run `PROSPECTA_TEST_PROVIDER_TLS=1 bash tests/native_archive_dream.sh`
+after building the current service and CLI. This additional Linux check needs OpenSSL, TLS-enabled
+socat, bubblewrap, user namespaces and a readable `curl-config --ca` bundle. The service and CLI
+see an ephemeral loopback certificate only in private mount namespaces. The host trust store is
+not modified. The receiving fixture checks the model and synthetic bearer for every role, rejects
+an intentionally mismatched credential, and records only route names and rejection markers.
+This checks transport wiring, not provider identity in production or model quality.
+
 `tests/DocumentSettings.lean` runs under the service gate with explicit deployment attestation
 and async mode. It checks both values of the embedded caller's own flag, local sync defaults
 and idle worker decisions. `tests/native_archive_dream.sh` also checks the linked service and

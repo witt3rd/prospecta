@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Notes
+public import ProspectaSpec.Engine.ProviderSettings
 public import ProspectaSpec.FFI.Lookup
 public import ProspectaSpec.FFI.Stages
 public import ProspectaSpec.Scorecut.Types
@@ -89,7 +90,7 @@ def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (
   if !cfg.enabled || cfg.stage != some "cross_encoder" then return next hits none
   return .model .rerank fun configured => Id.run do
     let some model := configured | return next hits (some "reranker_unavailable")
-    let model := (overrideModel.or cfg.model).getD (if model.isEmpty then "qwen/qwen3-reranker-8b" else model)
+    let model := Provider.rerank.selectModel (overrideModel.or cfg.model) model
     let q := instruction ++ query
     let bankDepth := (config.getObjValD "depth").getStr?.toOption.bind RecallDepth.ofString?
     let pool := relCut (fun h : Hit => (score h.score).getD ExactRat.zero)

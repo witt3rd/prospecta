@@ -55,31 +55,24 @@ static program_t *provider_step(program_t *p, const jmin_val_t *effect, bool sen
     if (!strcmp(service, "rerank")) {
         url = getenv("PROSPECTA_RERANK_URL");
         key = getenv("PROSPECTA_RERANK_API_KEY");
-        model = getenv("PROSPECTA_RERANKER_MODEL");
     } else if (!strcmp(service, "probe")) {
         url = getenv("PROSPECTA_PROBE_URL");
         key = getenv("PROSPECTA_PROBE_API_KEY");
-        model = getenv("PROSPECTA_PROBE_MODEL");
     } else if (!strcmp(service, "witness")) {
         url = getenv("PROSPECTA_WITNESS_URL");
         key = getenv("PROSPECTA_WITNESS_API_KEY");
-        model = getenv("PROSPECTA_WITNESS_MODEL");
     } else if (!strcmp(service, "writer")) {
         url = getenv("PROSPECTA_QUERY_WRITER_URL");
         key = getenv("PROSPECTA_QUERY_WRITER_API_KEY");
-        model = getenv("PROSPECTA_QUERY_WRITER_MODEL");
     } else if (!strcmp(service, "decision")) {
         url = getenv("PROSPECTA_DECISION_URL");
         key = getenv("PROSPECTA_DECISION_API_KEY");
-        model = getenv("PROSPECTA_DECISION_MODEL");
     } else if (!strcmp(service, "judge")) {
         url = getenv("PROSPECTA_JUDGE_URL");
         key = getenv("PROSPECTA_JUDGE_API_KEY");
-        model = getenv("PROSPECTA_JUDGE_MODEL");
     } else if (!strcmp(service, "synth")) {
         url = getenv("PROSPECTA_SYNTH_URL");
         key = getenv("PROSPECTA_SYNTH_API_KEY");
-        model = getenv("PROSPECTA_SYNTH_MODEL");
     }
     if (!send) return engine_advance(p, url && *url, model ? model : "", NULL, 0, 0, 0);
     uint64_t start = monotonic_ms();

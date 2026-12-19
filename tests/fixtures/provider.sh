@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
 # Synthetic OpenAI-compatible embeddings, ranker, synthesis and judge responses.
 IFS=' ' read -r method route version
+auth=; auth_count=0
 while IFS= read -r line && [[ $line != $'\r' ]]; do
   if [[ $line == Content-Length:* ]]; then len=${line#*: }; fi
+  if [[ $line == Authorization:* ]]; then auth=${line%$'\r'}; ((auth_count+=1)); fi
 done
 LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1
 if [[ -n ${FIXTURE_ROUTES:-} ]]; then printf '%s\n' "$route" >> "$FIXTURE_ROUTES"; fi
+# For the checked routes admit only the role's synthetic label and key.
+# Never record headers, payloads or model values, even on failure.
+if [[ $route == /checked/* ]]; then
+    role=${route#/checked/}
+    if [[ $auth_count != 1 || $auth != "Authorization: Bearer key-$role" ]] ||
+       ! jq -e --arg label "label-$role" '.model==$label' <<<"$payload" >/dev/null 2>&1; then
+        printf 'rejected\n' >>"${FIXTURE_ROUTES:?}"
+        printf 'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+        exit 0
+    fi
+    route=/$role
+fi
 case $route in
+    /decision) body='{"answers":{"needs_memory":{"noul":1}}}' ;;
+    /writer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({searches:[{query:"lantern"}]}|tojson)}}]}') ;;
     /probe) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({unlisted_clue:"NONE",answers:[{question_id:"q1",chosen_option:"yes",confidence_pct:100,needs_analysis_pct:0,entropy_pct:0,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /witness) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({summary:"Recorded lantern",quote:"Copper lantern"}|tojson)}}]}') ;;
     /rank) body=$(jq -c '{usage:{cost:0.002},results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Copper lantern")) then 0.99 else 0.6 end)}]}' <<< "$payload") ;;

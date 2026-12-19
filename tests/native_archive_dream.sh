@@ -7,7 +7,12 @@ stop() {
     if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || true; wait "$server" || true; server=; fi
 }
 cleanup() {
+    if [[ $? != 0 && -e $work/routes ]]; then
+        tail -12 "$work/routes" >&2
+        jq -c '{status,degraded,fallbacks,reason}' "$work/result" >&2 || :
+    fi
     stop
+    if [[ -n ${tls_mock:-} ]]; then kill "$tls_mock" 2>/dev/null || true; fi
     if [[ -n ${mock:-} ]]; then kill "$mock" 2>/dev/null || true; fi
     if [[ -n ${pg:-} ]]; then docker rm -fv "$pg" >/dev/null; fi
     rm -r -- "$work"
@@ -255,3 +260,56 @@ for i in {1..100}; do
 done
 post docs/index-status "$ref" | jq -e '.status=="covered" and .rev==3 and .chunks==1' >/dev/null
 echo 'document settings: service vs caller, sync, none, invalid, CAS and async passed'
+
+# A keyed provider must not even reach the cleartext fixture.
+start "$current" PROSPECTA_SYNTH_URL="http://$endpoint/checked/answer" PROSPECTA_SYNTH_MODEL=label-answer PROSPECTA_SYNTH_API_KEY=key-answer
+post banks '{"bank_id":"routing","embedding_dim":3}' >/dev/null
+post retain '{"bank":"routing","source":"lamp","content":"Copper lantern"}' >/dev/null
+post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.status=="unavailable"' >/dev/null
+if grep -Fxq /checked/answer "$work/routes"; then exit 1; fi
+
+# Verify model and credential pairing at the receiving endpoint, including
+# worker threads. Only synthetic settings are passed to these processes.
+if [[ ${PROSPECTA_TEST_PROVIDER_TLS:-0} != 1 ]]; then
+    echo 'Optional HTTPS role test: rerun with PROSPECTA_TEST_PROVIDER_TLS=1'
+    exit 0
+fi
+# Never send even fixture credentials over plaintext. Trust the temporary
+# loopback certificate only inside this service/CLI mount namespace.
+umask 077
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+    -addext subjectAltName=IP:127.0.0.1 -keyout "$work/key" -out "$work/cert" 2>"$work/openssl"
+FIXTURE_ROUTES="$work/routes" socat -d -d "OPENSSL-LISTEN:0,pf=ip4,bind=127.0.0.1,cert=$work/cert,key=$work/key,verify=0,fork" \
+    EXEC:"$work/provider" 2>"$work/tls" & tls_mock=$!
+for i in {1..100}; do grep -q 'listening on' "$work/tls" && break; sleep .1; done
+tls=$(awk '/listening on/ {print $NF; exit}' "$work/tls")
+[[ $tls == 127.0.0.1:* ]]
+ca=$(realpath -e "$(curl-config --ca)")
+[[ -f $ca ]]
+isolated=(bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --ro-bind "$work/cert" "$ca" --)
+base=https://$tls/checked
+providers=(
+    PROSPECTA_RERANK_URL="$base/rank" PROSPECTA_RERANKER_MODEL=label-rank PROSPECTA_RERANK_API_KEY=key-rank
+    PROSPECTA_SYNTH_URL="$base/answer" PROSPECTA_SYNTH_MODEL=label-answer PROSPECTA_SYNTH_API_KEY=key-answer
+    PROSPECTA_DECISION_URL="$base/decision" PROSPECTA_DECISION_MODEL=label-decision PROSPECTA_DECISION_API_KEY=key-decision
+    PROSPECTA_QUERY_WRITER_URL="$base/writer" PROSPECTA_QUERY_WRITER_MODEL=label-writer PROSPECTA_QUERY_WRITER_API_KEY=key-writer
+    PROSPECTA_PROBE_URL="$base/probe" PROSPECTA_PROBE_MODEL=label-probe PROSPECTA_PROBE_API_KEY=key-probe
+    PROSPECTA_WITNESS_URL="$base/witness" PROSPECTA_WITNESS_MODEL=label-witness PROSPECTA_WITNESS_API_KEY=key-witness
+    PROSPECTA_JUDGE_URL="$base/judge" PROSPECTA_JUDGE_MODEL=label-judge PROSPECTA_JUDGE_API_KEY=key-judge
+)
+start "$current" "${providers[@]}" "${isolated[@]}"
+post expand '{"bank":"routing","prompt":"Which lantern?","gate":true}' | jq -e '.items[0].source=="lamp" and .degraded==false' >/dev/null
+post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.answer=="Copper [1]"' >/dev/null
+post epochs/put '{"bank":"routing","agent_id":"unit","session_id":"test","epoch_seq":0,"turns":[{"turn_index":0,"role":"user","content":"Copper lantern"}]}' >/dev/null
+post ghost-probe '{"bank":"routing","query":"lantern"}' | jq -e '.citations[0].epoch_seq==0' >/dev/null
+post ghost-probe '{"bank":"routing","query":"lantern","questions":[{"id":"q1","prompt":"Copper?","options":["yes","no"]}]}' | jq -e '.answers|length==1' >/dev/null
+printf '## Q1 | example\nlantern\ngold: lamp\nanswer: Copper\n' >"$work/questions"
+env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
+    "${providers[@]}" "${isolated[@]}" "$cli" --bank routing eval "$work/questions" --judge --json | jq -e '.synthesis.answer_correct==1' >/dev/null
+for role in rank answer decision writer probe witness judge; do grep -Fxq "/checked/$role" "$work/routes"; done
+if grep -Fxq rejected "$work/routes"; then exit 1; fi
+# A wrong key must be caught by the same receiver and never yield a successful answer.
+start "$current" "${providers[@]}" PROSPECTA_SYNTH_API_KEY=key-judge "${isolated[@]}"
+post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.status=="unavailable"' >/dev/null
+grep -Fxq rejected "$work/routes"
+echo 'provider routes: seven label/key pairs and rejection control passed'

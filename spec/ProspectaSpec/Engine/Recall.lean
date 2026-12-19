@@ -57,7 +57,7 @@ def write (p : Plan) (issues : List String) : Program := .elapsed fun elapsed =>
   .model .writer fun transport => match transport with
   | none => launch p issues none
   | some configured =>
-    let model := p.writer.getD configured
+    let model := Provider.writer.selectModel p.writer configured
     if model.isEmpty then launch p issues none else
     checkBank p (.post .writer (writerRequest p model) budget fun r => launch p issues r.body)
 
@@ -75,7 +75,7 @@ def gate (p : Plan) : Program :=
   .model .decision fun transport => match transport with
   | none => write p ["gate_unavailable"]
   | some configured =>
-    let model := p.decision.getD (if configured.isEmpty then "typesafe/jev-1.14" else configured)
+    let model := Provider.decision.selectModel p.decision configured
     .elapsed fun elapsed =>
     if elapsed ≥ p.budget then write p ["gate_late"] else
     .post .decision (gateRequest p model) (min (p.budget - elapsed) (max 1 (p.budget * 3 / 10))) fun result =>

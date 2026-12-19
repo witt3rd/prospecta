@@ -26,6 +26,12 @@ The service entry obtains `Configuration.zdr` (only literal `1`) and `Configurat
 
 Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. `prospecta_serve_main.c` checks variable presence to start a polling thread, not to authorize jobs. Retire those reads with the generated host ABI and lifecycle work (A08/A10); do not conflate attestation with mode or change the public `run_ex` contract.
 
+### A05: provider models
+
+[ProviderSettings](../spec/ProspectaSpec/Engine/ProviderSettings.lean) names seven closed roles and generates their help. For service and native process clients the transport reports endpoint presence. `FFI.Engine.advanceHosted` uses the original typed role, not the receipt tag, to read the process model. No endpoint means unavailable; an endpoint with no model yields an empty label for existing role-specific defaults or refusal. Request and bank choices retain precedence. The stepped entry still accepts its own host's model receipt. No endpoint URL or credential values enter this effect ABI.
+
+The transport still maps roles to URL and credential variables in `engine.c`; the help declarations alone do not retire this duplication. Preserve role isolation when replacing it at the shared transport boundary. Embedding uses a different base URL and key selection path in `embed_client.c`, not these seven roles.
+
 ### Current native setting reads
 
 Literal keys only, no values. `tests/native_ownership.sh` compares this list to reads via `getenv`, `env_or_default` and `parse_u32_env` in tracked native sources. It does not infer indirect keys, shell defaults, provider libraries' own environment or the separate Python and Rust clients.
@@ -38,10 +44,10 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
 | Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |
 | Embedding | PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY | Preserve endpoint/model and width. Independently review credential selection for explicit endpoints. |
-| Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANKER_MODEL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
-| Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_MODEL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_MODEL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |
-| Answer and evaluation | PROSPECTA_SYNTH_URL PROSPECTA_SYNTH_MODEL PROSPECTA_SYNTH_API_KEY PROSPECTA_JUDGE_URL PROSPECTA_JUDGE_MODEL PROSPECTA_JUDGE_API_KEY | Keep judging separate from answer production. |
-| Archive | PROSPECTA_PROBE_URL PROSPECTA_PROBE_MODEL PROSPECTA_PROBE_API_KEY PROSPECTA_WITNESS_URL PROSPECTA_WITNESS_MODEL PROSPECTA_WITNESS_API_KEY | Do not inherit other models or grant disclosure implicitly. |
+| Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |
+| Expansion | PROSPECTA_QUERY_WRITER_URL PROSPECTA_QUERY_WRITER_API_KEY PROSPECTA_DECISION_URL PROSPECTA_DECISION_API_KEY | Distinguish gate and writer failures. |
+| Answer and evaluation | PROSPECTA_SYNTH_URL PROSPECTA_SYNTH_API_KEY PROSPECTA_JUDGE_URL PROSPECTA_JUDGE_API_KEY | Keep judging separate from answer production. |
+| Archive | PROSPECTA_PROBE_URL PROSPECTA_PROBE_API_KEY PROSPECTA_WITNESS_URL PROSPECTA_WITNESS_API_KEY | Do not inherit other models or grant disclosure implicitly. |
 
 ## A03: capability decisions
 

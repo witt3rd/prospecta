@@ -11,6 +11,10 @@ bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_SOURCE_SCHEMA=host_app \
     PROSPECTA_SOURCE_VIEWS=' records , extra ' PROSPECTA_INDEX_CONCURRENCY=3 lake env lean --run ../tests/SourceSettings.lean)
 bash tests/native_source_settings.sh "$server"
+(cd spec && env -u PROSPECTA_PROBE_MODEL PATH="$(bash ../scripts/lean_bin.sh):$PATH" \
+    PROSPECTA_RERANKER_MODEL=rerank PROSPECTA_RERANK_MODEL=wrong PROSPECTA_DECISION_MODEL=decision \
+    PROSPECTA_QUERY_WRITER_MODEL=writer PROSPECTA_SYNTH_MODEL=synth PROSPECTA_JUDGE_MODEL=judge \
+    PROSPECTA_WITNESS_MODEL=witness PROSPECTA_EMBED_MODEL=wrong lake env lean --run ../tests/ProviderSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_ZDR_ATTESTED=1 \
     PROSPECTA_DOCS_REINDEX_MODE=async lake env lean --run ../tests/DocumentSettings.lean)
 grep -Fq 'CREATE TABLE IF NOT EXISTS skeletal_epochs' db/migrations/0025_queryable_epochs.sql
@@ -102,7 +106,16 @@ for url in 'postgresql://example:private-marker@localhost/db?password=private-ma
     report=$(env -i DATABASE_URL="$url" PROSPECTA_SERVICE_URL='https://localhost/private-marker?token=private-marker' "$cli" config)
     [[ $report != *private-marker* ]]
 done
-help=$(env -i PROSPECTA_DREAM_GRANTS=private-marker PROSPECTA_SERVICE_TOKEN=private-marker "$server" --help)
+help=$(env -i PROSPECTA_DREAM_GRANTS=private-marker PROSPECTA_SERVICE_TOKEN=private-marker \
+    PROSPECTA_SYNTH_API_KEY=private-marker PROSPECTA_SYNTH_MODEL=private-marker "$server" --help)
+for role in RERANK DECISION QUERY_WRITER SYNTH PROBE WITNESS JUDGE; do
+    model=$role
+    if [[ $role == RERANK ]]; then model=RERANKER; fi
+    for key in "${role}_URL" "${role}_API_KEY" "${model}_MODEL"; do
+        [[ $(grep -c "^  PROSPECTA_$key " <<<"$help") == 1 ]]
+    done
+    if grep -Fq "PROSPECTA_${model}_MODEL" native/engine.c; then exit 1; fi
+done
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* && $help != *private-marker* ]]
 [[ $help == *'PROSPECTA_DREAM_GRANTS'*'default deny'* && $help == "$(env -i "$server" -h)" ]]
 [[ $(grep -c PROSPECTA_DREAM_GRANTS <<<"$help") == 1 ]]

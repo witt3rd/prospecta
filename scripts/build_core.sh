@@ -147,7 +147,7 @@ done
 awk '/^LEAN_EXPORT .* prospecta_lean_engine_[a-z_]+\(.*\);$/ {sub(/^LEAN_EXPORT /,"extern "); print}' \
   "${SPEC_DIR}/.lake/build/ir/ProspectaSpec/FFI/Engine.c" > "${OBJ_DIR}/engine_exports.h"
 
-# One Lean core, three host bindings. Only the entry symbol differs. Compile
+# One Lean core, three host bindings. Select entry and receipt symbols. Compile
 # against the declarations extracted above so mismatched signatures fail.
 compile_adapter() {
   local name=$1 output=$2; shift 2
@@ -156,8 +156,10 @@ compile_adapter() {
 }
 compile_adapter json_view json_view
 OBJS+=("$OBJ_DIR/json_view.o")
-compile_adapter prospecta_core_shim hosted -Dprospecta_lean_engine_start=prospecta_lean_engine_start_hosted
-compile_adapter prospecta_core_shim service -Dprospecta_lean_engine_start=prospecta_lean_engine_start_service
+for binding in hosted service; do
+  compile_adapter prospecta_core_shim "$binding" "-Dprospecta_lean_engine_start=prospecta_lean_engine_start_$binding" \
+    -Dprospecta_lean_engine_advance=prospecta_lean_engine_advance_hosted
+done
 compile_adapter prospecta_core_shim stepped
 
 # Native executables bind the process host and avoid libleanshared (OpenSSL interposition).

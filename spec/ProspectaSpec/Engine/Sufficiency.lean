@@ -38,7 +38,7 @@ def judge (post : Remote) (model : Cell) (threshold : ExactRat) (q : String) (hi
   .model .decision fun transport => match transport with
   | none => failed "sufficiency_unavailable"
   | some fallback =>
-    let name := model.getD (if fallback.isEmpty then "typesafe/jev-1.14" else fallback)
+    let name := Provider.decision.selectModel model fallback
     post .decision (request name q hits) 10000 fun receipt => match receipt.body.bind score with
     | none => failed "sufficiency_failed"
     | some s => next ⟨some (ExactRat.le threshold s),
