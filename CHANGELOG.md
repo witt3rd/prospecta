@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Ghost probes distinguish inline preview, confirmed absence, inference results and failures.
+  A failed inference can report an authorized positive match count after revalidation;
+  missing or inconsistent trace confirmation releases neither count nor evidence.
+
 - `notes.expand` and `POST /expand` now report `outcome`, failed search indices and per-search
   fallbacks. Only well-formed successful worker receipts contribute evidence. Policy denial
   and failed final rechecks retain 403/503 and now return structured `withheld` replies.

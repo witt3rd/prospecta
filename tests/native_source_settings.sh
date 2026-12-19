@@ -56,12 +56,12 @@ for route in search recall ask; do request "$route" 400 '{}'; done
 request epochs/put 503 '{"agent_id":"unit","session_id":"demo","epoch_seq":0,"raw_wire_uri":"fixture://wire","max_tool_chars":100,"turns":[{"role":"user","turn_index":0,"content":"Check status"},{"role":"assistant","turn_index":1,"content":"All green"}]}'
 jq -e '.=={"error":"epoch storage unavailable"}' "$work/reply" >/dev/null
 request ghost-probe 200 '{"query":"status"}'
-jq -e '.degraded and .reason=="archive_probe_unavailable"' "$work/reply" >/dev/null
+jq -e '.degraded and .reason=="archive_probe_unavailable" and .outcome=="unavailable" and .count_source=="unknown" and (has("visible_epoch_count")|not)' "$work/reply" >/dev/null
 request ghost-probe 200 '{"acl":{"principal":"reader","authorized_scopes":["s1"],"allow_shared":true},
   "retracted_sources":["bad-src"],"epochs":[
   {"visibility_scope":"shared","standing":"active","provenance_refs":[]},
   {"visibility_scope":"private","acl_principals":["other"],"standing":"active","provenance_refs":[]},
   {"visibility_scope":"shared","standing":"retracted","provenance_refs":[]}],
   "questions":[{"id":"q1","prompt":"Did tests pass?","options":["yes","no"]}]}'
-jq -e '.engine=="C" and .visible_epoch_count==1 and .degraded==false and .compiled_probe.status=="ok"' "$work/reply" >/dev/null
+jq -e '.outcome=="preview" and .count_source=="inline" and .engine=="C" and .visible_epoch_count==1 and .degraded==false and .compiled_probe.status=="ok"' "$work/reply" >/dev/null
 echo 'native routes: source isolation, validation and storage failure checks passed'

@@ -24,4 +24,26 @@ Discovery matches any lowercased alphanumeric/underscore token from the query or
 * A citation binds the quote to the stored projection, digest and coordinates. The engine checks occurrence, **not** whether a summary is true or follows from the quote. The caller owns raw-wire verification.
 * Each worker rechecks the row before transmission. A final database snapshot checks bank and row versions and retractions in the statement recording `ghost_probe_runs`. Trace data contains counts, reason codes, timings and degradation, not prompts or answers. A failed trace or changed evidence withholds results. Changes cannot recall text already delivered to a provider. No trace is possible when storage is unavailable; disabled, denied and preview requests do not run archive inference.
 
-`visible_epoch_count` on a successful database probe counts authorized matching candidates, not all active rows in the bank. A missing count on a degraded response is not zero. Use `degraded` and `reason` to distinguish a failed run from a completed search with no matches. The tests in `tests/test_engine_archive.py` use synthetic evidence, disposable PostgreSQL and local model fixtures, not live model evaluations.
+### Interpreting a probe
+
+`visible_epoch_count` with `count_source:"archive"` counts authorized matching candidates at discovery, not all active rows or successful model calls. The trace must confirm those rows and the bank. `inline` counts only caller-supplied preview rows. `unknown` omits the count. A missing count on a degraded response is not zero. Older servers may omit both `outcome` and `count_source`; never default a missing count to zero.
+
+| `outcome` | Meaning |
+|---|---|
+| `disabled` | Host did not enable probes. No discovery. |
+| `preview` | Inline metadata only; not an archive search. |
+| `empty` | Confirmed discovery of zero matches. No inference needed. |
+| `no_clue` | Positive match count, no cited decision, escalation or witness clue. |
+| `decided` | Cited decisions, no escalation. |
+| `escalated` | Follow-up was required but no witness supplied a clue. Inspect decisions and reasons. |
+| `witnessed` | At least one cited witness clue. Decisions and escalation reasons may also be present. |
+| `provider_unavailable` | A required model was not configured. |
+| `unavailable` | Storage, search or worker failure. A worker failure alone does not identify a provider fault. |
+| `invalid_response` | Unusable worker JSON or failed decision/witness validation. |
+| `deadline` | Inference budget exhausted or a worker reported late. |
+| `withheld` | Bank denied recall (403), invalid snapshot or changed evidence. No count. |
+| `trace_unavailable` | Missing, malformed or inconsistent trace receipt. No count. |
+
+For example, `{"outcome":"provider_unavailable","degraded":true,"count_source":"archive","visible_epoch_count":14}` means discovery worked but inference could not finish. It says nothing about the relevance of those 14 epochs. `reason` keeps the previous diagnostic codes. A failed second pass discards **all** evidence, including earlier decisions. No partial answer is released. Malformed requests remain HTTP 400.
+
+[`ProbeOutcome.lean`](../spec/ProspectaSpec/Engine/ProbeOutcome.lean) defines release from the trace receipt. `only_confirmed_success` and `failed_count_verified` concern that decision, assuming truthful host receipts and PostgreSQL statement semantics. They do not prove database durability, provider honesty or that the archive stayed unchanged after the statement. The existing trace table stores a numeric work count even when discovery fails; a degraded trace with zero work does not establish a clean miss.

@@ -32,7 +32,7 @@ def discover (standing visibility : String) : Except String Program := do
 def traceFailure (p : Program) : Except String Json := do
   let .sql sql _ finish := p | throw "provider effect before refusal"
   unless sql.contains "INSERT INTO ghost_probe_runs" do throw "missing trace"
-  let r ← reply (finish (some ⟨"INSERT 0 1", #[#["t"]]⟩)) 200
+  let r ← reply (finish (some ⟨"SELECT 1", #[#["t","t"]]⟩)) 200
   unless r.getObjValD "degraded" == .bool true && r.getObjValD "clues" == .arr #[] do
     throw "failed probe leaked evidence"
   return r
@@ -70,19 +70,50 @@ def epoch : Except String Unit := do
       unless (result.getObjValD "epoch").getObjValD "content_sha256" == digest do throw "digest mismatch"
     else unless r.body == "epoch not found" do throw "disclosing denial"
 
+def receipts : Except String Unit := do
+  let .model .witness configure ← discover "active" "shared" | throw "missing witness"
+  let .elapsed start := configure (some "test") | throw "missing budget"
+  let .parallel _ _ _ join := start 0 | throw "missing jobs"
+  let hit := some r#"{"quote":"lamp","summary":"Recorded light"}"#
+  for (status, body, expected) in [("ok", hit, "witnessed"), ("failed", hit, "unavailable"),
+      ("late", hit, "deadline"), ("ok", some "{}", "invalid_response"),
+      ("ok", some r#"{"mentioned":false}"#, "no_clue")] do
+    let .elapsed stop := join #[#[some status, body]] | throw "missing join time"
+    let .sql _ _ release := stop 12 | throw "missing trace"
+    let bad := expected != "witnessed" && expected != "no_clue"
+    let flag := if bad then "t" else "f"
+    let confirmed ← reply (release (some ⟨"SELECT 1", #[#[flag,"t"]]⟩)) 200
+    unless confirmed.getObjValD "outcome" == .str expected && confirmed.getObjValD "degraded" == .bool bad &&
+        confirmed.getObjValD "visible_epoch_count" == .num 1 &&
+        (confirmed.getObjValD "citations" == .arr #[]) == (expected != "witnessed") do throw expected
+    for (receipt, outcome) in [(none, "trace_unavailable"),
+        (some ⟨"SELECT 1", #[#["t","f"]]⟩, "withheld"),
+        (some ⟨"SELECT 1", #[#["f"]]⟩, "trace_unavailable"),
+        (some ⟨"ROLLBACK", #[#[flag,"t"]]⟩, "trace_unavailable"),
+        (some ⟨"SELECT 1", #[#[if bad then "f" else "t","t"]]⟩, "trace_unavailable")] do
+      let denied ← reply (release receipt) 200
+      unless denied.getObjValD "outcome" == .str outcome && denied.getObjValD "count_source" == .str "unknown" &&
+          (denied.getObjVal? "visible_epoch_count").isOk == false && !denied.compress.contains "lamp" &&
+          ["answers","citations","escalated","clues"].all (fun k => denied.getObjValD k == .arr #[]) do
+        throw "unconfirmed release"
+
 def check : Except String Unit := do
   epoch
+  receipts
   for flag in [none, some "", some "0", some "false", some "unknown", some " true "] do
     let r ← reply (← probe flag) 200
     unless r.getObjValD "reason" == .str "feature_disabled" do throw "caller enabled probe"
   for flag in ["1", "TRUE", "yes", "on"] do
     let .connect _ ← probe (some flag) | throw "opt-in refused"
   for (standing, visibility) in [("active","confined"),("retracted","shared"),("disputed","shared")] do
-    let _ ← traceFailure (← discover standing visibility)
+    let invalid ← traceFailure (← discover standing visibility)
+    unless invalid.getObjValD "outcome" == .str "withheld" && invalid.getObjValD "count_source" == .str "unknown" do
+      throw "snapshot failure reported as a match count"
   let .model .witness configured ← discover "active" "shared" | throw "no witness selection"
   let .elapsed tick := configured (some "fixture") | throw "missing deadline"
   let r ← traceFailure (tick 101)
-  unless r.getObjValD "reason" == .str "deadline_exceeded" && r.getObjValD "engine" == .str "A" do
+  unless r.getObjValD "reason" == .str "deadline_exceeded" && r.getObjValD "engine" == .str "A" &&
+      r.getObjValD "outcome" == .str "deadline" && r.getObjValD "visible_epoch_count" == .num 1 do
     throw "wrong failure"
 
 def main : IO Unit := do

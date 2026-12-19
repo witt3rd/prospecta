@@ -100,6 +100,11 @@ the engine command decoder and continuations. It injects synthetic receipts for 
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection
 against an independently computed digest. The compiled service test below separately checks
 real environment reads, malformed configuration, cross-bank isolation and provider counts.
+The receipt matrix crosses successful, failed, invalid, late and abstaining witnesses with
+current, changed, missing, truncated, wrong-command and inconsistent trace replies. The
+PostgreSQL rehearsal distinguishes 14 confirmed matches without a provider from zero matches,
+forces an insert failure with a disposable constraint, and checks direct decisions, escalation,
+witness abstention and cited clues. These fixtures do not measure inference quality.
 
 `bash scripts/build_serve.sh && bash tests/native_archive_dream.sh` seeds 14 shared epochs and a note
 in disposable PostgreSQL at schema 26. It upgrades a dump restored into another database, tests

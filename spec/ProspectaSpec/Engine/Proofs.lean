@@ -194,12 +194,13 @@ theorem invalid_ceiling_refuses_reader (bank reason : String) (body : LeanJson.C
     Archive.reader bank body (.error reason) = .error reason := by rfl
 
 -- P26: a failed final check must not release even previously validated clues.
-theorem missing_trace_withholds (s : Probe.Run) (o : Probe.Output) :
-    Probe.release s o none = Probe.degraded s.request "trace_unavailable" := rfl
+theorem missing_trace_withholds (s : Probe.Run) (attempt : Probe.Attempt) :
+    Probe.release s attempt none = Probe.degraded s.request .trace := by cases attempt <;> rfl
 
-theorem stale_probe_withholds (s : Probe.Run) (o : Probe.Output) (tag : String) :
-    Probe.release s o (some ⟨tag, #[#[some "t"]]⟩) =
-      Probe.degraded s.request (o.error.getD "archive_changed") := rfl
+-- A failed inference cannot mask a failed recheck and thereby disclose a count.
+theorem stale_probe_withholds (s : Probe.Run) (attempt : Probe.Attempt) :
+    Probe.release s attempt (some ⟨"SELECT 1", #[#[some "t", some "f"]]⟩) =
+      Probe.degraded s.request .changed := by cases attempt <;> rfl
 
 end
 end ProspectaSpec.Engine

@@ -91,15 +91,29 @@ post retain '{"source":"isolated","content":"Synthetic isolated entry"}' | jq -e
 start "$current" PROSPECTA_SCHEMA=''
 [[ $(sql 'SELECT count(*) FROM prospecta_schema_version WHERE version IN (27,28)') == 2 ]]
 post epochs/get "$ref" | jq -e '.epoch.skeletal_text|contains("Copper lantern")'
-post ghost-probe "$probe" | jq -e '.degraded and .reason=="archive_probe_unavailable" and .clues==[]'
+post ghost-probe "$probe" | jq -e '.degraded and .outcome=="provider_unavailable" and
+    .reason=="archive_probe_unavailable" and .count_source=="archive" and .visible_epoch_count==14 and
+    .clues==[] and .citations==[] and .answers==[]'
+# Refuse the same trace in PostgreSQL. No count may escape even if discovery succeeded.
+sql 'ALTER TABLE ghost_probe_runs ADD CONSTRAINT refuse_trace CHECK (false) NOT VALID'
+post ghost-probe "$probe" | jq -e '.outcome=="trace_unavailable" and .count_source=="unknown" and
+    (has("visible_epoch_count")|not) and .degraded and .clues==[]'
+sql 'ALTER TABLE ghost_probe_runs DROP CONSTRAINT refuse_trace'
 start "$current" PROSPECTA_WITNESS_URL="http://$endpoint/witness" PROSPECTA_WITNESS_MODEL=fixture \
     PROSPECTA_PROBE_URL="http://$endpoint/probe" PROSPECTA_PROBE_MODEL=fixture
-post ghost-probe "$probe" | jq -e '.degraded==false and .engine=="A" and .visible_epoch_count==14 and
+post ghost-probe "$probe" | jq -e '.outcome=="witnessed" and .degraded==false and .engine=="A" and .visible_epoch_count==14 and
     (.clues|length)==14 and ([.citations[].epoch_seq]|sort)==[range(14)]'
-post ghost-probe '{"bank":"trial","query":"absentterm"}' | jq -e '.degraded==false and .visible_epoch_count==0'
+post ghost-probe '{"bank":"trial","query":"absentterm"}' | jq -e '.outcome=="empty" and .count_source=="archive" and .degraded==false and .visible_epoch_count==0'
 post ghost-probe '{"bank":"trial","query":"lantern","questions":[{"id":"q1","prompt":"Copper?","options":["yes","no"]}]}' |
-    jq -e '.degraded==false and .engine=="C" and .visible_epoch_count==14 and (.answers|length)==14 and (.citations|length)==14'
+    jq -e '.outcome=="decided" and .degraded==false and .engine=="C" and .visible_epoch_count==14 and (.answers|length)==14 and (.citations|length)==14'
 [[ $(grep -cx /witness "$work/routes") == 14 && $(grep -cx /probe "$work/routes") == 14 ]]
+start "$current" PROSPECTA_WITNESS_URL="http://$endpoint/no-clue" PROSPECTA_WITNESS_MODEL=fixture \
+    PROSPECTA_PROBE_URL="http://$endpoint/probe" PROSPECTA_PROBE_MODEL=fixture
+# Allow process startup for 14 loopback shell providers per pass; deadlines
+# are tested separately against the actual continuation in ArchiveSettings.
+post ghost-probe '{"bank":"trial","query":"lantern","deadline_ms":15000}' | jq -e '.outcome=="no_clue" and .visible_epoch_count==14 and .citations==[] and .degraded==false'
+post ghost-probe '{"bank":"trial","query":"lantern","deadline_ms":15000,"needs_analysis_threshold_pct":0,"questions":[{"id":"q1","prompt":"Copper?","options":["yes","no"]}]}' |
+    jq -e '.outcome=="escalated" and (.escalated|length)==14 and (.citations|length)==14 and .clues==[]'
 post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 and all(.proposals[]; .applied==false)'
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
 # An empty plan is still an apply request. The service has no grant.
@@ -233,7 +247,7 @@ calls=$(wc -l <"$work/routes")
 post epochs/get "$restricted" 404 >/dev/null
 for flag in '' unknown off; do
     env -i PROSPECTA_QUERYABLE_MEMORY="$flag" "$work/client" ghost.probe trial "$ask" >"$work/direct"
-    tail -n +2 "$work/direct" | jq -e '.reason=="feature_disabled"' >/dev/null
+    tail -n +2 "$work/direct" | jq -e '.reason=="feature_disabled" and .outcome=="disabled" and (has("visible_epoch_count")|not)' >/dev/null
 done
 start "$current" PROSPECTA_ARCHIVE_ACL=broken
 post epochs/get "$ref" 400 >/dev/null
