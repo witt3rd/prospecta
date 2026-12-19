@@ -106,11 +106,6 @@ const char *prospecta_cli_http_status_str(prospecta_cli_http_status_t status);
 const char *prospecta_cli_http_error_detail(const prospecta_cli_http_response_t *res);
 
 /**
- * Return `getenv(name)` if non-NULL and non-empty, else `def_val`.
- */
-const char *prospecta_cli_env_or_default(const char *name, const char *def_val);
-
-/**
  * URL-encode `s` (RFC 3986 unreserved characters kept literal) into a newly
  * allocated NUL-terminated string (caller must free()). Returns NULL on OOM/NULL.
  */

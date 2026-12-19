@@ -15,13 +15,15 @@ awk '/^LEAN_EXPORT lean_object\* (prospecta_cli_run\(.*\);|initialize_ProspectaS
      /^lean_object\* prospecta_cli_invoke\(.*\);$/ {print}' "$client" > "$OBJ_DIR/cli_exports.h"
 "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "$client" -o "$OBJ_DIR/client.o"
 OBJS=("$OBJ_DIR/client.o")
-for unit in Bank Memory Database Backup Sweep Evaluate Import; do
+for unit in Globals Bank Memory Database Backup Sweep Evaluate Import; do
   "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/$unit.c" -o "$OBJ_DIR/$unit.o"
   OBJS+=("$OBJ_DIR/$unit.o")
 done
-for unit in cli_http cli_migrate prospecta_cli_main; do
-  obj="$OBJ_DIR/$unit.o"
-  "$CC_BIN" -c "${CFLAGS[@]}" -isystem "$inc" -I"$OBJ_DIR" -o "$obj" "$NATIVE_DIR/$unit.c"
+bootstrap="$OBJ_DIR/prospecta_cli_main.c"
+(cd "$ROOT_DIR/spec" && lake env lean --run CliBinding.lean "$NATIVE_DIR/prospecta_cli_main.c" "$client") >"$bootstrap"
+for src in "$NATIVE_DIR/cli_http.c" "$NATIVE_DIR/cli_migrate.c" "$bootstrap"; do
+  obj="$OBJ_DIR/$(basename "$src" .c).o"
+  "$CC_BIN" -c "${CFLAGS[@]}" -isystem "$inc" -I"$OBJ_DIR" -o "$obj" "$src"
   OBJS+=("$obj")
 done
 bash "$ROOT_DIR/scripts/link_native.sh" "$CC_BIN" "$OUT_BIN" "$ENGINE_OBJ" "${OBJS[@]}"

@@ -51,6 +51,27 @@ if grep -F 'prospecta_' "$work/imports"; then exit 1; fi
 
 cli=$work/prospecta-cli
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli"
+(
+    cd spec
+    export PATH="$(bash ../scripts/lean_bin.sh):$PATH"
+    lake env lean --run ../tests/CliGlobals.lean
+    DATABASE_URL=private-marker PROSPECTA_SERVICE_TOKEN=private-marker lake env lean --run CliBinding.lean \
+        ../native/prospecta_cli_main.c .lake/build/ir/ProspectaCli.c >"$work/cli-binding"
+    cmp "$work/cli-binding" "$work/.cli_obj/prospecta_cli_main.c"
+    if lake env lean --run CliBinding.lean ../native/prospecta_cli_main.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
+    grep -q 'unexpected CLI preparation ABI' "$work/out"
+)
+if grep -Eq 'getenv\(|parse_global_opt|strcmp\(argv' native/{prospecta_cli_main,cli_http}.c; then exit 1; fi
+report=$(env -i PROSPECTA_BANK=env PROSPECTA_SCHEMA=env PROSPECTA_SERVICE_URL=http://env.invalid \
+    PROSPECTA_SERVICE_TOKEN=private-marker DATABASE_URL=private-marker "$cli" --bank=first --bank last \
+    --schema=example --service-url=https://api.invalid/private-marker --token=private-marker -- config)
+[[ $report == *'bank:          last'* && $report == *'schema:        example'* && $report == *'https://api.invalid'* ]]
+[[ $report != *private-marker* && $report != *env.invalid* ]]
+for bad in --token-typo=private-marker private-marker; do
+    rc=0; env -i "$cli" "$bad" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 2 ]] && grep -q 'unknown' "$work/out" || exit 1
+    if grep -q private-marker "$work/out"; then exit 1; fi
+done
 for op in sync-docs index sweep; do
     [[ $("$cli" --help) == *"$op"* ]]
     [[ $(env -i "$cli" "$op" --help) == *"$op PATH"* ]]

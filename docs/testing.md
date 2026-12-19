@@ -36,6 +36,12 @@ PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To inclu
 `cargo build --manifest-path tui/Cargo.toml` and set `PROSPECTA_TEST_TUI` to the absolute
 path of `tui/target/debug/prospecta-tui` for the same test. It never uses a configured database or provider.
 
+`tests/CliGlobals.lean` exercises all five global keys, the option terminator, repeated and empty
+values, every command's default bank and preservation of the subcommand tail. The native service
+gate also checks the compiled CLI's redaction and binding drift. `tests/native_files.sh` supplies
+a working local database and embedder while the requested HTTP transport fails, then verifies
+that the attempted retain did not write locally.
+
 `tests/ServiceSettings.lean` exercises startup defaults and numeric boundaries. The service gate
 also checks invalid configuration exits, redaction, generated binding stability under different
 environments, and rejection of a changed compiler signature. `tests/native_archive_dream.sh`

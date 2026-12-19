@@ -42,11 +42,17 @@ Trust assumptions: the pinned Lean runtime's `Option` and array representations,
 
 ### A05: PostgreSQL and service startup
 
-[ServiceSettings](../spec/ProspectaSpec/Engine/ServiceSettings.lean) reads a fixed list of settings with `IO.getEnv`, uses `System.FilePath.isDir` for migration discovery and reuses `Schema.valid`, bank validation and document mode resolution. The compiled service validates settings before opening the migration session. The CLI shares migration directory precedence but reports a missing installed path rather than silently skipping an explicit migration. CLI global arguments and environment precedence remain separate work.
+[ServiceSettings](../spec/ProspectaSpec/Engine/ServiceSettings.lean) reads a fixed list of settings with `IO.getEnv`, uses `System.FilePath.isDir` for migration discovery and reuses `Schema.valid`, bank validation and document mode resolution. The compiled service validates settings before opening the migration session. The CLI shares migration directory precedence but reports a missing installed path rather than silently skipping an explicit migration. CLI global arguments and environment precedence are now resolved separately in Lean, as described below.
 
 `FFI.Engine.serviceConfig` exports a typed result. The build checks its Lean shape and generated prototype, then binds ordered projections to the host template. The host borrows strings from one retained owner until it returns, including through worker shutdown. The generator does not read deployment values. Trust assumptions include UTF-8 environment data, the pinned runtime's `Except`, `Option`, array and boxed integer layout, and no host use after return. The compiler prototype alone cannot check the inner layout. The separate embedding constructor has a different shape and lifetime. Coordinate shared lowering upstream before extending these bindings to another application.
 
 No independent PostgreSQL stack was introduced. `pg_session.h` still serializes validated search paths and statement timeouts and drives libpq polling. Connection pools, thread mechanics, host signals and the remaining startup execution sequence are still foreign code. See [deployment](deployment.md) for bounds and skip behavior.
+
+### A05: CLI globals and command selection
+
+[CliGlobals](../spec/ProspectaCli/Globals.lean) shares setting names with `ServiceSettings`, but not service startup requirements. For example, an HTTP client need not have `DATABASE_URL`. CLI options override the environment, including explicit empty values. A closed command list supplies recognition and top-level help. The compiled Lean entry chooses the bank, subcommand arguments and command-specific settings. Unknown global inputs no longer get reflected into diagnostics. The bearer remains available to the HTTP adapter, not the command settings array. Only the config renderer receives the database URL in that array; only backup/restore request libpq child settings.
+
+[CliBinding](../spec/CliBinding.lean) checks the compiler symbol and result shape and lowers the host record in key order, keeping the owner alive through cleanup. `native/prospecta_cli_main.c` is an adapter template, not a standalone translation unit. Build through `scripts/build_cli.sh`. Trust assumptions include argument encoding, borrowed string and array lifetimes, libpq parameter decoding and the callback host. The existing core version string is an ABI compatibility label, not the toolchain pin. The host still implements engine vs HTTP invocation, Hindsight input sessions and migration effects; A06–A09 must retire remaining handwritten dispatch and consolidate the build-only bindings upstream.
 
 ### Current native setting reads
 
@@ -54,8 +60,6 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 
 | Entry point | Keys still read in C | Compatibility obligation |
 |---|---|---|
-| CLI bootstrap | DATABASE_URL PROSPECTA_BANK PROSPECTA_SCHEMA PROSPECTA_SERVICE_TOKEN | Preserve command-line precedence, secret redaction, schema handling and `init` vs normal bank defaults. |
-| CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
 | Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |
 | Reranking | PROSPECTA_RERANK_URL PROSPECTA_RERANK_API_KEY | Note the different model prefix. |

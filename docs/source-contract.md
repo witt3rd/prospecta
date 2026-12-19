@@ -229,6 +229,14 @@ values via `validate_bank_id` (so an empty or invalid `bank_id` raises `ValueErr
 database call), and raising `ValueError` (`No such bank: ...`, rolling back the transaction) when
 the target bank does not exist.
 
+**CLI precedence.** `--database-url`, `--schema`, `--bank`, `--service-url` and `--token` accept
+`--name VALUE` and `--name=VALUE`. The last explicit value wins, including an empty value.
+An empty environment setting counts as unset. `--` ends global parsing; after the command,
+all arguments belong to that command. Without a configured bank, `init` uses `default` and
+other commands use `prospecta`. The service URL defaults to `http://127.0.0.1:8080`.
+Prefer a protected environment to putting credentials on the command line. Unknown global
+options and command names are reported without echoing their contents.
+
 **Native bank commands.** Place global options such as `--bank`, `--database-url` and
 `--service-url` before the command. These commands use the HTTP service by default. Pass
 `--local` after the command to call the same compiled engine directly using PostgreSQL.

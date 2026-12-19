@@ -1,5 +1,6 @@
 module
 public import ProspectaCli.Memory
+public import ProspectaCli.Globals
 public import ProspectaCli.Database
 public import ProspectaCli.Backup
 public import ProspectaCli.Sweep
@@ -180,6 +181,33 @@ def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 
     return if statuses.contains "error" then 2 else 0
   catch e => IO.eprintln s!"{cmd}: {e}"; return 2
 end
+
+/-- Bootstrap output owns the strings borrowed by the transport, the untouched
+    command tail and the command's restricted view of the settings. -/
+public abbrev Launch := Except UInt32 (Array (Option String) × Array String × Array String)
+
+def prepare (args : Array String) (version : String) : IO Launch := do
+  let abi := FFI.Runtime.leanAbiVersion ()
+  let ping := FFI.Runtime.leanPing 0
+  match CliGlobals.parse (← CliGlobals.read) args.toList.tail with
+  | .error message => IO.eprintln message; return .error 2
+  | .ok .help => IO.println CliGlobals.usage; return .error 0
+  | .ok .version =>
+    IO.println s!"prospecta-cli {version} (abi={abi}, lean_ping={ping})"
+    return .error (if ping == 42 then 0 else 1)
+  | .ok .check =>
+    if ping != 42 then IO.eprintln "prospecta-cli: Lean core ping failed"; return .error 1
+    IO.println s!"ok abi={abi} version={version} ping={ping}"
+    return .error 0
+  | .ok (.run values cmd rest) =>
+    let fields := (CliGlobals.keys.map values).toArray.push (CliGlobals.toolDatabase values cmd)
+    return .ok (fields, (cmd :: rest).toArray, CliGlobals.settings values cmd)
+
+@[export prospecta_cli_prepare]
+public def bootstrap (args : Array String) (version : String) : BaseIO Launch := do
+  match ← (prepare args version).toBaseIO with
+  | .ok result => return result
+  | .error _ => return .error 2
 
 -- The callback returns a status and body from the engine or HTTP adapter.
 @[extern "prospecta_cli_invoke"]

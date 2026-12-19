@@ -416,14 +416,3 @@ const char *prospecta_cli_http_error_detail(const prospecta_cli_http_response_t 
     }
     return prospecta_cli_http_status_str(res->status);
 }
-
-const char *prospecta_cli_env_or_default(const char *name, const char *def_val) {
-    if (name == nullptr) {
-        return def_val;
-    }
-    const char *val = getenv(name);
-    if (val == nullptr || val[0] == '\0') {
-        return def_val;
-    }
-    return val;
-}
