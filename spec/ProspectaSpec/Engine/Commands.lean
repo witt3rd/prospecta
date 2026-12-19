@@ -6,6 +6,7 @@ public import ProspectaSpec.Engine.Migrations
 public import ProspectaSpec.Engine.Stats
 public import ProspectaSpec.Engine.Health
 public import ProspectaSpec.Engine.Hindsight
+public import ProspectaSpec.Engine.Reembed
 public import ProspectaSpec.Engine.Evaluate
 public import ProspectaSpec.Engine.Recall
 public import ProspectaSpec.Engine.Probe
@@ -200,6 +201,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | "banks.set" =>
     let .update p ← update (body ()) bank | throw "invalid profile update"
     return .builder (Banks.change p true)
+  | "banks.migrate" => return .builder (Reembed.start (← Reembed.decode (body ())))
   | "banks.list" => return .banks .list
   | "banks.create" => return .banks (← create (body ()))
   | "banks.profile" => return .banks (.profile (← validateBank bank))

@@ -54,6 +54,7 @@ static void print_usage(FILE *out) {
         "  init                   Migrate and initialize a bank; --compose starts local Postgres\n"
         "  backup FILE            Create a new private whole-database SQL dump\n"
         "  restore FILE           Replay a trusted SQL dump into an empty database\n"
+        "  migrate-bank           Re-embed notes into a distinct target bank\n"
         "  migrate                Apply pending database migrations locally\n"
         "  create-bank            Create a bank with given embedding dimensionality\n"
         "  set-profile            Update a bank's profile and/or profile_config\n"
@@ -330,7 +331,7 @@ int main(int argc, char **argv) {
     const char *cmd = argv[cmd_idx];
     if (!globals.bank_id) globals.bank_id = !strcmp(cmd, "init") ? "default" : DEFAULT_BANK_ID;
 
-    if (!strcmp(cmd, "import") || !strcmp(cmd, "eval") || !strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
+    if (!strcmp(cmd, "migrate-bank") || !strcmp(cmd, "import") || !strcmp(cmd, "eval") || !strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
         !strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
         !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sweep") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
         !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {

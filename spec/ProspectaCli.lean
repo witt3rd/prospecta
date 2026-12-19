@@ -116,6 +116,7 @@ def scan (invoke : Invoke) (o : Options) (sweep : Bool) : IO (Array Value) := do
 def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 := do
   let connected := !env[0]!.isEmpty
   let cmd := args[0]!
+  if cmd == "migrate-bank" then return ← DatabaseCli.reembed invoke args.toList.tail connected
   if ["init","migrate","backup","restore"].contains cmd then
     let init := cmd == "init"
     if args.contains "--help" || args.contains "-h" then

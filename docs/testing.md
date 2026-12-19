@@ -42,6 +42,12 @@ synthetic pgvector databases and a loopback embedding fixture. It uses the same 
 row accounting, duplicate text, timestamps, edges, embedding fallback, rollback, concurrent
 bank binding and replay. `tests/native_image.sh` also imports without Python or a provider.
 
+`bash scripts/build_cli.sh && bash tests/native_reembed.sh` exercises `migrate-bank` only
+on a restored scratch database with a synthetic embedding endpoint. The test checks
+retry, resume, verification without a provider, target conflicts, rollback after a
+chunk failure, a visibility change during embedding and source isolation. It uses
+the same tools as `tests/native_files.sh`.
+
 ## Read-only document integrity check
 
 With the target connection and schema search path set, run `psql -X -f scripts/audit_docs.sql`.

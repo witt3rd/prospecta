@@ -27,36 +27,55 @@ Point `DATABASE_URL` at the **scratch** database, apply additive migrations
 (`prospecta-cli migrate`), then run the backfill below. Check the report and
 counts. Only then repeat on live, in a window with writers paused.
 
-## 3. Backfill
+## 3. Backfill a note bank
 
+Use a dedicated destination. This is an **ordinary note** migration, not a database clone.
+It refuses versioned documents, source-view anchors, Hindsight unit records, archived epochs,
+retractions, superseded notes, restricted ACLs, provenance references and incompatible item
+scope. A bank that denies recall cannot be sent for embedding. Never remove protections to
+make it eligible. Keep both banks quiescent during backfill and verification.
+
+```bash
+# On the restored scratch database, configure the approved target provider first.
+export PROSPECTA_EMBED_MODEL=text-embedding-3-small
+prospecta-cli migrate-bank --source-bank notes --embedding-dim 1536 --confirm-backup
+prospecta-cli migrate-bank --source-bank notes --embedding-dim 1536 --verify-only
 ```
-prospecta --database-url "$DATABASE_URL" migrate-bank --source-bank forge
-# defaults: target forge-v2, 1536 dims, model id openai/text-embedding-3-large@1536,
-#           embedder litellm openai/text-embedding-3-large cut to 1536, batches of 128
-# another embedder: --embed-model, --embedding-dim, --embedding-model-id, --target-bank
-```
 
-This creates `<bank>-v2` (`embedding_dim=1536`,
-`embedding_model_id=openai/text-embedding-3-large@1536`, plus its HNSW index) and, per
-source document, in one transaction: copies the document (recording
-`migrated_from_document_id` in `document_metadata`) and inserts its `kind='chunk'` items
-(<=1,000 chars at paragraph boundaries, small overlap), embedded by the new embedder. The
-target holds **chunks only**, whatever kinds of item the source holds: a source bank's other
-items (the question items of an old bank) are not copied, because nothing reads them. The target
-is a new bank, so it gets the new-bank defaults (`channel_config = [hybrid_chunk]`, a
-`cross_encoder` rerank). The source bank is not modified, config included.
+`--confirm-backup` is the operator's attestation, not proof that a backup exists. The
+command does not choose a provider for you. Text is sent to the native embedding endpoint.
+`--embed-model` must match `PROSPECTA_EMBED_MODEL` for a write. The label defaults to the
+model identifier. An explicit `--embedding-model-id` must equal that identifier or the
+identifier followed by `@WIDTH`. The default width is 1536; the HNSW vector maximum is 2000.
 
-**Resumable by document id.** A source document is done when the target holds a
-document carrying its id; re-running the same command skips those. Embedder
-errors (rate limits) retry with exponential backoff and, if they persist, abort
-cleanly (exit 4) - just run the command again. Exit 5 means documents remain
-(e.g. `--max-documents` staging). `--max-documents N` bounds a run.
+`--target-bank` defaults to `SOURCE-v2`. A new target inherits the source profile and profile
+settings, with the standard hybrid and rerank defaults. An existing target must match the
+width, label and profile, and must be empty or contain only copies from this bank. The engine
+binds the destination to the source name in `banks.config.reembedded_from`. An incompatible
+or unlabelled target is never silently reused.
 
-Library: `prospecta._embed_migrate.migrate_bank(memory, source_bank, embed=...,
-embedding_dim=...)` takes any embedder callable (tests use stubs).
-Cost: roughly $0.3 for ~3k documents, ~$7 for ~71k (design 8.4).
+Each document is copied with a `migrated_from_document_id` marker, the source dates, tags,
+metadata and current accounting projection. Historical events stay on the source. The target
+has only paragraph chunks of the projected body, with character offsets into the original
+text. Old generated questions are not copied. The engine checks the source snapshot before
+outbound batches and again at publication. Bytes already transmitted cannot be recalled.
+Each document, its accounting and all its chunks commit together.
 
-## 4. Shadow reads
+Use `--batch-size N` (default 128) for the embedding batch and `--max-documents N` for staged
+runs. Retry delays double from one second (`--retries`, default 6). Repeat the same invocation
+to resume. An interrupted run can repeat provider requests but does not count rolled-back
+writes. Exit 5 means documents remain; 4 means invalid arguments or exhausted embedding
+attempts, 3 means a missing bank, policy refusal, conflict or inconsistent data, and 2 means
+an operational failure. Inspect errors rather than overwriting the target.
+
+`--verify-only` checks the whole bound pair without creating a bank, writing data or calling
+a provider. Pass `--embed-model` to identify the expected label when no provider is configured.
+The final repeatable-read audit checks source identity, copied fields, accounting, chunk text,
+ordered offsets, tags, metadata and vector dimensions. `verified: true` is structural coverage
+at that snapshot. It does not certify provider identity, vector values, quality or future writes.
+Compare `prospecta-cli eval` on both banks with their respective embedders before cutover.
+
+## 4. Shadow reads (legacy Python consumers)
 
 ```python
 Memory(database_url=url, bank_id="forge", embed=embed_old,

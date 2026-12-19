@@ -115,7 +115,20 @@ grep -Fq pg_migrate scripts/build_engine.sh
 for unit in ep_dream_feedback ep_banks ep_retain ep_lookup; do
     grep -Fq "$unit.c" scripts/build_serve.sh
 done
-[[ ! -e prospecta/service.py ]]
+[[ ! -e prospecta/service.py && ! -e prospecta/cli/__main__.py ]]
+if grep -Fq 'prospecta.cli.__main__' pyproject.toml; then exit 1; fi
+[[ $(env -i "$cli" migrate-bank --help) == *'--verify-only'* ]]
+for bad in '--target-bank old' '--batch-size 0' '--max-documents 0' '--embedding-dim 2001' '--embedding-model-id wrong' '--verify-only'; do
+    rc=0
+    env -i DATABASE_URL=unused PROSPECTA_EMBED_MODEL=fixture "$cli" migrate-bank --source-bank old \
+        --confirm-backup $bad >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 4 ]]
+done
+for removed in link-pass drop-links keyword-index; do
+    rc=0
+    env -i "$cli" "$removed" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 2 ]]
+done
 # BuildKit reads -f separately from the context and cannot follow a symlink outside deploy/.
 cmp Dockerfile deploy/Dockerfile.bare
 if grep -Ev '^\s*#' Dockerfile | grep -Ei '\b(python3?|pip3?|uv)\b'; then exit 1; fi

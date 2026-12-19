@@ -5,7 +5,7 @@ LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus
 cited evidence. All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
 versioned-doc, skeletal-epoch, and ghost-probe logic is formally specified and proved in Lean 4.37.0
 (`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared by the sole HTTP
-server — bare-metal C23 `prospecta-serve` (`native/`) — and the Python library/CLI (`prospecta/_core_ffi.py`),
+server — bare-metal C23 `prospecta-serve` (`native/`) — and the legacy Python library (`prospecta/_core_ffi.py`),
 with a Rust TUI (`tui/`) over Postgres's durable event tables.
 
 `README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
@@ -21,10 +21,10 @@ Logo: docs/assets/prospecta-logo.png
 | `spec/` | Lean 4.37.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
-| `prospecta/` | Legacy Python application and CLI being retired, not the SDK. |
+| `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |
 | `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
 | `deploy/` | Regenerate the compatibility recipe with `cp Dockerfile deploy/Dockerfile.bare`. |
-| `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_common_words.sh` |
+| `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_cli.sh`, `build_common_words.sh` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
 
 - **[Correspondence](https://github.com/witt3rd/vbm/blob/4194167/guidelines/correspondence.md):** Separate source lineage from claim support. Trace corrections and restrictions through derived answers and caches. Treat inherited memory as attributed testimony. Preserve qualifications and material failures. Define stopping conditions for campaigns. Report structural checks separately from substantive review.

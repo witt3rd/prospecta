@@ -28,6 +28,7 @@ def usage (cmd : String) : String :=
 
 def options (cmd : String) (args : List String) : Except String (List (String × Value)) := do
   let keys := match cmd with
+    | "migrate-bank" => ["source-bank","target-bank","embedding-dim","embedding-model-id","embed-model","batch-size","max-documents","retries"]
     | "create-bank" => ["id","embedding-dim","embedding-model-id","mission","retain-mission","profile","profile-config"]
     | "set-profile" => ["profile","profile-config"]
     | "retain" => ["source","tags","path"]
@@ -35,7 +36,7 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
     | "dream" => ["target-bank","cosine-threshold","jaccard-threshold","limit","promote-used-min","as-of-date"]
     | "feedback" => ["document-id","signal","context"]
     | _ => []
-  let flags := ["local","json"] ++ match cmd with
+  let flags := if cmd == "migrate-bank" then ["confirm-backup","verify-only","json"] else ["local","json"] ++ match cmd with
     | "stats" => ["bank-only","accounting"]
     | "retain" => ["create","stdin"]
     | "search" => ["include-superseded"]
@@ -53,7 +54,7 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
           pure (Value.obj kv)
         | "rrf_k" =>
           if arg != "60" then throw "the engine uses fixed RRF k=60" else pure (Files.num 60)
-        | "limit" | "promote_used_min" | "cosine_threshold" | "jaccard_threshold" => do
+        | "batch_size" | "max_documents" | "retries" | "limit" | "promote_used_min" | "cosine_threshold" | "jaccard_threshold" => do
           let .ok (.num n) := parseFast arg.toUTF8 | throw s!"invalid {key}"
           pure (.num n)
         | "embedding_dim" => do

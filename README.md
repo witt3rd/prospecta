@@ -141,16 +141,17 @@ Other entry points:
 
 ## The CLI
 
-`prospecta-cli` is the native client. Commands still shown with `prospecta` alone are
-legacy Python tools awaiting cutover; installing the Python package does not install the
-native client. Set global options before the command and `--local` after it.
+`prospecta-cli` is the only command-line client. Build it with `bash scripts/build_cli.sh`
+or use the native image. The Python package no longer installs a `prospecta` entry point.
+Put global options before the command. For commands offering both transports, add `--local`
+after the command to use PostgreSQL directly instead of HTTP.
 
 ```bash
 prospecta-cli init --compose              # omit --compose for an existing database
 prospecta-cli migrate                        # apply pending migrations
 prospecta-cli create-bank --local --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
 prospecta-cli set-profile --local [--profile ...] [--profile-config JSON]
-prospecta migrate-bank --source-bank alice   # re-embed alice into alice-v2: another embedder or dimension (docs/embedding-migration.md)
+prospecta-cli migrate-bank --help           # read docs/embedding-migration.md before re-embedding
 prospecta-cli retain --local "content..." --source X --tags a,b      # or "@path/to/file" or --stdin
 prospecta-cli index ./corpus                 # walk a directory; chunk + embed
 prospecta-cli sync-docs ./docs [--dry-run] [--source-prefix P] [--ext ...] [--json]
@@ -234,7 +235,7 @@ Honest about what is not there:
 - **Sync only (Python library).** All `retain` / `search` / `ask` calls block; Mode 1 runs its searches on threads inside one call.
 - **English-only stemming.** The stemmed retriever uses `to_tsvector('english', ...)`; the exact retriever (unstemmed `simple`) and the semantic retriever are language-neutral.
 - **pgvector 0.8 or newer.** Stage 1 uses iterative index scans; there is no fallback for an older pgvector.
-- **Embedding-dim change requires a new bank** (`prospecta migrate-bank`).
+- **Embedding-dim change requires a new bank** (`prospecta-cli migrate-bank`).
 - **HNSW build cost on large banks.** Each bank has one partial HNSW index (over its chunks); the first bulk index can be slow.
 - **A very long plain question over common words is slow** in the stemmed retriever (seconds at 20 common words on a 73,000-chunk bank): measured in `docs/exact-tsv.md`; Mode 1's per-search `query` is short.
 - **Stage 2 and the gates need a key.** With no rerank transport the Stage 1 order stands; with no decision transport there is no gate. Both are recorded in the result.

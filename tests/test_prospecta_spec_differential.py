@@ -13,7 +13,7 @@ and compares Lean specification outputs against the Python reference implementat
  10. `prospecta._expand` (`Expand`): `clean_window`, `guard_terms`, `normalize_decision`, `merge_records`
  11. `prospecta._chunker` & `prospecta.channels.registry` (`ChunkerRegistry`): `chunk_paragraphs`, `validate_channel_config`, `effective_channel_config`, `ignored_channels`, `build_channels`
  12. `prospecta._filters`, `prospecta._retain`, `prospecta._ignore`, `prospecta.docs_reindex` (`FiltersIgnore`): `filter_fields`, `_doc_metadata`, `_body_and_offset`, `should_ignore`, `resolve_reindex_mode`
- 13. `prospecta.source`, `prospecta.db.queries`, `prospecta._embed_migrate` (`SourceContract`): `default_concurrency`, `SourceConfig.from_env`, `_IDENT`/`validate_bank_id`, `document_record_id`, `ref_metadata`, `SourceIndexer.coverage`, `retrying_embed`/`_embed_all`/migration grouping
+ 13. `prospecta.source`, `prospecta.db.queries` (`SourceContract`): `default_concurrency`, `SourceConfig.from_env`, `_IDENT`/`validate_bank_id`, `document_record_id`, `ref_metadata`, `SourceIndexer.coverage`, `retrying_embed`/`_embed_all`/migration grouping
 
 Uses `unittest` (and is pytest-compatible). Invented examples only.
 """
@@ -80,7 +80,6 @@ from unittest import mock  # noqa: E402
 from prospecta import (  # noqa: E402
     _chunker,
     _core_ffi,
-    _embed_migrate,
     _expand,
     _filters,
     _ignore,
@@ -2025,21 +2024,6 @@ class TestSourceContractDifferential(unittest.TestCase):
         ]
         migrated_ids = ["d2"]
 
-        # Verify retry schedule matches retrying_embed sleep delays
-        delays: list[float] = []
-        attempts = {"n": 0}
-
-        def flaky_embed(texts: list[str]) -> list[list[float]]:
-            attempts["n"] += 1
-            if attempts["n"] <= 3:
-                raise RuntimeError("429")
-            return [[0.0] for _ in texts]
-
-        wrapped = _embed_migrate.retrying_embed(
-            flaky_embed, retries=4, base_delay=0.5, sleep=delays.append
-        )
-        wrapped(["hello"])
-
         lean_resp = _run_lean(
             {
                 "op": "source_embed_plan",
@@ -2055,7 +2039,7 @@ class TestSourceContractDifferential(unittest.TestCase):
         self.assertEqual(lean_resp["budgeted_ids"], ["d1", "d3", "d4"])
         self.assertEqual(lean_resp["groups"], [["d1", "d3"], ["d4"]])
         lean_delays = [r["num"] / r["den"] for r in lean_resp["retry_schedule"]]
-        self.assertEqual(lean_delays, delays)
+        self.assertEqual(lean_delays, [0.5, 1.0, 2.0])
 
 
 def _lean_c23_toolchain_available() -> bool:

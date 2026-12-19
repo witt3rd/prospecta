@@ -38,5 +38,7 @@ entities (`CHANGELOG.md`).
 
 ## Re-embedding
 
-`prospecta migrate-bank --source-bank X` writes `X-v2` beside the source and only reads the source; switch the
-callers' bank id afterward. A bank's `embedding_dim` is fixed at creation.
+`prospecta-cli migrate-bank --source-bank X` writes `X-v2` beside the original. Follow
+[the runbook](../../../docs/embedding-migration.md). Confirm a verified backup and rehearsal
+before writing. `--verify-only` never calls the embedder. Pause writers, verify structural
+coverage, then evaluate retrieval. Switching callers always requires separate approval.

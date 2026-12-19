@@ -24,7 +24,6 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from prospecta.cli.__main__ import _build_parser
 from prospecta.db.migrate import run_migrations
 from prospecta.memory import Memory
 from tests._live_banks import (
@@ -63,8 +62,7 @@ GONE_MODULES = [
     # removed earlier (the linker, graph, bm25 / keyword / question channels, write-time questions)
     "prospecta._linker", "prospecta._entities", "prospecta._linkdrop", "prospecta._mapreduce",
     "prospecta._index_text", "prospecta.channels.graph", "prospecta.channels.bm25",
-    "prospecta.channels.keyword", "prospecta.db.keyword_index", "prospecta.cli.link_pass",
-    "prospecta.cli.drop_links",
+    "prospecta.channels.keyword", "prospecta.db.keyword_index", "prospecta.cli", "prospecta._embed_migrate",
     # removed now
     "prospecta._formulate", "prospecta._rag", "prospecta._synth", "prospecta._warn",
     "prospecta.channels.semantic", "prospecta.channels.meta", "prospecta.channels.extract",
@@ -167,22 +165,6 @@ def test_the_tracer_has_no_formulate_event():
     from prospecta.observability import postgres_sink
     assert "formulate_queries" not in postgres_sink._HANDLERS
     assert not hasattr(postgres_sink.PostgresSink, "_handle_formulate")
-
-
-@pytest.mark.parametrize("argv", [
-    ["retain", "x", "--index-text", "q"],
-    ["search", "x", "--mode", "semantic"],
-    ["link-pass"], ["drop-links"], ["keyword-index"],
-])
-def test_the_cli_commands_and_options_of_removed_code_are_gone(argv):
-    with pytest.raises(SystemExit) as e:
-        _build_parser().parse_args(argv)
-    assert e.value.code == 2
-
-
-def test_the_cli_commands_that_stay_parse():
-    for argv in (["migrate-bank", "--source-bank", "a"],):
-        _build_parser().parse_args(argv)
 
 
 def test_the_removed_environment_variables_are_not_read():

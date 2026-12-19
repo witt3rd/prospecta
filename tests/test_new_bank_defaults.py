@@ -161,20 +161,6 @@ def test_mode_1_works_on_a_fresh_bank(fresh_db):
         m.close()
 
 
-# ---------------------------------------------------------------- every path that creates a bank
-
-def test_the_migrate_bank_target_is_a_new_bank(fresh_db):
-    from prospecta._embed_migrate import migrate_bank
-    m = Memory(database_url=fresh_db, bank_id="old", embed=stub_embed)
-    try:
-        insert_stored_bank(fresh_db, "old", [], {}, {})
-        migrate_bank(m, "old", target_bank="old-v2", embed=stub_embed, embedding_dim=EMBED_DIM)
-        assert config_of(fresh_db, "old-v2") == (HYBRID, CROSS_ENCODER, {})
-        assert config_of(fresh_db, "old") == ([], {}, {})        # the source is not touched
-    finally:
-        m.close()
-
-
 # ---------------------------------------------------------------- existing banks are not changed
 
 @pytest.mark.parametrize("bank", sorted(LIVE_BANKS))

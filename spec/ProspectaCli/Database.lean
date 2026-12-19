@@ -90,5 +90,21 @@ def bootstrap (invoke : BankCli.Invoke) (bank : String) (o : Options) : IO UInt3
   IO.println s!"bank: {state} (id={bank}, embedding_dim={dim})"
   return 0
 
+def reembed (invoke : BankCli.Invoke) (args : List String) (connected : Bool) : IO UInt32 := do
+  if args.contains "--help" || args.contains "-h" then
+    IO.println "Usage: prospecta-cli migrate-bank --source-bank ID [--target-bank ID] [--embed-model MODEL] [--embedding-dim N] [--embedding-model-id LABEL] [--batch-size N] [--max-documents N] [--retries N] (--confirm-backup|--verify-only)"
+    return 0
+  unless connected do IO.eprintln "DATABASE_URL required"; return 2
+  let .ok fields := BankCli.options "migrate-bank" args | IO.eprintln "invalid migration arguments"; return 4
+  let configured := (← IO.getEnv "PROSPECTA_EMBED_MODEL").getD ""
+  let body := if isNull (get (.obj fields) "embed_model") then
+      Value.obj (("embed_model",.str configured) :: fields) else .obj fields
+  let (code,raw) ← invoke "banks.migrate" (jsonText body)
+  unless code == 200 do
+    IO.eprintln s!"migration failed: {raw}"
+    return if code == 503 then 4 else BankCli.exitCode code
+  let .ok report := parseFast raw.toUTF8 | return 2
+  IO.println raw
+  return if get report "verified" == .bool true then 0 else 5
 end
 end ProspectaSpec.DatabaseCli
