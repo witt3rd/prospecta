@@ -1,5 +1,7 @@
 module
 public import ProspectaCli.Memory
+public import ProspectaCli.Database
+public import ProspectaCli.Backup
 
 /-! Local client only. Paths come from argv, never from the command dispatcher.
     One file snapshot at a time; the engine, not this client, owns persistence. -/
@@ -100,6 +102,21 @@ def send (invoke : Invoke) (o : Options) (path : FilePath) (rel : String) : IO V
 def run (invoke : Invoke) (bank : String) (args env : Array String) : IO UInt32 := do
   let connected := !env[0]!.isEmpty
   let cmd := args[0]!
+  if ["init","migrate","backup","restore"].contains cmd then
+    let init := cmd == "init"
+    if args.contains "--help" || args.contains "-h" then
+      let usage := if init then "[--compose|--no-substrate] [--substrate-timeout SECONDS] [--embedding-dim N] [--migrations-dir DIR]"
+        else if cmd == "migrate" then "[--migrations-dir DIR] [--skip-post-commit] [--json]" else "FILE"
+      IO.println s!"Usage: prospecta-cli {cmd} {usage}"
+      return 0
+    if !connected then IO.eprintln "DATABASE_URL required"; return if cmd == "migrate" then 2 else 1
+    if cmd == "backup" || cmd == "restore" then return ← BackupCli.run cmd args.toList.tail env
+    if !env[1]!.isEmpty && !Schema.valid env[1]! then IO.eprintln "invalid schema name"; return 2
+    let .ok o := DatabaseCli.options init args.toList.tail | IO.eprintln "invalid arguments; see --help"; return 2
+    try
+      if init then return ← DatabaseCli.bootstrap invoke bank o
+      return if ← DatabaseCli.migrate invoke o then 0 else 1
+    catch _ => IO.eprintln s!"{cmd} failed"; return 2
   if cmd == "config" || cmd == "health" then
     if args.contains "--help" || args.contains "-h" then IO.println s!"Usage: prospecta-cli {cmd}"; return 0
     if cmd == "config" then

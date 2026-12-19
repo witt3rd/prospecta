@@ -18,7 +18,7 @@ pg_restore --no-owner -d prospecta_scratch /path/to/backup/prospecta-*.dump
 ```
 
 Compare `documents` and `memory_items` counts per bank between live and the
-scratch restore. Nothing proceeds without a verified dump. (`prospecta backup`
+scratch restore. Nothing proceeds without a verified dump. (`prospecta-cli backup`
 / `restore` wrap the dump and restore steps.)
 
 ## 2. Rehearse on the scratch restore

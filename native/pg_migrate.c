@@ -272,6 +272,14 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_run(
     const prospecta_pg_migrate_config_t *config,
     prospecta_pg_migrate_result_t *out_result
 ) {
+    return prospecta_pg_migrate_report(config, out_result, NULL);
+}
+
+prospecta_pg_migrate_status_t prospecta_pg_migrate_report(
+    const prospecta_pg_migrate_config_t *config,
+    prospecta_pg_migrate_result_t *out_result, char **json
+) {
+    if (json) *json = NULL;
     if (out_result == NULL) {
         return PROSPECTA_PG_MIGRATE_ERR_INVALID_ARG;
     }
@@ -337,7 +345,10 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_run(
             out_result->status = session(conn, "schema.migrate", payload, effective_schema, catalog,
                                          entry_count, &v, &out_result->error_message);
             if (v) {
-                if (!versions(v, "applied", &out_result->applied_versions, &out_result->applied_count) ||
+                if (json) {
+                    *json = jmin_serialize(v);
+                    if (!*json) out_result->status = PROSPECTA_PG_MIGRATE_ERR_OOM;
+                } else if (!versions(v, "applied", &out_result->applied_versions, &out_result->applied_count) ||
                     !versions(v, "skipped", &out_result->skipped_versions, &out_result->skipped_count))
                     out_result->status = PROSPECTA_PG_MIGRATE_ERR_OOM;
                 out_result->highest_version = (int32_t)jmin_obj_get_i64(v, "highest", 0);

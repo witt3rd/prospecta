@@ -1,13 +1,12 @@
 """A bank created fresh runs the hybrid architecture out of the box; an existing bank is left alone.
 
-New banks (Memory.create_bank, hence `prospecta create-bank`, `prospecta init`, the service and
+New banks (Memory.create_bank and
 `migrate-bank`) store channel_config = [hybrid_chunk] (Stage 1) and recall_config = a cross_encoder
 rerank (Stage 2): no manual configuration. link_config is not written (nothing reads it). Existing banks
 keep exactly what they stored: the defaults live in the INSERT of create_bank, never in a migration and
 never in a column DEFAULT. Invented text, stub models."""
 from __future__ import annotations
 
-import argparse
 import json
 import re
 from pathlib import Path
@@ -18,7 +17,6 @@ import pytest
 from prospecta import bank_defaults
 from prospecta.channels import validate_channel_config
 from prospecta.cli import _common
-from prospecta.db.migrate import run_migrations
 from prospecta.memory import Memory
 from prospecta.stages import (
     RERANKER_MODEL, CrossEncoderReranker, build_reranker, resolve_reranker_model, validate_recall_config,
@@ -166,16 +164,6 @@ def test_mode_1_works_on_a_fresh_bank(fresh_db):
 
 # ---------------------------------------------------------------- every path that creates a bank
 
-def test_init_creates_the_default_bank_with_the_new_defaults(fresh_db):
-    from prospecta.cli.init import cmd_init
-    args = argparse.Namespace(database_url=fresh_db, no_substrate=True, embedding_dim=EMBED_DIM,
-                              substrate_timeout=5)
-    assert cmd_init(args) == 0
-    assert config_of(fresh_db, "default") == (HYBRID, CROSS_ENCODER, {})
-
-
-
-
 def test_the_migrate_bank_target_is_a_new_bank(fresh_db):
     from prospecta._embed_migrate import migrate_bank
     m = Memory(database_url=fresh_db, bank_id="old", embed=stub_embed)
@@ -199,51 +187,6 @@ def test_create_bank_on_an_existing_bank_changes_nothing(mem, fresh_db, bank):
     mem.create_bank(bank, embedding_dim=EMBED_DIM, mission="a mission")
     assert whole_row(fresh_db, bank) == before                      # every column, updated_at too
     assert config_of(fresh_db, bank) == (channel, recall, link)
-
-
-@pytest.fixture
-def bank_db_at_0019(pg_container, tmp_path, monkeypatch):
-    """A database migrated to 0019 only (everything before the newest migration), plus a way to
-    run the rest: an install about to be upgraded."""
-    import time
-    from urllib.parse import urlparse, urlunparse
-    from prospecta.db import migrate
-
-    base_url = pg_container.get_connection_url().replace("+psycopg2", "").replace("+psycopg", "")
-    name = f"test_upg_{int(time.time() * 1_000_000)}"
-    with psycopg.connect(base_url, autocommit=True) as c:
-        c.execute(f'CREATE DATABASE "{name}"')
-    url = urlunparse(urlparse(base_url)._replace(path=f"/{name}"))
-    with psycopg.connect(url, autocommit=True) as c:
-        c.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    old = tmp_path / "migrations"
-    old.mkdir()
-    for f in migrate.MIGRATIONS_DIR.glob("*.sql"):
-        if int(f.name[:4]) <= 19:
-            (old / f.name).symlink_to(f)
-    full = migrate.MIGRATIONS_DIR
-    monkeypatch.setattr(migrate, "MIGRATIONS_DIR", old)
-    migrate.run_migrations(url)
-    monkeypatch.setattr(migrate, "MIGRATIONS_DIR", full)
-    yield url
-    with psycopg.connect(base_url, autocommit=True) as c:
-        c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                  "WHERE datname = %s AND pid <> pg_backend_pid()", (name,))
-        c.execute(f'DROP DATABASE "{name}"')
-
-
-@pytest.mark.parametrize("bank", sorted(LIVE_BANKS))
-def test_upgrading_an_install_leaves_its_banks_unchanged(bank_db_at_0019, bank):
-    """The newest migrations run over a database that already holds the live banks: every column of
-    every bank row, config and updated_at included, is the same afterwards."""
-    url = bank_db_at_0019
-    channel, recall, link = LIVE_BANKS[bank]
-    insert_stored_bank(url, bank, channel, recall, link)
-    before = whole_row(url, bank)
-    applied = run_migrations(url)["applied"]
-    assert applied and min(applied) == 20                              # the upgrade really ran
-    assert whole_row(url, bank) == before
-    assert config_of(url, bank) == (channel, recall, link)
 
 
 def test_no_migration_writes_bank_config_or_changes_its_column_defaults():

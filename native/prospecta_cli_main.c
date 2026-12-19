@@ -6,6 +6,7 @@
 #include <lean/lean.h>
 #include "cli_exports.h"
 #include "cli_migrate.h"
+#include "pg_migrate.h"
 #include "json_min.h"
 #include "prospecta_core.h"
 
@@ -46,6 +47,9 @@ static void print_usage(FILE *out) {
         "  health                 Check database + embedder; non-zero if down\n"
         "  sync-docs              Sync a local tree to versioned documents\n"
         "  index                  Index local Markdown snapshots\n"
+        "  init                   Migrate and initialize a bank; --compose starts local Postgres\n"
+        "  backup FILE            Create a new private whole-database SQL dump\n"
+        "  restore FILE           Replay a trusted SQL dump into an empty database\n"
         "  migrate                Apply pending database migrations locally\n"
         "  create-bank            Create a bank with given embedding dimensionality\n"
         "  set-profile            Update a bank's profile and/or profile_config\n"
@@ -203,73 +207,6 @@ static bool parse_global_opt(
     return false;
 }
 
-static bool require_next_arg(int argc, char **argv, int *idx, const char *flag, const char **out) {
-    size_t flen = strlen(flag);
-    const char *arg = argv[*idx];
-    if (strcmp(arg, flag) == 0) {
-        if (*idx + 1 >= argc) {
-            fprintf(stderr, "error: %s requires a value\n", flag);
-            return false;
-        }
-        *out = argv[++(*idx)];
-        return true;
-    }
-    if (strncmp(arg, flag, flen) == 0 && arg[flen] == '=') {
-        *out = arg + flen + 1u;
-        return true;
-    }
-    return false;
-}
-
-static bool is_flag(const char *arg, const char *flag) {
-    size_t flen = strlen(flag);
-    return strcmp(arg, flag) == 0 || (strncmp(arg, flag, flen) == 0 && arg[flen] == '=');
-}
-
-/* =========================================================================
- * Subcommand: migrate
- * ========================================================================= */
-
-static int cmd_migrate(const cli_globals_t *g, int argc, char **argv) {
-    const char *migrations_dir = nullptr;
-    bool skip_post_commit = false;
-    bool json_out = false;
-
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: prospecta-cli migrate [--migrations-dir DIR] [--skip-post-commit] [--json]\n");
-            return 0;
-        }
-        if (is_flag(argv[i], "--migrations-dir")) {
-            if (!require_next_arg(argc, argv, &i, "--migrations-dir", &migrations_dir)) {
-                return 2;
-            }
-        } else if (strcmp(argv[i], "--skip-post-commit") == 0) {
-            skip_post_commit = true;
-        } else if (strcmp(argv[i], "--json") == 0) {
-            json_out = true;
-        } else {
-            fprintf(stderr, "error: migrate: unknown argument: %s\n", argv[i]);
-            return 2;
-        }
-    }
-
-    prospecta_cli_migrate_opts_t opts = {
-        .database_url = g->database_url,
-        .schema = g->schema,
-        .migrations_dir = migrations_dir,
-        .connect_timeout_ms = 0u,
-        .backfill_batch_size = 0u,
-        .skip_post_commit = skip_post_commit,
-        .json_output = json_out,
-    };
-    return prospecta_cli_cmd_migrate(&opts);
-}
-
-/* =========================================================================
- * Entrypoint
- * ========================================================================= */
-
 /* Lean chooses a command or a service path, never both. No transport fallback. */
 typedef struct { engine_host_t engine; const cli_globals_t *globals; } local_client_t;
 
@@ -283,6 +220,19 @@ static lean_object *receipt(int code, const char *body) {
 lean_object *prospecta_cli_invoke(size_t handle, lean_object *op, lean_object *body) {
     local_client_t *c = (local_client_t *)handle;
     const char *target = lean_string_cstr(op), *payload = lean_string_cstr(body);
+    if (!strcmp(target, "schema.migrate") || !strcmp(target, "schema.migrate-only")) {
+        prospecta_pg_migrate_config_t cfg = {.conninfo = c->globals->database_url,
+            .schema = c->globals->schema, .migrations_dir = payload,
+            .skip_post_commit = !strcmp(target, "schema.migrate-only")};
+        prospecta_pg_migrate_result_t report;
+        char *json = NULL;
+        prospecta_pg_migrate_status_t st = prospecta_pg_migrate_report(&cfg, &report, &json);
+        lean_object *result = receipt(st == PROSPECTA_PG_MIGRATE_OK ? 200 : 500,
+                                      json ? json : prospecta_pg_migrate_status_str(st));
+        free(json);
+        prospecta_pg_migrate_result_free(&report);
+        return result;
+    }
     if (*target == '/') {
         prospecta_cli_http_client_t *client = make_http_client(c->globals);
         if (!client) return receipt(0, "HTTP unavailable");
@@ -324,6 +274,8 @@ static int local_cli(const cli_globals_t *g, int argc, char **argv) {
         g->schema ? g->schema : "", g->service_url, g->service_token ? "set" : ""};
     lean_object *env = lean_mk_empty_array_with_capacity(lean_box(4));
     for (int i = 0; i < 4; ++i) env = lean_array_push(env, lean_mk_string(settings[i]));
+    if (!strcmp(argv[0], "backup") || !strcmp(argv[0], "restore"))
+        env = prospecta_cli_pg_env(env, g->database_url);
     lean_object *res = prospecta_cli_run((size_t)&c, lean_mk_string(g->bank_id), args, env);
     int code = lean_io_result_is_ok(res) ? (int)lean_unbox_uint32(lean_io_result_get_value(res)) : 2;
     lean_dec(res);
@@ -336,7 +288,7 @@ int main(int argc, char **argv) {
     cli_globals_t globals = {
         .database_url = nonempty_or_null(getenv("DATABASE_URL")),
         .schema = nonempty_or_null(getenv("PROSPECTA_SCHEMA")),
-        .bank_id = prospecta_cli_env_or_default("PROSPECTA_BANK", DEFAULT_BANK_ID),
+        .bank_id = nonempty_or_null(getenv("PROSPECTA_BANK")),
         .service_url = prospecta_cli_env_or_default("PROSPECTA_SERVICE_URL", DEFAULT_SERVICE_URL),
         .service_token = nonempty_or_null(getenv("PROSPECTA_SERVICE_TOKEN")),
     };
@@ -366,16 +318,13 @@ int main(int argc, char **argv) {
     }
 
     const char *cmd = argv[cmd_idx];
-    int sub_argc = argc - (cmd_idx + 1);
-    char **sub_argv = argv + (cmd_idx + 1);
+    if (!globals.bank_id) globals.bank_id = !strcmp(cmd, "init") ? "default" : DEFAULT_BANK_ID;
 
-    if (!strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
+    if (!strcmp(cmd, "init") || !strcmp(cmd, "migrate") || !strcmp(cmd, "backup") || !strcmp(cmd, "restore") ||
+        !strcmp(cmd, "health") || !strcmp(cmd, "config") || !strcmp(cmd, "retain") ||
         !strcmp(cmd, "search") || !strcmp(cmd, "dream") || !strcmp(cmd, "sync-docs") || !strcmp(cmd, "index") || !strcmp(cmd, "create-bank") ||
         !strcmp(cmd, "set-profile") || !strcmp(cmd, "stats") || !strcmp(cmd, "feedback")) {
         return local_cli(&globals, argc - cmd_idx, argv + cmd_idx);
-    }
-    if (strcmp(cmd, "migrate") == 0) {
-        return cmd_migrate(&globals, sub_argc, sub_argv);
     }
     fprintf(stderr, "prospecta-cli: unknown command: %s\n", cmd);
     return 2;

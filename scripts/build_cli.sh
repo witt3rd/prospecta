@@ -14,9 +14,11 @@ awk '/^LEAN_EXPORT lean_object\* (prospecta_cli_run\(.*\);|initialize_ProspectaS
      }
      /^lean_object\* prospecta_cli_invoke\(.*\);$/ {print}' "$client" > "$OBJ_DIR/cli_exports.h"
 "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "$client" -o "$OBJ_DIR/client.o"
-"$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/Bank.c" -o "$OBJ_DIR/bank.o"
-"$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/Memory.c" -o "$OBJ_DIR/memory.o"
-OBJS=("$OBJ_DIR/client.o" "$OBJ_DIR/bank.o" "$OBJ_DIR/memory.o")
+OBJS=("$OBJ_DIR/client.o")
+for unit in Bank Memory Database Backup; do
+  "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/$unit.c" -o "$OBJ_DIR/$unit.o"
+  OBJS+=("$OBJ_DIR/$unit.o")
+done
 for unit in cli_http cli_migrate prospecta_cli_main; do
   obj="$OBJ_DIR/$unit.o"
   "$CC_BIN" -c "${CFLAGS[@]}" -isystem "$inc" -I"$OBJ_DIR" -o "$obj" "$NATIVE_DIR/$unit.c"

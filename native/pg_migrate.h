@@ -98,6 +98,10 @@ void prospecta_pg_migrate_free_entries(
  * Always initializes `*out_result`; caller must free with `prospecta_pg_migrate_result_free()`.
  * Returns `out_result->status`.
  */
+prospecta_pg_migrate_status_t prospecta_pg_migrate_report(
+    const prospecta_pg_migrate_config_t *config,
+    prospecta_pg_migrate_result_t *out_result, char **json);
+
 prospecta_pg_migrate_status_t prospecta_pg_migrate_run(
     const prospecta_pg_migrate_config_t *config,
     prospecta_pg_migrate_result_t *out_result

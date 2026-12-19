@@ -90,7 +90,7 @@ config, its own indexes.
 | `profile_config` | jsonb `'{}'` (0021) | per-profile policy overrides (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) |
 | `created_at`, `updated_at` | timestamptz | |
 
-A bank created by `Memory.create_bank` (so by `prospecta init`, `create-bank`, the service,
+A bank created by `Memory.create_bank` (or by `prospecta-cli init`, `prospecta-cli create-bank`, the service,
 `migrate-bank` and `import hindsight`) gets explicit values in the `INSERT`
 (`prospecta/bank_defaults.py`): `channel_config = [hybrid_chunk]`, `recall_config = {"rerank":
 {"enabled": true, "stage": "cross_encoder"}}`, `profile = 'task_domain'` (unless specified) and

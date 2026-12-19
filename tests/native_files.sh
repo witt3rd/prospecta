@@ -134,4 +134,68 @@ if [[ -n ${PROSPECTA_TEST_TUI:-} ]]; then
     grep -q 'ok=true' "$work/tui"
     [[ $(sql "SELECT original_text FROM documents WHERE source='dump-retain-verifier'") == '@unreadable.md' ]]
 fi
-echo 'native engine: file sync, profiles, accounting, health, retain, search and dream passed'
+# Use only fresh databases inside this test's disposable container.
+for name in bootstrap restored rollback_target; do sql "CREATE DATABASE $name"; done
+admin() {
+    local db=$1; shift
+    if [[ $1 == psql ]]; then shift; psql -d "${url%/*}/$db" "$@"; return; fi
+    env -i PATH="$PATH" DATABASE_URL="${url%/*}/$db" "$@"
+}
+# Upgrade v19 banks with both empty and manually configured settings. Check
+# the original columns (including timestamps) separately from v21 additions.
+sql 'CREATE DATABASE upgrade'
+mkdir "$work/old"
+cp db/migrations/00{01..19}_*.sql "$work/old/"
+admin upgrade "$cli" migrate --migrations-dir "$work/old" --json | jq -e '.schema_version == 19'
+admin upgrade psql -X -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO banks (bank_id, embedding_dim, channel_config, recall_config, link_config)
+SELECT 'sample-'||i, 32,
+  CASE WHEN i<=2 THEN '[]' ELSE '[{"name":"hybrid_chunk","enabled":true,"weight":1,"params":{}}]' END::jsonb,
+  CASE WHEN i<=2 THEN '{}' ELSE '{"rerank":{"enabled":true,"stage":"cross_encoder","model":"qwen/qwen3-reranker-8b","top_n":10,"min_score":0.15,"timeout_s":2.5,"deduplicate_near_copies":true}}' END::jsonb,
+  '{}'::jsonb FROM generate_series(1,4) AS i;
+SQL
+admin upgrade psql -XAtc 'SELECT to_jsonb(b) FROM banks b ORDER BY bank_id' > "$work/before"
+admin upgrade "$cli" migrate --json | jq -e '.applied[0] == 20'
+admin upgrade psql -XAtc "SELECT to_jsonb(b)-'profile'-'profile_config' FROM banks b ORDER BY bank_id" > "$work/after"
+cmp "$work/before" "$work/after"
+[[ $(admin upgrade psql -XAtc "SELECT count(*) FROM banks WHERE profile='task_domain' AND profile_config='{}'::jsonb") == 4 ]]
+admin bootstrap "$cli" init --no-substrate --embedding-dim 32
+admin bootstrap "$cli" init --no-substrate --embedding-dim 32 > "$work/replayed"
+[[ $(grep -c already "$work/replayed") == 2 ]]
+expect_exit 4 admin bootstrap "$cli" init --no-substrate --embedding-dim 384
+admin bootstrap PROSPECTA_EMBEDDING_DIM=128 "$cli" --bank small init --no-substrate
+admin bootstrap "$cli" --bank ordinary init --no-substrate > "$work/default"
+grep -q '1536' "$work/default"
+[[ $(admin bootstrap psql -XAtc 'SELECT bank_id,embedding_dim FROM banks ORDER BY bank_id') == $'default|32\nordinary|1536\nsmall|128' ]]
+admin bootstrap psql -XAtc 'SELECT channel_config, recall_config FROM banks LIMIT 1' | grep -q 'cross_encoder'
+
+# The timeout setting is data, not a preamble directive, in both text columns.
+note=$'intro\nSET transaction_timeout = 0;\noutro marker-zebra'
+with_embed retain --local "$note" --source tricky
+sql "CREATE TABLE sample(payload text); INSERT INTO sample VALUES ('SET transaction_timeout = 0;')"
+file="$work/backup with spaces.sql"
+expect_exit 2 run --schema tenant backup "$file"
+[[ ! -e $file ]]
+run backup "$file"
+[[ -s $file && $(stat -c %a "$file") == 600 ]]
+checksum=$(sha256sum "$file")
+expect_exit 2 run backup "$file"
+[[ $(sha256sum "$file") == "$checksum" ]]
+expect_exit 2 run restore "$file"
+admin restored "$cli" restore "$file"
+[[ $(admin restored psql -XAtc 'SELECT payload FROM sample') == 'SET transaction_timeout = 0;' ]]
+expect_exit 2 admin restored "$cli" restore "$file"
+[[ $(admin restored psql -XAtc "SELECT original_text FROM documents WHERE source='tricky'") == "$note" ]]
+admin restored PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
+    "$cli" --bank trial search --local 'marker zebra' --json | jq -e --arg note "$note" '.results[0].results | any(.content==$note)'
+# A late SQL failure rolls back even objects created at the start of the script.
+awk '/^-- PostgreSQL database dump complete/ {print "SELECT 1/0;"} {print}' "$file" > "$work/broken.sql"
+expect_exit 2 admin rollback_target "$cli" restore "$work/broken.sql"
+[[ $(admin rollback_target psql -XAtc "SELECT to_regclass('banks') IS NULL") == t ]]
+head -n 20 "$file" > "$work/truncated.sql"
+expect_exit 2 admin rollback_target "$cli" restore "$work/truncated.sql"
+# No table name conflict: only the explicit empty-target guard prevents this merge.
+admin rollback_target psql -XAtc 'CREATE TABLE unrelated(x int)'
+expect_exit 2 admin rollback_target "$cli" restore "$file"
+[[ $(admin rollback_target psql -XAtc "SELECT to_regclass('banks') IS NULL AND to_regclass('unrelated') IS NOT NULL") == t ]]
+echo 'native engine: file sync, profiles, accounting, health, retain, search, dream, init, backup and restore passed'

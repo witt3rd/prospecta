@@ -76,7 +76,7 @@ shows the stored config; `channel_config` names `hybrid_chunk`.
   Put PgBouncer in front only for many processes.
 - **TLS and secrets.** `DATABASE_URL` holds the password: treat it as a secret. Add
   `?sslmode=require` for any network connection.
-- **Backups.** `prospecta backup` / `restore` (`docs/backup-restore.md`), and your provider's.
+- **Backups.** `prospecta-cli backup` / `restore` (`docs/backup-restore.md`), and your provider's.
 
 ## Docker (the default)
 
@@ -87,12 +87,17 @@ named volume.
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD and the matching DATABASE_URL
 export DATABASE_URL=postgresql://prospecta:<POSTGRES_PASSWORD>@localhost:5432/prospecta
-prospecta init                  # compose up, wait until it runs, migrate, create the default bank
+prospecta-cli --bank prospecta init --compose --embedding-dim 1536
 ```
 
-`prospecta init` looks for `docker-compose.yml` in `$PROSPECTA_HOME`, else the current
-directory, and still needs `DATABASE_URL` to connect (it does not guess it). Without Docker or
-with `--no-substrate` it uses the database `DATABASE_URL` names. It is idempotent.
+`init` requires `DATABASE_URL`. Only `--compose` starts the `postgres` service from
+`$PROSPECTA_HOME/docker-compose.yml` or the current directory. It uses `docker compose up -d
+--wait` (`--substrate-timeout` in seconds). Omit `--compose` or use `--no-substrate` with
+an external database. Select `--bank` explicitly: for compatibility `init` defaults to
+`default`, whereas other commands default to `prospecta`. `PROSPECTA_BANK` sets both.
+Width precedence is `--embedding-dim`, `PROSPECTA_EMBEDDING_DIM`, then 1536. Repeating
+`init` with a different width fails rather than reconfiguring a bank. Migration commits
+before bank creation; retrying runs the normal migration recovery path.
 
 ## Local Postgres (no Docker)
 
@@ -110,7 +115,7 @@ with `--no-substrate` it uses the database `DATABASE_URL` names. It is idempoten
    "could not open extension control file" means pgvector is not installed where this server
    looks: check `pg_config --sharedir`.
 3. `export DATABASE_URL='postgres://localhost:5432/prospecta'`, then
-   `prospecta init --no-substrate --embedding-dim 384` (the sentence-transformers width).
+   `prospecta-cli --bank prospecta init --no-substrate --embedding-dim 384` (the sentence-transformers width).
 
 A unix socket or localhost needs no TLS; if you expose the server, add `sslmode=require` and
 server certificates.
@@ -123,7 +128,7 @@ server certificates.
    `postgres://USER:PASSWORD@ep-<id>.<region>.aws.neon.tech/neondb?sslmode=require`.
 3. Enable pgvector: console, Project, Extensions, `vector`; or in the SQL editor
    `CREATE EXTENSION vector;`. Check `extversion` as above.
-4. `export DATABASE_URL=...` and `prospecta init --no-substrate --embedding-dim 1536`.
+4. `export DATABASE_URL=...` and `prospecta-cli --bank prospecta init --no-substrate --embedding-dim 1536`.
    Prospecta creates its tables inside the database Neon provisioned (`neondb`); create another
    database in the console first if you want a separate one.
 
@@ -161,7 +166,7 @@ psql "host=prospecta-pg.postgres.database.azure.com port=5432 dbname=prospecta u
 ```
 
 Then `export DATABASE_URL='postgres://prospecta:<STRONG_PASSWORD>@prospecta-pg.postgres.database.azure.com:5432/prospecta?sslmode=require'`
-and `prospecta init --no-substrate --embedding-dim 1536`.
+and `prospecta-cli --bank prospecta init --no-substrate --embedding-dim 1536`.
 
 Check the pgvector version your region and server version offer (`pg_available_extensions`,
 above) before committing: it varies, and `hybrid_chunk` needs 0.8. TLS is enforced, so

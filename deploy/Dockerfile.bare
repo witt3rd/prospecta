@@ -22,7 +22,7 @@ RUN bash scripts/build_core.sh && bash scripts/build_serve.sh && bash scripts/bu
     && native/build/prospecta-serve --check-core && native/build/prospecta-cli --check-core
 
 FROM debian:trixie-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 libpq5 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 libpq5 postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 prospecta
 COPY --from=builder /src/native/build/prospecta-serve /usr/local/bin/prospecta-serve
 COPY --from=builder /src/native/build/prospecta-cli /usr/local/bin/prospecta-cli

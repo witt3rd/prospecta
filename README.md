@@ -57,11 +57,9 @@ provider's key from the environment if required. The example assumes a 1536-dime
 `text-embedding-3-small` endpoint. Do not change an existing bank's embedding space.
 
 ```bash
-docker compose up -d --wait
 export PROSPECTA_EMBED_MODEL=text-embedding-3-small
 export PROSPECTA_EMBED_BASE_URL=https://api.openai.com/v1
-prospecta-cli migrate
-prospecta-cli create-bank --local --id prospecta --embedding-dim 1536
+prospecta-cli --bank prospecta init --compose --embedding-dim 1536
 prospecta-cli retain --local "The beacon uses copper" --source beacon.md
 prospecta-cli search --local "beacon material"
 ```
@@ -102,7 +100,7 @@ m = Memory(
     rerank_transport=openrouter_rerank_transport(),   # Stage 2 (optional)
 )
 
-m.create_bank("default", embedding_dim=1536)   # once (prospecta init does it); a new bank needs no more configuration
+m.create_bank("default", embedding_dim=1536)   # once (prospecta-cli init does it); a new bank needs no more configuration
 
 # Write: the note is cut into chunks and embedded; no model call
 m.retain("Kelly was born March 4th 1990. Her birthday party in 2026 was epic.",
@@ -148,7 +146,7 @@ legacy Python tools awaiting cutover; installing the Python package does not ins
 native client. Set global options before the command and `--local` after it.
 
 ```bash
-prospecta init                           # docker compose up + migrate + create the default bank
+prospecta-cli init --compose              # omit --compose for an existing database
 prospecta-cli migrate                        # apply pending migrations
 prospecta-cli create-bank --local --id alice --embedding-dim 1536 [--profile task_domain|lived_experience|staging] [--profile-config JSON]
 prospecta-cli set-profile --local [--profile ...] [--profile-config JSON]
@@ -165,7 +163,7 @@ prospecta sweep ./corpus --watch         # background sweeper for filesystem dri
 prospecta-cli stats --local [--bank-only] [--accounting] [--json]
 prospecta-cli health                         # database + embedder; non-zero if down
 prospecta-cli config                         # show loaded config (passwords redacted)
-prospecta backup FILE / restore FILE     # docs/backup-restore.md
+prospecta-cli backup FILE / prospecta-cli restore FILE     # docs/backup-restore.md
 ```
 
 The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else `PROSPECTA_BANK`, default `prospecta`).

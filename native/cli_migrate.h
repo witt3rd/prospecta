@@ -1,51 +1,7 @@
 #ifndef PROSPECTA_CLI_MIGRATE_H
 #define PROSPECTA_CLI_MIGRATE_H
+#include <lean/lean.h>
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
+/* Append libpq environment pairs to the local CLI settings (consumes settings). */
+lean_object *prospecta_cli_pg_env(lean_object *settings, const char *conninfo);
 #endif
-
-/**
- * Configuration for `prospecta-cli migrate`.
- */
-typedef struct prospecta_cli_migrate_opts {
-    const char *database_url;     /* Required Postgres connection URL / conninfo (or DATABASE_URL). */
-    const char *schema;           /* Optional shared schema (NULL/empty -> PROSPECTA_SCHEMA env). */
-    const char *migrations_dir;   /* Optional directory of NNNN_*.sql files (NULL/empty -> default). */
-    uint32_t connect_timeout_ms;  /* 0 -> default (10000 ms). */
-    uint32_t backfill_batch_size; /* 0 -> default (5000). */
-    bool skip_post_commit;        /* Skip post-commit index/backfill helpers when true. */
-    bool json_output;             /* Emit JSON instead of human-readable text when true. */
-} prospecta_cli_migrate_opts_t;
-
-/**
- * Resolve the effective migrations directory:
- *   1. `explicit_dir` if non-NULL and non-empty
- *   2. `$PROSPECTA_MIGRATIONS_DIR` if set and non-empty
- *   3. `"db/migrations"` if that directory exists
- *
- * Returns a heap-allocated NUL-terminated path (caller must free()), or NULL if none
- * could be resolved / OOM.
- */
-char *prospecta_cli_resolve_migrations_dir(const char *explicit_dir);
-
-/**
- * Run pending database migrations locally via `pg_migrate` and print the summary to stdout
- * (or errors to stderr).
- *
- * Exit codes match `prospecta migrate`:
- *   0 on success
- *   2 if `database_url` is missing/empty or options are invalid
- *   1 on migration / database / I/O error
- */
-int prospecta_cli_cmd_migrate(const prospecta_cli_migrate_opts_t *opts);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif /* PROSPECTA_CLI_MIGRATE_H */

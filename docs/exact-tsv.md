@@ -30,7 +30,7 @@ included), all under an **`ACCESS EXCLUSIVE` lock held for the whole rewrite (17
 commits.** Nothing can query the table while it runs, so on augur-v2 and forge-v2 the migration runs
 **with the gateways STOPPED, inside the restart window**, never against a serving gateway: a recall
 that arrives during the rewrite hangs until its request timeout. Every process that calls
-`run_migrations` with this release (`prospecta-cli migrate`, `prospecta init`, `prospecta-serve`
+`run_migrations` with this release (`prospecta-cli migrate`, `prospecta-cli init`, `prospecta-serve`
 at start-up) runs it, so a gateway must not start on this release before the migration has been run by
 hand, and the live window length is a **measurement on a copy** (pre-flight below), not an estimate.
 
@@ -77,7 +77,7 @@ rehearsal and never connected to by anything but the dump.**
    (`SELECT version();` and `SELECT extversion FROM pg_extension WHERE extname = 'vector';` on live;
    settings that matter for the timing: `shared_buffers`, `maintenance_work_mem`, `max_wal_size`; use the
    live values), then restore the dump into it (`docs/embedding-migration.md` section 1 has the
-   commands; `prospecta backup` / `restore` wrap them):
+   commands; `prospecta-cli backup` / `restore` wrap them):
    ```
    pg_restore --no-owner -d "$SCRATCH_DATABASE_URL" prospecta-YYYY-MM-DD.dump
    ```

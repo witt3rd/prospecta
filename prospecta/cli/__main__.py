@@ -26,29 +26,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # ---- init (T22, P16) -------------------------------------------------
-    init_p = sub.add_parser(
-        "init",
-        help="One-command bootstrap: substrate up + migrate + default bank",
-    )
-    init_p.add_argument(
-        "--no-substrate",
-        action="store_true",
-        help="Skip docker-compose substrate detection (use existing DATABASE_URL)",
-    )
-    init_p.add_argument(
-        "--embedding-dim",
-        type=int,
-        default=None,
-        help="Embedding dim for default bank (default: PROSPECTA_EMBEDDING_DIM or 1536)",
-    )
-    init_p.add_argument(
-        "--substrate-timeout",
-        type=float,
-        default=60.0,
-        help="Max seconds to wait for docker compose healthcheck (default: 60)",
-    )
-
     # ---- migrate-bank (design 8.4) -------------------------------------
     mb = sub.add_parser(
         "migrate-bank",
@@ -110,14 +87,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sw.add_argument("--interval", type=float, default=86400.0)
 
-    # ---- backup / restore ----------------------------------------------
-    bk = sub.add_parser("backup", help="pg_dump the database to a file")
-    bk.add_argument("path", type=Path)
-    rs = sub.add_parser(
-        "restore", help="Restore a backup file into an empty database"
-    )
-    rs.add_argument("path", type=Path)
-
     return parser
 
 
@@ -126,9 +95,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    if args.command == "init":
-        from prospecta.cli.init import cmd_init
-        return cmd_init(args)
     if args.command == "migrate-bank":
         from prospecta.cli.bank import run_migrate_bank
         return run_migrate_bank(args)
@@ -141,12 +107,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sweep":
         from prospecta.cli.sweep import cmd_sweep
         return cmd_sweep(args)
-    if args.command == "backup":
-        from prospecta.cli.backup import cmd_backup
-        return cmd_backup(args)
-    if args.command == "restore":
-        from prospecta.cli.backup import cmd_restore
-        return cmd_restore(args)
     return 1
 
 

@@ -24,7 +24,7 @@ the sha256 and keep-latest habit is house practice. A dump holds real data: remo
 Schema version **22**. Migration `0020` adds `memory_items.exact_tsv` and **rewrites the table under an
 `ACCESS EXCLUSIVE` lock** (172 s on a synthetic 73,000-chunk bank; expect minutes live). Both gateways are
 **stopped**, the rewrite is **timed on a copy first**, and `prospecta-cli migrate` is run **by hand with nothing
-else starting**: any process that calls `run_migrations` (the service at start-up, `prospecta init`) applies
+else starting**: any process that calls `run_migrations` (the service at start-up, `prospecta-cli init`) applies
 it, so a gateway must never be the first to start on a new release. *Why:* every query on the table waits;
 a recall that arrives mid-rewrite hangs until its timeout. *Evidence:* `docs/exact-tsv.md` (runbook), `CHANGELOG.md` 1.0.0.
 Migrations `0021` (`banks.profile`, `banks.profile_config`) and `0022` (`recall_feedback`, `note_accounting`)

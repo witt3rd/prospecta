@@ -24,6 +24,13 @@ for op in sync-docs index; do
     grep -Fq DATABASE_URL "$work/out"
 done
 
+for op in init backup restore; do
+    [[ $(env -i "$cli" "$op" --help) == *"prospecta-cli $op"* ]]
+    rc=0
+    env -i PATH=/nonexistent "$cli" "$op" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == 1 ]]
+    grep -q DATABASE_URL "$work/out"
+done
 for op in create-bank set-profile feedback stats retain search dream; do
     [[ $(env -i "$cli" --help) == *"$op"* ]]
     [[ $(env -i "$cli" "$op" --help) == *'--local'* ]]

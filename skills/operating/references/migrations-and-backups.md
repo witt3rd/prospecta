@@ -15,7 +15,7 @@ pg_restore --list /path/to/backup/prospecta-*.dump | wc -l   # record the entry 
 Then restore into a scratch database (`createdb`, `CREATE EXTENSION vector`, `pg_restore --no-owner -d`) and
 compare `documents` and `memory_items` counts per bank with live. The commands are from
 `docs/embedding-migration.md`; the checksum and the entry count are the house record that this dump is the
-verified one. `prospecta backup` / `restore` are the plain-SQL variant (`docs/backup-restore.md`): restore only into an
+verified one. `prospecta-cli backup` / `restore` are the plain-SQL variant (`docs/backup-restore.md`): restore only into an
 **empty** database, never a live one. Keep the latest verified dump of each kind (pre-migration, pre-upgrade,
 ...) and remove the older ones.
 

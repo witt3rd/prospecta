@@ -36,7 +36,7 @@ The note is stored verbatim (`documents.original_text`); a chunk reaches the cal
 
 ## P8 — Postgres + pgvector is the substrate; the cost is owned, not hidden
 
-The substrate is Postgres with pgvector 0.8 or newer. It buys HNSW, full-text search, one-query hybrid candidate generation, multi-tenancy by bank and transactional writes. The cost is that the client must reach a running Postgres before the first `search`. We do not pretend that cost away: a one-command bootstrap (`prospecta init` brings up the compose file, migrates and creates the default bank), a bank that needs no configuration, and a quickstart of three commands. The trade is named in `docs/deployment.md`, not buried.
+The substrate is Postgres with pgvector 0.8 or newer. It buys HNSW, full-text search, one-query hybrid candidate generation, multi-tenancy by bank and transactional writes. The cost is that the client must reach a running Postgres before the first `search`. We do not pretend that cost away: a one-command bootstrap (`prospecta-cli init --compose` brings up the compose file, migrates and creates the default bank), a bank that needs no configuration, and a quickstart of three commands. The trade is named in `docs/deployment.md`, not buried.
 
 **Prevents:** drifting back toward embedded-store "convenience" that would forfeit the substrate; and the opposite failure, a powerful library nobody can stand up in five minutes.
 
@@ -54,7 +54,7 @@ The sweeper handles drift (files added, modified or deleted outside the library)
 
 ## P16 — Client lift is a first-class design surface
 
-Every change that touches the path from `pip install` to the first successful `search` answers one question: *does this add a step?* If yes, it justifies the step or compensates for it (a default, a one-command bootstrap, an environment fallback). The step count is a tracked number: `prospecta init`, `prospecta retain ...`, `prospecta search ...`. A bank created fresh runs the whole architecture without configuration, so there is no fourth step.
+Every change that touches the path from `pip install` to the first successful `search` answers one question: *does this add a step?* If yes, it justifies the step or compensates for it (a default, a one-command bootstrap, an environment fallback). The step count is a tracked number: `prospecta-cli --bank prospecta init --compose`, `prospecta-cli retain --local ...`, `prospecta-cli search --local ...`. A bank created fresh runs the whole architecture without configuration, so there is no fourth step.
 
 **Prevents:** the substrate's power being inaccessible because the on-ramp is six manual steps; the plugin shipping convenience the library lacks.
 
