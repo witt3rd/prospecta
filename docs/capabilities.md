@@ -20,7 +20,11 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 `Configuration.sourceInputs` is the common decoder. Native executables use the process binding; the stepped ABI preserves `prospecta/source.py:SourceIndexer._call` per-instance schema, views and concurrency via `prospecta/_engine.py:_drive`. The binding is selected at link time, not by JSON, an ambient switch, dimension or provider availability. The same command decoder checks the bank before either path. A missing instance receipt is not a request to consult the environment. See [binding selection](source-contract.md#source-host-bindings).
 
-**Next boundary:** document indexing carries a caller-provided attestation independently of the process mode. Preserve the two separate trust inputs.
+### A05: document settings
+
+The service entry obtains `Configuration.zdr` (only literal `1`) and `Configuration.reindex` via Lean `IO.getEnv`. The native library and stepped entry keep per-call attestation; neither infers it from an ambient deployment flag. All three use `FiltersIgnore.resolveReindexMode` and pass the typed result, including errors, to write planning. Local file sync still defaults to no embedding. Only async ticks dispatch durable work. Attestation is an operator assertion, not independent evidence of provider retention.
+
+Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. `prospecta_serve_main.c` checks variable presence to start a polling thread, not to authorize jobs. Retire those reads with the generated host ABI and lifecycle work (A08/A10); do not conflate attestation with mode or change the public `run_ex` contract.
 
 ### Current native setting reads
 
@@ -29,7 +33,7 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | Entry point | Keys still read in C | Compatibility obligation |
 |---|---|---|
 | Service and CLI | DATABASE_URL PROSPECTA_BANK PROSPECTA_SCHEMA PROSPECTA_SERVICE_TOKEN | Preserve command-line precedence, secret redaction, schema handling and `init` vs normal bank defaults. |
-| Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE PROSPECTA_ZDR_ATTESTED | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
+| Service | PROSPECTA_SERVICE_HOST PROSPECTA_SERVICE_PORT PROSPECTA_DB_POOL_MAX PROSPECTA_DB_POOL_IDLE_SECONDS PROSPECTA_REQUEST_TIMEOUT PROSPECTA_EMBEDDING_DIM PROSPECTA_MIGRATIONS_DIR PROSPECTA_SKIP_MIGRATE | Preserve loopback restrictions, numeric bounds, path precedence and exact opt-in semantics. Reconcile duplicate Lean CLI reads. |
 | CLI | PROSPECTA_SERVICE_URL | Never fall back to a local database on HTTP failure. |
 | Date | PROSPECTA_TIMEZONE TZ | Verify local date semantics without mutating the whole process environment. |
 | Engine | PROSPECTA_DOCS_REINDEX_MODE | Preserve caller attestation. Check missing vs empty settings and worker activation. |
@@ -52,4 +56,4 @@ Literal keys only, no values. `tests/native_ownership.sh` compares this list to 
 | Digest, history and scope | `vbm-docstore/v0.1.0` and transitive `vbm-memory` pinned. `FFI.Digest.digestBytes` calls `VbmDocstore.sha256`. Scope symbols are present; that does not prove domain authorization uses them. | A15: preserve optional CAS, existing reverse-delta format, exact bytes, history identity, ACLs and retractions. `VbmDocstore.Store.put` takes a required revision. Check migration compatibility before replacing any path. |
 | Retrieval and chunking | Upstream `VbmRank.Rrf.rrfTerm` uses unweighted `1/(k+rank)` and document IDs. `VbmChunk.Paragraph` partitions contiguous byte ranges. Neither package is pinned here. | A15: preserve weighted per-chunk ranking, tie order, relative cuts, overlapping character offsets and Unicode slice identity. Extend compatible primitives with proofs upstream, then consume and retire local equivalents. |
 
-Reproduce on a build host with `bash scripts/build_core.sh`, `bash scripts/build_serve.sh`, then `bash tests/native_ownership.sh native/build/libprospecta_engine.o`. Object inspection is pre-link evidence. It is not a runtime trace, speed measurement, independent proof replay or proof that every symbol survives final linking.
+Reproduce on a build host with `bash scripts/build_core.sh`, `bash scripts/build_serve.sh`, then `bash tests/native_ownership.sh native/build/libprospecta_service_engine.o`. Object inspection is pre-link evidence. It is not a runtime trace, speed measurement, independent proof replay or proof that every symbol survives final linking.

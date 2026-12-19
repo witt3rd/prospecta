@@ -147,7 +147,7 @@ done
 awk '/^LEAN_EXPORT .* prospecta_lean_engine_[a-z_]+\(.*\);$/ {sub(/^LEAN_EXPORT /,"extern "); print}' \
   "${SPEC_DIR}/.lake/build/ir/ProspectaSpec/FFI/Engine.c" > "${OBJ_DIR}/engine_exports.h"
 
-# One Lean core, two host bindings. Only the entry symbol differs. Compile
+# One Lean core, three host bindings. Only the entry symbol differs. Compile
 # against the declarations extracted above so mismatched signatures fail.
 compile_adapter() {
   local name=$1 output=$2; shift 2
@@ -157,10 +157,12 @@ compile_adapter() {
 compile_adapter json_view json_view
 OBJS+=("$OBJ_DIR/json_view.o")
 compile_adapter prospecta_core_shim hosted -Dprospecta_lean_engine_start=prospecta_lean_engine_start_hosted
+compile_adapter prospecta_core_shim service -Dprospecta_lean_engine_start=prospecta_lean_engine_start_service
 compile_adapter prospecta_core_shim stepped
 
 # Native executables bind the process host and avoid libleanshared (OpenSSL interposition).
 "${CC_BIN}" -r -o "${OUT_SO%.so}.o" "${OBJS[@]}" "$OBJ_DIR/hosted.o"
+"${CC_BIN}" -r -o "${OUT_SO%.so}.service.o" "${OBJS[@]}" "$OBJ_DIR/service.o"
 OBJS+=("$OBJ_DIR/stepped.o")
 
 # Python and standalone FFI consumers still need the shared library.

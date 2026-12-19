@@ -138,7 +138,6 @@ typedef struct serve_state {
     prospecta_pg_pool_t *pool;
     prospecta_embed_client_t *embed_client;
     const char *default_bank_id;
-    bool zdr_attested;
     prospecta_ep_retain_banks_ctx_t retain_banks_ctx;
     prospecta_ep_lookup_ctx_t lookup_ctx;
     prospecta_ep_dream_feedback_ctx_t dream_feedback_ctx;
@@ -293,12 +292,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "prospecta-serve embedder disabled (set PROSPECTA_EMBED_MODEL and API key / PROSPECTA_EMBED_BASE_URL)\n");
     }
 
-    const char *zdr = getenv("PROSPECTA_ZDR_ATTESTED");
     serve_state_t state = {
         .pool = pool,
         .embed_client = embed_client,
         .default_bank_id = default_bank,
-        .zdr_attested = (zdr != NULL && strcmp(zdr, "1") == 0),
         .retain_banks_ctx = {
             .pool = pool,
             .embed_client = embed_client,
@@ -309,7 +306,6 @@ int main(int argc, char **argv) {
             .pool = pool,
             .embed_client = embed_client,
             .default_bank_id = default_bank,
-            .zdr_attested = (zdr != NULL && strcmp(zdr, "1") == 0),
         },
         .dream_feedback_ctx = {
             .pool = pool,

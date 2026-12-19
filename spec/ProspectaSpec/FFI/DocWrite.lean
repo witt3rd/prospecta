@@ -52,7 +52,7 @@ public def conflict (bank source retention : String) (e a : Nat) : Json :=
 public def plan (fields : Array String) (actual expected : UInt64) (cas explicitFields : Bool) : String :=
   let content := fields[0]!
   let choice := decideWrite hashText actual.toNat (if cas then some expected.toNat else none)
-    fields[1]! fields[2]! content explicitFields fields[3]!
+    fields[1]! fields[2]! content explicitFields (FiltersIgnore.resolveReindexMode none (some fields[3]!))
   let out := match choice with
     | .corrupt => Json.mkObj [("error", .str "integrity")]
     | .invalidMode => Json.mkObj [("error", .str "mode")]

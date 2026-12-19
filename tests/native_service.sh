@@ -6,11 +6,13 @@ work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 server=$work/prospecta-serve
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_serve.sh "$server"
-bash tests/native_ownership.sh "$work/libprospecta_engine.o"
+bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ArchiveSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_SOURCE_SCHEMA=host_app \
     PROSPECTA_SOURCE_VIEWS=' records , extra ' PROSPECTA_INDEX_CONCURRENCY=3 lake env lean --run ../tests/SourceSettings.lean)
 bash tests/native_source_settings.sh "$server"
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_ZDR_ATTESTED=1 \
+    PROSPECTA_DOCS_REINDEX_MODE=async lake env lean --run ../tests/DocumentSettings.lean)
 grep -Fq 'CREATE TABLE IF NOT EXISTS skeletal_epochs' db/migrations/0025_queryable_epochs.sql
 grep -Fq 'escape_pointers JSONB' db/migrations/0025_queryable_epochs.sql
 grep -Fq 'ALTER TABLE memory_items' db/migrations/0025_queryable_epochs.sql
@@ -104,10 +106,11 @@ help=$(env -i PROSPECTA_DREAM_GRANTS=private-marker PROSPECTA_SERVICE_TOKEN=priv
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* && $help != *private-marker* ]]
 [[ $help == *'PROSPECTA_DREAM_GRANTS'*'default deny'* && $help == "$(env -i "$server" -h)" ]]
 [[ $(grep -c PROSPECTA_DREAM_GRANTS <<<"$help") == 1 ]]
-for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY; do
+for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_ZDR_ATTESTED PROSPECTA_DOCS_REINDEX_MODE; do
     [[ $(grep -c "$key" <<<"$help") == 1 ]]
 done
 if grep -E 'PROSPECTA_DREAM_GRANTS|PROSPECTA_QUERYABLE_MEMORY|PROSPECTA_ARCHIVE_ACL|"dream_grants"' native/*.[ch]; then exit 1; fi
+if grep -F 'PROSPECTA_ZDR_ATTESTED' native/*.c; then exit 1; fi
 [[ $("$server" --version) == *abi=1*lean_ping=42* ]]
 [[ $("$server" --check-core) == *'ok abi=1'*'ping=42'* ]]
 refuses() {

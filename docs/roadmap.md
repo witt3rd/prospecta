@@ -2,7 +2,7 @@
 
 **Lean 4 → VBM → generated C23. Everything else is a client or a wrapper.** Remove every client and wrapper: the complete, functioning, verified PostgreSQL memory engine must remain. This governs every change, not just the end state.
 
-**Start here: A05 is in progress.** The [ownership inventory](ownership.md) and [capability audit](capabilities.md) landed at `10af45e`. `2aaab61` retired handwritten dream configuration and generated service help data from Lean. The archive opt-in and ACL now use the same typed setting boundary. Source configuration now supports process and stepped hosts through one validator. Next: document settings and attestation. No more product-specific host effects. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
+**Start here: A05 is in progress.** The [ownership inventory](ownership.md) and [capability audit](capabilities.md) landed at `10af45e`. `2aaab61` retired handwritten dream configuration and generated service help data from Lean. The archive opt-in and ACL now use the same typed setting boundary. Source configuration now supports process and stepped hosts through one validator. Document settings are typed; the service and embedded caller attest separately. Two raw mode reads remain at the old host and thread boundaries (A08/A10). Next: provider and embedding configuration, preserving endpoint and credential scope. No more product-specific host effects. Resume memory feature work only after the foundations and independent checks below. The old P identifiers remain historical locators, not the work queue.
 
 ## Non-negotiable constraints
 

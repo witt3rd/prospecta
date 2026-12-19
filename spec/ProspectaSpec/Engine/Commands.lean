@@ -26,6 +26,7 @@ inductive Command where
   | probe (request : Probe.Request)
   | dream (bank : String) (body : Value)
   | docs (request : Documents.Request)
+  | docTick
   | retain (note : Notes.Note)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
@@ -44,7 +45,11 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | .error e => .done (failure e 400)
   | .probe r => Probe.run r cfg
   | .dream bank body => Dreaming.run bank body cfg.grants
-  | .docs request => Documents.run request
+  | .docs request => Documents.run request cfg.documents
+  | .docTick => Documents.withSettings cfg.documents false fun settings =>
+    match settings.mode with
+    | .ok .async => DocIndex.work none
+    | _ => .done ⟨204,""⟩
   | .retain note => Notes.run env note
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
@@ -143,10 +148,7 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
     return .archive (← Archive.keyOf obj bank) obj (op == "epochs.put")
   | "dream.run" => return .dream bank (body ())
   | "docs.work" => return .builder (DocIndex.work (some (← validateBank bank)))
-  | "docs.tick" => return .builder (.settings fun mode _ =>
-      match FiltersIgnore.resolveReindexMode none (some mode) with
-      | .ok .async => DocIndex.work none
-      | _ => .done ⟨204,""⟩)
+  | "docs.tick" => return .docTick
   | "docs.index_status" | "docs.reindex" =>
     let b ← validateBank ((← optionalText (body ()) "bank").getD bank)
     let some source ← optionalText (body ()) "source" | throw "source required"
@@ -215,14 +217,21 @@ def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   | _ => throw "unknown command"
 
 /-- Selected by the trusted ABI entry point, never by a command or body field. -/
-inductive SourceHost where
+inductive Host where
   | process
+  | service
   | stepped
 
-def settingsFor (host : SourceHost) : Command → BaseIO Configuration.Inputs
+def settingsFor (host : Host) : Command → BaseIO Configuration.Inputs
+  | .docs _ => match host with
+    | .service => do return {documents := some (← Configuration.readServiceDocuments)}
+    | .process | .stepped => pure {}
+  | .docTick => match host with
+    | .service => do return {documents := some ⟨← Configuration.reindex.read, false⟩}
+    | .process | .stepped => pure {}
   | .sources _ => match host with
     | .stepped => pure {sources := .stepped}
-    | .process => do return {sources := .process (← Configuration.readSources)}
+    | .service | .process => do return {sources := .process (← Configuration.readSources)}
   | .dream _ body => do
     if Dreaming.previewOnly body then return {}
     return { grants := ← Configuration.dream.read }
@@ -232,8 +241,25 @@ def settingsFor (host : SourceHost) : Command → BaseIO Configuration.Inputs
     return { probes := true, ceiling := ← (Configuration.archiveAcl r.bank).read }
   | _ => pure {}
 
+/-- `native/engine.h`: “Trusted service attestation is supplied by the host,
+    never command data.” Neither non-service binding reads service settings
+    for document requests. Assumes the intended entry symbol was linked. -/
+theorem clients_do_not_inherit (request : Documents.Request) :
+    settingsFor .process (.docs request) = pure {} ∧
+    settingsFor .stepped (.docs request) = pure {} := ⟨rfl, rfl⟩
+
+/-- `docs/source-contract.md`: only async mode consumes durable jobs.
+    Invalid, disabled and synchronous worker ticks terminate without an effect. -/
+theorem idle_tick (env : Banks.Environment) (doc : Configuration.DocumentSettings)
+    (h : doc.mode ≠ .ok .async) :
+    execute env {documents := some doc} .docTick = .done ⟨204,""⟩ := by
+  simp only [execute, Documents.withSettings]
+
+example : (Configuration.DocumentSettings.mk (.ok .sync) false).mode ≠ .ok .async := by
+  intro h; cases h
+
 def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)
-    (host : SourceHost) : BaseIO Program :=
+    (host : Host) : BaseIO Program :=
   match decode op bank bytes with
   | .error msg => pure (.done (failure msg 400))
   | .ok cmd => do return execute env (← settingsFor host cmd) cmd
@@ -251,7 +277,7 @@ theorem instance_uses_receipt (env : Banks.Environment) (request : Sources.Reque
 
 /-- Rejected input must terminate before the host receives any effects. -/
 theorem rejected_has_no_effect (env : Banks.Environment) (op bank : String) (b : ByteArray) (msg : String)
-    (host : SourceHost) (h : decode op bank b = .error msg) :
+    (host : Host) (h : decode op bank b = .error msg) :
     start env op bank b host = pure (.done (failure msg 400)) := by
   simp [start, h]
 

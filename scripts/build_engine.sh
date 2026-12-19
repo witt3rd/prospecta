@@ -13,7 +13,12 @@ OBJ_DIR="${OUT_DIR}/.engine_obj"
 LEAN_BIN="$(bash "${ROOT_DIR}/scripts/lean_bin.sh")"
 export PATH="${LEAN_BIN}:${PATH}"
 
-if [ ! -f "${CORE_SO%.so}.o" ]; then
+case ${2:-process} in
+  process) CORE_OBJ="${CORE_SO%.so}.o" ;;
+  service) CORE_OBJ="${CORE_SO%.so}.service.o" ;;
+  *) echo 'unknown engine binding' >&2; exit 2 ;;
+esac
+if [ ! -f "$CORE_OBJ" ]; then
   bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
 fi
 
@@ -68,5 +73,5 @@ for unit in json_min pg_pool pg_migrate embed_client ep_retain_crypto engine; do
   "${CC_BIN}" -c "${CFLAGS[@]}" -o "${OBJ_DIR}/${unit}.o" "${NATIVE_DIR}/${unit}.c"
   ENGINE_PARTS+=("${OBJ_DIR}/${unit}.o")
 done
-"${CC_BIN}" -r -o "$ENGINE_OBJ" "${CORE_SO%.so}.o" "${ENGINE_PARTS[@]}"
+"${CC_BIN}" -r -o "$ENGINE_OBJ" "$CORE_OBJ" "${ENGINE_PARTS[@]}"
 echo "built ${ENGINE_OBJ}"

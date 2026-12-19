@@ -219,3 +219,39 @@ post epochs/get "$restricted" | jq -e '.epoch.session_id=="private"' >/dev/null
 post ghost-probe "$ask" | jq -e '.visible_epoch_count==1 and .citations[0].session_id=="private"' >/dev/null
 [[ $(wc -l <"$work/routes") == $((calls+1)) ]]
 echo 'archive configuration: default denial, bad config, bank and principal scope passed'
+
+# Service deployment attestation is not a request field or an ambient grant
+# to other engine clients. Cross-check the effective indexing mode in storage.
+ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'
+post docs/put '{"bank":"trial","source":"fixture.md","content":"First revision","retention":"attested","reindex":"none"}' |
+    jq -e '.status=="ok" and .retention=="unattested"' >/dev/null
+post docs/index-status "$ref" | jq -e '.status=="covered" and .chunks==1' >/dev/null
+start "$current" PROSPECTA_ZDR_ATTESTED=true PROSPECTA_DOCS_REINDEX_MODE=none
+post docs/get "$ref" | jq -e '.retention=="unattested"' >/dev/null
+start "$current" PROSPECTA_ZDR_ATTESTED=1 PROSPECTA_DOCS_REINDEX_MODE=none
+calls=$(wc -l <"$work/routes")
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Second revision","expected_rev":1,"reindex":"sync"}' |
+    jq -e '.status=="ok" and .retention=="attested"' >/dev/null
+for op in get history list; do
+    post "docs/$op" "$ref" | jq -e '.status=="ok" and .retention=="attested"' >/dev/null
+done
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Conflict","expected_rev":1}' |
+    jq -e '.status=="conflict" and .retention=="attested"' >/dev/null
+post docs/index-status "$ref" | jq -e '.rev==2 and .chunks==0' >/dev/null
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+env -i ENGINE_FIXTURE_DB="$url" PROSPECTA_ZDR_ATTESTED=1 "$work/client" docs.get trial "$ref" >"$work/direct"
+[[ $(head -1 "$work/direct") == 200 ]]
+tail -n +2 "$work/direct" | jq -e '.doc.rev==2 and .retention=="unattested"' >/dev/null
+start "$current" PROSPECTA_DOCS_REINDEX_MODE=invalid
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Refused","expected_rev":2}' 503 |
+    jq -e '.status=="unavailable"' >/dev/null
+post docs/get "$ref" | jq -e '.doc.rev==2 and .retention=="unattested"' >/dev/null
+start "$current" PROSPECTA_DOCS_REINDEX_MODE=' ASYNC '
+post docs/put '{"bank":"trial","source":"fixture.md","content":"Third revision","expected_rev":2}' |
+    jq -e '.status=="ok" and .retention=="unattested"' >/dev/null
+for i in {1..100}; do
+    [[ $(sql 'SELECT count(*) FROM doc_index_jobs') == 0 ]] && break
+    sleep .1
+done
+post docs/index-status "$ref" | jq -e '.status=="covered" and .rev==3 and .chunks==1' >/dev/null
+echo 'document settings: service vs caller, sync, none, invalid, CAS and async passed'

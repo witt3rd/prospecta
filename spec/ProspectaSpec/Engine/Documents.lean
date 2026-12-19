@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Notes
+public import ProspectaSpec.Engine.Configuration
 public import VbmLlm.OpenAI.Request
 public import ProspectaSpec.FFI.DocRequest
 public import ProspectaSpec.FFI.DocRead
@@ -35,7 +36,7 @@ def decode (op : Operation) (fallback : String) (body : Value) : Except String R
 
 structure Context extends Request where
   retention : String
-  mode : String
+  mode : Configuration.IndexMode
 
 def unavailable (c : Context) (reason : String := "provider") (detail : Cell := none) (code := 200) : Program :=
   let extra := match detail with | some d => [("detail", Value.str d)] | none => []
@@ -175,10 +176,15 @@ def put (c : Context) (width : Nat) : Program :=
           | none => failed
         | _ => failed
 
-def run (request : Request) (fileSync := false) : Program := .settings fun configured attested => Id.run do
-  -- The local sync command historically required no embedding credentials.
-  let mode := if fileSync && configured.trimAscii.isEmpty then "none" else configured
-  let c : Context := ⟨request, if attested then "attested" else "unattested", mode⟩
+def withSettings (service : Option Configuration.DocumentSettings) (fileSync : Bool)
+    (next : Configuration.DocumentSettings → Program) : Program :=
+  match service with
+  | some cfg => next cfg
+  | none => .settings fun raw attested => next (Configuration.callerDocuments raw attested fileSync)
+
+def run (request : Request) (service : Option Configuration.DocumentSettings) (fileSync := false) : Program :=
+  withSettings service fileSync fun config => Id.run do
+  let c : Context := ⟨request, if config.attested then "attested" else "unattested", config.mode⟩
   let unknown := "unknown bank: " ++ c.bank
   unless SourceContract.isValidBankId c.bank do return unavailable c "scope" unknown
   if c.op != .list && c.source.trimAscii.isEmpty then
@@ -217,7 +223,7 @@ def sync (req : Request) (preview : Bool) : Program :=
         ("status",.str status),("content_hash",.str digest),("size_bytes",num text.utf8ByteSize),
         ("rev",if preview then .null else num rev)])])⟩
     | none => match req.fields with
-      | .obj fields => run {req with fields := .obj (("expected_rev",num rev) :: fields)} true
+      | .obj fields => run {req with fields := .obj (("expected_rev",num rev) :: fields)} none true
       | _ => .done (failure "invalid sync document" 400)
   query ("SELECT h.head_rev,h.content_hash,d.original_text,h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ boundHead)
     [req.bank,req.source,md,tags] "cannot read document head" fun r => match r.rows with

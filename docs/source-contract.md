@@ -32,9 +32,9 @@ on the source views (below).
 
 ### Source host bindings
 
-Build `prospecta-serve`, `prospecta-cli` and standalone native clients with `scripts/build_engine.sh`'s
-`libprospecta_engine.o`. The process entry reads the three source settings in Lean once per source
-command. `libprospecta_core.so` instead provides the low-level **stepped** interface. Its host
+`scripts/build_serve.sh` links `libprospecta_service_engine.o` for the HTTP service only.
+Use `scripts/build_engine.sh`'s default `libprospecta_engine.o` for the CLI and standalone native
+clients. Both entry points read the three source settings in Lean once per source command. `libprospecta_core.so` instead provides the low-level **stepped** interface. Its host
 must answer `sources` with a successful receipt: schema as tag and one row of two strings
 (comma-separated views, worker count). A failed or incomplete receipt returns 503, not a
 fallback to process settings. Both paths use the same Lean validation, projection and SQL.
@@ -336,6 +336,11 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
   `failures` and `status` (`pending`, `gap` or `covered`). Coverage compares chunk counts against
   the current verified head, not chunk contents or retrieval quality. Deliberately unindexed text can
   also show a gap. `failures` counts recorded deferrals for this job, not crashes or expired leases.
+- For `/docs/get`, `/docs/put`, `/docs/history` and `/docs/list`, the service reports
+  `retention: "attested"` only when the operator sets `PROSPECTA_ZDR_ATTESTED=1`. All other
+  values mean `unattested`. This records the operator's assertion, not an independent guarantee.
+  The standalone engine does not inherit it: `prospecta_engine_run_ex` supplies the caller's
+  boolean, and ordinary `prospecta_engine_run` is unattested. JSON fields cannot assert it.
 - Native `/docs/put` uses `PROSPECTA_DOCS_REINDEX_MODE`. Apply migration `0028` before switching
   binaries. A changed head always clears stale chunks and cancels prior work in its transaction.
   - `sync` (default) also embeds and replaces chunks before commit. Provider failure returns 503;

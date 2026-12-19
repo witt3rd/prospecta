@@ -17,6 +17,12 @@ public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) 
 public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
   start ⟨dim.toNat, embed⟩ op bank payload .process
 
+/-- Only the service binding accepts deployment attestation. Native clients
+    and stepped embedders keep their own per-call trust boundary. -/
+@[export prospecta_lean_engine_start_service]
+public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
+  start ⟨dim.toNat, embed⟩ op bank payload .service
+
 private def instruction : Program → Value
   | .done r => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber r.status)),
                      ("body", .str r.body)]

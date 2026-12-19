@@ -44,6 +44,12 @@ server, checking invalid startup, unconfigured source routes, input validation, 
 and storage failures. Run `tests/test_engine_source.py` and `tests/test_source_contract.py`
 for the remaining transitional PostgreSQL integration evidence on both hosts.
 
+`tests/DocumentSettings.lean` runs under the service gate with explicit deployment attestation
+and async mode. It checks both values of the embedded caller's own flag, local sync defaults
+and idle worker decisions. `tests/native_archive_dream.sh` also checks the linked service and
+independent engine against PostgreSQL: forged request fields, CAS conflict, synchronous chunks,
+disabled indexing, invalid mode rollback and asynchronous publication.
+
 `tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
 the engine command decoder and continuations. It injects synthetic receipts for forbidden
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection

@@ -2,6 +2,7 @@ module
 public import ProspectaSpec.Dream.Authority
 public import ProspectaSpec.FFI.Extensions
 public import ProspectaSpec.SourceContract.Types
+public import ProspectaSpec.FiltersIgnore.Types
 
 namespace ProspectaSpec.Engine.Configuration
 @[expose] public section
@@ -84,7 +85,42 @@ inductive SourceBinding where
   | process (inputs : SourceInputs)
   | stepped
 
+abbrev IndexMode := Except String FiltersIgnore.ReindexMode
+
+def reindex : Setting IndexMode :=
+  ⟨"PROSPECTA_DOCS_REINDEX_MODE", "Set to async for durable background document indexing",
+    FiltersIgnore.resolveReindexMode none⟩
+
+def zdr : Setting Bool :=
+  ⟨"PROSPECTA_ZDR_ATTESTED", "Set to 1 to attest zero-data-retention", fun raw => raw == some "1"⟩
+
+structure DocumentSettings where
+  mode : IndexMode
+  attested : Bool
+
+def readServiceDocuments : BaseIO DocumentSettings := do
+  return ⟨← reindex.read, ← zdr.read⟩
+
+/-- Native `engine.h` at cf749d4: “Trusted service attestation is supplied by
+    the host, never command data.” Only the service reads the deployment flag.
+    Other bindings take the host's boolean. Local file sync historically defaults
+    to no embedding when its host supplies no explicit mode. -/
+def callerDocuments (raw : String) (attested fileSync : Bool) : DocumentSettings :=
+  let mode := if fileSync && raw.trimAscii.isEmpty then .ok .none else reindex.decode (some raw)
+  ⟨mode, attested⟩
+
+theorem caller_owns_attestation (raw : String) (attested fileSync : Bool) :
+    (callerDocuments raw attested fileSync).attested = attested := rfl
+
+/-- `prospecta_serve_main.c` at cf749d4: `strcmp(zdr, "1") == 0`.
+    This checks the host assertion's spelling, not a provider's retention practice. -/
+theorem exact_attestation (raw : Option String) : zdr.decode raw = true ↔ raw = some "1" := by
+  simp [zdr]
+
+#guard zdr.decode (some "1") && !zdr.decode (some "true")
+
 structure Inputs where
+  documents : Option DocumentSettings := none
   sources : SourceBinding := .stepped
   grants : Dream.Authority.Grants := []
   probes : Bool := false

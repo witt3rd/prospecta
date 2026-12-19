@@ -51,7 +51,7 @@ def snapshot (rev : Nat) (digest text : String) : DocState :=
 /-- Native contract: supplying tags or metadata requests an explicit revision even if
     the bytes match. The equality key distinguishes that intent; it is never stored. -/
 def decideWrite (hash : String → String) (actual : Nat) (expected : Option Nat)
-    (oldHash oldText content : String) (explicitFields : Bool) (mode : String) : Decision :=
+    (oldHash oldText content : String) (explicitFields : Bool) (mode : Except String ReindexMode) : Decision :=
   match checkCas expected actual with
   | .error (.revisionConflict e a) => .conflict e a
   | .error _ => .corrupt
@@ -62,7 +62,7 @@ def decideWrite (hash : String → String) (actual : Nat) (expected : Option Nat
     match docPut (snapshot actual oldHash oldText) content payload with
     | .error _ => .corrupt
     | .ok out =>
-      match obligations out.status (resolveReindexMode none (some mode)) with
+      match obligations out.status mode with
       | none => .invalidMode
       | some effects =>
         .execute { status := out.status, rev := out.rev, digest, effects

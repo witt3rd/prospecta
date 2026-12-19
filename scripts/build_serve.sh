@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_BIN="${1:-${ROOT_DIR}/native/build/prospecta-serve}"
-source "${ROOT_DIR}/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta_engine.o"
+source "${ROOT_DIR}/scripts/build_engine.sh" "$(dirname "$OUT_BIN")/libprospecta_service_engine.o" service
 OBJ_DIR="${OUT_DIR}/.serve_obj"
 mkdir -p "$OBJ_DIR"
 

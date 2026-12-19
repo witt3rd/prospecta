@@ -30,8 +30,7 @@ def environment : List (String × String) := [
   ("OPENROUTER_API_KEY", "Optional Bearer key for embeddings client"),
   ("OPENAI_API_KEY", "Optional OpenAI embedding credential"),
   ("PROSPECTA_TIMEZONE", "Timezone for note dates"),
-  ("PROSPECTA_DOCS_REINDEX_MODE", "Set to async for durable background document indexing"),
-  ("PROSPECTA_ZDR_ATTESTED", "Set to 1 to attest zero-data-retention")]
+  reindex.help, zdr.help]
 
 def helpLines : List String :=
   ["Options:", "  --help, -h       Show this help message and exit",
