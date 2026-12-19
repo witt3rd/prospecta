@@ -377,7 +377,15 @@ of ordinary notes, excluding source anchors. Repeating a request does not advanc
 - `retire`: mark `harmful` or `recalled_without_use` notes as `superseded` (evidence-gated, never calendar-based).
 - `promote_from_staging`: promote `verified` or `used` notes from a `staging` bank into `target_bank` (or `profile_config.promote_to`).
 
-`dry_run` defaults to `true`. Even when `dry_run` is `false`, auto-retirement is gated by
+In the compiled engine, an omitted, null or true `dry_run` starts a repeatable-read,
+read-only PostgreSQL transaction. Source and target profiles and notes share that snapshot.
+The preview terminates with rollback and does not request embeddings for promotion. Duplicate
+top-level fields (including conflicting bank or dry-run values) and non-boolean, non-null
+flags are rejected with HTTP 400. Only literal `false` requests a writable transaction.
+Use an idle database session for a directly embedded engine. This is a transaction boundary,
+not proof of caller authorization. Do not schedule `dry_run: false` as a preview.
+
+Even when `dry_run` is `false`, auto-retirement is gated by
 `effective_profile_config(profile, profile_config)['auto_retire']`, so `lived_experience` banks
 never auto-retire. When `effective_profile_config(profile, profile_config)['window']` is set (a
 positive integer number of days), `plan_dream` / `run_dream` restrict clustering, retirement, and

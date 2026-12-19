@@ -42,6 +42,14 @@ missing and configured archive providers, and exercises both dry-run and apply r
 An optional argument pointing to a trusted `8a29e9f` service binary also reproduces its inline-only
 probe and dream HTTP 500 before the restore. This synthetic check does not qualify a live upgrade.
 
+The same script links `tests/engine_client.c` and exercises actionable merge, retirement and
+staging promotion previews via the independent engine, HTTP and local CLI. It fingerprints all
+bank, document, chunk, feedback and accounting rows, counts provider calls and rejects ambiguous
+requests. A disposable view attempts a permanent-table insert during the snapshot query: the
+server must fail and PostgreSQL must report a read-only violation, not just undo the insert at
+rollback. A writable control fires the same insert. Explicit apply controls must then change the
+expected rows, including the promotion target. No configured database or live provider is used.
+
 `bash scripts/build_serve.sh && bash tests/native_consumer.sh` runs the [agent wire contract](agent-consumers.md)
 against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
 pg_isready and socat, with no SDK or Python dependency.

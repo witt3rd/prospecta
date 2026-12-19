@@ -82,3 +82,76 @@ post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 an
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
 post dream '{"bank":"trial","dry_run":false}' | jq -e '.status=="ok" and .dry_run==false and .notes_scanned==1'
 echo 'service: persisted epoch discovery, witness configuration, dry run and scheduled dream passed'
+
+# P01: all three front doors must agree on nonempty, actionable previews.
+cli=$PWD/native/build/prospecta-cli
+[[ -x $cli ]] || bash scripts/build_cli.sh
+(
+    export PROSPECTA_CORE_SO=$PWD/native/build/libprospecta_core.so
+    source scripts/build_engine.sh "$work/engine.o"
+    "$CC_BIN" "${CFLAGS[@]}" -c tests/engine_client.c -o "$work/client.o"
+    bash scripts/link_native.sh "$CC_BIN" "$work/client" "$ENGINE_OBJ" "$work/client.o"
+)
+engine() { env -i ENGINE_FIXTURE_DB="$url" "$work/client" dream.run "$1" "$2" >"$work/direct"
+    [[ $(head -1 "$work/direct") == 200 ]] && tail -n +2 "$work/direct"; }
+local_dream() { env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank "$1" dream --local --json; }
+state() {
+    # Hash complete rows, not just counts (an annotation changes no row count).
+    for table in banks documents memory_items recall_feedback note_accounting; do
+        sql "SELECT to_jsonb(t)::text FROM $table t ORDER BY to_jsonb(t)::text"
+    done | sha256sum
+}
+post banks '{"bank_id":"inbox","embedding_dim":3,"profile":"staging","profile_config":{"promote_to":"target"}}' >/dev/null
+post banks '{"bank_id":"target","embedding_dim":3}' >/dev/null
+post retain '{"bank":"trial","source":"second","content":"Copper lamp"}' >/dev/null
+bad=$(post retain '{"bank":"trial","source":"stale","content":"Unrelated obsolete instruction"}' | jq -er .document_id)
+sql "UPDATE memory_items SET embedding='[0,1,0]' WHERE document_id='$bad'" >/dev/null
+post feedback "{\"bank\":\"trial\",\"document_id\":\"$bad\",\"signal\":\"harmful\"}" >/dev/null
+key=$(post retain '{"bank":"inbox","source":"verified","content":"Amber switch"}' | jq -er .document_id)
+post feedback "{\"bank\":\"inbox\",\"document_id\":\"$key\",\"signal\":\"verified\"}" >/dev/null
+before=$(state)
+calls=$(wc -l <"$work/routes")
+for bank in trial inbox; do
+    for via in http cli direct; do
+        case $via in
+            http) post dream "{\"bank\":\"$bank\"}" ;;
+            cli) local_dream "$bank" ;;
+            direct) engine "$bank" '{"dry_run":true}' ;;
+        esac | jq -e --arg bank "$bank" '.dry_run and .summary.applied_total==0 and
+            all(.proposals[]; .applied==false) and (if $bank=="trial" then .summary.merge==1 and .summary.retire==1
+            else .summary.promote_from_staging==1 end)' >/dev/null
+        [[ $(state) == "$before" ]]
+    done
+done
+for body in '{"bank":"trial","dry_run":false,"dry_run":true}' '{"bank":"trial","dry_run":true,"dry_run":false}' \
+    '{"bank":"trial","bank":"inbox","dry_run":false}' '{"bank":"trial","dry_run":"false"}'; do
+    post dream "$body" 400 >/dev/null
+done
+post dream '{"bank":"trial","dry_run":null}' | jq -e '.dry_run and .summary.applied_total==0' >/dev/null
+[[ $(state) == "$before" && $(wc -l <"$work/routes") == "$calls" ]]
+
+# Probe the database transaction itself. A rollback alone would hide a write.
+# The view injects an attempted permanent-table INSERT during the snapshot read.
+sql 'CREATE TABLE attempted (n int); ALTER TABLE documents RENAME TO original_documents;
+    CREATE FUNCTION inject() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+    BEGIN INSERT INTO attempted VALUES(1); RETURN true; END $$;
+    CREATE VIEW documents AS SELECT * FROM original_documents WHERE inject()' >/dev/null
+post dream "$dream" 500 | jq -e '.error=="failed to load notes for dreaming"' >/dev/null
+docker logs "$pg" >"$work/pg-log" 2>&1
+grep -Fq 'cannot execute INSERT in a read-only transaction' "$work/pg-log"
+[[ $(sql 'SELECT count(*) FROM attempted') == 0 ]]
+sql 'SELECT count(*) FROM documents' >/dev/null
+[[ $(sql 'SELECT count(*) FROM attempted') -gt 0 ]]
+sql 'DROP VIEW documents; ALTER TABLE original_documents RENAME TO documents' >/dev/null
+[[ $(state) == "$before" ]]
+
+# Positive controls: synthetic apply changes the rows the detector protects.
+post dream '{"bank":"trial","dry_run":false}' | jq -e '.summary.applied_merge==1 and .summary.applied_retire==1' >/dev/null
+[[ $(state) != "$before" && $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded'") == 2 ]]
+[[ $(sql "SELECT count(*) FROM documents WHERE document_metadata ? 'merged_from_ids'") == 1 ]]
+[[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 0 ]]
+post dream '{"bank":"inbox","dry_run":false}' | jq -e '.summary.applied_total==1' >/dev/null
+[[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 1 ]]
+[[ $(sql "SELECT count(*) FROM memory_items WHERE bank_id='target'") == 1 ]]
+[[ $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded' AND document_id='$key'") == 1 ]]
+echo 'dream guard: HTTP, local CLI and independent engine previews, fault injection and apply controls passed'

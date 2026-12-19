@@ -90,7 +90,27 @@ def execute (s : Snapshot) : Program :=
     query "ROLLBACK" [] "failed to finish dream transaction" fun _ => .done (ok s.report)
   else s.items.foldr (applyItem s) (complete s) []
 
-def profileSql := "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1 FOR SHARE"
+/-- Decision 0002, Preserve current operations: “Keep proposals separate from application.”
+    A writable transaction is necessary, not sufficient, for apply. Read intent from
+    the original wire value, not a default or a profile. Input.normalize also rejects
+    malformed requests and duplicate fields before opening either transaction. -/
+def previewOnly (body : Value) : Bool :=
+  match VbmLlm.get body "dry_run" with
+  | .bool false => false
+  | _ => true
+
+theorem writable_requires_explicit_apply (body : Value) (h : previewOnly body = false) :
+    VbmLlm.get body "dry_run" = .bool false := by
+  unfold previewOnly at h
+  split at h <;> simp_all
+
+example : previewOnly (.obj []) = true := by rfl
+example : previewOnly (.obj [("dry_run", .bool false)]) = false := by rfl
+
+-- PostgreSQL forbids FOR SHARE in read-only transactions. Preview both bank
+-- profiles and the notes in the same snapshot; keep row locks for application.
+def profileSql (dry : Bool) := "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" ++
+  if dry then "" else " FOR SHARE"
 
 def load (r : Request) (limit : Nat) : Program :=
   query (FFI.Dream.snapshotSql "libpq") [r.bank, toString limit] "failed to load notes for dreaming" (fun rows =>
@@ -98,19 +118,44 @@ def load (r : Request) (limit : Nat) : Program :=
     | .error _ => abort "invalid dream snapshot"
     | .ok s => execute s) closeTransaction
 
-def resolve (v : Value) (bank : String) (limit : Nat) : Program :=
-  query profileSql [bank] "failed to load bank profile" (fun result => Id.run do
+def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) : Program :=
+  query (profileSql dry) [bank] "failed to load bank profile" (fun result => Id.run do
     if result.rows.isEmpty then return abort ("no such bank: " ++ bank) 404
     let #[#[some profile, some cfg]] := result.rows | return abort "invalid bank profile"
     let .ok raw := Json.parse (jsonText v) | return abort "invalid normalized request"
     let .ok bound := FFI.Dream.bindConfig raw profile cfg | return abort "invalid bank profile config"
     let .ok r := FFI.Dream.decodeRun bound | return abort "invalid dream policy"
+    unless r.bank == bank && r.dry == dry do return abort "dream request binding changed"
     let some target := r.target | return load r limit
-    return query profileSql [target] "failed to load target profile" (fun row => Id.run do
+    return query (profileSql dry) [target] "failed to load target profile" (fun row => Id.run do
       if row.rows.isEmpty then return abort ("no such target bank: " ++ target) 404
       let #[#[some name, _]] := row.rows | return abort "invalid target profile"
       unless FFI.Dream.targetAllowed name do return abort ("target bank cannot be staging: " ++ target) 400
       return load r limit) closeTransaction) closeTransaction
+
+def openSnapshot (body v : Value) (bank : String) (limit : Nat) : Program :=
+  let dry := previewOnly body
+  beginChecked dry fun _ => resolve v bank limit dry
+
+/-- Roadmap P01: “ordinary operation and previews do not initiate consolidation.”
+    After validation, every non-apply input starts only a read-only snapshot,
+    even if normalized fields differ. This proves the emitted SQL, assuming an
+    idle session and faithful execution/receipts from PostgreSQL, not its enforcement. -/
+theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat)
+    (h : VbmLlm.get body "dry_run" ≠ .bool false) :
+    ∃ next, openSnapshot body v bank limit =
+      .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next := by
+  have dry : previewOnly body = true := by
+    cases he : previewOnly body with
+    | false => exact False.elim (h (writable_requires_explicit_apply body he))
+    | true => rfl
+  unfold openSnapshot
+  rw [dry]
+  exact ⟨_, rfl⟩
+
+example : VbmLlm.get (.obj []) "dry_run" ≠ .bool false := by
+  change Value.null ≠ Value.bool false
+  intro h; cases h
 
 def run (fallback : String) (body : Value) : Program := .utc fun now => Id.run do
   let some stamp := now | return .done (failure "clock unavailable")
@@ -119,7 +164,7 @@ def run (fallback : String) (body : Value) : Program := .utc fun now => Id.run d
   | .ok v =>
     let .str bank := VbmLlm.get v "bank_id" | return .done (failure "missing bank")
     let some limit := VbmLlm.nat? (VbmLlm.get v "limit") | return .done (failure "missing limit")
-    return transaction fun _ => resolve v bank limit
+    return openSnapshot body v bank limit
 
 end
 end ProspectaSpec.Engine.Dreaming

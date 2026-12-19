@@ -1,5 +1,6 @@
 module
 
+public import Std.Data.HashSet
 public import ProspectaSpec.FFI.NativeJson
 public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.SourceContract.Types
@@ -100,7 +101,10 @@ def positive (v : Value) (k : String) (fallback upper : Nat) (err : String) : Ex
   return n
 
 def normalize (v : Value) (fallback today : String) : Except String Value := do
-  let .obj _ := v | throw "request body must be a JSON object"
+  let .obj fields := v | throw "request body must be a JSON object"
+  -- VBM JSON preserves duplicate keys. Never choose between two intents or scopes.
+  unless (Std.HashSet.ofList (fields.map Prod.fst)).size == fields.length do
+    throw "duplicate dream request field"
   let b := get v "bank"
   let bank := if isNull b then fallback else (str? b).getD ""
   if bank.isEmpty then throw "bank must be a non-empty string"

@@ -89,9 +89,12 @@ def closeTransaction (reply : Reply) : Program :=
   if reply.status == 200 then .sql "COMMIT" [] fun r => .done (committed reply r)
   else .sql "ROLLBACK" [] fun _ => .done reply
 
+def beginChecked (readOnly : Bool) (next : Unit → Program) : Program :=
+  .sql (if readOnly then "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" else "BEGIN") [] fun r =>
+    if r.any (·.tag == "BEGIN") then next () else .done (failure "failed to begin transaction")
+
 def transaction (body : Finish → Program) : Program :=
-  .sql "BEGIN" [] fun r =>
-    if r.any (·.tag == "BEGIN") then body closeTransaction else .done (failure "failed to begin transaction")
+  beginChecked false fun _ => body closeTransaction
 
 -- Transaction contract, native/ep_retain.c:exec_cmd_ok at 36cc3ca:
 -- "PGRES_COMMAND_OK && !strcmp(PQcmdStatus(r), sql)". Here the host maps
