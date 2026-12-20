@@ -97,11 +97,6 @@ def revisions := "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESC
 
 def strings (r : Row) := r.map (·.getD "")
 
-def selectRows (receipt : Option Result) : Option (Array Row) := do
-  let r ← receipt
-  guard (r.tag == "SELECT " ++ toString r.rows.size)
-  return r.rows
-
 inductive Page where
   | empty | exhausted | last | more (nextOffset : Nat)
   deriving DecidableEq

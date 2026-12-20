@@ -109,6 +109,14 @@ exactly-full final pages, exhaustion and missing heads, then moves a middle revi
 without changing the row count. It checks both direct and HTTP refusals at an intact tail page
 and beyond the end. These are structural checks, not an audit of the historical contents.
 
+`tests/native_service.sh` runs `tests/BankContract.lean` against the real bank continuations.
+Synthetic SQL receipts cover a concurrent insert winner, wrong bank, wrong model or width,
+failed concurrent DDL, changed profile readback and rollback instead of commit. The
+`Banks.explicit_model_required` and `Banks.publication_requires_commit` lemmas describe Lean
+checks on those inputs, not provider authentication or PostgreSQL durability. The disposable
+`tests/native_archive_dream.sh` rehearsal forces deferred constraint failure after readback;
+`tests/native_files.sh` checks the returned CLI profile and unchanged row version.
+
 `tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
 the engine command decoder and continuations. It injects synthetic receipts for forbidden
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection

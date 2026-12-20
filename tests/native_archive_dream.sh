@@ -39,6 +39,7 @@ start() {
     addr=$(awk '/listening on/ {print $NF; exit}' "$work/server")
     [[ $addr == 127.0.0.1:* ]] || { tail "$work/server"; exit 1; }
 }
+get() { curl -q --noproxy '*' -fsS --max-time 10 "http://$addr/$1"; }
 post() {
     local code
     code=$(curl --noproxy '*' -sS --max-time 20 --json "$2" "http://$addr/$1" -o "$work/result" -w '%{http_code}')
@@ -84,7 +85,21 @@ start "$current" PROSPECTA_SKIP_MIGRATE=true PROSPECTA_SCHEMA=isolated PROSPECTA
     PROSPECTA_DB_POOL_IDLE_SECONDS=1 PROSPECTA_REQUEST_TIMEOUT=2 PROSPECTA_BANK=isolated_trial
 [[ $(sql 'SELECT count(*) FROM isolated.prospecta_schema_version') == 28 ]]
 [[ $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
-post banks '{"bank_id":"isolated_trial","embedding_dim":3}' >/dev/null
+post banks '{"bank_id":"isolated_trial","embedding_dim":3}' | jq -e '.outcome=="created"' >/dev/null
+post banks '{"bank_id":"identity","embedding_dim":3,"embedding_model_id":"fixture-a","profile":"staging"}' |
+    jq -e '.outcome=="created" and .bank.profile=="staging"' >/dev/null
+post banks '{"bank_id":"identity","embedding_dim":3,"embedding_model_id":"fixture-a","profile":"task_domain"}' |
+    jq -e '.outcome=="existing" and .bank.profile=="staging"' >/dev/null
+post banks '{"bank_id":"identity","embedding_dim":3,"embedding_model_id":"fixture-b"}' 409 | jq -e '.outcome=="model_mismatch" and (has("bank")|not)' >/dev/null
+post banks '{"bank_id":"identity","embedding_dim":4}' 409 | jq -e '.outcome=="dimension_mismatch"' >/dev/null
+post banks/profile '{"bank":"identity","profile_config":{"auto_retire":true}}' | jq -e '.outcome=="updated"' >/dev/null
+post banks/profile '{"bank":"identity","profile":"lived_experience"}' 400 | jq -e '.outcome=="rejected"' >/dev/null
+sql 'CREATE FUNCTION isolated.reject_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION $msg$fixture refusal$msg$; END $$;
+    CREATE CONSTRAINT TRIGGER reject_change AFTER UPDATE ON isolated.banks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION isolated.reject_change()' >/dev/null
+post banks/profile '{"bank":"identity","profile":"task_domain"}' 500 | jq -e '.outcome=="commit_unconfirmed" and (has("bank")|not)' >/dev/null
+get 'banks/profile?bank=identity' | jq -e '.outcome=="found" and .profile=="staging" and .profile_config.auto_retire' >/dev/null
+sql 'DROP TRIGGER reject_change ON isolated.banks' >/dev/null
+echo 'bank receipts: model and dimension conflicts, locked validation and deferred refusal passed'
 post retain '{"source":"isolated","content":"Synthetic isolated entry"}' | jq -e '.status=="created"' >/dev/null
 [[ $(sql "SELECT count(*) FROM isolated.documents WHERE bank_id='isolated_trial'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM public.documents WHERE bank_id='isolated_trial'") == 0 ]]
@@ -138,7 +153,6 @@ state() {
         sql "SELECT to_jsonb(t)::text FROM $table t ORDER BY to_jsonb(t)::text"
     done | sha256sum
 }
-get() { curl -q --noproxy '*' -fsS --max-time 10 "http://$addr/$1"; }
 post banks '{"bank_id":"inbox","embedding_dim":3,"profile":"staging","profile_config":{"promote_to":"target"}}' >/dev/null
 get 'banks/profile?bank=in%62ox' | jq -e '.bank_id=="inbox" and .profile=="staging"' >/dev/null
 post expand '{"bank":"inbox","prompt":"Which lantern?"}' 403 |

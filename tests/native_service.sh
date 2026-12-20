@@ -8,6 +8,7 @@ server=$work/prospecta-serve
 PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_serve.sh "$server"
 bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 bash tests/native_abi.sh
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/BankContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ArchiveSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/AnswerContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/RecallContract.lean)

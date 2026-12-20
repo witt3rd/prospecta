@@ -71,6 +71,11 @@ def batch (count width actual : Nat) (success : Bool) (rows : Array Row) : Optio
     guard (row.size == 1)
     row[0]?.join
 
+def selectRows (receipt : Option Result) : Option (Array Row) := do
+  let r ← receipt
+  guard (r.tag == "SELECT " ++ toString r.rows.size)
+  return r.rows
+
 abbrev Finish := Reply → Program
 
 def query (sql : String) (args : List Cell) (error : String) (next : Result → Program)

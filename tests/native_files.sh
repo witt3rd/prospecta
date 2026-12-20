@@ -28,13 +28,19 @@ expect_exit() {
     "$@" >"$work/out" 2>&1 || rc=$?
     if [[ $rc != "$expected" ]]; then echo "expected $expected, got $rc" >&2; exit 1; fi
 }
-run create-bank --local --id trial --embedding-dim 3 --json | jq -e '.bank.profile=="task_domain"'
+run create-bank --local --id trial --embedding-dim 3 --json | jq -e '.outcome=="created" and .bank.profile=="task_domain"'
+run create-bank --local --id trial --embedding-dim 3 --profile staging | grep -F 'profile=task_domain'
+expect_exit 3 run create-bank --local --id trial --embedding-dim 3 --embedding-model-id fixture
+grep -q model_mismatch "$work/out"
 run create-bank --local --id other --embedding-dim 3 --profile staging --profile-config '{"window":7}' --json |
     jq -e '.bank.profile_config.window == 7'
 sql "SELECT json_build_array(channel_config,recall_config,link_config) FROM banks WHERE bank_id='trial'" |
     jq -e '. == [[{"name":"hybrid_chunk","enabled":true,"weight":1,"params":{}}],{"rerank":{"enabled":true,"stage":"cross_encoder"}},{}]'
 expect_exit 3 run create-bank --local --id trial --embedding-dim 8
-run set-profile --local --profile-config '{"recall_allowed":false}' | jq -e '.profile=="task_domain"'
+run set-profile --local --profile-config '{"recall_allowed":false}' | jq -e '.outcome=="updated" and .profile=="task_domain"'
+bank_version=$(sql "SELECT xmin::text FROM banks WHERE bank_id='trial'")
+run set-profile --local --profile-config '{"recall_allowed":false}' | jq -e '.outcome=="unchanged"'
+[[ $(sql "SELECT xmin::text FROM banks WHERE bank_id='trial'") == "$bank_version" ]]
 run set-profile --local --profile lived_experience | jq -e '.profile_config.recall_allowed==false and .effective_profile_config.recall_allowed==false'
 run set-profile --local --profile task_domain --profile-config '{}' | jq -e '.effective_profile_config.recall_allowed==true'
 expect_exit 3 run --bank missing stats --local --bank-only

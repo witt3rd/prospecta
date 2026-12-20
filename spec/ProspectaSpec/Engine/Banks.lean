@@ -50,12 +50,59 @@ def bankJson (row : Row) : Option Json := do
 
 def missing (bank : String) := failure ("no such bank: " ++ bank) 404
 
-def readBack (bank : String) (finish : Finish := .done) : Program :=
-  query (selectBanks ++ " WHERE bank_id = $1") [bank] "failed to read bank" (fun r =>
-    if r.rows.isEmpty then finish (missing bank) else
-    match r.rows[0]?.bind bankJson with
-    | none => finish (failure "invalid bank row")
-    | some obj => finish (ok (Json.mkObj [("bank", obj)]))) finish
+inductive Outcome where
+  | created | existing | found | updated | unchanged
+  deriving DecidableEq
+
+def Outcome.code : Outcome → String
+  | .created => "created"
+  | .existing => "existing"
+  | .found => "found"
+  | .updated => "updated"
+  | .unchanged => "unchanged"
+
+inductive Refusal where
+  | unknown (bank : String) | dimension | model | rejected (reason : String)
+  | unconfirmed | unavailable | inconsistent | indexes
+  deriving DecidableEq
+
+def refuse (why : Refusal) : Program :=
+  let (code,outcome,message) := match why with
+    | .unknown bank => (404,"not_found",(missing bank).body)
+    | .dimension => (409,"dimension_mismatch","bank embedding dimension differs")
+    | .model => (409,"model_mismatch","bank embedding model does not match requested identity")
+    | .rejected reason => (400,"rejected",reason)
+    | .unconfirmed => (500,"commit_unconfirmed","failed to commit transaction")
+    | .unavailable => (500,"unavailable","bank operation unavailable")
+    | .indexes => (500,"indexes_unconfirmed","bank inserted; index setup not confirmed")
+    | .inconsistent => (500,"inconsistent","bank receipt not confirmed")
+  .structured code (Json.mkObj [("outcome",.str outcome),("error",.str message)]).compress
+
+def success (outcome : Outcome) (fields : List (String × Json)) :=
+  ok (Json.mkObj (("outcome",.str outcome.code) :: fields))
+
+/-- Creation never changes an existing bank. A supplied model is a requirement,
+    not permission to label an unknown embedding space or switch providers. -/
+def compatible (width actual : Nat) (requested stored : Cell) : Except Refusal Unit :=
+  if width != actual then .error .dimension
+  else if requested.isSome && requested != stored then .error .model else .ok ()
+
+theorem explicit_model_required (width actual : Nat) (model : String) (stored : Cell)
+    (h : compatible width actual (some model) stored = .ok ()) :
+    width = actual ∧ stored = some model := by
+  unfold compatible at h
+  split at h <;> simp_all
+
+def readBack (c : Create) (dim : Nat) (outcome : Outcome) : Program :=
+  .sql (selectBanks ++ " WHERE bank_id = $1") [c.bank] fun receipt => Id.run do
+    let some rows := selectRows receipt | return refuse .unavailable
+    let #[row] := rows | return refuse .inconsistent
+    let some obj := bankJson row | return refuse .inconsistent
+    if row[0]! != some c.bank then return refuse .inconsistent
+    let some actual := row[1]!.bind String.toNat? | return refuse .inconsistent
+    match compatible dim actual c.model row[2]! with
+    | .error e => return refuse e
+    | .ok () => return .done (success outcome [("bank",obj)])
 
 def profileFields (p raw : String) : Option (List (String × Json)) := do
   let profile ← BankProfile.ofString? p
@@ -63,52 +110,84 @@ def profileFields (p raw : String) : Option (List (String × Json)) := do
   return [("profile", .str p),("profile_config", profileConfigJson cfg),
     ("effective_profile_config", effectiveProfileConfigJson (effectiveProfileConfig profile cfg))]
 
-def getProfile (bank : String) (finish : Finish := .done) : Program :=
-  query "SELECT bank_id, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1"
-    [bank] "failed to read bank profile" (fun r => Id.run do
-      if r.rows.isEmpty then return finish (missing bank)
-      let bad := finish (failure "invalid stored bank profile")
-      let #[#[some id, some p, some raw]] := r.rows | return bad
-      let some fields := profileFields p raw | return bad
-      return finish (ok (Json.mkObj (("bank_id", .str id) :: fields)))) finish
+def getProfile (bank : String) : Program :=
+  .sql "SELECT bank_id, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1"
+    [bank] fun receipt => Id.run do
+      let some rows := selectRows receipt | return refuse .unavailable
+      if rows.isEmpty then return refuse (.unknown bank)
+      let #[#[some id, some p, some raw]] := rows | return refuse .inconsistent
+      if id != bank then return refuse .inconsistent
+      let some fields := profileFields p raw | return refuse .inconsistent
+      return .done (success .found (("bank_id", .str id) :: fields))
 
 /-- A partial change is checked against the locked value, never defaults. -/
 def resolve (p : Patch) (old : BankProfile) (stored : ProfileConfig) : Except ValidationError (BankProfile × ProfileConfig) := do
   let profile := p.profile.getD old
   return (profile, ← validateProfileConfig (p.config.getD stored) (some profile))
 
-def change (p : Patch) (profileOnly := false) : Program := transaction fun finish =>
-  query "SELECT COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1 FOR UPDATE"
-    [p.bank] "failed to read bank" (fun r => Id.run do
-      if r.rows.isEmpty then return finish (missing p.bank)
-      let bad := finish (failure "invalid stored bank profile")
-      let #[#[some name, some raw]] := r.rows | return bad
-      let some old := BankProfile.ofString? name | return bad
-      let .ok stored := decodeStoredProfileConfig raw | return bad
+def abort (why : Refusal) : Program := .sql "ROLLBACK" [] fun _ => refuse why
+
+def publish (reply : Reply) (receipt : Option Result) : Program :=
+  if receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty) then .done reply
+  else refuse .unconfirmed
+
+theorem publication_requires_commit (reply released : Reply) (receipt : Option Result)
+    (h : publish reply receipt = .done released) : receipt = some ⟨"COMMIT",#[]⟩ ∧ released = reply := by
+  obtain _ | ⟨tag,rows⟩ := receipt
+  · contradiction
+  unfold publish at h
+  split at h <;> simp_all [refuse]
+
+def verifyProfile (bank : String) (expected : BankProfile × ProfileConfig)
+    (outcome : Outcome) (profileOnly : Bool) : Program :=
+  .sql (selectBanks ++ " WHERE bank_id = $1") [bank] fun receipt => Id.run do
+    let some rows := selectRows receipt | return abort .unavailable
+    let #[row] := rows | return abort .inconsistent
+    let some obj := bankJson row | return abort .inconsistent
+    let some raw := row[8]! | return abort .inconsistent
+    let .ok cfg := decodeStoredProfileConfig raw | return abort .inconsistent
+    if row[0]! != some bank || row[7]! != some expected.1.toString || cfg != expected.2 then
+      return abort .inconsistent
+    let some fields := profileFields expected.1.toString raw | return abort .inconsistent
+    let data := if profileOnly then ("bank_id",Json.str bank) :: fields else [("bank",obj)]
+    return .sql "COMMIT" [] (publish (success outcome data))
+
+def change (p : Patch) (profileOnly := false) : Program := beginChecked false fun _ =>
+  .sql "SELECT COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}') FROM banks WHERE bank_id = $1 FOR UPDATE"
+    [p.bank] fun receipt => Id.run do
+      let some rows := selectRows receipt | return abort .unavailable
+      if rows.isEmpty then return abort (.unknown p.bank)
+      let #[#[some name, some raw]] := rows | return abort .inconsistent
+      let some old := BankProfile.ofString? name | return abort .inconsistent
+      let .ok stored := decodeStoredProfileConfig raw | return abort .inconsistent
       match resolve p old stored with
-      | .error e => return finish (failure e.toString 400)
+      | .error e => return abort (.rejected e.toString)
       | .ok (profile, cfg) =>
-        return query "UPDATE banks SET profile = $1, profile_config = $2::jsonb, updated_at = now() WHERE bank_id = $3"
-          [profile.toString, (profileConfigJson cfg).compress, p.bank] "failed to update bank profile" (fun u =>
-            if u.tag == "UPDATE 1" then (if profileOnly then getProfile p.bank finish else readBack p.bank finish) else finish (failure "bank profile update not confirmed")) finish) finish
+        if profile == old && cfg == stored then return verifyProfile p.bank (profile,cfg) .unchanged profileOnly
+        return .sql "UPDATE banks SET profile = $1, profile_config = $2::jsonb, updated_at = now() WHERE bank_id = $3"
+          [profile.toString, (profileConfigJson cfg).compress, p.bank] fun update =>
+            if update.any (fun r => r.tag == "UPDATE 1" && r.rows.isEmpty) then
+              verifyProfile p.bank (profile,cfg) .updated profileOnly
+            else abort .inconsistent
 
 def checkSql := "SELECT embedding_dim FROM banks WHERE bank_id = $1"
 
-def insertSql := "INSERT INTO banks (bank_id, embedding_dim, embedding_model_id, mission, retain_mission, channel_config, recall_config, profile, profile_config) VALUES ($1, $2::int, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9::jsonb) ON CONFLICT (bank_id) DO NOTHING RETURNING bank_id, embedding_dim"
+def insertSql := "WITH inserted AS (INSERT INTO banks (bank_id, embedding_dim, embedding_model_id, mission, retain_mission, channel_config, recall_config, profile, profile_config) VALUES ($1, $2::int, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9::jsonb) ON CONFLICT (bank_id) DO NOTHING RETURNING bank_id, embedding_dim) SELECT bank_id, embedding_dim FROM inserted"
 
 def install (bank : String) (dim : Nat) (suffix : String) (next : Program) : Program :=
   [IndexKind.embedding, .body, .exact].foldr (fun kind tail =>
     match kind.render bank suffix dim with
-    | none => .done (failure "invalid bank index")
-    | some sql => query sql [] "failed to create bank indexes" (fun _ => tail)) next
+    | none => refuse .indexes
+    | some sql => .sql sql [] fun r =>
+      if r.any (fun cmd => cmd.tag == "CREATE INDEX" && cmd.rows.isEmpty) then tail else refuse .indexes) next
 
 def indexes (bank : String) (dim : Nat) (next : Program) : Program :=
   if [IndexKind.embedding, .body, .exact].all (fun kind => (kind.name bank "").isSome) then
     install bank dim "" next
-  else query "SELECT left(pg_catalog.md5($1::text), 8)" [bank] "failed to name bank indexes" fun r =>
-    match r.rows with
-    | #[#[some suffix]] => install bank dim suffix next
-    | _ => .done (failure "failed to name bank indexes")
+  else .sql "SELECT left(pg_catalog.md5($1::text), 8)" [bank] fun r =>
+    match selectRows r with
+    | some #[#[some suffix]] => install bank dim suffix next
+    | _ => refuse .indexes
 
 def checkDimension (bank : String) (expected actual : Nat) (next : Program) : Program :=
   if actual = expected then next else
@@ -120,13 +199,15 @@ def checked (bank : String) (expected : Nat) (next : Program) (result : Result) 
   let some actual := raw.toNat? | return bad
   return checkDimension bank expected actual next
 
-def insert (c : Create) (dim : Nat) (next : Program) : Program :=
-  query insertSql [c.bank, toString dim, c.model, c.mission, c.retainMission,
+def insert (c : Create) (dim : Nat) (next : Program) (existing : Option Program := none) : Program :=
+  .sql insertSql [c.bank, toString dim, c.model, c.mission, c.retainMission,
     r#"[{"name":"hybrid_chunk","enabled":true,"weight":1,"params":{}}]"#,
     r#"{"rerank":{"enabled":true,"stage":"cross_encoder"}}"#, c.profile.toString,
-    (profileConfigJson c.config).compress] "failed to create bank" fun r =>
-      if r.rows.isEmpty then query checkSql [c.bank] "failed to verify bank" (checked c.bank dim next)
-      else indexes c.bank dim next
+    (profileConfigJson c.config).compress] fun receipt => match selectRows receipt with
+    | some #[] => existing.getD (query checkSql [c.bank] "failed to verify bank" (checked c.bank dim next))
+    | some #[#[some id,some width]] =>
+      if id == c.bank && width == toString dim then indexes c.bank dim next else refuse .inconsistent
+    | _ => refuse .unavailable
 
 def withDimension (env : Environment) (explicit : Option Nat) (message : String) (next : Nat → Program) : Program :=
   let d := explicit.getD env.dimension
@@ -152,17 +233,19 @@ def ensure (env : Environment) (bank : String) (create : Bool) (next : Nat → P
     return next d
 
 def run (env : Environment) : Command → Program
-  | .list => query (selectBanks ++ " ORDER BY bank_id") [] "failed to list banks" fun r =>
-      match r.rows.mapM bankJson with
-      | none => .done (failure "invalid bank row")
+  | .list => .sql (selectBanks ++ " ORDER BY bank_id") [] fun receipt =>
+      match (selectRows receipt).bind (·.mapM bankJson) with
+      | none => refuse .unavailable
       | some rows => .done (ok (Json.mkObj [("banks", .arr rows)]))
   | .profile bank => getProfile bank
   | .update patch => change patch
   | .ensure bank create => ensure env bank create
   | .create c => withDimension env c.dim "no embedder available to determine embedding_dim" fun d =>
-      let next := readBack c.bank
-      query checkSql [c.bank] "failed to check bank" fun r =>
-        if r.rows.isEmpty then insert c d next else checked c.bank d next r
+      let existing := readBack c d .existing
+      .sql checkSql [c.bank] fun receipt => match selectRows receipt with
+        | some #[] => insert c d (readBack c d .created) (some existing)
+        | some #[#[some _]] => existing
+        | _ => refuse .unavailable
 
 end
 end ProspectaSpec.Engine.Banks

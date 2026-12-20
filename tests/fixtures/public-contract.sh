@@ -21,8 +21,8 @@ compare() {
         echo "$op: expected $status, HTTP=$code engine=$(head -1 "$work/raw")" >&2; exit 1
     fi
     tail -n +2 "$work/raw" >"$work/engine"
-    # The C API returns plain refusal text. Only HTTP wraps it in {error:...}.
-    if [[ $status == 200 ]]; then jq -Se . "$work/engine" >"$work/direct-json"
+    # Structured bank refusals pass through directly. HTTP wraps legacy text errors.
+    if [[ $status == 200 || $op == banks.change ]]; then jq -Se . "$work/engine" >"$work/direct-json"
     else jq -Rs '{error:rtrimstr("\n")}' "$work/engine" >"$work/direct-json"; fi
     jq -Se . "$work/http" >"$work/http-json"
     diff -u "$work/direct-json" "$work/http-json" || { echo "different $op receipts" >&2; exit 1; }
@@ -30,8 +30,11 @@ compare() {
 }
 compare banks.list GET:banks '{}'
 compare banks.create POST:banks '{"bank_id":"trial","embedding_dim":3}'
+jq -e '.outcome=="existing"' "$work/direct-json" >/dev/null
 compare banks.profile 'GET:banks/profile?bank=tr%69al' '{}' 200 trial
+jq -e '.outcome=="found"' "$work/direct-json" >/dev/null
 compare banks.change POST:banks/profile '{"bank_id":"missing","profile":"staging"}' 404
+jq -e '.outcome=="not_found"' "$work/direct-json" >/dev/null
 compare notes.retain POST:retain "$note"
 compare notes.lookup POST:lookup '{"bank":"trial","questions":["lantern"],"limit":1}'
 compare notes.search POST:search '{"bank":"trial","query":"lantern","limit":1}'

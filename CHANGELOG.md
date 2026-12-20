@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Bank creation now refuses an explicitly requested embedding model that differs from or
+  is missing on an existing bank (409). The CLI displays the returned profile. Profile
+  changes distinguish committed updates from no-ops and withhold unconfirmed readbacks.
+
 - Document lists and histories report whether a next page exists. A missing document no
   longer looks like an exhausted history at a positive offset. Structurally incomplete
   histories withhold both the full and compact pages.

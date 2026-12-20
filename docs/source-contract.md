@@ -210,15 +210,32 @@ the embedder's dimension, or `PROSPECTA_EMBEDDING_DIM`, and the new-bank default
 `embedding_dim` differs from the service's embedder is `409`; an invalid name is `400`. The service
 has one bearer token for every bank; it does not authorize per bank.
 
+**Bank identity (`POST /banks`).** The compiled engine returns `outcome:"created"` or
+`"existing"` and the stored `bank`. Creation does not patch an existing mission or profile.
+The resolved width must match. If `embedding_model_id` is supplied, the stored label must match
+exactly, including after losing an insert race. A different or absent stored label is not a
+match. HTTP 409 distinguishes `dimension_mismatch` and `model_mismatch`. Omitting the label
+requests no model check. This compares recorded labels, not provider identity or vector quality.
+It does not relabel, migrate or re-embed data. `GET /banks` retains its `banks` array envelope.
+
+Index creation uses concurrent DDL after the insert. `indexes_unconfirmed` means the bank was
+inserted but setup was not confirmed; check the database before retrying. `existing` is **not**
+an index audit or repair. The service can also fail before or during dimension discovery,
+connection or validation; check HTTP status first, not just `outcome`.
+
 **Bank profiles (`GET /banks/profile`, `POST /banks/profile`).** `GET /banks/profile` (with optional
-`?bank=`, defaulting to `PROSPECTA_BANK`) returns a bank's `profile`, stored `profile_config`, and
-`effective_profile_config` via `Memory.bank_profile` (`400` for an empty or invalid bank name, `404`
-for an unknown bank). `POST /banks/profile` updates an existing bank's
-`profile` (`task_domain`, `lived_experience`, or `staging`) and/or `profile_config` via
-`Memory.set_profile_config` (returns `404` for an unknown bank, `400` for an invalid profile,
-unknown `profile_config` keys, or `auto_retire: true` on `lived_experience`). When `profile_config`
-is omitted, `Service.set_bank_profile` preserves the bank's existing `profile_config` (reading it via
-`Memory.bank_profile`); when supplied, it replaces the stored object. Known `profile_config` keys:
+`?bank=`, defaulting to `PROSPECTA_BANK`) returns `found`, the bank's `profile`, stored
+`profile_config`, and `effective_profile_config`. An unknown bank returns `not_found` (404).
+`POST /banks/profile` changes `profile` (`task_domain`, `lived_experience`, or `staging`)
+and/or `profile_config`. Omitted fields are preserved from the locked row; a supplied config
+replaces the stored object. Invalid requests return 400. A policy rejection after locking
+returns `rejected` (400), including an inherited `auto_retire:true` on `lived_experience`.
+
+`updated` and `unchanged` require a matching readback and confirmed commit. An unchanged
+patch skips the UPDATE. `inconsistent` indicates a contradictory receipt. `commit_unconfirmed`
+means no valid commit receipt was received; read back the profile before retrying. No success
+or bank payload accompanies either failure. Changing a profile is not authorization for
+maintenance. Known `profile_config` keys:
 `recall_allowed` (bool), `auto_retire` (bool), `promote_to` (non-empty string), `retention_days`
 (positive int), `window` (positive int, restricting dreaming scans to notes dated within
 `[as_of - window, as_of]`). When `effective_profile_config['recall_allowed']` is `false` (for example,

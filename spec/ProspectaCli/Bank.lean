@@ -149,9 +149,13 @@ def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : 
     let .ok obj := parseFast raw.toUTF8 | IO.eprintln "invalid response"; return 2
     if req.json || cmd == "set-profile" then IO.println raw
     else if cmd == "create-bank" then
-      let id := (str? (get req.fields "bank_id")).getD ""
-      let profile := (str? (get req.fields "profile")).getD "task_domain"
-      IO.println s!"Bank '{id}' ready (embedding_dim={jsonText (get req.fields "embedding_dim")}, profile={profile})"
+      let stored := if isNull (get obj "bank") then obj else get obj "bank"
+      let some id := str? (get stored "bank_id") | IO.eprintln "missing bank identity"; return 2
+      let some dim := nat? (get stored "embedding_dim") | IO.eprintln "missing bank width"; return 2
+      if get stored "bank_id" != get req.fields "bank_id" || get stored "embedding_dim" != get req.fields "embedding_dim" then
+        IO.eprintln "bank receipt mismatch"; return 2
+      let profile := (str? (get stored "profile")).getD "unknown"
+      IO.println s!"Bank '{id}' ready (embedding_dim={dim}, profile={profile})"
     else if cmd == "feedback" then IO.println s!"feedback recorded: bank={bank} {jsonText (get obj "accounting")}"
     else showStats obj
     return 0

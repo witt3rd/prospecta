@@ -40,7 +40,7 @@ post() {
 }
 post banks '{"bank_id":"trial","embedding_dim":3}' wrong 401 >/dev/null
 for bank in trial other; do
-    post banks "{\"bank_id\":\"$bank\",\"embedding_dim\":3}" | jq -e --arg bank "$bank" '.bank.bank_id==$bank and .bank.embedding_dim==3'
+    post banks "{\"bank_id\":\"$bank\",\"embedding_dim\":3}" | jq -e --arg bank "$bank" '.outcome=="created" and .bank.bank_id==$bank and .bank.embedding_dim==3'
 done
 note='{"bank":"trial","source":"turn:demo:1","content":"Copper lantern — 雪","tags":["conversation"]}'
 id=$(post retain "$note" | jq -er .document_id)

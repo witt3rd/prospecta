@@ -124,7 +124,7 @@ def status (bank source : String) : Program :=
     (SELECT j.failures FROM doc_index_jobs j WHERE j.bank_id=h.bank_id AND j.source=h.source),
     (SELECT count(*) FROM memory_items m WHERE m.bank_id=h.bank_id AND m.document_id=h.document_id AND m.kind='chunk')"
     ++ Documents.checkedHead) [bank,source] fun receipt => Id.run do
-      let some rows := Documents.selectRows receipt | return offline
+      let some rows := selectRows receipt | return offline
       if rows.isEmpty then return .done (failure "missing head" 404)
       let #[#[some rev,body,some hash,some bytes,failures,some actual]] := rows | return offline
       let corrupt := Program.done (failure "invalid head")
