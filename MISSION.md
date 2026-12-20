@@ -4,13 +4,6 @@
 
 > Prospecta is responsible for the integrity of an agent's memory. The agent is responsible for the meaning of its experience.
 
-## Architectural mandate
-
-A target, not a claim of completion: **one executable, formally verified PostgreSQL memory
-engine. Lean 4 → VBM → generated C23. Everything else is a client or a wrapper. Removing
-every client, wrapper and Python must leave the engine buildable, verifiable, testable,
-deployable and operational. No Python outside optional `sdk/python/`.**
-
 ## Trust obligations
 
 - Return cited, recoverable evidence: the source, the date and the verbatim text. Treat a

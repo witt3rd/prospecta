@@ -33,6 +33,8 @@ Logo: docs/assets/prospecta-logo.png
 
 ## VBM boundary — before every change
 
+**Architectural target:** One executable, formally verified PostgreSQL memory engine. Lean 4 → VBM → generated C23. Everything else is a client or wrapper. Removing every client, wrapper and Python must leave the engine buildable, verifiable, testable, deployable and operational.
+
 Follow the [architecture-first roadmap](docs/roadmap.md). Application behavior, including configuration,
 help, defaults and dispatch, belongs in executable Lean. Check compatible Init/Std, existing VBM, then
 upstream extensions before product-specific code. Generate bindings and C23; do not add handwritten
