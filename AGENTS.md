@@ -1,12 +1,13 @@
 # AGENTS.md: prospecta
 
-Formally verified, Postgres + pgvector long-term memory for AI agents: verbatim notes written as chunks (no
-LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus a cross-encoder, returned as
-cited evidence. All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
-versioned-doc, skeletal-epoch, and ghost-probe logic is formally specified and proved in Lean 4.37.0
-(`spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared by the sole HTTP
-server — bare-metal C23 `prospecta-serve` (`native/`) — and the legacy Python library (`prospecta/_core_ffi.py`),
-with a Rust TUI (`tui/`) over Postgres's durable event tables.
+Postgres + pgvector long-term memory for AI agents with a Lean 4–verified pure core: verbatim notes written as
+chunks (no LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus a cross-encoder,
+returned as cited evidence. Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
+versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved in Lean (`spec/lean-toolchain`,
+currently `v4.37.0`, under `spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared
+per P23 with the sole HTTP server — bare-metal C23 `prospecta-serve` (`native/`) — and the legacy Python
+library (`prospecta/_core_ffi.py`), with a Rust TUI (`tui/`) over Postgres's durable event tables. The C23 host,
+PostgreSQL/pgvector, external model providers, and legacy Python/TUI layers are outside the Lean proof boundary.
 
 `README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
 `docs/postgres-hybrid.md` is the normative retrieval design; `PRINCIPLES.md` holds the principles;
@@ -18,7 +19,7 @@ Logo: docs/assets/prospecta-logo.png
 
 | path | role |
 |---|---|
-| `spec/` | Lean 4.37.0 (`ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
+| `spec/` | Lean (`spec/lean-toolchain`, `ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
 | `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |
@@ -35,10 +36,11 @@ Logo: docs/assets/prospecta-logo.png
 
 **Architectural target:** One executable, formally verified PostgreSQL memory engine. Lean 4 → VBM → generated C23. Everything else is a client or wrapper. Removing every client, wrapper and Python must leave the engine buildable, verifiable, testable, deployable and operational.
 
-Follow the [architecture-first roadmap](docs/roadmap.md). Application behavior, including configuration,
-help, defaults and dispatch, belongs in executable Lean. Check compatible Init/Std, existing VBM, then
-upstream extensions before product-specific code. Generate bindings and C23; do not add handwritten
-application adapters. A missing foundation is the next task, not permission for a temporary fallback.
+Follow the [architecture-first roadmap](docs/roadmap.md) and P23 (`PRINCIPLES.md`). Application behavior, including
+configuration, help, defaults and dispatch, belongs in executable Lean (`spec/lean-toolchain`). Check compatible
+`Init`/`Std`, the VBM library/registry (`witt3rd/vbm` `lib/` and `registry/`), and `.land/pins.lock` (`vendor/`)
+first before writing product-specific Lean or upstream extensions. Generate bindings and C23; do not add
+handwritten application adapters. A missing foundation is the next task, not permission for a temporary fallback.
 Run `.land/land.d/post-rebase` with `LAND_BASE_REF=origin/main` after staging. Preserve agent workflows.
 
 ## Python boundary
@@ -60,7 +62,7 @@ into the SDK. Resolve vendored tooling upstream. The native engine must operate 
 
 - No caps on content or evidence; a limit is physical, a design constant, or score-based (`docs/limits.md`).
 - The write path calls no model. Recall degrades and says so; it never raises into the caller (P7, P22).
-- Prove the Lean definitions actually executed. No `sorry`, `admit`, `axiom` or `partial` in `spec/`. Existing C shims and Python callers are retirement targets, not required integration points.
+- Proof coverage is not execution evidence (P23): prove the Lean definitions actually executed on the production path, not just in `spec/`. No `sorry`, `admit`, `axiom` or `partial` in `spec/`. Existing C shims and Python callers are retirement targets, not required integration points.
 - An applied migration is never edited. Migration `0020` rewrites `memory_items`: read `docs/exact-tsv.md`.
 - Bank profiles (`0021`): `staging` banks refuse recall by default (`recall_allowed = false`); `lived_experience` banks never auto-retire in `dream`.
 - Recall accounting (`0022`): `superseded` notes are excluded from Stage 1 by default unless `include_superseded=True`.

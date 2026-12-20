@@ -1,6 +1,6 @@
 # Prospecta — Principles
 
-Load-bearing principles for **prospecta**. Each names a failure mode it prevents. The numbers are stable identifiers (code and docs cite them: `P4`, `P5`, `P14`, `P19`); a retired principle's number is not reused, so the list has gaps. The retrieval architecture is `docs/postgres-hybrid.md`; the formal source of truth for pure policy, security, and lifecycle invariants is `spec/ProspectaSpec.lean` (Lean 4.36).
+Load-bearing principles for **prospecta**. Each names a failure mode it prevents. The numbers are stable identifiers (code and docs cite them: `P4`, `P5`, `P14`, `P19`); a retired principle's number is not reused, so the list has gaps. The retrieval architecture is `docs/postgres-hybrid.md`; the formal source of truth for pure policy, security, and lifecycle invariants is `spec/ProspectaSpec.lean` (Lean pinned in `spec/lean-toolchain`, currently `v4.37.0`).
 
 ---
 
@@ -90,11 +90,11 @@ A reranker that times out, a gate that fails, a writer that returns garbage, a s
 
 **Prevents:** an optional stage taking down the agent's turn; failures that leave no record of why the result was worse.
 
-## P23 — Pure policy lives in Lean 4, proved once and shared via C23 FFI
+## P23 — Reuse VBM first; write decisions once in Lean 4 and prove execution
 
-All pure decision, policy, scoring, fusion, chunking, citation, ACL, provenance, graph, dreaming, overlay, versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) in Lean 4.36 (`spec/ProspectaSpec/`), exported through `ProspectaSpec.FFI.*` into `libprospecta_core.so`, and called by both `prospecta-serve` (C23) and Python (`prospecta/_core_ffi.py`). There is no duplicate pure-Python policy implementation.
+Check compatible `Init`/`Std`, existing VBM libraries/registry (`witt3rd/vbm`), and `.land/pins.lock` before writing product-specific Lean; extract to a shared VBM library as soon as a second consumer needs a general-purpose primitive (`docs/vbm-family-extractions.md`). Write every pure decision, policy, scoring, fusion, chunking, citation, ACL, provenance, graph, dreaming, overlay, versioned-doc, skeletal-epoch, and ghost-probe rule once in Lean (`spec/lean-toolchain`, `spec/ProspectaSpec/`, zero `sorry`, zero `axiom`, zero `partial`), generate bindings and C23 rather than handwritten application adapters, and share the compiled core (`libprospecta_core.so`) across `prospecta-serve` and legacy callers (`prospecta/_core_ffi.py`) while retiring duplicate pure-Python and handwritten C logic. Proof coverage in `spec/` does not establish runtime execution: verify that the compiled Lean definitions actually execute on the production path (`docs/capabilities.md`, `docs/ownership.md`).
 
-**Prevents:** Python/C/spec drift; security or ranking bugs that slip past unit tests because the invariant was only written in prose.
+**Prevents:** Python/C/spec drift; reinventing VBM primitives; handwritten C or Python adapters shadowing the verified core; mistaking theorem coverage or a `.land/pins.lock` entry for executed production behavior.
 
 ## P24 — One proven ACL and provenance gate across every channel
 

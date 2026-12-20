@@ -2,7 +2,7 @@
 
 # Prospecta
 
-**Formally verified, Postgres-backed long-term memory for AI agents.**
+**Postgres-backed long-term memory for AI agents with a Lean 4–verified pure core.**
 
 Most agent memory systems ask an LLM to summarize or extract facts on every write (slow, lossy, and prone to drift) and retrieve with vector search alone (which loses exact identifiers, error codes, and provenance). Prospecta takes the opposite approach: **store notes verbatim with no LLM on the write path, retrieve with native Postgres hybrid search plus cross-encoder reranking, return only cited evidence, and prove the security and policy invariants in Lean 4.**
 
@@ -14,7 +14,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 - **Unified ACLs, provenance, and closed-subgraph KG.** Every document, chunk, entity, and link carries a visibility scope (`confined`, `scoped`, `shared`) checked by one proven gate across recall, dreaming, overlay promotion, graph queries, and ghost probing. Derived items carry provenance chains and monotone standing (`active` / `disputed` / `retracted`): soft-retracting a source hides every derived item that depends on it, and graph views return closed subgraphs with no dangling edges or scope escalation.
 - **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, offline dreaming (duplicate clustering + watermarked rollups with strict scope meet), and 4-gate copy-on-write overlay promotion (`sanitized`, `floorPreserved`, `evalCertified`, `grantRecorded`).
 - **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads, not yet question answering over stored sessions.
-- **Lean 4.36 verified core + bare-metal C23 server.** All pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`) in Lean 4.36 (`spec/ProspectaSpec/`), compiled into `libprospecta_core.so`. The sole HTTP server is the zero-Python C23 binary `prospecta-serve`; a Python library/CLI calls the same verified core via FFI, and `tui/` provides a Rust + Ratatui terminal UI over Postgres's durable event tables.
+- **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled into `libprospecta_core.so`. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and legacy Python/TUI layers lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
 
 ## Three ways to recall
 
@@ -30,7 +30,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 
 - **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
 - **Models:** Embedder and `llm` are injected callables (no provider SDK in core). Stage 2 reranking (`qwen/qwen3-reranker-8b`, 4 s timeout, 1 retry on 503/429), Stage 0/3 gating (`typesafe/jev-1.14`), and Mode 1 query expansion (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) use OpenRouter when `OPENROUTER_API_KEY` is set—without it, Stage 1 retrieval still works and records the fallback.
-- **Normative design & formal core:** `docs/postgres-hybrid.md` (retrieval pipeline) and `spec/ProspectaSpec.lean` (Lean 4.36 verified core; general-purpose `vbm-rank`, `vbm-chunk`, `vbm-docstore` theories extracted to `witt3rd/vbm`). Tests: `tests/` (`docs/testing.md`).
+- **Normative design & formal core:** `docs/postgres-hybrid.md` (retrieval pipeline), `spec/ProspectaSpec.lean` (pure Lean core per `spec/lean-toolchain`; see [family boundaries](docs/vbm-family-extractions.md) and [capability audit](docs/capabilities.md) for pinned `vbm-*` packages vs incubating theories). Tests: `tests/` (`docs/testing.md`).
 
 ---
 
