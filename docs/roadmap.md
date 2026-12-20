@@ -2,7 +2,7 @@
 
 **Lean 4 → VBM → generated C23. Everything else is a client or a wrapper.** Remove every client and wrapper: the complete, functioning, verified PostgreSQL memory engine must remain. This governs every change, not just the end state.
 
-**Breadth first.** Sweep for removable C, Python, duplicate database logic and obsolete tests together. Delete before building. Use the [ownership inventory](ownership.md), [capability audit](capabilities.md) and [public contract checks](public-contract.md) as evidence, not expanding work queues. Measure progress by what the application no longer needs.
+**Breadth first.** Start with the [user stories and acceptance scorecard](../USER_STORIES.md). Sweep for removable C, Python, duplicate database logic and obsolete tests together. Delete before building. Use the [ownership inventory](ownership.md), [capability audit](capabilities.md) and [public contract checks](public-contract.md) as evidence, not expanding work queues. Measure progress by what the application no longer needs.
 
 ## Non-negotiable constraints
 
