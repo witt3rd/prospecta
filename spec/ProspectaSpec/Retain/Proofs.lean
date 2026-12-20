@@ -21,6 +21,10 @@ theorem writes_embed_once (d : Decision) :
     d.effects.count .embed = if d.status == "created" || d.status == "replaced" then 1 else 0 := by
   cases d <;> simp [Decision.effects, Decision.status] <;> decide
 
+-- Both the ordinary locked miss and a promotion's vacant target use this
+-- plan. Creation has no authority to prune other rows under that source.
+theorem creation_does_not_prune : Effect.pruneSource ∉ Decision.create.effects := by decide
+
 theorem no_effects_on_replay_or_conflict (id : String) :
     (Decision.unchanged id).effects = [] ∧ (Decision.conflict id).effects = [] := ⟨rfl, rfl⟩
 

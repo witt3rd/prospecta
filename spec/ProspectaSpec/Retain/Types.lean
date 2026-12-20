@@ -37,7 +37,8 @@ inductive Effect where
 def Decision.effects : Decision → List Effect
   | .conflict _ | .unchanged _ => []
   | .refresh _ => [.update, .clearItems, .pruneSource, .embed]
-  | .create | .replace => [.insert, .pruneSource, .embed]
+  | .create => [.insert, .embed]
+  | .replace => [.insert, .pruneSource, .embed]
 
 def Decision.status : Decision → String
   | .create => "created"

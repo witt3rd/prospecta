@@ -144,7 +144,7 @@ the standard library parser, sockets or peer behavior.
 | `GET /healthz` | | `{"status":"ok"}` (no auth) |
 | `POST /lookup` | `{"questions":[...], "limit":10, "kind"?, "project"?, "person"?, "audience_key"?, "allowed_audience_keys"?, "allowed_projects"?, "date_from"?, "date_to"?, "excluded_sources"?, "include_superseded"?:false, "reranker_model"?, "decision_model"?}` | `{"results":[{"question", "results":[{"kind","record_id","revision","score","created_on","match_kind","exact_snippet","relevance_score"}]}]}` |
 | `POST /lookup` (a task brief) | `{"task":{"title","ask","done"?,"project"?}, "max_tokens"?, "date_from"?, "date_to"?, "excluded_sources"?, "include_superseded"?:false, "reranker_model"?, "decision_model"?}` (no `limit`) | `{"task":{"queries":[...], "context":"## Recalled Project Context ...", "searches":[{"query","terms","date_from","date_to"}], "results":[{"source","created_on","kind","record_id","revision","project","match_kind","exact_snippet","relevance_score","found_by"}], "fallbacks":[...], "error":null}}` |
-| `POST /retain` | `{"content","source","bank"?,"metadata"?:{"created_on","project","person","kind"},"tags"?,"create"?}` | `{"document_id","status":"created"|"replaced"|"unchanged"}` |
+| `POST /retain` | `{"content","source","bank"?,"explain"?,"metadata"?:{"created_on","project","person","kind"},"tags"?,"create"?}` | `{"document_id","status":"created"|"replaced"|"unchanged"}` |
 | `POST /docs/get` | `{"bank"?,"source","rev"?,"offset"?,"limit"?}` (`offset` 1-indexed line >= 1, `limit` >= 1) | `{"status":"ok","doc":{"bank_id","source","document_id","rev","head_rev","content","content_hash","size_bytes","total_lines","line_offset","lines_returned","truncated","metadata","tags","created_at","updated_at","versioned"},...}` |
 | `POST /docs/put` | `{"bank"?,"source","content","expected_rev"?,"metadata"?,"tags"?,"author"?,"message"?}` | `{"status":"ok","result":{"bank_id","source","document_id","rev","content_hash","size_bytes","status","versioned"},...}` or `{"status":"conflict",...}` |
 | `POST /docs/list` | `{"bank"?,"prefix"?,"limit"?:100,"offset"?:0}` | `{"status":"ok","docs":[...],...}` |
@@ -333,10 +333,25 @@ worker. `index` always uses the ordinary file snapshot engine for Markdown. Conf
 |---|---|
 | a source never seen | `created` |
 | the same `source`, new `content` | `replaced`: the old text under that key is deleted, the new one stored |
-| the same `source`, the same `content` (and the same `tags` and `metadata`) | `unchanged`: nothing is written; with other `tags` or `metadata` the note is rewritten and the answer is `replaced` |
+| the same `source`, the same `content`, matching ordered tags and supplied metadata keys | `unchanged`: no rewrite or embedding; changed tags or metadata refresh the existing document ID with status `replaced` |
 | the same `content` under another `source` | `409`, nothing changes |
 
-A retry of a call whose answer was lost is therefore safe. `metadata` takes only `created_on`
+`explain:true` adds `outcome` to the two-field success receipt. `created` and `unchanged`
+match `status`; `refreshed` preserves the ID and rewrites chunks, whereas `replaced` assigns
+a new ID for changed content. Omitted metadata keys do not force a refresh. A refresh writes
+the new projection; it is not a patch merging arbitrary old keys. A replay checks the locked
+candidate's stored text digest, not index completeness or retrieval quality.
+
+An occupied digest at a different source returns `source_conflict` (409). A damaged locked
+candidate returns `corrupt` (500) without repair. Embedding refusal returns `embedding_failed`
+(503); a storage or receipt failure inside the locked write returns `unavailable` (500).
+`commit_unconfirmed` (500) means a valid COMMIT acknowledgment did not arrive. These errors
+carry no document ID. Always check HTTP status: request, bank, connection and clock errors
+can precede the locked write. Check the source before retrying a lost response: an identical
+retry can be a no-op, but an intervening edit could be replaced. Use versioned documents with
+`expected_rev` when you need compare-and-swap.
+
+`metadata` takes only `created_on`
 (`YYYY-MM-DD`, the note's date, else today), `project`, `person` and `kind` (all filterable in
 `/lookup`); `tags` is a list of strings. A note is never refused for its size: `/retain` has no
 body limit (the other routes keep 1 MiB), and it is stored whole, as chunks.

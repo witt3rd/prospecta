@@ -35,7 +35,8 @@ compare banks.profile 'GET:banks/profile?bank=tr%69al' '{}' 200 trial
 jq -e '.outcome=="found"' "$work/direct-json" >/dev/null
 compare banks.change POST:banks/profile '{"bank_id":"missing","profile":"staging"}' 404
 jq -e '.outcome=="not_found"' "$work/direct-json" >/dev/null
-compare notes.retain POST:retain "$note"
+compare notes.retain POST:retain "$(jq -c '.explain=true' <<<"$note")"
+jq -e '.status=="unchanged" and .outcome=="unchanged"' "$work/direct-json" >/dev/null
 compare notes.lookup POST:lookup '{"bank":"trial","questions":["lantern"],"limit":1}'
 compare notes.search POST:search '{"bank":"trial","query":"lantern","limit":1}'
 compare notes.recall POST:recall '{"bank":"trial","query":"lantern","limit":1}'

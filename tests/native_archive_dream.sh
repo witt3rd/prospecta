@@ -100,7 +100,32 @@ post banks/profile '{"bank":"identity","profile":"task_domain"}' 500 | jq -e '.o
 get 'banks/profile?bank=identity' | jq -e '.outcome=="found" and .profile=="staging" and .profile_config.auto_retire' >/dev/null
 sql 'DROP TRIGGER reject_change ON isolated.banks' >/dev/null
 echo 'bank receipts: model and dimension conflicts, locked validation and deferred refusal passed'
-post retain '{"source":"isolated","content":"Synthetic isolated entry"}' | jq -e '.status=="created"' >/dev/null
+note='{"source":"isolated","content":"Synthetic isolated entry","explain":true,"metadata":{"created_on":"2025-07-04"}}'
+original=$(post retain "$note" | jq -er 'select(.status=="created" and .outcome=="created")|.document_id')
+before=$(wc -l <"$work/routes")
+post retain "$note" | jq -e --arg id "$original" '.document_id==$id and .outcome=="unchanged"' >/dev/null
+post retain "$(jq -c '.source="other"' <<<"$note")" 409 | jq -e '.outcome=="source_conflict" and (has("document_id")|not)' >/dev/null
+post retain "$(jq -c '.explain=1' <<<"$note")" 400 >/dev/null
+[[ $(wc -l <"$work/routes") == "$before" ]]
+refresh=$(jq -c '.tags=["fresh"]|.metadata.person="unit"' <<<"$note")
+post retain "$refresh" | jq -e --arg id "$original" '.status=="replaced" and .outcome=="refreshed" and .document_id==$id' >/dev/null
+[[ $(sql "SELECT count(*) FROM isolated.documents WHERE id='$original' AND created_on='2025-07-04' AND person='unit' AND tags=ARRAY['fresh']") == 1 ]]
+replacement=$(jq -c '.content="Revised entry"' <<<"$refresh")
+# Deferred rejection happens after document replacement and chunk insertion.
+sql 'CREATE CONSTRAINT TRIGGER reject_note AFTER INSERT ON isolated.documents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION isolated.reject_change()' >/dev/null
+post retain "$replacement" 500 | jq -e '.outcome=="commit_unconfirmed" and (has("document_id")|not)' >/dev/null
+[[ $(sql "SELECT count(*) FROM isolated.memory_items WHERE document_id='$original' AND content='Synthetic isolated entry'") == 1 ]]
+sql 'DROP TRIGGER reject_note ON isolated.documents' >/dev/null
+changed=$(post retain "$replacement" | jq -er 'select(.outcome=="replaced" and .status=="replaced")|.document_id')
+[[ $changed != "$original" ]]
+sql "UPDATE isolated.documents SET original_text='damaged' WHERE id='$changed'" >/dev/null
+before=$(wc -l <"$work/routes")
+for input in "$replacement" "$note"; do
+    post retain "$input" 500 | jq -e '.outcome=="corrupt" and (has("document_id")|not)' >/dev/null
+done
+[[ $(wc -l <"$work/routes") == "$before" ]]
+[[ $(sql "SELECT count(*) FROM isolated.documents WHERE id='$changed' AND original_text='damaged'") == 1 ]]
+echo 'retain receipts: replay, conflict, refresh, replacement, deferred failure and corruption passed'
 [[ $(sql "SELECT count(*) FROM isolated.documents WHERE bank_id='isolated_trial'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM public.documents WHERE bank_id='isolated_trial'") == 0 ]]
 start "$current" PROSPECTA_SCHEMA=''

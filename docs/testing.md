@@ -109,6 +109,14 @@ exactly-full final pages, exhaustion and missing heads, then moves a middle revi
 without changing the row count. It checks both direct and HTTP refusals at an intact tail page
 and beyond the end. These are structural checks, not an audit of the historical contents.
 
+`tests/RetainContract.lean` injects malformed lock, lookup, mutation, vector and commit receipts
+into the compiled application's Lean continuations. `tests/native_archive_dream.sh` exercises
+creation, ordered replay, duplicate-source refusal, metadata refresh, content replacement,
+deferred commit refusal and deliberate digest damage in the isolated schema. `tests/native_consumer.sh`
+compares an explained replay through the engine and HTTP. `Notes.publication_requires_commit`
+assumes truthful host receipts, not durable storage; `Retain.creation_does_not_prune` concerns
+the actual plan given a vacant target, not a proof of concurrent SQL isolation.
+
 `tests/native_service.sh` runs `tests/BankContract.lean` against the real bank continuations.
 Synthetic SQL receipts cover a concurrent insert winner, wrong bank, wrong model or width,
 failed concurrent DDL, changed profile readback and rollback instead of commit. The

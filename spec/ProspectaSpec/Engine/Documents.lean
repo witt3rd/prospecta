@@ -223,7 +223,7 @@ def IndexAction.code : IndexAction → String
   | .unchanged => "unchanged"
 
 def confirmed (p : Plan) (receipt : Option Result) : Except Failure (DocsStore.PutStatus × IndexAction) :=
-  if receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty) then .ok (p.status, indexAction p)
+  if commitConfirmed receipt then .ok (p.status, indexAction p)
   else .error .unconfirmed
 
 theorem confirmed_requires_commit (p : Plan) (receipt : Option Result) (saved : DocsStore.PutStatus × IndexAction)
@@ -232,7 +232,7 @@ theorem confirmed_requires_commit (p : Plan) (receipt : Option Result) (saved : 
   obtain _ | ⟨tag, rows⟩ := receipt
   · contradiction
   unfold confirmed at h
-  split at h <;> simp_all
+  split at h <;> simp_all [commitConfirmed]
 
 def commit (w : Write) (id : String) : Program := .utc fun stamp => Id.run do
   let some time := stamp | return abort (unavailable w.toContext)

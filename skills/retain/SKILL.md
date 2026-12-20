@@ -6,8 +6,8 @@ description: Writing notes into a Prospecta bank. Use when deciding what to reta
 # retain
 
 `Memory.retain(content, source=..., tags=..., metadata=...)` and `prospecta-cli retain --local` write one note. The
-reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics"; the code is
-`prospecta/_retain.py`.
+reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics". The compiled engine is
+[`Engine/Notes.lean`](../../spec/ProspectaSpec/Engine/Notes.lean); `prospecta/_retain.py` is legacy.
 
 ## What a write is
 
@@ -38,7 +38,11 @@ happened. Pass the real date whenever you know it (a backfill, an import). *Evid
 - **`source`** is an opaque string the caller owns (a path, a URL, `turn:41`); the library never parses
   it. It is the citation target and the key of the anti-echo filter, so choose one you can later name in
   `excluded_sources`. With none given, `retain://<hash prefix>` is used.
-- **Same content, same source: replace** (the document row stays; its chunks are rewritten). **Same
+- **Compiled retain:** the same content and source with matching ordered tags and supplied metadata
+  is an unchanged replay. Different tags or metadata refresh the same ID. Changed content replaces
+  that source with a new ID. `explain:true` on `/retain` distinguishes refresh from replacement.
+  Never treat an unconfirmed commit as proof of rollback or blindly retry over an intervening edit.
+- **Legacy Python: same content, same source: replace** (the document row stays; its chunks are rewritten). **Same
   content, different source: `DocumentSourceConflictError`**; the caller routes, the library never
   re-binds silently. **New content: a new document.** *Why:* a retry or a re-run must not duplicate
   notes. *Evidence:* `docs/schema.md`, write semantics steps 1 to 4; `tests/test_retain_roundtrip.py`.

@@ -57,7 +57,7 @@ def promote (s : Snapshot) (note : NoteView) (target : String) (next : String â†
       let .ok n := Notes.decode input target true | return noTarget
       return .today fun date => match date with
         | none => noTarget
-        | some today => Notes.persist n width today closeTransaction .create (some next)) closeTransaction
+        | some today => Notes.persist n width today closeTransaction .create next) closeTransaction
 
 abbrev Continue := List String â†’ Program
 

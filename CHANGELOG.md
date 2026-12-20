@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Compiled retention rejects damaged locked text and unconfirmed transaction receipts.
+  `POST /retain` accepts `explain:true` to distinguish metadata refresh from source replacement
+  without changing the default success envelope.
+
 - Bank creation now refuses an explicitly requested embedding model that differs from or
   is missing on an existing bank (409). The CLI displays the returned profile. Profile
   changes distinguish committed updates from no-ops and withhold unconfirmed readbacks.

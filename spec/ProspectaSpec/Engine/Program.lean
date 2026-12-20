@@ -76,6 +76,13 @@ def selectRows (receipt : Option Result) : Option (Array Row) := do
   guard (r.tag == "SELECT " ++ toString r.rows.size)
   return r.rows
 
+def commitConfirmed (receipt : Option Result) : Bool :=
+  receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty)
+
+theorem commitConfirmed_iff (receipt : Option Result) :
+    commitConfirmed receipt = true ↔ receipt = some ⟨"COMMIT",#[]⟩ := by
+  obtain _ | ⟨tag,rows⟩ := receipt <;> simp [commitConfirmed]
+
 abbrev Finish := Reply → Program
 
 def query (sql : String) (args : List Cell) (error : String) (next : Result → Program)
@@ -87,7 +94,7 @@ def query (sql : String) (args : List Cell) (error : String) (next : Result → 
 /-- No success is released on a failed COMMIT or a command-complete ROLLBACK.
     Receipt tags are supplied by libpq, not parsed from request data. -/
 def committed (reply : Reply) (result : Option Result) : Reply :=
-  if result.any (·.tag == "COMMIT") then reply else failure "failed to commit transaction"
+  if commitConfirmed result then reply else failure "failed to commit transaction"
 
 def closeTransaction (reply : Reply) : Program :=
   if reply.status == 200 then .sql "COMMIT" [] fun r => .done (committed reply r)
@@ -105,7 +112,7 @@ def transaction (body : Finish → Program) : Program :=
 -- failure to none; this proves the gate, not database durability.
 theorem success_requires_commit (reply : Reply) (r : Option Result)
     (h : (committed reply r).status = 200) : ∃ receipt, r = some receipt ∧ receipt.tag = "COMMIT" := by
-  cases r <;> simp [committed, failure] at *
+  cases r <;> simp [committed, commitConfirmed, failure] at *
   split at h <;> simp_all
 
 example : (committed ⟨200, "ok"⟩ (some ⟨"COMMIT", #[]⟩)).status = 200 := by decide

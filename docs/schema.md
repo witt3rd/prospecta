@@ -261,7 +261,15 @@ as before.
 
 ## Write semantics
 
-**`retain(content, source=...)`** (`prospecta/_retain.py`), in one transaction:
+**Compiled `notes.retain`** ([Notes.lean](../spec/ProspectaSpec/Engine/Notes.lean)) locks
+source then digest, and checks the selected ordinary document's text against its stored hash
+before deciding. A vacant source inserts without pruning; unchanged text and matching inputs
+need no mutation. Refresh keeps the ID, changed text replaces the ordinary source with a new ID,
+and a digest bound elsewhere conflicts. Versioned documents, file-owned rows and source anchors
+are excluded from this replacement policy. The document and its chunks commit together. See the
+[HTTP receipt contract](source-contract.md) for failures and retry constraints.
+
+**Legacy Python `retain(content, source=...)`** (`prospecta/_retain.py`), in one transaction:
 
 1. `content_hash = sha256(content)`. A transaction advisory lock on `(bank, hash)` serialises
    writers of the same text.

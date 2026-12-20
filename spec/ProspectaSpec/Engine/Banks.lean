@@ -128,7 +128,7 @@ def resolve (p : Patch) (old : BankProfile) (stored : ProfileConfig) : Except Va
 def abort (why : Refusal) : Program := .sql "ROLLBACK" [] fun _ => refuse why
 
 def publish (reply : Reply) (receipt : Option Result) : Program :=
-  if receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty) then .done reply
+  if commitConfirmed receipt then .done reply
   else refuse .unconfirmed
 
 theorem publication_requires_commit (reply released : Reply) (receipt : Option Result)
@@ -136,7 +136,7 @@ theorem publication_requires_commit (reply released : Reply) (receipt : Option R
   obtain _ | ⟨tag,rows⟩ := receipt
   · contradiction
   unfold publish at h
-  split at h <;> simp_all [refuse]
+  split at h <;> simp_all [refuse, commitConfirmed]
 
 def verifyProfile (bank : String) (expected : BankProfile × ProfileConfig)
     (outcome : Outcome) (profileOnly : Bool) : Program :=

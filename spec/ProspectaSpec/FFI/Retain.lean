@@ -82,7 +82,7 @@ public def locks (driver : String) : String :=
     ") SELECT " ++ lock "retain" digest ++ " FROM source_lock"
 
 public def sqlStep : Effect → Option (String × List Param × String)
-  | .insert => some ("INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text",
+  | .insert => some ("WITH inserted AS (INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, created_on, person, source_kind) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,COALESCE($7::date,$8::date),$9,$10) RETURNING id::text) SELECT id FROM inserted",
     [.bank,.source,.content,.digest,.tags,.meta,.createdOn,.today,.person,.sourceKind], "id")
   | .update => some ("UPDATE documents SET original_text=$2,tags=$3::text[],document_metadata=$4::jsonb,created_on=COALESCE($5::date,created_on,$6::date),person=$7,source_kind=$8,updated_at=now() WHERE id=$1::uuid AND bank_id=$9 AND source=$10 AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)",
     [.docId,.content,.tags,.meta,.createdOn,.today,.person,.sourceKind,.bank,.source], "one")
@@ -102,7 +102,7 @@ public def existing (a : Array String) : Option Existing := do
   let .ok (.arr tags) := parseFast a[2]!.toUTF8 | none
   let .ok (.obj wanted) := parseFast a[3]!.toUTF8 | none
   let .ok (.arr stored) := parseFast a[7]!.toUTF8 | none
-  let .ok metadata := parseFast a[8]!.toUTF8 | none
+  let .ok metadata@(.obj _) := parseFast a[8]!.toUTF8 | none
   return { id := a[4]!, source := a[5]!, digest := a[6]!, tagsMatch := tags == stored
            metadataMatch := wanted.all fun (k,v) => VbmLlm.get metadata k == v }
 
