@@ -26,24 +26,25 @@
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 2 | 3 | 0 | 1 | 0 | 6 |
 | Useful recall | 0 | 4 | 0 | 2 | 0 | 6 |
-| Continuity | 2 | 2 | 0 | 3 | 0 | 7 |
+| Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **5** | **26** | **2** | **10** | **0** | **43** |
+| **Total** | **6** | **25** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
 
-**Can an author find the saved revision after an interruption?** Prospecta owns [searchability under 3A/3B](#epic-recover-and-revise-an-authored-account--3a-3b) (**Partial**). The author needs to know which text search will return, not how many chunks exist. No customer change, live bank or provider purchase is needed.
+### Author-visible search recovery
 
-**Reuse before changing code.** [Existing recovery tests](tests/test_engine_doc_index.py) already exercise restart and obsolete tickets. The [P23 trace](docs/p23-story-traces.md#search-visibility) identifies shared insertion and additional publication guards. Keep those guards and the shared digest. Use the compiled service, disposable PostgreSQL and loopback providers. Give each revision a distinct searchable marker and check the document read, indexing status and cited search passage separately.
+**[3A/3B](#epic-recover-and-revise-an-authored-account--3a-3b) · Completed.** At `e2c328c`, `prospecta-serve` against disposable PostgreSQL 16 and loopback embedding and ranking providers passed all four cases without engine changes. This extends [existing recovery coverage](tests/test_engine_doc_index.py) with [actual search visibility](docs/p23-story-traces.md#search-visibility).
 
-- Delay A’s job, publish B, then release A. Search must still return B’s passage and source, never A as current. Restart with committed work pending and confirm recovery by retrieval.
-- Fail a synchronous replacement of B. B’s head, chunks and searchable passage must survive; the failed text must not appear.
-- Save a separate document with indexing disabled. Read its exact text back without reporting it as searchable. A failed search is not a clean negative control.
+- Hold A’s embedding response until a second service publishes B. PostgreSQL logged a second publication lock query after release. Before and after, `/docs/get` and `/docs/index-status` showed B at revision 2, covered. `/search` returned B’s exact passage first; even a search for A returned no A passage.
+- Fail an async embedding, confirm a committed pending job with one failure, stop the service and restart with a healthy provider. Without resubmission, the job cleared, revision 1 became covered and its passage ranked first.
+- Fail B’s synchronous replacement during embedding. HTTP 503 `indexing_failed` left revision 2, all stored chunk rows and the searchable B passage unchanged. The attempted text never appeared.
+- With indexing disabled, a separate document read back exactly at revision 1. Status was `gap`, zero chunks; search returned no hit from that source.
 
-**Stop** when the existing story passes or the first discrepancy is reproducible. Record the observations in that row. No indexing refactor, ranking or chunker substitution, or verification migration in this pass.
+All searches were non-degraded. The fixture used identical vectors, so unrelated semantic hits were possible. We matched source and unique passage against the head, not result counts or a revision field (`null` on these hits). This checks publication, not ranking quality.
 
 **What can proceed independently.** Across the open stories at `d8cc5a2`, Prospecta can exercise capture and retry, file drift, answer substantiation, document visibility, synthetic archive excerpts, withdrawal, feedback, proposal-only coverage, first recall, upgrade, restore and proof correspondence in isolation. This says where to test, not that the features pass. The five satisfied cases retain their stated boundaries.
 
@@ -209,7 +210,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
 | As an agent I can resume from versioned context without a required local copy. | On a clean client, list and read the intended head, a Unicode line range and an older revision. A missing intermediate row is distinguished from a nonexistent revision; a concurrent edit wins over stale input. | **Satisfied — document recovery, standalone client.** `test_engine.py:test_standalone_documents` reads a historical Unicode slice and races writers. `native_archive_dream.sh` distinguishes a missing intermediate row from a future revision. This does not certify every downstream adapter. |
-| As an author I can tell whether a saved revision can already be found by search. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. | **Partial — searchability.** `test_engine_doc_index.py` covers restart and stale tickets; `test_native_doc_transaction.py` covers rollback. A recovered job’s chunk count does not show the intended revision actually won a retrieval. |
+| As an author I can tell whether a saved revision can already be found by search. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. | **Satisfied — searchability, compiled service.** [Isolated rehearsal at `e2c328c`](#author-visible-search-recovery): the newer passage survived a late job and a failed replacement. A pending job recovered across restart and its passage ranked first. Unindexed text was readable but absent from search. |
 | **Authoring agent** — As an agent I can reconsider what an experience meant without erasing my earlier account. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. | **Unverified — reflection.** [Decision 0002](docs/decisions/0002-consolidation-and-reflection.md) specifies the Lumen/Continuum exercise. No agent-authored decision and recovered before/after account are evidenced here. |
 
 **Not required:** Rewriting stories, flattening narratives into notes, background reflection, historical backfill or prescribing an agent’s beliefs. [Trace](docs/product-reconciliation.md#authored-accounts)
