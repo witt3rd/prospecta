@@ -13,11 +13,11 @@ open LeanJson.Compat (Json)
 def coverageSql (view : String) :=
   "WITH h AS (SELECT * FROM (" ++ view ++ ") v WHERE ($2::text IS NULL OR kind=$2)
      AND ($3::text IS NULL OR project=$3)),
-   r AS (SELECT * FROM source_refs WHERE bank_id=$1 AND ($2 IS NULL OR kind=$2)
-     AND ($3 IS NULL OR project=$3))
+   r AS (SELECT r.*, d.id IS NOT NULL AS bound FROM source_refs r LEFT JOIN documents d ON " ++ anchorValid ++ "
+     WHERE r.bank_id=$1 AND ($2 IS NULL OR r.kind=$2) AND ($3 IS NULL OR r.project=$3))
    SELECT COALESCE(h.kind,r.kind), COALESCE(h.record_id,r.record_id), h.revision,
     h.title,NULL::text,h.person,CASE WHEN h.kind IS NULL THEN r.project ELSE h.project END,to_char(h.created_date,'YYYY-MM-DD'),
-    h.audience_key,h.deleted_at,r.revision,h.kind IS NULL
+    h.audience_key,h.deleted_at,r.revision,h.kind IS NULL,r.bound
    FROM h FULL JOIN r USING (kind,record_id)
    ORDER BY h.created_date ASC NULLS LAST,h.record_id COLLATE \"C\""
 
@@ -47,7 +47,10 @@ def summarize (kind project : Cell) (rows : Array Row) : Except String Reply := 
   let mut unmatched := #[]
   let mut seen : Std.HashSet (String × String) := {}
   for row in rows do
-    let #[some k,some id,_,_,_,_,p,_,_,_,indexedRev,some missing] := row | throw "invalid coverage row"
+    let #[some k,some id,_,_,_,_,p,_,_,_,indexedRev,some missing,bound] := row | throw "invalid coverage row"
+    unless kind.all (· == k) && project.all (fun filter => p == some filter) &&
+        !k.isEmpty && !id.isEmpty && (missing == "t" || missing == "f") do throw "invalid coverage scope"
+    unless bound == (if indexedRev.isSome then some "t" else none) do throw "invalid source binding"
     if seen.contains (k,id) then throw "duplicate source identity"
     seen := seen.insert (k,id)
     let key := (k,p)
@@ -79,13 +82,16 @@ def summarize (kind project : Cell) (rows : Array Row) : Except String Reply := 
     if groups.isEmpty then groups := groups.insert (k,project) {}
   let sorted := groups.toList.mergeSort fun a b =>
     if a.1.1 == b.1.1 then decide (a.1.2.getD "" ≤ b.1.2.getD "") else decide (a.1.1 ≤ b.1.1)
-  return ok (Json.mkObj [("coverage", .arr (sorted.map fun (key,b) => bucketJson key b).toArray)])
+  return ok (Json.mkObj [("outcome",.str (if rows.isEmpty then "empty" else "reported")),
+    ("coverage", .arr (sorted.map fun (key,b) => bucketJson key b).toArray)])
 
 def coverage (view bank : String) (kind project : Cell) : Program :=
   query (coverageSql view) [bank,kind,project] "coverage read failed" fun r =>
-    match summarize kind project r.rows with
-    | .error e => .done (failure e 409)
-    | .ok result => .done result
+    match selectRows (some r) with
+    | none => .done (failure "invalid coverage receipt" 503)
+    | some rows => match summarize kind project rows with
+      | .error e => .done (failure e 409)
+      | .ok result => .done result
 
 end
 end ProspectaSpec.Engine.Sources

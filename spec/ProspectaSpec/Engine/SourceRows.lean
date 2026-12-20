@@ -110,18 +110,39 @@ theorem mixed_pair_rejected (ref : Ref) (project title : String) (a b : Record)
   simp [grouped, h]
   rfl
 
+/-- A source binding must identify its own unversioned, text-free anchor.
+    Shared by lookup, retirement and coverage; NULL metadata is not proof. -/
+def anchorValid := "d.id=r.document_id AND d.bank_id=r.bank_id AND NOT d.versioned AND d.original_text=''
+ AND d.source=r.kind||':'||r.record_id AND d.document_metadata->>'record_id'=r.record_id
+ AND d.document_metadata->>'kind'=r.kind AND d.document_metadata->>'revision'=r.revision
+ AND NOT EXISTS (SELECT 1 FROM source_refs other WHERE other.document_id=d.id AND
+ (other.bank_id,other.kind,other.record_id)<>(r.bank_id,r.kind,r.record_id))"
+
 def selectFields := "SELECT kind,record_id,revision,title,text,person,project,to_char(created_date,'YYYY-MM-DD'),audience_key,deleted_at FROM ("
 
-def readEffect (sql : String) (args : List Cell) (finish : Finish) (success : Result → Program) :=
-  query sql args "source view read failed" success finish
+def readEffect (sql : String) (args : List Cell) (finish : Finish) (success : Array Row → Program) :=
+  Program.sql sql args fun receipt => match selectRows receipt with
+    | some rows => success rows
+    | none => finish (failure "source view read failed")
 
 /-- docs/source-contract.md, Reconcile: a view error is unreadable, never
     evidence of absence. The failure receipt rolls back without calling the
     continuation which is allowed to retire a missing source. -/
-theorem read_error_rolls_back (sql : String) (args : List Cell) (success : Result → Program) :
+theorem read_error_rolls_back (sql : String) (args : List Cell) (success : Array Row → Program) :
     ∃ resume, readEffect sql args closeTransaction success = .sql sql args resume ∧
       resume none = .sql "ROLLBACK" [] (fun _ => .done (failure "source view read failed")) := by
   exact ⟨_, rfl, rfl⟩
+
+theorem unconfirmed_read_stops (sql : String) (args : List Cell) (finish : Finish)
+    (success : Array Row → Program) (receipt : Option Result) (h : selectRows receipt = none) :
+    ∃ resume, readEffect sql args finish success = .sql sql args resume ∧
+      resume receipt = finish (failure "source view read failed") := by
+  refine ⟨_, rfl, ?_⟩
+  simp [h]
+
+def belongs (ref : Ref) (r : Record) : Bool := r.kind == ref.kind && match ref.group with
+  | none => r.id == ref.id
+  | some (p,t) => r.project == some p && r.title == some t && !r.deleted
 
 def load (view : String) (ref : Ref) (finish : Finish) (next : Option Record → Program) : Program :=
   let (predicate, args) : String × List Cell := match ref.group with
@@ -129,7 +150,8 @@ def load (view : String) (ref : Ref) (finish : Finish) (next : Option Record →
     | some (p,t) => ("project=$2 AND title=$3 AND deleted_at IS NULL ORDER BY s.created_date NULLS LAST, record_id COLLATE \"C\"", [ref.kind,p,t])
   let sql := selectFields ++ view ++ ") s WHERE kind=$1 AND " ++ predicate
   readEffect sql args finish fun result => Id.run do
-    let some rows := result.rows.toList.mapM readRow | return finish (failure "invalid source row" 409)
+    let some rows := result.toList.mapM readRow | return finish (failure "invalid source row" 409)
+    unless rows.all (belongs ref) do return finish (failure "source identity mismatch" 409)
     match ref.group with
     | none => match rows with
       | [] => return next none

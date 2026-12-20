@@ -12,27 +12,6 @@ from tests.test_native_ep_lookup import _MockEmbedServer
 from tests.test_native_ep_parity import _http_req
 
 
-def test_read_failure_never_runs_retirement():
-    from tests.engine_steps import Steps
-
-    request = {'kind': 'note', 'record_id': "item'42"}
-    with Steps('source.index', request) as program:
-        program.advance('sources', tag='host_app', rows=[['records', '8']])
-        assert program.advance('sql', tag='BEGIN')['text'] == 'BEGIN'
-        assert 'pg_advisory_xact_lock' in program.advance('sql')['text']
-        assert 'source_refs' in program.advance('sql', rows=[['opaque', 'existing']])['text']
-        read = program.advance('sql', success=False)
-        assert '"host_app"."records"' in read['text'] and "item'42" not in read['text']
-        assert read['params'] == ['note', "item'42"]
-        assert program.advance('sql', tag='ROLLBACK')['text'] == 'ROLLBACK'
-        assert program.reply(500) == 'source view read failed'
-    with Steps('source.index', request) as program:
-        program.advance('sources', tag='host_app', rows=[['not.an.identifier', '8']])
-        assert 'invalid source view' in program.reply(409)
-    with Steps('source.remove', dict(request, bank='other')) as program:
-        assert 'fixed by the host' in program.reply(400)
-
-
 @pytest.fixture
 def host(fresh_db, client):
     provider = _MockEmbedServer(dims=3)

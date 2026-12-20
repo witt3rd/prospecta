@@ -116,7 +116,19 @@ All idempotent; they take the record's reference, never its text.
 - `coverage(kind=None, project=None)`: one entry per (kind, project) with `live`,
   `indexed`, and lists of exact references: `missing` (live in the view, nothing
   derived), `stale` (derived revision differs from the view's), `orphaned`
-  (derived, but deleted or gone in the view).
+  (derived, but deleted or gone in the view). The response envelope says `outcome:"empty"`
+  if the filtered snapshot has no rows, or `"reported"` otherwise. An empty kind filter result
+  still has its zero-count bucket. A report is a structural inventory, not proof of chunk
+  contents or embedding quality.
+
+The compiled engine checks that a bound anchor belongs to the bank and record, is unversioned,
+contains no original text, matches the reference's kind, ID and revision metadata, and is not
+shared by another binding. An inconsistent binding blocks replay, removal and coverage rather
+than being reported as a missing record. An explicit `/remove` bypasses host discovery, **not**
+these checks. For automatic removal, a failed SQL statement, wrong identity, malformed command
+tag or row-count mismatch cannot establish absence. A successful host view that incorrectly
+omits a live row is still indistinguishable from a genuine deletion; validate the view before
+reconciliation.
 
 ## Service
 
@@ -542,14 +554,20 @@ promotes qualified staging notes via `Memory.retain` using `self`'s `embed` call
 `POST /reconcile` takes references and makes Prospecta match the views for each:
 present and changed -> indexed; same revision -> left alone (`unchanged`);
 row absent or `deleted_at` set -> its derived items are retired (`removed`;
-`absent` when nothing was ever indexed). Counts are per reference. A reference
-Prospecta cannot read (malformed, or a view error) is listed under `unreadable`
-with the reason and does not stop the others. Repeating a call changes nothing
-once the first has been applied.
+`absent` when no binding currently exists). Counts are per reference, including repeats.
+The engine checks each worker's success marker, kind, record ID and canonical receipt shape.
+An unknown status, malformed reference, failed read or unconfirmed worker is listed under
+`unreadable` in input order and never counted as absent. A lost reply does not prove rollback;
+retry against the current view. Successful siblings commit independently.
+
+For `/reconcile` and whole-kind `/index`, `outcome` is `complete` for a nonempty batch with
+no failures, `partial` for mixed results, `unavailable` when every slot is unreadable, and
+`empty` for an empty enumeration. These outcomes use HTTP 200. A mismatched number of worker
+receipts returns HTTP 503 without a tally. Single-record `status` and fields are unchanged.
 
 References are processed on a bounded pool of worker threads that borrow from the
-service's shared connection pool (chunking, embedding and writes, and the
-anticipated-question model call when enabled, all run in the worker). The size is `PROSPECTA_INDEX_CONCURRENCY`
+service's shared connection pool. Chunking, embedding and writes run in the worker;
+there is no question generation. The size is `PROSPECTA_INDEX_CONCURRENCY`
 (default 8, and never more than the connection pool's size); a request may lower or raise it with `"concurrency"` (1..32, else
 400). Extra references wait in a queue; none is refused. Results are the same as
 a sequential run (same counts, same `unreadable` list in request order, same

@@ -128,6 +128,7 @@ done
 echo 'retain receipts: replay, conflict, refresh, replacement, deferred failure and corruption passed'
 [[ $(sql "SELECT count(*) FROM isolated.documents WHERE bank_id='isolated_trial'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM public.documents WHERE bank_id='isolated_trial'") == 0 ]]
+source tests/fixtures/source-contract.sh
 start "$current" PROSPECTA_SCHEMA=''
 [[ $(sql 'SELECT count(*) FROM prospecta_schema_version WHERE version IN (27,28)') == 2 ]]
 post epochs/get "$ref" | jq -e '.epoch.skeletal_text|contains("Copper lantern")'

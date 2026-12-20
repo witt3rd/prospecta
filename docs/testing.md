@@ -64,6 +64,14 @@ checks that invalid pool settings and the explicit skip flag leave a restored ve
 untouched. It then migrates a separate schema and writes through its pool without changing the
 public ledger or inserting a public document, before upgrading the default schema.
 
+`tests/SourceContract.lean` replaces the Python stepped source-read test. It checks the real
+lock and lookup receipts, parameter binding, failed and wrong-identity reads, a successful
+zero-row removal control and malformed or misattributed worker replies. `unconfirmed_read_stops`,
+`accepted_bound` and `complete_iff` cover the decision functions, assuming truthful PostgreSQL
+and worker receipts. `tests/fixtures/source-contract.sh` runs inside the disposable archive
+rehearsal: it makes the host unreadable, checks the prior anchor and chunk, changes an opaque
+revision and audience, breaks the binding, then confirms removal after a real tombstone.
+
 `tests/native_service.sh` runs `tests/SourceSettings.lean` with intentionally different process
 and per-instance settings. It checks catalog selectors, interleaving, malformed receipts, worker
 bounds and fixed banks. `tests/native_source_settings.sh` uses curl and jq against the built

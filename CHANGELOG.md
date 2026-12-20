@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Source synchronization rejects inconsistent bindings and unconfirmed host reads. Reconciliation
+  counts only correctly attributed worker replies and distinguishes partial from complete batches.
+
 - Feedback verifies bank, document and signal before committing. Accounting now distinguishes
   zero tracked notes from a nonempty ledger with no review candidates, and refuses inconsistent
   receipts rather than returning partial totals.

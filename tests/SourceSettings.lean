@@ -22,8 +22,8 @@ def workers (p : Program) (count : Nat) : IO Unit := do
 def main : IO Unit := do
   let hosted ← beginHosted "source.check" "trial" payload 0 false
   requireCatalog hosted "host_app" "records"
-  requireCatalog (advance hosted "SELECT" (ProspectaSpec.SourceContract.sourceColumns.map
-    (fun name => #[some name])).toArray true 0) "host_app" "extra"
+  let columns := (ProspectaSpec.SourceContract.sourceColumns.map (fun name => #[some name])).toArray
+  requireCatalog (advance hosted ("SELECT " ++ toString columns.size) columns true 0) "host_app" "extra"
   let left ← beginCommand "source.check" "trial" payload 0 false
   let right ← beginCommand "source.check" "trial" payload 0 false
   requireCatalog (advance right "private_b" #[#[some "", some "2"]] true 0) "private_b" "records"
