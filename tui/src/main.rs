@@ -91,9 +91,8 @@ async fn main() -> Result<()> {
 
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect(&cli.database_url)
-        .await
-        .wrap_err("connecting to prospecta substrate")?;
+        .connect_lazy(&cli.database_url)
+        .wrap_err("configuring prospecta substrate")?;
 
     if cli.smoke {
         let row = sqlx::query!("SELECT count(*) AS n FROM banks")

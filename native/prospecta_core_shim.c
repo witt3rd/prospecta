@@ -231,18 +231,6 @@ int32_t prospecta_scorecut_resolve_depth(int32_t depth, int32_t cfg_depth) {
     return (int32_t)res;
 }
 
-char *prospecta_scorecut_pool_min_rel_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_scorecut_pool_min_rel_json, req_json);
-}
-
-char *prospecta_scorecut_rel_cut_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_scorecut_rel_cut_json, req_json);
-}
-
-char *prospecta_scorecut_split_batches_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_scorecut_split_batches_json, req_json);
-}
-
 /* =========================================================================
  * Cited
  * ========================================================================= */
@@ -254,41 +242,13 @@ char *prospecta_cited_match_kind(uint8_t exact, uint8_t lexical, uint8_t semanti
     return dup_and_dec_lean_str(prospecta_lean_cited_match_kind(exact, lexical, semantic, date));
 }
 
-char *prospecta_cited_supporting_snippet(const char *chunk, const char *claim) {
-    return call_lean_str2(prospecta_lean_cited_supporting_snippet, chunk, claim);
-}
-
-char *prospecta_cited_build_citations(const char *req_json) {
-    return call_lean_str1(prospecta_lean_cited_build_citations, req_json);
-}
-
-char *prospecta_cited_render_answer(const char *req_json) {
-    return call_lean_str1(prospecta_lean_cited_render_answer, req_json);
-}
-
 /* =========================================================================
  * DocsChunker
  * ========================================================================= */
 
-char *prospecta_doc_compute_reverse_delta(const char *new_text, const char *old_text) {
-    return call_lean_str2(prospecta_lean_doc_compute_reverse_delta, new_text, old_text);
-}
-
-char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *delta_json) {
-    return call_lean_str2(prospecta_lean_doc_apply_reverse_delta, current_text, delta_json);
-}
-
 char *prospecta_retain_plan(const char *const fields[9]) {
     if (prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_retain_plan(string_array(fields, 9)));
-}
-
-char *prospecta_retain_reply(const char *id, const char *status) {
-    return call_lean_str2(prospecta_lean_retain_reply, id, status);
-}
-
-char *prospecta_doc_put(const char *req_json) {
-    return call_lean_str1(prospecta_lean_doc_put, req_json);
 }
 
 char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,
@@ -349,10 +309,6 @@ char *prospecta_feedback_sql(uint8_t summary) {
     return dup_and_dec_lean_str(prospecta_lean_feedback_sql(summary));
 }
 
-char *prospecta_feedback_delta(const char *signal) {
-    return call_lean_str1(prospecta_lean_feedback_delta, signal);
-}
-
 char *prospecta_feedback_reply(const char *const *cells, size_t count, uint8_t summary) {
     if (!cells || !count || prospecta_core_init() != 0) return NULL;
     lean_object *rows = nullable_rows(cells, count, summary ? 18 : 10);
@@ -376,28 +332,12 @@ char *prospecta_doc_page_reply(const char *const *cells, size_t count, const cha
         lean_mk_string(retention), history, offset));
 }
 
-char *prospecta_doc_get(const char *req_json) {
-    return call_lean_str1(prospecta_lean_doc_get, req_json);
-}
-
-char *prospecta_doc_slice_lines(const char *req_json) {
-    return call_lean_str1(prospecta_lean_doc_slice_lines, req_json);
-}
-
 char *prospecta_chunk_paragraphs(const char *text, uint32_t max_chars, int32_t overlap) {
     if (text == NULL || prospecta_core_init() != 0) {
         return NULL;
     }
     lean_object *s = lean_mk_string(text);
     return dup_and_dec_lean_str(prospecta_lean_chunk_paragraphs(s, max_chars, (uint32_t)overlap));
-}
-
-char *prospecta_validate_channel_config(const char *config_json) {
-    return call_lean_str1(prospecta_lean_validate_channel_config, config_json);
-}
-
-char *prospecta_effective_channel_config(const char *stored_json) {
-    return call_lean_str1(prospecta_lean_effective_channel_config, stored_json);
 }
 
 /* =========================================================================
@@ -416,30 +356,6 @@ int32_t prospecta_dream_target_allowed(const char *profile) {
 char *prospecta_dream_rows(const char *request, const char *const *cells, size_t count) {
     if (!request || (!cells && count) || prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_dream_rows(lean_mk_string(request), nullable_rows(cells, count, 14)));
-}
-
-char *prospecta_dream_run(const char *request) {
-    return call_lean_str1(prospecta_lean_dream_run, request);
-}
-
-char *prospecta_dream_context(const char *payload, const char *receipt) {
-    return call_lean_str2(prospecta_lean_dream_context, payload, receipt);
-}
-
-char *prospecta_dream_finish(const char *report, const char *receipts) {
-    return call_lean_str2(prospecta_lean_dream_finish, report, receipts);
-}
-
-char *prospecta_dream_plan_note_proposals_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_dream_plan_note_proposals_json, req_json);
-}
-
-char *prospecta_dream_apply_proposals_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_dream_apply_proposals_json, req_json);
-}
-
-char *prospecta_dream_cluster_near_duplicates_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_dream_cluster_near_duplicates_json, req_json);
 }
 
 uint32_t prospecta_dream_review_harmful_min(void) {
@@ -464,81 +380,17 @@ uint32_t prospecta_dream_default_promote_used_min(void) {
 }
 
 /* =========================================================================
- * Expand
- * ========================================================================= */
-
-char *prospecta_expand_clean_window(const char *req_json) {
-    return call_lean_str1(prospecta_lean_expand_clean_window, req_json);
-}
-
-char *prospecta_expand_norm_term(const char *term) {
-    return call_lean_str1(prospecta_lean_expand_norm_term, term);
-}
-
-char *prospecta_expand_guard_terms(const char *req_json) {
-    return call_lean_str1(prospecta_lean_expand_guard_terms, req_json);
-}
-
-char *prospecta_expand_normalize_decision(const char *req_json) {
-    return call_lean_str1(prospecta_lean_expand_normalize_decision, req_json);
-}
-
-char *prospecta_expand_deduplicate_by_meaning(const char *req_json) {
-    return call_lean_str1(prospecta_lean_expand_deduplicate_by_meaning, req_json);
-}
-
-char *prospecta_expand_merge_records(const char *req_json) {
-    return call_lean_str1(prospecta_lean_expand_merge_records, req_json);
-}
-
-/* =========================================================================
  * FiltersIgnore
  * ========================================================================= */
-
-char *prospecta_coerce_date(const char *req_json) {
-    return call_lean_str1(prospecta_lean_coerce_date, req_json);
-}
-
-char *prospecta_filter_fields(const char *req_json) {
-    return call_lean_str1(prospecta_lean_filter_fields, req_json);
-}
-
-char *prospecta_retain_projection(const char *content, const char *metadata) {
-    return call_lean_str2(prospecta_lean_retain_projection, content, metadata);
-}
-
-char *prospecta_doc_metadata(const char *req_json) {
-    return call_lean_str1(prospecta_lean_doc_metadata, req_json);
-}
-
-char *prospecta_body_and_offset(const char *content, const char *parsed_body) {
-    return call_lean_str2(prospecta_lean_body_and_offset, content, parsed_body);
-}
-
-char *prospecta_parse_ignore_patterns(const char *content) {
-    return call_lean_str1(prospecta_lean_parse_ignore_patterns, content);
-}
-
-char *prospecta_should_ignore(const char *req_json) {
-    return call_lean_str1(prospecta_lean_should_ignore, req_json);
-}
 
 uint8_t prospecta_index_action(const char *mode, uint8_t changed) {
     if (prospecta_core_init() != 0) return INDEX_REJECT;
     return prospecta_lean_index_action(lean_mk_string(mode ? mode : ""), changed);
 }
 
-char *prospecta_resolve_reindex_mode(const char *req_json) {
-    return call_lean_str1(prospecta_lean_resolve_reindex_mode, req_json);
-}
-
 /* =========================================================================
  * Fusion
  * ========================================================================= */
-
-char *prospecta_fusion_fuse_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_fusion_fuse_json, req_json);
-}
 
 uint32_t prospecta_fusion_default_rrf_k(void) {
     if (prospecta_core_init() != 0) {
@@ -557,18 +409,6 @@ int32_t prospecta_validate_bank_profile(const char *profile_str) {
     }
     lean_object *s = lean_mk_string(profile_str);
     return (int32_t)prospecta_lean_validate_bank_profile(s);
-}
-
-char *prospecta_default_profile_config(const char *profile_str) {
-    return call_lean_str1(prospecta_lean_default_profile_config, profile_str);
-}
-
-char *prospecta_validate_profile_config(const char *config_json, const char *profile_json) {
-    return call_lean_str2(prospecta_lean_validate_profile_config, config_json, profile_json);
-}
-
-char *prospecta_effective_profile_config(const char *profile_str, const char *stored_json) {
-    return call_lean_str2(prospecta_lean_effective_profile_config, profile_str, stored_json);
 }
 
 uint32_t prospecta_retire_block_code(const char *profile_str, const char *stored_json) {
@@ -611,94 +451,6 @@ int32_t prospecta_source_is_valid_bank_id(const char *s) {
     }
     lean_object *ls = lean_mk_string(s);
     return (int32_t)prospecta_lean_source_is_valid_bank_id(ls);
-}
-
-char *prospecta_source_validate_config(const char *req_json) {
-    return call_lean_str1(prospecta_lean_source_validate_config, req_json);
-}
-
-char *prospecta_source_config_from_env(const char *req_json) {
-    return call_lean_str1(prospecta_lean_source_config_from_env, req_json);
-}
-
-char *prospecta_source_document_record_id(const char *project, const char *title) {
-    return call_lean_str2(prospecta_lean_source_document_record_id, project, title);
-}
-
-char *prospecta_source_ref_metadata(const char *req_json) {
-    return call_lean_str1(prospecta_lean_source_ref_metadata, req_json);
-}
-
-char *prospecta_source_tally_coverage(const char *req_json) {
-    return call_lean_str1(prospecta_lean_source_tally_coverage, req_json);
-}
-
-/* =========================================================================
- * Stages
- * ========================================================================= */
-
-char *prospecta_stages_validate_recall_config(const char *req_json) {
-    return call_lean_str1(prospecta_lean_stages_validate_recall_config, req_json);
-}
-
-char *prospecta_stages_deduplicate_near_copies(const char *req_json) {
-    return call_lean_str1(prospecta_lean_stages_deduplicate_near_copies, req_json);
-}
-
-/* =========================================================================
- * Extensions (AclPolicy, Provenance, GraphView, OverlayDream)
- * ========================================================================= */
-
-char *prospecta_ext_can_read_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_can_read_json, req_json);
-}
-
-char *prospecta_ext_strict_scope_meet_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_strict_scope_meet_json, req_json);
-}
-
-char *prospecta_ext_is_visible_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_is_visible_json, req_json);
-}
-
-char *prospecta_ext_closed_subgraph_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_closed_subgraph_json, req_json);
-}
-
-char *prospecta_ext_merge_nodes_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_merge_nodes_json, req_json);
-}
-
-char *prospecta_ext_can_promote_overlay_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_can_promote_overlay_json, req_json);
-}
-
-char *prospecta_ext_eligible_rollup_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ext_eligible_rollup_json, req_json);
-}
-
-/* =========================================================================
- * EpochSkeletal
- * ========================================================================= */
-
-char *prospecta_epoch_skeletonize_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_epoch_skeletonize_json, req_json);
-}
-
-/* =========================================================================
- * GhostProbe
- * ========================================================================= */
-
-char *prospecta_ghost_probe_compile_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ghost_probe_compile_json, req_json);
-}
-
-char *prospecta_ghost_probe_escalate_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ghost_probe_escalate_json, req_json);
-}
-
-char *prospecta_ghost_can_see_epoch_json(const char *req_json) {
-    return call_lean_str1(prospecta_lean_ghost_can_see_epoch_json, req_json);
 }
 
 typedef struct {

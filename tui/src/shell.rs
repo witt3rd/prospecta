@@ -21,7 +21,6 @@ pub struct RetainOutcome {
     pub ok: bool,
     /// Parsed document UUID from stdout on success.
     pub document_id: Option<String>,
-    pub stdout: String,
     pub stderr: String,
     pub code: Option<i32>,
 }
@@ -46,9 +45,12 @@ pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<Re
         .expect("cli_prefix never returns empty");
 
     let mut cmd = Command::new(program);
-    cmd.args(base);
-    cmd.args(["--bank", &args.bank_id, "retain", "--local", "--stdin"]);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(base)
+        .args(["--bank", &args.bank_id])
+        .args(["retain", "--local", "--stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     if let Some(s) = &args.source {
         if !s.trim().is_empty() {
@@ -80,28 +82,21 @@ pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<Re
     if out.status.success() {
         sent?;
     }
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let success = out.status.success();
-
-    // On success the CLI prints the document UUID as its stdout. Take the last
-    // non-empty stdout line (progress bars / warnings go to stderr).
-    let document_id = if success {
-        stdout
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .map(|id| id.to_string())
+    let document_id = if out.status.success() {
+        #[derive(serde::Deserialize)]
+        struct Receipt {
+            document_id: uuid::Uuid,
+        }
+        let receipt: Receipt = serde_json::from_slice(&out.stdout)?;
+        Some(receipt.document_id.to_string())
     } else {
         None
     };
 
     Ok(RetainOutcome {
-        ok: success && document_id.is_some(),
+        ok: document_id.is_some(),
         document_id,
-        stdout,
         stderr,
         code: out.status.code(),
     })

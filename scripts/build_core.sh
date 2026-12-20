@@ -144,22 +144,22 @@ for pid in "${PIDS[@]}"; do
 done
 
 # Only modules from this build, never stale IR files from retired modules.
-lean --run "$SPEC_DIR/ExportHeader.lean" "$SPEC_DIR" "${FFI_MODULES[@]}" >"$OBJ_DIR/engine_exports.h"
+lean --run "$SPEC_DIR/ExportHeader.lean" --bindings "$OBJ_DIR/bindings.c" "$SPEC_DIR" "${FFI_MODULES[@]}" >"$OBJ_DIR/engine_exports.h"
 
 # One Lean core, three host bindings. Select entry and receipt symbols. Compile
 # against the declarations extracted above so mismatched signatures fail.
 compile_adapter() {
-  local name=$1 output=$2; shift 2
+  local source=$1 output=$2; shift 2
   "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" \
-    -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" "$@" -o "$OBJ_DIR/$output.o" "$NATIVE_DIR/$name.c"
+    -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" "$@" -o "$OBJ_DIR/$output.o" "$source"
 }
-compile_adapter json_view json_view -include lean/lean.h -include "$OBJ_DIR/engine_exports.h"
+compile_adapter "$NATIVE_DIR/json_view.c" json_view -include lean/lean.h -include "$OBJ_DIR/engine_exports.h"
 OBJS+=("$OBJ_DIR/json_view.o")
 for binding in hosted service; do
-  compile_adapter prospecta_core_shim "$binding" "-Dprospecta_lean_engine_start=prospecta_lean_engine_start_$binding" \
+  compile_adapter "$OBJ_DIR/bindings.c" "$binding" "-Dprospecta_lean_engine_start=prospecta_lean_engine_start_$binding" \
     -Dprospecta_lean_engine_advance=prospecta_lean_engine_advance_hosted
 done
-compile_adapter prospecta_core_shim stepped
+compile_adapter "$OBJ_DIR/bindings.c" stepped
 
 # Native executables bind the process host and avoid libleanshared (OpenSSL interposition).
 "${CC_BIN}" -r -o "${OUT_SO%.so}.o" "${OBJS[@]}" "$OBJ_DIR/hosted.o"

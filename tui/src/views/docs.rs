@@ -125,7 +125,7 @@ fn render_documents(frame: &mut Frame, area: Rect, state: &mut DocsState) {
             frame,
             area,
             " documents ",
-            "no documents in this bank yet — retain something via the Python CLI",
+            "no documents in this bank yet — use prospecta-cli retain",
         );
         return;
     }

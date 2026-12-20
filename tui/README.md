@@ -94,7 +94,7 @@ Color output honors `NO_COLOR`.
 
 ## Manual retain (the write path)
 
-The form invokes `prospecta-cli --bank ID retain --local --stdin`. It supplies the database
+The form invokes `prospecta-cli --bank ID retain --local --stdin --json`. It supplies the database
 selected by the TUI via the child environment and sends the note on standard input. Neither
 note text nor database credentials are put on the child command line. Set the native embedding
 endpoint and model as in the root quickstart. Set `PROSPECTA_CLI` to override the executable

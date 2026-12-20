@@ -155,30 +155,6 @@ def totals(calls: list[dict]) -> dict:
             "tokens_out": s("tokens_out"), "cost_usd": s("cost_usd")}
 
 
-def parse_json_object(text: str) -> dict:
-    """The FIRST valid JSON object in a reply; tolerates prose, code fences
-    and repeated copies of the object before and after it."""
-    dec = json.JSONDecoder()
-    pos, saw_other = 0, False
-    while (i := text.find("{", pos)) >= 0:
-        try:
-            v, _ = dec.raw_decode(text, i)
-        except ValueError:
-            pos = i + 1
-            continue
-        if isinstance(v, dict):
-            return v
-        saw_other = True
-        pos = i + 1
-    try:
-        v = json.loads(text.strip())
-    except ValueError:
-        v = None
-    if v is not None or saw_other:
-        raise ValueError("reply JSON is not an object")
-    raise ValueError("reply holds no JSON object")
-
-
 # ------------------------------------------------------------------- reranking
 
 @dataclass(frozen=True)

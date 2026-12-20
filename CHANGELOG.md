@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Generate 57 string ABI forwarders in the existing Lean export step. The TUI reads native
+  retain JSON. Removed the unused Python sliding-window chunker, `stages.parse_json_object`
+  and `bank_defaults.retire_block_code`; the Lean-backed paragraph chunker remains.
+
 - Removed the retired C endpoint adapters, their Python mock servers, unused JSON builders
   and private Python epoch and vocabulary wrappers. Production routes are unchanged.
 
