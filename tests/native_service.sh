@@ -33,7 +33,10 @@ bash tests/native_source_settings.sh "$server"
     if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected Lean factory ABI' "$work/out"
     lake env lean --run ../tests/ServiceSettings.lean
-    lake env lean --run ../tests/ServiceRoutes.lean
+    lake env lean --run ../tests/ServiceRoutes.lean --inventory | LC_ALL=C sort >"$work/registered"
+    awk '$2=="GET" || $2=="POST" {print "/" $2 $3, $5}' ../docs/public-contract.md | LC_ALL=C sort >"$work/documented"
+    diff -u "$work/registered" "$work/documented"
+    echo 'HTTP inventory: method, path, command, public audit and duplicate refusal checks passed'
     DATABASE_URL=private-marker PROSPECTA_SCHEMA=private-marker PROSPECTA_SERVICE_TOKEN=private-marker \
         lake env lean --run ServiceBinding.lean ../native/prospecta_serve_main.c \
         .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/service-binding"

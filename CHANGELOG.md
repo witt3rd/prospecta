@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Public requests reject duplicate JSON keys (including nested objects) and repeated recognized
+  query selectors with HTTP 400. See the [route audit](docs/public-contract.md).
+
 - Compiled dream reports distinguish eligibility, bounded scan coverage, preview, blocked
   proposals and confirmed application. No report is released on unconfirmed transaction closure.
   Existing limits, grant requirements and scheduling are unchanged.

@@ -135,10 +135,27 @@ def documentAddress (body : Value) (bank : String) : Except String (String × St
 
 def payload (bytes : ByteArray) := (parseFast bytes).toOption.getD .null
 
+-- VBM preserves ordered members, including duplicates. Reject ambiguous
+-- public input before any first/last lookup or conversion to a sorted map.
+-- Each object has its own namespace; repeated array elements remain valid.
+mutual
+def unambiguous : Value → Bool
+  | .obj fields => (Std.HashSet.ofList (fields.map Prod.fst)).size == fields.length && uniqueMembers fields
+  | .arr xs => uniqueElements xs
+  | _ => true
+def uniqueMembers : List (String × Value) → Bool
+  | [] => true
+  | (_,v) :: rest => unambiguous v && uniqueMembers rest
+def uniqueElements : List Value → Bool
+  | [] => true
+  | v :: rest => unambiguous v && uniqueElements rest
+end
+
 /-- All public requests enter through this exhaustive decoder. HTTP does not
     re-dispatch the selected operation by its string name through local commands. -/
 def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Except String Command := do
   let body := payload bytes
+  unless unambiguous body do throw "duplicate request field"
   match route with
   | .banks => return .banks .list
   | .createBank => return .banks (← create body)
@@ -161,6 +178,12 @@ def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Ex
   | .putEpoch | .getEpoch =>
     let obj ← Compat.Json.parse (jsonText body)
     return .archive (← Archive.keyOf obj bank) obj (decide (route = .putEpoch))
+
+theorem ambiguous_request_refused (route : Routes.Route) (bank : String) (bytes : ByteArray)
+    (h : unambiguous (payload bytes) = false) :
+    decodePublic route bank bytes = .error "duplicate request field" := by
+  simp [decodePublic, h]
+  rfl
 
 def decode (op bank : String) (bytes : ByteArray) : Except String Command := do
   if let some route := Routes.ofCommand op then return ← decodePublic route bank bytes

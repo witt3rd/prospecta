@@ -202,9 +202,12 @@ A separate control blocks retirement by profile and successfully promotes only t
 against a disposable pgvector database and synthetic loopback providers. It uses curl, jq, Docker,
 pg_isready and socat, with no SDK or Python dependency. The default curl run also links the
 standalone engine client and runs [all 25 public operations](../tests/fixtures/public-contract.sh)
-through both entry points. Compare status and canonical JSON after wrapping plain engine errors
-as HTTP errors. The fixtures include successful reads, replays, conflicts, missing resources,
-unconfigured sources and disabled probing. These are representative cases, not all inputs or
+through both entry points, once for success and once for refusal or degradation. Each set of
+method/path/command triples must equal the [audited inventory](public-contract.md), not merely
+have the same size. Both replies must pass the case predicate and agree on status and canonical
+JSON after wrapping plain engine errors. The test separately checks volatile feedback IDs and
+timestamps and the document write timestamp. Configured source views, probes and a bank catalog
+fault use only the disposable database. These are representative cases, not all inputs or
 an independent ranking oracle. The optional installed SDK run exercises its six methods only.
 
 `bash scripts/build_cli.sh && bash tests/native_import.sh` checks the Hindsight adapter against

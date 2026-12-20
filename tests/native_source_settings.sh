@@ -40,6 +40,14 @@ request 'accounting?bank=%FF' 400
 request 'accounting?limit=501' 400
 request 'banks/profile?bank=' 400
 request 'banks/profile?bank=%00' 400
+for route in 'accounting?bank=&b%61nk=trial' 'accounting?limit=1&limit=2' 'coverage?project=a&project=b' 'banks/profile?bank=a&bank=b'; do
+    request "$route" 400
+    jq -e '.error=="invalid query parameter"' "$work/reply" >/dev/null
+done
+request retain 400 '{"source":"fixture","content":"trial","bank":"a","b\u0061nk":"b"}'
+jq -e '.error=="duplicate request field"' "$work/reply" >/dev/null
+request epochs/get 400 '{"agent_id":"a","session_id":"s","epoch_seq":0,"acl":{"principal":"a","principal":"b"}}'
+jq -e '.error=="duplicate request field"' "$work/reply" >/dev/null
 for route in docs/work docs/reindex docs/sync banks/migrate schema.migrate files/index; do
     request "$route" 404 '{"op":"schema.migrate"}'
 done

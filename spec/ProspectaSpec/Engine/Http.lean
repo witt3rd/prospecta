@@ -76,17 +76,20 @@ def reply (code : UInt32) (mime : String) (size : USize) (keep head : Bool) : Op
 def encode (s : String) := toString (URI.EncodedString.encode (r := Std.Http.Internal.Char.isUnreserved) s)
 
 /-- Parsing failure is not an absent selector: a missing bank can mean all banks. -/
-def checkedParameter (raw key : String) : Option (Option String) := do
+def checkedParameter (raw key : String) (unique := true) : Option (Option String) := do
   let target := (if raw.startsWith "?" then "/" else "/?") ++ raw
   let n := target.utf8ByteSize
   let uri ← ((URI.Parser.parseRequestTarget {maxQueryLength := n, maxQueryParams := n} <* eof).run target.toUTF8).toOption
+  -- Compare decoded names, including percent-encoded spellings of the same selector.
+  if unique then guard ((uri.query.findAll key).size ≤ 1)
   let some value := uri.query.find? key | return none
   let some param := value | return some ""
   let decoded ← param.decode
   guard (!decoded.contains '\x00')
   return some decoded
 
-def parameter (raw key : String) : Option String := (checkedParameter raw key).join
+-- Compatibility ABI: standalone first-value lookup, not the public route binder.
+def parameter (raw key : String) : Option String := (checkedParameter raw key false).join
 
 end
 end ProspectaSpec.Engine.Http

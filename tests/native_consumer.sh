@@ -19,7 +19,17 @@ FIXTURE_ROUTES="$work/routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC
 for i in {1..100}; do grep -q 'listening on' "$work/mock" && break; sleep .1; done
 endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/mock")
 [[ $endpoint == 127.0.0.1:* ]]
-env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SERVICE_TOKEN=fixture PROSPECTA_SERVICE_PORT=0 \
+# Give the direct/HTTP matrix the same disposable host view and bank. The
+# optional SDK check keeps the default deployment without these capabilities.
+host=()
+if [[ -z ${1:-} ]]; then
+    psql -Xq -v ON_ERROR_STOP=1 -d "$url" -c "CREATE SCHEMA host_app;
+      CREATE VIEW host_app.records AS SELECT 'note'::text kind,'1'::text record_id,'v1'::text revision,
+      NULL::text title,'Synthetic prism'::text AS text,NULL::text person,'lab'::text project,
+      DATE '2024-01-02' created_date,NULL::text audience_key,NULL::timestamptz deleted_at"
+    host=(PROSPECTA_BANK=trial PROSPECTA_SOURCE_SCHEMA=host_app PROSPECTA_SOURCE_VIEWS=records PROSPECTA_QUERYABLE_MEMORY=1)
+fi
+env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SERVICE_TOKEN=fixture PROSPECTA_SERVICE_PORT=0 "${host[@]}" \
     PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
     PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_SYNTH_URL="http://$endpoint/answer" \
     PROSPECTA_SYNTH_MODEL=fixture native/build/prospecta-serve 2>"$work/server" & server=$!
