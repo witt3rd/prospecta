@@ -11,6 +11,7 @@ bash tests/native_abi.sh
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/BankContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/RetainContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/LedgerContract.lean)
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/DreamContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ArchiveSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/AnswerContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/RecallContract.lean)

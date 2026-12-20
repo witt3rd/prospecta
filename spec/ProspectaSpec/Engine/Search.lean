@@ -90,7 +90,7 @@ def refusal (why : Refusal) (message : String) : Program :=
 
 def close (next : Program) : Program :=
   .sql "ROLLBACK" [] fun receipt =>
-    if receipt.any (fun r => r.tag == "ROLLBACK" && r.rows.isEmpty) then next
+    if rollbackConfirmed receipt then next
     else refusal .unavailable "failed to close lookup"
 
 theorem release_requires_close (next : Program) (receipt : Option Result) (released : Reply)
@@ -101,7 +101,7 @@ theorem release_requires_close (next : Program) (receipt : Option Result) (relea
   obtain _ | ⟨tag, rows⟩ := receipt
   · contradiction
   simp only at h
-  split at h <;> simp_all [refusal]
+  split at h <;> simp_all [refusal, rollbackConfirmed]
 
 def finish (r : Reply) : Program := close (.done r)
 

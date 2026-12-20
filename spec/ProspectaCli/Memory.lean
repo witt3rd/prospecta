@@ -135,7 +135,10 @@ def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : 
       else if cmd == "search" then showHits obj
       else
         let mode := if get obj "dry_run" == .bool false then "apply" else "dry-run"
-        IO.println s!"dream [{mode}] bank={bank} summary={jsonText (get obj "summary")}"
+        let outcome := (str? (get obj "outcome")).getD "unknown"
+        IO.println s!"dream [{mode}] bank={bank} outcome={outcome} summary={jsonText (get obj "summary")}"
+        if get obj "scan_complete" == .bool false then
+          IO.eprintln "incomplete scan: more notes exist beyond this batch"
         if let .arr proposals := get obj "proposals" then
           for p in proposals do IO.println (jsonText p)
       return 0

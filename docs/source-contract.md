@@ -501,6 +501,32 @@ top-level fields (including conflicting bank or dry-run values) and non-boolean,
 flags are rejected with HTTP 400. Only literal `false` requests a writable transaction.
 Use an idle database session for a directly embedded engine. Do not schedule `dry_run: false` as a preview.
 
+**Compiled dream receipts.** `transaction` is `rolled_back` after a confirmed preview or
+`committed` after a confirmed apply request, even when nothing was actionable. A successful
+transaction does not itself imply a change. Read `outcome` and `summary.applied_total`:
+
+| `outcome` | Meaning |
+|---|---|
+| `empty` | No ordinary rows in this scan's population. Not a count of versioned documents or epochs. |
+| `no_eligible` | Rows were scanned but none survived the date, supersession and harmful-note filters. |
+| `no_proposals` | Eligible rows existed but the planner proposed nothing. |
+| `incomplete` | No proposals in the inspected prefix; more rows exist. |
+| `preview` | Proposals returned without application. Inspect `summary.blocked` and individual reasons. |
+| `blocked` | Apply requested, but policy blocked all proposals. No effects applied. |
+| `applied` | At least one proposal had effects and the transaction committed. Other proposals may be blocked. |
+
+Always inspect `scan_complete`, including on `preview`, `blocked` and `applied`. The engine fetches
+one extra row in the ordered snapshot to detect further work. Only the first `scan_limit` rows
+enter planning. `notes_scanned` counts that prefix before filtering; `notes_eligible` counts its
+planner inputs, not proposals. `scan_complete` refers to this statement's ordinary-note population,
+not every memory type, future writes or cumulative progress. **No cursor is advanced.** Retrying
+with the same limit can revisit the same prefix. A partial scan is not authority for another pass.
+
+Missing authority returns `denied` (403). `rollback_unconfirmed` or `commit_unconfirmed` (500)
+withholds the report. A lost commit acknowledgment is not proof of rollback; inspect the ledger
+before considering any separately authorized recovery. Other validation, storage or provider
+errors can also precede publication. No error is a successful zero-change receipt.
+
 **Compiled engine: apply is denied by default.** `dry_run: false` or CLI `--apply` is intent,
 not permission. The engine host supplies `PROSPECTA_DREAM_GRANTS`, a JSON array of exact
 operations. These are example tuples for synthetic banks, not a production recommendation:

@@ -91,8 +91,7 @@ theorem stale_revision_rolls_back (c : Documents.Context) (width actual expected
 -- if the supplied plan contains actions that would otherwise write.
 theorem dream_preview_rolls_back (s : Dreaming.Snapshot) (g : Dream.Authority.Grants)
     (dry : s.request.dry = true) :
-    Dreaming.execute s g = query "ROLLBACK" [] "failed to finish dream transaction"
-      (fun _ => .done (ok s.report)) := by
+    Dreaming.execute s g = .sql "ROLLBACK" [] (Dreaming.publish s s.report) := by
   simp [Dreaming.execute, dry]
 
 -- `FFI.Dream.finish`: "Never return a partial success after a missing receipt."

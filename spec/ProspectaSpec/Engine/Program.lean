@@ -76,6 +76,13 @@ def selectRows (receipt : Option Result) : Option (Array Row) := do
   guard (r.tag == "SELECT " ++ toString r.rows.size)
   return r.rows
 
+def rollbackConfirmed (receipt : Option Result) : Bool :=
+  receipt.any (fun r => r.tag == "ROLLBACK" && r.rows.isEmpty)
+
+theorem rollbackConfirmed_iff (receipt : Option Result) :
+    rollbackConfirmed receipt = true ↔ receipt = some ⟨"ROLLBACK",#[]⟩ := by
+  obtain _ | ⟨tag,rows⟩ := receipt <;> simp [rollbackConfirmed]
+
 def commitConfirmed (receipt : Option Result) : Bool :=
   receipt.any (fun r => r.tag == "COMMIT" && r.rows.isEmpty)
 

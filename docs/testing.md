@@ -126,6 +126,16 @@ paths and supersedes the first hit during a later reranker call. `Search.clean_e
 `Search.degradation_survives` and `Search.release_requires_close` cover Lean decisions on those
 receipts, not provider quality or PostgreSQL snapshot semantics.
 
+`tests/DreamContract.lean` drives the production planner and transaction continuations with
+valid and malformed snapshots, a lookahead sentinel, a preview with an actionable proposal,
+a synthetic retirement and missing, contradictory or malformed transaction receipts.
+`Dreaming.truncated_miss`, `Dreaming.applied_requires_effect` and
+`Dreaming.publication_requires_confirmation` cover the decisions on those receipts, not
+PostgreSQL durability. `tests/native_archive_dream.sh` checks exact and truncated scan limits,
+the CLI warning, mixed and fully blocked plans, and a deferred trigger rejecting the commit
+after annotation and feedback. It checks the original row fingerprints before retrying the
+synthetic positive control. This is not a live apply or an authorization to perform one.
+
 `tests/LedgerContract.lean` injects wrong-bank, wrong-document, signal, timestamp and commit
 faults into feedback continuations. It distinguishes a healthy zero from tracked notes without
 review candidates and rejects partial candidates or inconsistent totals. `tests/native_files.sh`

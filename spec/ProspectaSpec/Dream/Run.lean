@@ -37,10 +37,12 @@ def Item.sources (i : Item) := i.note :: i.duplicates
 def authorize (r : Request) (i : Item) : Item :=
   { i with decision := applyProposal r.dry r.profile r.stored i.decision }
 
-def propose (r : Request) (notes : List ClusterNoteView) : List Item :=
+def eligible (r : Request) (notes : List ClusterNoteView) : List ClusterNoteView :=
   let window := effectiveWindow (effectiveProfileConfig r.profile r.stored)
-  let active := filterClusterNotes (notes.filter fun n => inTrailingWindow window r.asOf n.note)
+  filterClusterNotes (notes.filter fun n => inTrailingWindow window r.asOf n.note)
     r.superseded r.harmful
+
+def proposeEligible (r : Request) (active : List ClusterNoteView) : List Item :=
   let clusters := clusterNearDuplicates active r.cosine r.jaccard true true
   let duplicates := clusters.flatMap fun c => c.duplicates.map (·.documentId)
   let merges := clusters.map fun c =>
@@ -52,8 +54,17 @@ def propose (r : Request) (notes : List ClusterNoteView) : List Item :=
       fun p => Item.mk p n.note none
   merges ++ proposals
 
-def plan (r : Request) (notes : List ClusterNoteView) : List Item :=
-  (propose r notes).map (authorize r)
+def propose (r : Request) (notes : List ClusterNoteView) : List Item :=
+  proposeEligible r (eligible r notes)
+
+def prepare (r : Request) (notes : List ClusterNoteView) : Nat × List Item :=
+  let active := eligible r notes
+  (active.length, (proposeEligible r active).map (authorize r))
+
+def plan (r : Request) (notes : List ClusterNoteView) : List Item := (prepare r notes).2
+
+theorem prepare_preserves_plan (r : Request) (notes : List ClusterNoteView) :
+    prepare r notes = ((eligible r notes).length, (propose r notes).map (authorize r)) := rfl
 
 /-- Report only matching edges, using exactly the same vectors and predicates
     as clustering. Round half up to millionths, without a floating point cutoff.

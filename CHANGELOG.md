@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Compiled dream reports distinguish eligibility, bounded scan coverage, preview, blocked
+  proposals and confirmed application. No report is released on unconfirmed transaction closure.
+  Existing limits, grant requirements and scheduling are unchanged.
+
 - Explicit retrieval reports per-question and aggregate outcomes. Reranker fallback now marks
   degradation independently of embedding loss. Missing default banks return 404 rather than
   empty success, including on `/ask`.

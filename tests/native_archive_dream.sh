@@ -155,10 +155,10 @@ start "$current" PROSPECTA_WITNESS_URL="http://$endpoint/no-clue" PROSPECTA_WITN
 post ghost-probe '{"bank":"trial","query":"lantern","deadline_ms":15000}' | jq -e '.outcome=="no_clue" and .visible_epoch_count==14 and .citations==[] and .degraded==false'
 post ghost-probe '{"bank":"trial","query":"lantern","deadline_ms":15000,"needs_analysis_threshold_pct":0,"questions":[{"id":"q1","prompt":"Copper?","options":["yes","no"]}]}' |
     jq -e '.outcome=="escalated" and (.escalated|length)==14 and (.citations|length)==14 and .clues==[]'
-post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 and all(.proposals[]; .applied==false)'
+post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 and .notes_eligible==1 and .outcome=="no_proposals" and .transaction=="rolled_back" and .scan_complete and .proposals==[]'
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
 # An empty plan is still an apply request. The service has no grant.
-post dream '{"bank":"trial","dry_run":false}' 403 | jq -e '.error=="dream apply not authorized"'
+post dream '{"bank":"trial","dry_run":false}' 403 | jq -e '.error=="dream apply not authorized" and .outcome=="denied" and (has("summary") or has("proposals")|not)'
 echo 'service: persisted epoch discovery, witness configuration, dry run and scheduled dream passed'
 
 # P01: all three front doors must agree on nonempty, actionable previews.
@@ -201,13 +201,20 @@ get 'accounting?bank=target' | jq -e '.outcome=="empty" and .accounting.notes_tr
 get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
 before=$(state)
 calls=$(wc -l <"$work/routes")
+post dream '{"bank":"target"}' | jq -e '.outcome=="empty" and .scan_complete and .notes_scanned==0' >/dev/null
+post dream '{"bank":"trial","limit":1}' | jq -e '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .scan_limit==1 and .proposals==[]' >/dev/null
+post dream '{"bank":"trial","limit":2}' | jq -e '.outcome=="preview" and .scan_complete==false and .summary.merge==1 and .summary.retire==0' >/dev/null
+post dream '{"bank":"trial","limit":3}' | jq -e '.scan_complete and .notes_scanned==3 and .summary.retire==1' >/dev/null
+env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial dream --local --limit 1 >"$work/page" 2>"$work/warning"
+grep -q 'outcome=incomplete' "$work/page"
+grep -q 'incomplete scan' "$work/warning"
 for bank in trial inbox; do
     for via in http cli direct; do
         case $via in
             http) post dream "{\"bank\":\"$bank\"}" ;;
             cli) local_dream "$bank" ;;
             direct) engine "$bank" '{"dry_run":true}' ;;
-        esac | jq -e --arg bank "$bank" '.dry_run and .summary.applied_total==0 and
+        esac | jq -e --arg bank "$bank" '.dry_run and .outcome=="preview" and .transaction=="rolled_back" and .scan_complete and .summary.applied_total==0 and
             all(.proposals[]; .applied==false) and (if $bank=="trial" then .summary.merge==1 and .summary.retire==1
             else .summary.promote_from_staging==1 end)' >/dev/null
         [[ $(state) == "$before" ]]
@@ -265,13 +272,20 @@ post dream '{"bank":"inbox"}' | jq -e '.dry_run and .summary.applied_total==0 an
     [.proposals[].kind]==["promote_from_staging","retire"]' >/dev/null
 post dream '{"bank":"inbox","dry_run":false}' 403 >/dev/null
 [[ $(state) == "$before" && $(wc -l <"$work/routes") == "$calls" ]]
-post dream '{"bank":"trial","dry_run":false}' | jq -e '.summary.applied_merge==1 and .summary.applied_retire==1' >/dev/null
+# Reject a synthetic apply on COMMIT, after both annotation and feedback.
+sql 'CREATE CONSTRAINT TRIGGER reject_dream AFTER INSERT ON recall_feedback DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION isolated.reject_change()' >/dev/null
+post dream "$apply" 500 | jq -e '.outcome=="commit_unconfirmed" and (has("summary") or has("proposals") or has("transaction")|not)' >/dev/null
+[[ $(state) == "$before" ]]
+sql 'DROP TRIGGER reject_dream ON recall_feedback' >/dev/null
+post dream "$apply" | jq -e '.outcome=="applied" and .transaction=="committed" and .summary.applied_merge==1 and .summary.applied_retire==1' >/dev/null
 [[ $(state) != "$before" && $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded'") == 2 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE document_metadata ? 'merged_from_ids'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 0 ]]
 # When bank policy independently blocks retirement it needs no write grant.
 sql "UPDATE banks SET profile_config=profile_config || '{\"auto_retire\":false}'::jsonb WHERE bank_id='inbox'" >/dev/null
-post dream '{"bank":"inbox","dry_run":false}' | jq -e '.summary.applied_promote_from_staging==1 and .summary.applied_total==1' >/dev/null
+post dream '{"bank":"inbox","dry_run":false}' | jq -e '.outcome=="applied" and .summary.blocked==1 and .summary.applied_promote_from_staging==1 and .summary.applied_total==1' >/dev/null
+post dream '{"bank":"inbox","dry_run":false}' | jq -e '.outcome=="blocked" and .transaction=="committed" and .summary.blocked==1 and .summary.applied_total==0' >/dev/null
+post dream '{"bank":"inbox","include_harmful":false}' | jq -e '.outcome=="no_eligible" and .notes_scanned==2 and .notes_eligible==0 and .scan_complete' >/dev/null
 [[ $(sql "SELECT count(*) FROM recall_feedback WHERE signal='superseded' AND document_id='$late'") == 0 ]]
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='target'") == 1 ]]
 [[ $(sql "SELECT count(*) FROM memory_items WHERE bank_id='target'") == 1 ]]
