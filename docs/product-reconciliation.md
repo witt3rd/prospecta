@@ -203,7 +203,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 - **Skill writeback — Complete.** The missing connection starts **before** `/docs/put`: no production handoff was established from a specialist’s edit to an authorized project overlay write. Nor was a database overlay shown to become the effective skill on the next run. The two paths below must not be mistaken for one working journey.
 - **Ghost probes — Keep the existing A/C engine; Wire the Spire journey.** Spire declares `epochsPut` and `ghostProbe` in `prospecta-client.ts:491–514`; Lung provides `spec/LungSpec/QueryableMemory.lean` and the native `/ghost-probe` binding. Neither proves a specialist has the right session, permissions or cited answer. Test the real invocation and trace under revocation; no new probe approach is implied.
 
-**Where the specialist’s edit stops — source inspection, not a live failure report**
+**Where the specialist’s edit stops — source inspection and isolated wire evidence, not a live failure report**
 
 | Boundary | Evidence and consequence |
 |---|---|
@@ -211,6 +211,17 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Lung accepts a change | `impl/Lung/Instructions.lean:10–15` describes discovered skill directories mounted **read-only**. A worker must not modify that base. A separate document tool is available under configured memory and hydration settings (`impl/Lung/Roles.lean:120–129`, `Memory.lean:225–237`). `spec/LungSpec/MemoryTools.lean:776–802` checks attached banks, redacts content and journals an explicit write intent and result. A filesystem edit alone is not that intent. No inspected caller binds the edit to the project, role, skill, parent version and expected overlay revision. |
 | Prospecta persists the revision | Lung’s `spec/LungSpec/MemoryWire.lean:2805–2813` maps `path` and `expected_version` to `source` and `expected_rev`. Spire’s `prospecta-client.ts:436–485` instead forwards `path`, `revision` and `expected_revision`; no production call to those methods was found in the inspected Spire server. Fixing those names alone cannot deliver persistence. `FFI/DocRequest.lean:40–81` and `Engine/Documents.lean:225–300` support a conditional **document** write to `doc_heads` and `document_revisions`. Checking the overlay revision does not check a changed parent or establish overlay lineage. |
 | The next worker loads it | `impl/Lung/CoreMain.lean:135–145` invokes static and dynamic document hydration. Context injection is not proof that the skill resolver selected the correct overlay. Likewise, `OverlayDream.canPromoteOverlay` checks attestations; `prospecta/extensions.py:promote_overlay_doc` updates metadata, not a parent content revision. Neither should be required just to save locally. |
+
+**Observed wire test — a path-only fix loses concurrency protection.** After the baseline review, I ran the unmodified `ProspectaClient` from `spire-venue@b90c6c6e89` against `prospecta-serve` built at `e6a2f4e` with disposable PostgreSQL 16 + pgvector, indexing off, no providers and one invented skill. Bank creation and `docsList` worked. The inputs below used the same bank and skill key. Only the first row used the unmodified client’s write, read and history methods; the rest were direct HTTP controls.
+
+| Request | Observed result |
+|---|---|
+| `docsPut` with `path` and `expected_revision: 0`; `docsGet` and `docsHistory` with `path` after seeding | All three returned 400. The initial rejected write left zero heads. |
+| `source` plus `expected_rev: 0`, then `expected_rev: 1` | Created revision 1, then updated to 2. |
+| At head 2, read `rev: 1` and submit a stale `expected_rev: 1` | Returned the original content; rejected the write with application outcome `conflict` inside HTTP 200. |
+| At the same head, change only the address field to `source` but leave `revision: 1` and `expected_revision: 1` on the respective requests | Read returned head 2 instead of revision 1. The stale write returned `updated`; an independent SQL read confirmed head 3 and three revisions. |
+
+**Consequence:** verify all three field mappings and the application receipt together. A 2xx response alone is insufficient. The existing document engine can reject a stale save without a new storage service. This test did not exercise an actual Spire worker, an ACL decision, parent lineage or workspace rehydration. It does not establish that a live client has overwritten data.
 
 **Single acceptance case — project learning, not publication.** Give projects A and B the same synthetic role and base skill at revision 12. A’s authorized specialist changes one instruction containing a unique, non-sensitive marker. A save is successful only if an independent read finds the approved content, actor, project and parent revision in durable history. Compare the saved content with the intended edit, not just its receipt: if redaction changed the instruction, report the difference. Discard the workspace. A fresh A worker must load and use the changed instruction; B must still use the original, and the base must remain at 12. Replay a stale save and verify the winner remains intact. An unavailable store must not be reported as a successful save. **Stop there.** Shared promotion has a separate authority decision.
 
