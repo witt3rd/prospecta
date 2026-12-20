@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Explicit retrieval reports per-question and aggregate outcomes. Reranker fallback now marks
+  degradation independently of embedding loss. Missing default banks return 404 rather than
+  empty success, including on `/ask`.
+
 - Source synchronization rejects inconsistent bindings and unconfirmed host reads. Reconciliation
   counts only correctly attributed worker replies and distinguishes partial from complete batches.
 

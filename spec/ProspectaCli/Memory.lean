@@ -89,12 +89,17 @@ def showHits (obj : Value) : IO Unit := do
   let hits := match outer with
     | [group] => match get group "results" with | .arr rows => rows | _ => outer
     | _ => outer
-  if hits.isEmpty then IO.println "(no results)"
+  if hits.isEmpty then
+    match str? (get obj "outcome") with
+    | some "skipped" => IO.println "(no searchable terms or date window)"
+    | some "incomplete" => IO.println "(search incomplete; no results returned)"
+    | _ => IO.println "(no results)"
   for (h,i) in hits.zipIdx do
     let score := if isNull (get h "relevance_score") then get h "score" else get h "relevance_score"
     IO.println s!"--- [{i+1}] score={jsonText score}  source={(str? (get h "source")).getD ""}"
     IO.println ((str? (get h "content")).getD "")
-  if get obj "degraded" == .bool true then IO.eprintln "search degraded"
+  if get obj "degraded" == .bool true then
+    IO.eprintln ("search degraded" ++ ((str? (get obj "reason")).elim "" (": " ++ ·)))
 
 def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : Bool) : IO UInt32 := do
   if args.contains "--help" || args.contains "-h" then IO.println (usage cmd); return 0

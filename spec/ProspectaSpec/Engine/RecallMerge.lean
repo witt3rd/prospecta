@@ -33,7 +33,7 @@ def child (p : Plan) (spec : SearchSpec) : Program :=
   query "BEGIN" [] "search unavailable" fun _ =>
     .sql Search.bankSql [r.bank] fun policy =>
       if policy.map (·.rows) != some r.authorization then Search.finish (failure "bank policy changed" 503) else
-      Search.askOne r p.dim spec.query fun rows failed => Id.run do
+      Search.askOne r p.dim spec.query fun _ rows failed => Id.run do
         let some hits := FFI.Lookup.hits rows | return Search.finish (failure "invalid retrieval result")
         return Rerank.run (Search.guarded r rows) r.config r.model r.depth spec.query (distinctFrom [] hits)
           (pack p rows · failed ·) true

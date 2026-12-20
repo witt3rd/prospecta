@@ -19,7 +19,8 @@ def join (p : Plan) (rows : Array Row) : Program :=
 def sql (p : Program) (expected : String) (rows : Array Row := #[]) : Except String Program := do
   let .sql query _ next := p | throw s!"missing SQL: {expected}"
   unless query.contains expected do throw s!"expected {expected}"
-  return next (some ⟨expected, rows⟩)
+  let tag := if query.startsWith "SELECT" then "SELECT " ++ toString rows.size else expected
+  return next (some ⟨tag, rows⟩)
 
 def validated (p : Program) (hasHit := false) : Except String Program := do
   let after ← sql (← sql p "BEGIN") "FROM banks" policy

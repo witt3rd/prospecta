@@ -23,7 +23,7 @@ url="postgresql://postgres@$(docker port "$pg" 5432/tcp)/postgres"
 for i in {1..60}; do pg_isready -qd "$url" && break; sleep 1; done
 sql() { psql -XAt -v ON_ERROR_STOP=1 -d "$url" -c "$1"; }
 install -m755 tests/fixtures/provider.sh "$work/provider"
-FIXTURE_ROUTES="$work/routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/provider" 2>"$work/mock" & mock=$!
+FIXTURE_DB="${url%/*}/rehearsal" FIXTURE_ROUTES="$work/routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/provider" 2>"$work/mock" & mock=$!
 for i in {1..100}; do grep -q 'listening on' "$work/mock" && break; sleep .1; done
 endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/mock")
 [[ $endpoint == 127.0.0.1:* ]]
@@ -437,6 +437,7 @@ post retain '{"bank":"routing","source":"lamp","content":"Copper lantern"}' >/de
 post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.status=="unavailable"' >/dev/null
 if grep -Fxq /checked/answer "$work/routes"; then exit 1; fi
 source tests/fixtures/answer-contract.sh
+source tests/fixtures/search-contract.sh
 
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.

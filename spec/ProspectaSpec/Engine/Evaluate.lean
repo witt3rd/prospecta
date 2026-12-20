@@ -74,7 +74,7 @@ def ask (p : Panel) (r : Search.Request) (dim : Nat) (q : ParsedQuestion)
 -- production reranker. Never mutate the bank to perform an ablation.
 def sample (p : Panel) (r : Search.Request) (dim : Nat) (q : ParsedQuestion)
     (next : Trial → Array Row → Array Row → Program) : Program :=
-  .elapsed fun start => Search.askOne r dim q.text fun rows failed =>
+  .elapsed fun start => Search.askOne r dim q.text fun _ rows failed =>
     .elapsed fun middle => Search.rank r q.text rows failed fun initial ranked =>
       .elapsed fun stop => ask p r dim q fun synthesis evidence =>
         next ⟨q,ranked.hits.map (·.source),initial.map (·.source),ranked.fallback,failed,
@@ -121,6 +121,6 @@ def meter (calls : Array Value) : Program → Program
     | _ => .done (failure "invalid evaluation report")
   | other => other
 
-def run (p : Panel) : Program := meter #[] (Search.withBank p.request true (panel p))
+def run (p : Panel) : Program := meter #[] (Search.withBank p.request (panel p))
 end
 end ProspectaSpec.Engine.Evaluate

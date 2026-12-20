@@ -22,6 +22,9 @@ if [[ $route == /checked/* ]]; then
     route=/$role
 fi
 case $route in
+    /mixed/v1/embeddings)
+        if [[ $payload == *glacier* ]]; then body='{"data":[]}'
+        else body='{"model":"fixture","data":[{"index":0,"embedding":[1,0,0]}]}'; fi ;;
     /down/v1/embeddings|/failed-answer)
         printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
         exit 0 ;;
@@ -32,6 +35,12 @@ case $route in
     /probe) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({unlisted_clue:"NONE",answers:[{question_id:"q1",chosen_option:"yes",confidence_pct:100,needs_analysis_pct:0,entropy_pct:0,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /no-clue) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({mentioned:false}|tojson)}}]}') ;;
     /witness) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({summary:"Recorded lantern",quote:"Copper lantern"}|tojson)}}]}') ;;
+    /withdraw)
+        if [[ $payload == *glacier* ]]; then
+            [[ ${FIXTURE_DB:?} == postgresql://postgres@127.0.0.1:*/rehearsal ]] || exit 2
+            psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "INSERT INTO note_accounting(bank_id,document_id,verification_status) SELECT bank_id,id,'superseded' FROM documents WHERE bank_id='questions' AND source='first'" >&2
+        fi
+        ;&
     /rank) body=$(jq -c '{usage:{cost:0.002},results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Copper lantern")) then 0.99 else 0.6 end)}]}' <<< "$payload") ;;
     /answer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[{text:"Copper",n:1,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /malformed) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:"false"}|tojson)}}]}') ;;

@@ -187,22 +187,18 @@ included (`true`) in Stage 1 for both the questions and task forms;
 `reranker_model` / `decision_model` override the stage 2 / decision model for the call.
 Both `/lookup` forms enforce the target bank's `effective_profile_config(profile, profile_config)['recall_allowed']`
 policy: when `recall_allowed` is `false` (for example, `staging` banks by default), `/lookup` returns
-`403` (both via pre-check using the shared `Service._recall_allowed_error_message` helper and by
-mapping `PermissionError` from `Memory.recall` or `Memory.recall_for_task` to `403`).
+`403` before retrieval. An unknown default bank returns 404 just like an unknown named bank.
 
 **The questions form** runs each question through Stage 1 + Stage 2 (no Stage 0 gate) and returns the
-best hit per record.
+best hit per record identity. See [explicit retrieval receipts](recall-stages.md#explicit-retrieval-receipts)
+for `outcome`, `mode` and provider degradation on each question and the batch. `/search` and
+`/recall` also accept a single `query` and use the same result contract.
 
-**The task form** is Mode 1 (`docs/postgres-hybrid.md`, section 1): `Memory.recall_for_task`. The
-query writer expands the brief into searches (up to `expansion.max_searches`, 20), every search runs
-through Stage 1 + Stage 2 in parallel against its own query inside the deadline (7 s), and one cited
-context block comes back: the task's `project` first, other projects' notes labeled with theirs.
-`searches` says what ran (`query`, verbatim `terms`, the period), `results` the items of the block
-with `found_by` (the searches that found each: their numbers in the block), `fallbacks` every
-degraded step and `error` a failure that stopped the recall (the call itself still answers 200). The
-block is sized by relevance, not by count, so the task form takes **no `limit`** (400);
-`max_tokens` (default 0: off) is only a safety valve. The task is never gated and is recorded
-(`recall_events`, `llm_calls`).
+**The compiled `/lookup` task form** uses one explicit query and returns a cited `task` block,
+not a list of question groups. It reports the batch outcome and includes semantic fallback in
+`task.fallbacks`. It bypasses reranking, rejects `limit` and validates but does not enforce
+`max_tokens`. Use `/expand` for automatic task expansion and parallel searches. Do not assume
+parity with legacy `Memory.recall_for_task` for token budgeting or event recording.
 
 `/lookup` accepts `"explain": true` (default false; must be a boolean) on the questions form. The
 default response is otherwise unchanged. With it, each question's object gains `channels_run` (channels

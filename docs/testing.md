@@ -119,6 +119,13 @@ exactly-full final pages, exhaustion and missing heads, then moves a middle revi
 without changing the row count. It checks both direct and HTTP refusals at an intact tail page
 and beyond the end. These are structural checks, not an audit of the historical contents.
 
+`tests/SearchContract.lean` drives explicit lookup continuations with malformed bank, query,
+revalidation and transaction receipts. `tests/fixtures/search-contract.sh` runs on the isolated
+restore, compares mixed question outcomes through direct and HTTP interfaces, checks no-call
+paths and supersedes the first hit during a later reranker call. `Search.clean_empty_iff`,
+`Search.degradation_survives` and `Search.release_requires_close` cover Lean decisions on those
+receipts, not provider quality or PostgreSQL snapshot semantics.
+
 `tests/LedgerContract.lean` injects wrong-bank, wrong-document, signal, timestamp and commit
 faults into feedback continuations. It distinguishes a healthy zero from tracked notes without
 review candidates and rejects partial candidates or inconsistent totals. `tests/native_files.sh`

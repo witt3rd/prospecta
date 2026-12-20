@@ -71,7 +71,7 @@ theorem missing_vectors_rollback (note : Notes.IndexInput) (id : String)
 theorem denied_closes_only (r : Search.Request) (profile config : String) (dim : Nat)
     (next : Search.Request → Nat → Program)
     (deny : FFI.ProfilePolicy.recallAllowed profile config = false) :
-    ∃ msg, Search.authorize r profile config dim next = Search.finish (failure msg 403) := by
+    ∃ msg, Search.authorize r profile config dim next = Search.stop .denied msg := by
   simp [Search.authorize, deny]
   exact ⟨_, rfl⟩
 

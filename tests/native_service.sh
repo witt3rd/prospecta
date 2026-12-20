@@ -14,6 +14,7 @@ bash tests/native_abi.sh
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ArchiveSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/AnswerContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/RecallContract.lean)
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/SearchContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" PROSPECTA_SOURCE_SCHEMA=host_app \
     PROSPECTA_SOURCE_VIEWS=' records , extra ' PROSPECTA_INDEX_CONCURRENCY=3 lake env lean --run ../tests/SourceSettings.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/SourceContract.lean)

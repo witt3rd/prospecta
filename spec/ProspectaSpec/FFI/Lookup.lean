@@ -50,19 +50,19 @@ private def ranked (h : Hit) (rank : Nat) (explain : Bool) : Value :=
     ("channel", .str "hybrid_chunk"), ("rank", number rank), ("score", .num h.score), ("weight", number 1)]])]
   .obj (identity ++ [("score", .num h.score)] ++ common h ++ trace)
 
-public def question (q : String) (hits : List Hit) (limit : Nat) (explain : Bool) : Value :=
+public def question (q : String) (hits : List Hit) (limit : Nat) (explain : Bool) (ran := true) : Value :=
   let results := (select hits limit).zipIdx.map fun (h,i) => ranked h (i+1) explain
-  let trace := if !explain then [] else [("channels_run", Value.arr [.str "hybrid_chunk"]),
+  let trace := if !explain then [] else [("channels_run", Value.arr (if ran then [.str "hybrid_chunk"] else [])),
                                          ("channels_failed", Value.arr [])]
   .obj ([("question", .str q)] ++ trace ++ [("results", .arr results)])
 
-public def task (q project lo hi : String) (hits : List Hit) : Value :=
+public def task (q project lo hi : String) (hits : List Hit) (fallbacks : List String := []) : Value :=
   let results := hits.map fun h => Value.obj ([("source", .str h.source), ("kind", .str h.kindLabel),
     ("record_id", opt h.recordId), ("revision", revJson h.revision), ("project", opt h.project),
     ("found_by", .arr [number 1])] ++ common h)
   .obj [("task", .obj [("queries", .arr [.str q]), ("context", .str (context hits project q)),
     ("searches", .arr [.obj [("query", .str q), ("terms", .arr []), ("date_from", optional lo),
-      ("date_to", optional hi)]]), ("results", .arr results), ("fallbacks", .arr []), ("error", .null)])]
+      ("date_to", optional hi)]]), ("results", .arr results), ("fallbacks", .arr (fallbacks.map Value.str)), ("error", .null)])]
 
 public def hits (rows : Array (Array (Option String))) : Option (List Hit) := do
   guard (rows.all (·.size == 13))

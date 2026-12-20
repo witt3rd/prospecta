@@ -73,6 +73,35 @@ never copies an embedding credential. Local fixtures may use keyless `http://127
 | `PROSPECTA_DECISION_URL` | System One score, optional Stage 3 | `PROSPECTA_DECISION_API_KEY` | `PROSPECTA_DECISION_MODEL` |
 | `PROSPECTA_SYNTH_URL` | non-streaming OpenAI chat completions | `PROSPECTA_SYNTH_API_KEY` | `PROSPECTA_SYNTH_MODEL` (required for synthesis) |
 
+### Explicit retrieval receipts
+
+`/lookup`, `/search` and `/recall` report `outcome` for the batch and for each question, in input
+order. The group `mode` is `text`, `window` (date listing) or `skip` (no searchable terms and no
+window). Only `text` attempts embedding. A skipped question reports no `channels_run` when explained.
+
+| `outcome` | Interpretation |
+|---|---|
+| `skipped` | No question required a candidate query. |
+| `empty` | At least one search ran, no hits survived selection and no degradation was reported. |
+| `evidence` | Hits survived without reported degradation. |
+| `partial` | Hits survived but at least one question lost semantic retrieval or reranking. |
+| `incomplete` | No hits survived and at least one search degraded. Do not infer absence. |
+
+Both the batch and question expose `degraded` and `semantic_degraded`. `reason` prioritizes
+`semantic_unavailable`, then the first reranker failure. Each affected question retains its
+`fallback_reason` for reranking even if semantic retrieval also failed. A disabled reranker is not
+a failed one. In a mixed batch, skipped slots do not count as searched or failed. Check each
+question before interpreting its results. These receipts describe the requested scope and ranking,
+not a guarantee that every relevant passage was recovered.
+
+A missing bank, including the configured default, returns `unknown_bank` (404), not successful
+empty retrieval or an answer abstention. Denied recall returns `withheld` (403); evidence or policy
+that cannot be reconfirmed after provider latency returns `withheld` (503). Retrieval and transaction
+receipt failures can return `unavailable` (503). These errors release no questions, results or
+citations, even for earlier successful questions. This cannot recall data already sent to providers.
+
+### Answer synthesis
+
 The reranker must score every candidate once. `fallback_reason` reports a missing or failed reranker;
 `score` retains the fusion score and `relevance_score` carries the cross-encoder score when available.
 `/ask` also returns `results`, `answer`, `citations`, `rendered`, `sufficient`, `gate`, and `retried`.

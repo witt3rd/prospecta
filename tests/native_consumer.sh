@@ -48,10 +48,11 @@ id=$(post retain "$note" | jq -er .document_id)
 post retain "${note/demo:1/demo:2}" fixture 409 >/dev/null
 [[ $(wc -l < "$work/routes") == 1 ]] # Neither replay nor conflict may re-embed.
 post search '{"bank":"trial","query":"lantern","limit":1}' | jq -e --arg id "$id" '
-    .results[0].results | length==1 and (.[0] | .document_id==$id and .content=="Copper lantern — 雪" and
-    .relevance_score==0.99 and .kind=="chunk" and (.exact_snippet|contains("lantern")))'
+    .outcome=="evidence" and .degraded==false and .results[0].outcome=="evidence" and .results[0].mode=="text" and
+    (.results[0].results | length==1 and (.[0] | .document_id==$id and .content=="Copper lantern — 雪" and
+    .relevance_score==0.99 and .kind=="chunk" and (.exact_snippet|contains("lantern"))))'
 post search '{"bank":"trial","query":"lantern","date_to":"2000-01-01"}' | jq -e '.results[0].results==[]'
-post recall '{"bank":"other","query":"lantern","limit":1}' | jq -e '.results[0].results==[]'
+post recall '{"bank":"other","query":"lantern","limit":1}' | jq -e '.outcome=="empty" and .degraded==false and .results[0].results==[]'
 post ask '{"bank":"trial","question":"lantern","sufficiency":false}' | jq -e --arg id "$id" '
     .status=="ok" and .answer=="Copper [1]" and .retried==false and .citations[0].document_id==$id and
     .citations[0].snippet=="Copper lantern" and (.rendered|contains("turn:demo:1"))'

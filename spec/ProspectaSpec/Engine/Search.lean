@@ -11,7 +11,6 @@ open LeanJson VbmLlm ProspectaSpec.Lookup
 
 structure Request where
   bank : String
-  fallback : String
   questions : List String
   limit : Nat
   own : String
@@ -72,14 +71,46 @@ def decode (raw : Value) (fallback : String) (answer := false) : Except String R
     | .arr items => some (pgArray (items.filterMap str?))
     | _ => none
   let scope := get v "scope"
-  return ⟨bank, fallback, qs.filterMap str?, limit, (str? (get v "own")).getD "",
+  return ⟨bank, qs.filterMap str?, limit, (str? (get v "own")).getD "",
     str? (get v "date_from"), str? (get v "date_to"), excluded,
     get v "include_superseded" == .bool true, if isNull scope then none else some (jsonText scope),
     get v "explain" == .bool true, answer, str? (get raw "reranker_model"), gate, threshold,
     str? (get raw "decision_model"), depth, .null, #[], none, false⟩
 
-def finish (r : Reply) : Program :=
-  query "ROLLBACK" [] "failed to close lookup" fun _ => .done r
+inductive Refusal where
+  | unavailable | withheld | unknownBank | denied
+
+def refusal (why : Refusal) (message : String) : Program :=
+  let (status, code) := match why with
+    | .unavailable => (503, "unavailable")
+    | .withheld => (503, "withheld")
+    | .unknownBank => (404, "unknown_bank")
+    | .denied => (403, "withheld")
+  .structured status (jsonText (.obj [("error",.str message),("outcome",.str code),("degraded",.bool true)]))
+
+def close (next : Program) : Program :=
+  .sql "ROLLBACK" [] fun receipt =>
+    if receipt.any (fun r => r.tag == "ROLLBACK" && r.rows.isEmpty) then next
+    else refusal .unavailable "failed to close lookup"
+
+theorem release_requires_close (next : Program) (receipt : Option Result) (released : Reply)
+    (resume : Option Result → Program) (step : close next = .sql "ROLLBACK" [] resume)
+    (h : resume receipt = .done released) : receipt = some ⟨"ROLLBACK", #[]⟩ := by
+  simp [close] at step
+  subst resume
+  obtain _ | ⟨tag, rows⟩ := receipt
+  · contradiction
+  simp only at h
+  split at h <;> simp_all [refusal]
+
+def finish (r : Reply) : Program := close (.done r)
+
+def stop (why : Refusal) (message : String) : Program := close (refusal why message)
+
+def beginRead (next : Unit → Program) : Program :=
+  .sql "BEGIN" [] fun receipt =>
+    if receipt.any (fun r => r.tag == "BEGIN" && r.rows.isEmpty) then next ()
+    else refusal .unavailable "failed to begin lookup"
 
 def bankSql := "SELECT bank_id, embedding_dim, COALESCE(profile, 'task_domain'), COALESCE(profile_config::text, '{}'), COALESCE(recall_config::text, '{}') FROM banks WHERE bank_id = $1 FOR SHARE"
 
@@ -98,19 +129,18 @@ def witness (row : Row) : Value :=
 def recheckWith (r : Request) (rows : Array Row) (stale : Program) (next : Unit → Program) : Program :=
   let args : List Cell := [r.bank, jsonText (.arr (rows.toList.map witness)), r.lo, r.hi, r.excluded,
     toString r.superseded, r.scope]
-  .sql recheckSql args fun result => match result.map (·.rows) with
+  .sql recheckSql args fun result => match selectRows result with
     | some #[#[some n]] => if n.toNat? == some rows.size then next () else stale
     | _ => stale
 
 def recheck (r : Request) (rows : Array Row) : (Unit → Program) → Program :=
-  recheckWith r rows (finish (failure "evidence changed during retrieval" 503))
+  recheckWith r rows (stop .withheld "evidence changed during retrieval")
 
 def guarded (r : Request) (rows : Array Row) : Remote := fun service payload timeout resume =>
-  query "ROLLBACK" [] "failed to close retrieval" fun _ =>
-    .post service payload timeout fun response =>
-      query "BEGIN" [] "failed to recheck evidence" fun _ =>
+  close <| .post service payload timeout fun response =>
+      beginRead fun _ =>
         .sql bankSql [r.bank] fun info =>
-          if info.map (·.rows) != some r.authorization then finish (failure "bank policy changed" 503) else
+          if selectRows info != some r.authorization then stop .withheld "bank policy changed" else
           recheck r rows fun _ => resume response
 
 def search (r : Request) (q : String) (window : Bool) (dim : Nat) (vector : Cell)
@@ -122,24 +152,28 @@ def search (r : Request) (q : String) (window : Bool) (dim : Nat) (vector : Cell
     | some terms => if window then (Postgres.render plan, params) else
         (Postgres.renderWithExact plan (if vector.isSome then "$10" else "$9"), params ++ [some terms])
     | none => (Postgres.render plan, params)
-  let run := query sql params "lookup query failed" (fun rows => next rows.rows) finish
+  let run := Program.sql sql params fun receipt => match selectRows receipt with
+    | some rows => next rows
+    | none => stop .unavailable "lookup query failed"
   if vector.isNone then run else
-    query "SET LOCAL hnsw.iterative_scan = relaxed_order" [] "failed to configure search" (fun _ =>
-      query "SET LOCAL hnsw.ef_search = 100" [] "failed to configure search" (fun _ => run) finish) finish
+    let configure := fun sql next => Program.sql sql [] fun receipt =>
+      if receipt.isSome then next else stop .unavailable "failed to configure search"
+    configure "SET LOCAL hnsw.iterative_scan = relaxed_order" (configure "SET LOCAL hnsw.ef_search = 100" run)
 
 def classifySql := "SELECT numnode(websearch_to_tsquery('english', $1)) = 0, numnode(websearch_to_tsquery('simple', $2)) = 0"
 
-def askOne (r : Request) (dim : Nat) (q : String) (next : Array Row → Bool → Program) : Program :=
+def askOne (r : Request) (dim : Nat) (q : String) (next : Mode → Array Row → Bool → Program) : Program :=
   let sql := if r.exact.isSome then classifySql ++ ", numnode(websearch_to_tsquery('simple', $3)) = 0" else classifySql
   let args : List Cell := [some q, some q] ++ (if r.exact.isSome then [r.exact] else [])
-  query sql args "failed to classify stage1 query" (fun result => Id.run do
-    let #[row] := result.rows | return finish (failure "invalid query classification")
+  .sql sql args fun result => Id.run do
+    let some #[row] := selectRows result | return stop .unavailable "invalid query classification"
     unless row.size == args.length && row.all (fun x => x == some "t" || x == some "f") do
-      return finish (failure "invalid query classification")
+      return stop .unavailable "invalid query classification"
     -- db/queries.py:_stage1_mode: exact terms can carry searchable words even
     -- when the natural-language query itself is a stop word or punctuation.
     let mode := if row[2]?.join == some "f" then Mode.text else
       classify (row[0]?.join == some "t") (row[1]?.join == some "t") (r.lo.isSome || r.hi.isSome)
+    let next := next mode
     match mode with
     | .skip => return next #[] false
     | .window => return search r q true dim none (fun v => next v false)
@@ -148,12 +182,11 @@ def askOne (r : Request) (dim : Nat) (q : String) (next : Array Row → Bool →
         let vector := vectors.bind List.head?
         search r q false dim vector (fun v => next v vector.isNone)
       if !r.automatic then return .embed [q] dim resume
-      return query "ROLLBACK" [] "failed to close classification" fun _ =>
-        .embed [q] dim fun vectors =>
-          query "BEGIN" [] "failed to reopen search" fun _ =>
+      return close <| .embed [q] dim fun vectors =>
+          beginRead fun _ =>
             .sql bankSql [r.bank] fun info =>
-              if info.map (·.rows) == some r.authorization then resume vectors
-              else finish (failure "bank policy changed" 503)) finish
+              if selectRows info == some r.authorization then resume vectors
+              else stop .withheld "bank policy changed"
 
 structure Selection where
   hits : List Hit
@@ -165,23 +198,26 @@ structure Selection where
     paired evaluation. Apply the caller's display limit only after ranking. -/
 def rank (r : Request) (q : String) (rows : Array Row) (failed : Bool)
     (next : List Hit → Selection → Program) : Program := Id.run do
-  let some hits := FFI.Lookup.hits rows | return finish (failure "invalid retrieval result")
+  let some hits := FFI.Lookup.hits rows | return stop .unavailable "invalid retrieval result"
   if r.limit == 0 then return next hits ⟨hits, rows, none, failed⟩
   let initial := distinctFrom [] hits
   return Rerank.run (guarded r rows) r.config r.model r.depth q initial fun ranked fallback =>
     next initial ⟨ranked, rows, fallback, failed⟩
 
+def retrieveWithMode (r : Request) (dim : Nat) (q : String) (next : Mode → Selection → Program) : Program :=
+  askOne r dim q fun mode rows failed => rank r q rows failed fun _ s =>
+    next mode (if r.limit == 0 then s else {s with hits := s.hits.take r.limit})
+
 def retrieve (r : Request) (dim : Nat) (q : String) (next : Selection → Program) : Program :=
-  askOne r dim q fun rows failed => rank r q rows failed fun _ s =>
-    next (if r.limit == 0 then s else {s with hits := s.hits.take r.limit})
+  retrieveWithMode r dim q (fun _ => next)
 
 def trace (s : Selection) : List (String × Value) :=
   match s.fallback with
   | none => []
   | some reason => [("fallback_reason", .str reason.code)]
 
-def question (r : Request) (q : String) (s : Selection) : Value :=
-  match FFI.Lookup.question q s.hits s.hits.length r.explain with
+def question (r : Request) (q : String) (s : Selection) (ran := true) : Value :=
+  match FFI.Lookup.question q s.hits s.hits.length r.explain ran with
   | .obj fields => .obj (fields ++ trace s)
   | other => other
 
@@ -233,60 +269,107 @@ def respondAnswer (r : Request) (dim : Nat) (q : String) (s : Selection)
       recheck wider joined.rows fun _ =>
         judge wider joined fun finalVerdict => answer wider q joined finalVerdict true next
 
-def results (r : Request) (values : Array Value) (degraded : Bool) : Program :=
-  let base := if r.limit == 0 then values[0]?.getD .null else .obj [("results", .arr values.toList)]
-  let output := match base with
-    | .obj fields => if degraded then Value.obj (fields ++ [("degraded", .bool true),
-        ("reason", .str Answer.Failure.semantic.code)]) else base
-    | _ => base
-  finish ⟨200, jsonText output⟩
+inductive Outcome where
+  | skipped | empty | evidence | incomplete | partialEvidence
+  deriving DecidableEq
 
-def questions (r : Request) (dim : Option Nat) : List String → Array Value → Bool → List (Array Row) → Program
-  | [], acc, degraded, prior =>
+def Outcome.code : Outcome → String
+  | .skipped => "skipped"
+  | .empty => "empty"
+  | .evidence => "evidence"
+  | .incomplete => "incomplete"
+  | .partialEvidence => "partial"
+
+/-- Quality of the selected evidence (after ranking), not of the raw pool.
+    Keep embedding loss separate from loss of reranking. A date window can
+    complete successfully without either provider. -/
+structure Report where
+  searched : Bool := false
+  found : Bool := false
+  semanticMissing : Bool := false
+  rerank : Option Rerank.Fallback := none
+
+def Report.add (a : Report) (mode : Mode) (s : Selection) : Report :=
+  ⟨a.searched || mode != .skip, a.found || !s.hits.isEmpty,
+    a.semanticMissing || s.degraded, a.rerank.or s.fallback⟩
+
+def Report.degraded (a : Report) := a.semanticMissing || a.rerank.isSome
+
+def Report.outcome (a : Report) : Outcome :=
+  if a.degraded then (if a.found then .partialEvidence else .incomplete)
+  else if a.found then .evidence else if a.searched then .empty else .skipped
+
+theorem clean_empty_iff (a : Report) : a.outcome = .empty ↔
+    a.searched = true ∧ a.found = false ∧ a.semanticMissing = false ∧ a.rerank = none := by
+  obtain ⟨searched,found,missing,ranker⟩ := a
+  cases searched <;> cases found <;> cases missing <;> cases ranker <;> simp [Report.outcome, Report.degraded]
+
+theorem degradation_survives (a : Report) (mode : Mode) (s : Selection) :
+    (a.add mode s).degraded = (a.degraded || s.degraded || s.fallback.isSome) := by
+  simp [Report.add, Report.degraded, Bool.or_assoc, Bool.or_left_comm, Bool.or_comm]
+
+def Report.reasons (a : Report) : List String :=
+  (if a.semanticMissing then [Answer.Failure.semantic.code] else []) ++ a.rerank.toList.map (·.code)
+
+def Report.fields (a : Report) : List (String × Value) :=
+  [("outcome",.str a.outcome.code),("degraded",.bool a.degraded),
+    ("semantic_degraded",.bool a.semanticMissing)] ++ match a.reasons with
+    | [] => []
+    | first :: _ => [("reason",.str first)]
+
+def group (r : Request) (q : String) (mode : Mode) (s : Selection) : Value :=
+  let report := Report.add {} mode s
+  if r.limit == 0 then FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits report.reasons else
+  let name := match mode with | .skip => "skip" | .window => "window" | .text => "text"
+  match question r q s (mode != .skip) with
+  | .obj fields => .obj ([("mode",.str name)] ++ report.fields ++ fields)
+  | other => other
+
+def results (r : Request) (values : Array Value) (report : Report) : Program :=
+  let base := if r.limit == 0 then values[0]?.getD .null else .obj [("results", .arr values.toList)]
+  match base with
+  | .obj fields => finish ⟨200,jsonText (.obj (report.fields ++ fields))⟩
+  | _ => stop .unavailable "invalid search response"
+
+def questions (r : Request) (dim : Nat) : List String → Array Value → Report → List (Array Row) → Program
+  | [], acc, report, prior =>
     -- A provider call for a later question can invalidate an earlier answer.
-    prior.foldr (fun rows rest => recheck r rows (fun _ => rest)) (results r acc degraded)
-  | q :: qs, acc, degraded, prior =>
-    let serve := fun (s : Selection) =>
+    prior.foldr (fun rows rest => recheck r rows (fun _ => rest)) (results r acc report)
+  | q :: qs, acc, report, prior =>
+    retrieveWithMode r dim q fun mode s =>
       -- `decode` requires exactly one question for ask. Never serialize an
       -- answer for a malformed batch or bypass revalidation of earlier rows.
       if r.answer then
         if !qs.isEmpty || !acc.isEmpty || !prior.isEmpty then finish (failure "ask requires one question" 400)
-        else respondAnswer r (dim.getD 0) q s fun a => finish ⟨200, jsonText (a.wire r q)⟩
+        else respondAnswer r dim q s fun a => finish ⟨200, jsonText (a.wire r q)⟩
       else
-        let v := if r.limit == 0 then FFI.Lookup.task q r.own (r.lo.getD "") (r.hi.getD "") s.hits
-          else question r q s
         let earlier := if qs.isEmpty || s.rows.isEmpty then prior else s.rows :: prior
-        questions r dim qs (acc.push v) (degraded || s.degraded) earlier
-    match dim with
-    | none => serve ⟨[], #[], none, false⟩
-    | some width => retrieve r width q serve
+        questions r dim qs (acc.push (group r q mode s)) (report.add mode s) earlier
 
 /-- No provider or evidence query before authorization. Recheck the bank after
     provider calls that temporarily release the shared lock. -/
-def standard (r : Request) (dim : Nat) := questions r (some dim) r.questions #[] false []
+def standard (r : Request) (dim : Nat) := questions r dim r.questions #[] {} []
 
 def authorize (r : Request) (profile config : String) (dim : Nat)
     (next : Request → Nat → Program := standard) : Program :=
   if FFI.ProfilePolicy.recallAllowed profile config then next r dim
   else
     let reason := if profile == "staging" then "" else " (recall_allowed=false)"
-    finish (failure s!"{profile} bank cannot be queried for recall{reason}: {r.bank}" 403)
+    stop .denied s!"{profile} bank cannot be queried for recall{reason}: {r.bank}"
 
-def withBank (r : Request) (strict : Bool) (next : Request → Nat → Program) : Program :=
-  query "BEGIN" [] "failed to begin lookup" fun _ =>
+def withBank (r : Request) (next : Request → Nat → Program) : Program :=
+  beginRead fun _ =>
   .sql bankSql [r.bank] fun result => Id.run do
-    let unavailable := finish (failure "bank configuration unavailable" 503)
-    let some info := result | return unavailable
-    if info.rows.isEmpty then
-      if strict || r.bank != r.fallback then return finish (Banks.missing r.bank)
-      return questions r none r.questions #[] false []
-    let #[#[some bank, some raw, some profile, some config, some stored]] := info.rows | return unavailable
+    let unavailable := stop .unavailable "bank configuration unavailable"
+    let some rows := selectRows result | return unavailable
+    if rows.isEmpty then return stop .unknownBank (Banks.missing r.bank).body
+    let #[#[some bank, some raw, some profile, some config, some stored]] := rows | return unavailable
     let some dim := raw.toNat? | return unavailable
     if bank != r.bank || dim == 0 || dim > 2147483647 then return unavailable
     let .ok cfg := Compat.Json.parse stored | return unavailable
-    return authorize {r with config := cfg, authorization := info.rows} profile config dim next
+    return authorize {r with config := cfg, authorization := rows} profile config dim next
 
-def run (r : Request) : Program := withBank r false standard
+def run (r : Request) : Program := withBank r standard
 
 end
 end ProspectaSpec.Engine.Search
