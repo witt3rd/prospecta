@@ -124,6 +124,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Keep memory current as source material changes · 1A, 1B
 
+[Compatibility check: source spans](docs/p23-story-traces.md#source-spans). A replacement must preserve the cited substring, not just the chunk count.
+
 **Lead: Prospecta.** The source owner supplies stable identities, revisions, audience changes and deletion facts. Prospecta owns safe synchronization and coverage. A source-specific feed owns its checkpoint, not its own indexing or deduplication engine.
 
 | Beneficiary story | Done when | Acceptance and evidence |
@@ -144,6 +146,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 2B. Honest evidence: attributable claims / claims returned; false clean misses / injected retrieval failures | Quotation checks and typed outcomes exist. Semantic support and consumer handling are not established. | Every returned claim has an accessible source passage. Zero unsupported claims on the independently reviewed acceptance panel and zero outages reported to a caller as absence. Score unsupported, qualified, abstained and unavailable separately. |
 
 ### Epic: Find and substantiate an answer · 2A, 2B
+
+[Ranking comparison](docs/p23-story-traces.md#ranking). Check which evidence survives the cut before comparing retrieval cost or quality.
 
 **Lead: Prospecta.** Rank and cite authorized evidence once for all clients. The reader judges its meaning. Portable ranking or text primitives belong in VBM when they preserve the same semantics; the choice of memory ranking policy stays here.
 
@@ -177,6 +181,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 3B. Continuity: interrupted sessions successfully resumed with authorized evidence / agreed scenarios | Epoch reads and A/C probes exist; end-to-end adoption and episodic-to-semantic lineage unknown. | Each approved scenario recovers the right session, qualifications and passage or the correct refusal. No inherited summary represented as firsthand evidence. No story changes without its author’s decision. |
 
 ### Epic: Recover and revise an authored account · 3A, 3B
+
+[Revision identity](docs/p23-story-traces.md#revision-identity) and [search visibility](docs/p23-story-traces.md#search-visibility) need separate observations: a matching digest does not establish publication.
 
 **Lead: Prospecta.** Preserve versions and protect competing edits. Lung supplies authorized context and write tools. The agent, not the store or scheduler, owns the decision to change its account.
 
@@ -298,6 +304,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 **Not required:** Live migration, rewriting historical formats, automated rollback infrastructure or silently changing provider, model or dimension. [Trace](docs/product-reconciliation.md#migration-and-recovery)
 
 ### Epic: Run and verify the same engine independently of its clients · 5D
+
+[JSON ownership](docs/p23-story-traces.md#json-ownership) and [client independence](docs/p23-story-traces.md#client-independence) identify what to trace before deleting an adapter or retiring a test. These are source findings, not passing journeys.
 
 **Lead: Prospecta.** Own the runnable distribution and evidence for its claims. VBM owns reusable implementations and their local guarantees; Prospecta still has to demonstrate correct composition and actual use. Independent review cannot be replaced by a library pin.
 
