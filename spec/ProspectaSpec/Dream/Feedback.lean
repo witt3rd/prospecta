@@ -18,6 +18,17 @@ def Signal.parse : String → Option Signal
   | "superseded" => some .superseded
   | _ => none
 
+def Signal.code : Signal → String
+  | .considered => "considered"
+  | .recalled => "recalled"
+  | .used => "used"
+  | .harmful => "harmful"
+  | .verified => "verified"
+  | .unverified => "unverified"
+  | .superseded => "superseded"
+
+theorem signal_round_trip (s : Signal) : Signal.parse s.code = some s := by cases s <;> rfl
+
 structure Delta where
   considered : Nat := 0
   recalled : Nat := 0

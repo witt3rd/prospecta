@@ -109,6 +109,13 @@ exactly-full final pages, exhaustion and missing heads, then moves a middle revi
 without changing the row count. It checks both direct and HTTP refusals at an intact tail page
 and beyond the end. These are structural checks, not an audit of the historical contents.
 
+`tests/LedgerContract.lean` injects wrong-bank, wrong-document, signal, timestamp and commit
+faults into feedback continuations. It distinguishes a healthy zero from tracked notes without
+review candidates and rejects partial candidates or inconsistent totals. `tests/native_files.sh`
+uses PostgreSQL triggers in a disposable bank to suppress each insert separately and reject a
+deferred commit, checking both tables after each attempt. The signal proofs in `Dream/Feedback.lean`
+cover the deltas passed to SQL, not the full behavior of triggers, provider data or durable storage.
+
 `tests/RetainContract.lean` injects malformed lock, lookup, mutation, vector and commit receipts
 into the compiled application's Lean continuations. `tests/native_archive_dream.sh` exercises
 creation, ordered replay, duplicate-source refusal, metadata refresh, content replacement,

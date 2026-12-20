@@ -195,8 +195,8 @@ post feedback "{\"bank\":\"inbox\",\"document_id\":\"$key\",\"signal\":\"verifie
 late=$(post retain '{"bank":"inbox","source":"zzz","content":"Expired guidance"}' | jq -er .document_id)
 sql "UPDATE memory_items SET embedding='[0,0,1]' WHERE document_id='$late'" >/dev/null
 post feedback "{\"bank\":\"inbox\",\"document_id\":\"$late\",\"signal\":\"harmful\"}" >/dev/null
-get 'accounting?bank=inbox&limit=1' | jq -e '.accounting.notes_tracked==2' >/dev/null
-get 'accounting?bank=target' | jq -e '.accounting.notes_tracked==0' >/dev/null
+get 'accounting?bank=inbox&limit=1' | jq -e '.outcome=="tracked" and .accounting.notes_tracked==2 and (.accounting.review_candidates|length)==1' >/dev/null
+get 'accounting?bank=target' | jq -e '.outcome=="empty" and .accounting.notes_tracked==0' >/dev/null
 get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
 before=$(state)
 calls=$(wc -l <"$work/routes")

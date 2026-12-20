@@ -1,6 +1,7 @@
 module
 public import ProspectaSpec.FFI.NativeJson
-import ProspectaSpec.Dream.FeedbackSql
+public import ProspectaSpec.Dream.FeedbackSql
+public import LeanJson.Compat
 import ProspectaSpec.SourceContract.Types
 import ProspectaSpec.FiltersIgnore.Types
 import VbmLlm.OpenAI.Request
@@ -43,14 +44,14 @@ public def request (body : View) (fallback : String) : View :=
   | .error msg => reject msg
   | .ok obj => (project 129 obj).getD (reject "invalid feedback request")
 
+public def encodeDelta (signal : Signal) : String :=
+  let d := effect signal
+  render (.arr [number d.considered, number d.recalled, number d.used, number d.harmful,
+    (d.status.map Value.str).getD .null])
+
 @[export prospecta_lean_feedback_delta]
 public def delta (signal : String) : String :=
-  match Signal.parse signal with
-  | none => "null"
-  | some s =>
-    let d := effect s
-    render (.arr [number d.considered, number d.recalled, number d.used, number d.harmful,
-      (d.status.map Value.str).getD .null])
+  (Signal.parse signal).elim "null" encodeDelta
 
 @[export prospecta_lean_review_reasons]
 public def review (r u h status : String) : String :=
@@ -58,40 +59,82 @@ public def review (r u h status : String) : String :=
   | some a, some b, some c => render (.arr ((reasons a b c status).map Value.str))
   | _, _, _ => "null"
 
-private abbrev Row := Array (Option String)
-private def count (s : Option String) : Option Value := do return number (← (← s).toNat?)
-private def opt (s : Option String) := (s.map Value.str).getD .null
+open LeanJson.Compat (Json)
+public abbrev Row := Array (Option String)
+private def count (s : Option String) : Option Nat := s.bind String.toNat?
+private def num (n : Nat) := Json.num ⟨n,0⟩
+private def opt (s : Option String) := (s.map Json.str).getD .null
 
-private def counters (r : Row) (base : Nat) : Option (List (String × Value)) := do
-  return [("considered", ← count r[base]!), ("recalled", ← count r[base+1]!),
-    ("used", ← count r[base+2]!), ("harmful", ← count r[base+3]!)]
+private def counters (r : Row) (base : Nat) : Option (List (String × Json)) := do
+  return [("considered", num (← count r[base]!)), ("recalled", num (← count r[base+1]!)),
+    ("used", num (← count r[base+2]!)), ("harmful", num (← count r[base+3]!))]
 
-private def note (r : Row) (base : Nat) : Option (List (String × Value)) := do
+private def note (r : Row) (base : Nat) : Option (List (String × Json)) := do
+  let status ← r[base+4]!
+  guard ((effect (← Signal.parse status)).status == some status)
   return [("bank_id", .str (← r[0]!)), ("document_id", .str (← r[1]!))] ++ (← counters r base) ++
-    [("verification_status", .str (← r[base+4]!)), ("last_feedback_at", opt r[base+5]!)]
+    [("verification_status", .str status), ("last_feedback_at", opt r[base+5]!)]
 
-private def envelope (result : Option (List (String × Value))) : String :=
+private def envelope (result : Option Json) : String :=
   match result with
   | none => ""
-  | some fields => render (.obj [("status", .str "ok"), ("accounting", .obj fields)])
+  | some obj => (Json.mkObj [("status", .str "ok"), ("accounting", obj)]).compress
+
+public def event (row : Row) : Option Json := do
+  guard (row.size == 10)
+  let id ← count row[8]!
+  guard (id > 0 && row[9]!.isSome && row[7]! == row[9]!)
+  return Json.mkObj ([("feedback_id", num id), ("feedback_at", opt row[9]!)] ++ (← note row 2))
 
 @[export prospecta_lean_feedback_reply]
-public def reply (row : Array (Option String)) : String := envelope do
-  return [("feedback_id", ← count row[8]!), ("feedback_at", opt row[9]!)] ++ (← note row 2)
+public def reply (row : Array (Option String)) : String := envelope (event row)
 
-private def candidate (r : Row) : Option Value := do
-  let why := reasons (← (← r[4]!).toNat?) (← (← r[5]!).toNat?) (← (← r[6]!).toNat?) (← r[7]!)
-  return .obj ((← note r 3) ++ [("source", opt r[2]!), ("reasons", .arr (why.map Value.str))])
+private def candidate (r : Row) : Option Json := do
+  let why := reasons (← count r[4]!) (← count r[5]!) (← count r[6]!) (← r[7]!)
+  guard (!why.isEmpty)
+  return Json.mkObj ((← note r 3) ++ [("source", opt r[2]!), ("reasons", .arr (why.map Json.str).toArray)])
 
 @[export prospecta_lean_feedback_sql]
 public def sql (summary : Bool) : String := if summary then summarySql else writeSql
 
+public structure Report where
+  tracked : Nat
+  body : Json
+
+/-- One snapshot, repeated totals and either complete candidates or one
+    all-NULL right side. A partial row cannot become an empty report. -/
+public def report (scope : Option String) (rows : Array Row) : Option Report := do
+  let some first := rows[0]? | none
+  let totals := first.take 9
+  let #[tracked,considered,recalled,used,harmful,u,v,h,s] ← totals.mapM count | none
+  guard (u + v + h + s == tracked)
+  if tracked == 0 then guard (considered + recalled + used + harmful == 0)
+  let mut entries := #[]
+  let mut seen := []
+  let mut remaining := #[considered,recalled,used,harmful]
+  for row in rows do
+    guard (row.size == 18 && row.take 9 == totals)
+    let r := row.extract 9 18
+    if r.all Option.isNone then
+      guard (rows.size == 1)
+    else
+      let bank ← r[0]!
+      let id ← r[1]!
+      guard (scope.all (· == bank) && SourceContract.isValidBankId bank && uuid id == some id)
+      guard (!seen.contains id)
+      seen := id :: seen
+      for i in [:4] do
+        let n ← count r[i+3]!
+        guard (n ≤ remaining[i]!)
+        remaining := remaining.set! i (remaining[i]! - n)
+      entries := entries.push (← candidate r)
+  guard (entries.size ≤ tracked)
+  let byStatus := Json.mkObj [("unverified", num u), ("verified", num v),
+    ("harmful", num h), ("superseded", num s)]
+  return ⟨tracked, Json.mkObj ([("notes_tracked", num tracked)] ++ (← counters totals 1) ++
+    [("by_status", byStatus), ("review_candidates", .arr entries)])⟩
+
 @[export prospecta_lean_accounting_reply]
-public def summary (rows : Array (Array (Option String))) : String := envelope do
-  let some totals := rows[0]? | none
-  let entries := rows.toList.filterMap fun r => if r[9]!.isSome then some (r.extract 9 18) else none
-  let byStatus := Value.obj [("unverified", ← count totals[5]!), ("verified", ← count totals[6]!),
-    ("harmful", ← count totals[7]!), ("superseded", ← count totals[8]!)]
-  return [("notes_tracked", ← count totals[0]!)] ++ (← counters totals 1) ++
-    [("by_status", byStatus), ("review_candidates", .arr (← entries.mapM candidate))]
+public def summary (rows : Array (Array (Option String))) : String :=
+  envelope ((report none rows).map (·.body))
 end ProspectaSpec.FFI.Feedback

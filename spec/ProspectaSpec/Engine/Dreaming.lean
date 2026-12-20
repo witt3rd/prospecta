@@ -66,8 +66,10 @@ def record (s : Snapshot) (i : Item) (n : NoteView) (receipt : Option String) (n
   let ctx := match receipt with
     | none => ctx
     | some id => FFI.Dream.withReceipt ctx id
-  Ledger.recordWith s.request.bank n.documentId "superseded" ctx.compress fun reply =>
-    if reply.status == 200 then next else closeTransaction reply
+  Ledger.recordWith s.request.bank n.documentId .superseded ctx.compress fun result =>
+    match result with
+    | .ok _ => next
+    | .error why => .sql "ROLLBACK" [] fun _ => Ledger.refuse why
 
 def applyItem (s : Snapshot) (i : Item) (next : Continue) (ids : List String) : Program :=
   match effects s.request.dry i with

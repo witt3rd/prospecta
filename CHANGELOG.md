@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Feedback verifies bank, document and signal before committing. Accounting now distinguishes
+  zero tracked notes from a nonempty ledger with no review candidates, and refuses inconsistent
+  receipts rather than returning partial totals.
+
 - Compiled retention rejects damaged locked text and unconfirmed transaction receipts.
   `POST /retain` accepts `explain:true` to distinguish metadata refresh from source replacement
   without changing the default success envelope.

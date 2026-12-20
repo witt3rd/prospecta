@@ -40,9 +40,7 @@ def run (bank : String) (bankOnly accounting : Bool) : Program := transaction fu
       let some fields := decode bank bankOnly row | return finish bad
       if !accounting then return finish (ok (.mkObj fields))
       return query (FFI.Feedback.sql true) [scope,"50"] "accounting query failed" (fun result => Id.run do
-        unless result.rows.all (·.size == 18) do return finish bad
-        let .ok envelope := Json.parse (FFI.Feedback.summary result.rows) | return finish bad
-        let .ok totals := envelope.getObjVal? "accounting" | return finish bad
-        return finish (ok (.mkObj (("accounting",totals) :: fields)))) finish) finish) finish
+        let .ok report := Ledger.accounting scope 50 (some result) | return finish bad
+        return finish (ok (.mkObj (("accounting",report.body) :: fields)))) finish) finish) finish
 end
 end ProspectaSpec.Engine.Stats

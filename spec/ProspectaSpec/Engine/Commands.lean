@@ -36,7 +36,7 @@ inductive Command where
   | remove (bank : String) (sources : List String) (onlyFiles : Bool)
   | sources (request : Sources.Request)
   | banks (operation : Banks.Command)
-  | ledger (fallback : String) (operation : Ledger.Command)
+  | ledger (operation : Ledger.Command)
 
 def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command → Program
   | .archive key body false => Archive.read key body cfg.ceiling
@@ -62,7 +62,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | .stepped => .sources fun schema views concurrency =>
       Sources.run request (Configuration.sourceInputs schema views concurrency)
   | .banks operation => Banks.run env operation
-  | .ledger fallback operation => Ledger.run fallback operation
+  | .ledger operation => Ledger.run operation
 
 def validateBank (s : String) : Except String String := do
   if s.isEmpty then throw "bank must be a non-empty string"
@@ -154,8 +154,8 @@ def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Ex
     let (b,source) ← documentAddress body bank
     return .builder (DocIndex.status b source)
   | .source action => return .sources (← Sources.decode (some action) bank body)
-  | .feedback => return .ledger bank (← Ledger.record bank body)
-  | .accounting => return .ledger bank (← Ledger.summary body)
+  | .feedback => return .ledger (← Ledger.record bank body)
+  | .accounting => return .ledger (← Ledger.summary body)
   | .dream => return .dream bank body
   | .probe => return .probe (← Probe.decode (← Compat.Json.parse (jsonText body)) bank)
   | .putEpoch | .getEpoch =>

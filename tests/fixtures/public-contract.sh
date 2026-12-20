@@ -21,8 +21,8 @@ compare() {
         echo "$op: expected $status, HTTP=$code engine=$(head -1 "$work/raw")" >&2; exit 1
     fi
     tail -n +2 "$work/raw" >"$work/engine"
-    # Structured bank refusals pass through directly. HTTP wraps legacy text errors.
-    if [[ $status == 200 || $op == banks.change ]]; then jq -Se . "$work/engine" >"$work/direct-json"
+    # Structured refusals pass through directly. HTTP wraps legacy text errors.
+    if [[ $status == 200 || $op == banks.change || $op == feedback.record ]]; then jq -Se . "$work/engine" >"$work/direct-json"
     else jq -Rs '{error:rtrimstr("\n")}' "$work/engine" >"$work/direct-json"; fi
     jq -Se . "$work/http" >"$work/http-json"
     diff -u "$work/direct-json" "$work/http-json" || { echo "different $op receipts" >&2; exit 1; }
@@ -43,7 +43,9 @@ compare notes.recall POST:recall '{"bank":"trial","query":"lantern","limit":1}'
 compare notes.ask POST:ask '{"bank":"trial","question":"lantern","sufficiency":false}'
 compare notes.expand POST:expand '{"bank":"trial","prompt":""}'
 compare feedback.record POST:feedback '{"bank":"trial","signal":"used","document_id":"00000000-0000-4000-8000-000000000000"}' 404
+jq -e '.outcome=="not_found" and (has("accounting")|not)' "$work/direct-json" >/dev/null
 compare accounting.summary 'GET:accounting?bank=trial&limit=1' '{"bank":"trial","limit":"1"}'
+jq -e '.outcome=="empty" and .accounting.notes_tracked==0' "$work/direct-json" >/dev/null
 compare dream.run POST:dream '{"bank":"trial","dry_run":true}'
 compare source.index POST:index '{"kind":"note","record_id":"1"}' 409
 compare source.remove POST:remove '{"kind":"note","record_id":"1"}' 409

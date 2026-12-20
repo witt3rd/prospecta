@@ -446,20 +446,30 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
     `Memory.flush_docs_reindex()`.
   - `"none"`: writes only the versioned document and revision without touching `memory_items`.
 
-**Recall feedback and accounting (`POST /feedback`, `GET /accounting`, `Memory`).** `POST /feedback`
-appends one recall/verification feedback event (`"used"`, `"harmful"`, `"verified"`, `"unverified"`,
-`"superseded"`, `"considered"`, or `"recalled"`) for `document_id` in `bank` (default
-`PROSPECTA_BANK`) and updates `note_accounting`, returning `{"status": "ok", "accounting": {...}}`
-(`400` for an invalid UUID, unknown `signal`, or non-object `context`; `404` when the bank or
-document does not exist). `GET /accounting` returns aggregate `note_accounting` totals, `by_status`
-counts, and evidence-gated `review_candidates`, scoped to `?bank=` when given or across all banks
-when omitted, with `?limit=` in `1..500` (default `50`; `400` for a blank or invalid `?bank=` or
-`?limit=`, `404` for an unknown bank). `GET /coverage` likewise preserves blank query values
-(`?bank=`) and returns `400` rather than falling back to defaults. Python callers have the same operations on `Memory`:
-`Memory.record_feedback(document_id, signal, *, bank_id=None, context=None)` and
-`Memory.recall_accounting(bank_id=None, *, review_limit=50, all_banks=False)` (`POST /feedback`
-delegates to `Memory.record_feedback`, and `GET /accounting` delegates to
-`Memory.recall_accounting`).
+**Recall feedback and accounting.** `POST /feedback` appends one event for the requested
+`document_id` in `bank` (default `PROSPECTA_BANK`) and updates `note_accounting` in the same
+statement. `considered`, `recalled` and `used` each increment only their own counter and preserve
+verification status. `harmful` increments its own counter and sets that status. `verified`,
+`unverified` and `superseded` set status without incrementing counters. A superseded note still
+has an identity but is normally excluded from recall. Feedback does not run consolidation.
+
+A successful standalone response contains `status:"ok"`, `outcome:"recorded"`, `signal` and
+`accounting` including the event ID and timestamp. The engine checks attribution and projection
+before commit. A dream's internal feedback stays in the enclosing transaction. Invalid inputs
+return 400. `unknown_bank` and `not_found` (404) distinguish a nonexistent bank from a missing
+document in that bank. An old ID is never redirected to a replacement at the same source.
+`unavailable`, `inconsistent` and `commit_unconfirmed` (500) release no accounting payload.
+**Feedback is additive.** A lost acknowledgment does not prove rollback: reconcile before
+retrying or the signal may be counted twice.
+
+`GET /accounting` returns `notes_tracked`, totals, `by_status` and `review_candidates` within
+`accounting`. `outcome:"empty"` means zero tracked notes, not zero documents. `tracked` can
+have no review candidates. `limit` (1..500, omitted or empty defaults to 50) applies only to
+candidates. Always specify a valid nonempty `bank` for scoped accounting: an omitted or empty
+selector requests **all banks**. Invalid selectors or limits return 400; unknown banks return
+404. An unavailable or inconsistent report is not an empty success. In contrast, `/coverage`
+rejects a blank bank. The separate legacy Python APIs are `Memory.record_feedback` and
+`Memory.recall_accounting`; they are not the server's implementation.
 
 ### Offline dreaming (`POST /dream`)
 

@@ -91,15 +91,32 @@ expect_exit 2 run feedback --local --document-id "$id" --signal used
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 ]]
 [[ $(sql 'SELECT count(*) FROM note_accounting') == 0 ]]
 sql 'ALTER TABLE note_accounting DROP CONSTRAINT reject_projection'
+# A trigger returning NULL silently skips a row. Even though PostgreSQL
+# reports a successful statement, never leave an event without a projection.
+sql 'CREATE FUNCTION skip_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$'
+for table in note_accounting recall_feedback; do
+    sql "CREATE TRIGGER skip_write BEFORE INSERT ON $table FOR EACH ROW EXECUTE FUNCTION skip_row()"
+    expect_exit 2 run feedback --local --document-id "$id" --signal used
+    grep -q inconsistent "$work/out"
+    sql "DROP TRIGGER skip_write ON $table"
+    [[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 && $(sql 'SELECT count(*) FROM note_accounting') == 0 ]]
+done
+sql 'CREATE FUNCTION reject_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION $m$fixture$m$; END $$;
+     CREATE CONSTRAINT TRIGGER defer_event AFTER INSERT ON recall_feedback DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_event()'
+expect_exit 2 run feedback --local --document-id "$id" --signal recalled
+grep -q commit_unconfirmed "$work/out"
+[[ $(sql 'SELECT count(*) FROM recall_feedback') == 0 && $(sql 'SELECT count(*) FROM note_accounting') == 0 ]]
+sql 'DROP TRIGGER defer_event ON recall_feedback'
 for signal in considered recalled used verified unverified superseded harmful; do
     run feedback --local --document-id "$id" --signal "$signal" --context '{"reason":"fixture"}' --json |
-        jq -e --arg id "$id" '.status=="ok" and .accounting.document_id==$id'
+        jq -e --arg id "$id" --arg signal "$signal" '.status=="ok" and .outcome=="recorded" and .signal==$signal and .accounting.document_id==$id'
 done
 [[ $(sql "SELECT count(*) FROM recall_feedback WHERE context->>'reason'='fixture'") == 7 ]]
 run stats --local --json | jq -e '.counters.banks==2 and (.counters|length)==6 and (has("accounting")|not)'
 documents=$(sql "SELECT count(*) FROM documents WHERE bank_id='trial'")
 run stats --local --accounting --bank-only --json | jq -e --argjson docs "$documents" '.bank=="trial" and .bank_only and .profile=="task_domain" and
     .counters.banks==1 and .counters.documents==$docs and .counters.memory_items==1 and .accounting.notes_tracked==1 and
+    [.accounting.considered,.accounting.recalled,.accounting.used,.accounting.harmful]==[1,1,1,1] and
     .accounting.review_candidates[0].reasons==["harmful_feedback"]'
 run --bank other stats --local --bank-only --accounting --json | jq -e '.counters.documents==0 and .accounting.notes_tracked==0 and .profile=="staging"'
 run --bank other stats --local --accounting --json | jq -e '.accounting.notes_tracked==1 and .bank_only==false'

@@ -7,9 +7,11 @@ namespace ProspectaSpec.Dream.Feedback
 /-- $1 bank, $2 document, $3 signal, $4 context, $5 Lean counter deltas.
     The event and its projection share one statement. No matching document in
     the requested bank means neither insert runs. -/
-def writeSql := r#"WITH event AS (
+def writeSql := r#"WITH target AS (
+  SELECT bank_id,id FROM documents WHERE bank_id=$1 AND id=$2::uuid
+), event AS (
   INSERT INTO recall_feedback (bank_id, document_id, signal, context)
-  SELECT bank_id, id, $3, $4::jsonb FROM documents WHERE bank_id=$1 AND id=$2::uuid
+  SELECT bank_id,id,$3,$4::jsonb FROM target
   RETURNING bank_id, document_id, id, created_at
 ), projected AS (
   INSERT INTO note_accounting (bank_id, document_id, considered, recalled, used, harmful,
@@ -29,7 +31,8 @@ def writeSql := r#"WITH event AS (
 SELECT p.bank_id, p.document_id::text, p.considered, p.recalled, p.used, p.harmful,
        p.verification_status, to_char(p.last_feedback_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"'),
        e.id, to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')
-FROM projected p JOIN event e USING (bank_id, document_id)"#
+FROM target t LEFT JOIN event e ON e.bank_id=t.bank_id AND e.document_id=t.id
+  LEFT JOIN projected p ON p.bank_id=e.bank_id AND p.document_id=e.document_id"#
 
 /-- A single snapshot for summary and review list. The LEFT JOIN retains totals
     even when nothing needs review. Null $1 requests all banks. -/
@@ -41,6 +44,7 @@ def summarySql := r#"WITH totals AS (
     count(*) FILTER (WHERE verification_status='harmful'),
     count(*) FILTER (WHERE verification_status='superseded')
   FROM note_accounting WHERE ($1::text IS NULL OR bank_id=$1)
+  HAVING $1::text IS NULL OR EXISTS (SELECT FROM banks b WHERE b.bank_id=$1)
 ), candidates AS (
   SELECT na.bank_id, na.document_id, d.source, na.considered, na.recalled, na.used,
     na.harmful, na.verification_status,

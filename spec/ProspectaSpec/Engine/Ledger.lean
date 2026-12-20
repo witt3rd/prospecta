@@ -5,11 +5,12 @@ public import ProspectaSpec.SourceContract.Types
 public import VbmLlm.Wire
 
 namespace ProspectaSpec.Engine.Ledger
-open LeanJson VbmLlm
+open LeanJson VbmLlm Dream.Feedback
+open LeanJson.Compat (Json)
 @[expose] public section
 
 inductive Command where
-  | record (bank id signal context : String)
+  | record (bank id : String) (signal : Signal) (context : String)
   | summary (bank : Option String) (limit : Nat)
 
 def record (fallback : String) (body : Value) : Except String Command := do
@@ -17,7 +18,7 @@ def record (fallback : String) (body : Value) : Except String Command := do
   let v ← FFI.Feedback.normalize body fallback
   let some bank := str? (get v "bank") | throw "invalid bank_id"
   let some id := str? (get v "document_id") | throw "invalid document_id"
-  let some signal := str? (get v "signal") | throw "invalid signal"
+  let some signal := (str? (get v "signal")).bind Signal.parse | throw "invalid signal"
   return .record bank id signal (String.fromUTF8! (printBytes (get v "context")))
 
 /-- GET /accounting?bank=&limit= at 36cc3ca. Only absent or empty bank
@@ -46,35 +47,90 @@ def summary (v : Value) : Except String Command := do
   unless n > 0 && n ≤ 500 do throw "limit must be an integer 1..500"
   return .summary (← scope (get v "bank")) n
 
-def render (body message : String) : Program :=
-  .done (if body.isEmpty then failure message else ⟨200, body⟩)
+inductive Refusal where
+  | bank | document | unavailable | inconsistent | unconfirmed
 
-def checked (fallback : String) (bank : Option String) (missing : String) (next : Program) : Program :=
+def refuse (why : Refusal) : Program :=
+  let (code,kind,msg) := match why with
+    | .bank => (404,"unknown_bank","no such bank")
+    | .document => (404,"not_found","no such document")
+    | .unavailable => (500,"unavailable","ledger operation unavailable")
+    | .inconsistent => (500,"inconsistent","invalid ledger receipt")
+    | .unconfirmed => (500,"commit_unconfirmed","feedback commit not confirmed")
+  .structured code (Json.mkObj [("error",.str msg),("outcome",.str kind)]).compress
+
+def checked (bank : Option String) (next : Program) : Program :=
   match bank with
   | none => next
-  | some id => if id == fallback then next else
-      query "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" [id]
-        "failed to check bank" fun r => if r.rows.isEmpty then .done (failure missing 404) else next
+  | some id => .sql "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" [id] fun r =>
+    match selectRows r with
+    | some #[] => refuse .bank
+    | some #[#[some _,some _]] => next
+    | _ => refuse .unavailable
 
-def recordWith (bank id signal context : String) (finish : Finish) : Program :=
-  let err := "feedback failed"
-  query (FFI.Feedback.sql false) [bank, id, signal, context, FFI.Feedback.delta signal] err (fun r =>
-    match r.rows with
-    | #[] => finish (failure "no such document" 404)
-    | #[row] =>
-      let body := if row.size == 10 then FFI.Feedback.reply row else ""
-      finish (if body.isEmpty then failure err else ⟨200, body⟩)
-    | _ => finish (failure err)) finish
+/-- The projection must name the exact requested note and reflect at least
+    this signal. Absolute counters can include earlier feedback. -/
+def attributed (bank id : String) (signal : Signal) (row : Row) : Bool :=
+  let d := effect signal
+  let enough := fun (i n : Nat) => (row[i]?.join.bind String.toNat?).any (· ≥ n)
+  row[0]?.join == some bank && row[1]?.join == some id &&
+    enough 2 d.considered && enough 3 d.recalled && enough 4 d.used && enough 5 d.harmful &&
+    d.status.all (fun s => row[6]?.join == some s)
 
-def run (fallback : String) : Command → Program
-  | .record bank id signal context =>
-    checked fallback bank "no such bank" (recordWith bank id signal context .done)
-  | .summary bank limit =>
-    let err := "failed to query accounting summary"
-    checked fallback bank ("no such bank: " ++ bank.getD "") <|
-      query (FFI.Feedback.sql true) [bank, toString limit] err fun r =>
-        if !r.rows.isEmpty && r.rows.all (·.size == 18) then render (FFI.Feedback.summary r.rows) err
-        else .done (failure err)
+theorem attributed_identity (bank id : String) (signal : Signal) (row : Row)
+    (h : attributed bank id signal row = true) :
+    row[0]?.join = some bank ∧ row[1]?.join = some id := by
+  simp [attributed] at h
+  exact h.1.1.1.1.1
+
+def recordWith (bank id : String) (signal : Signal) (context : String)
+    (finish : Except Refusal Json → Program) : Program :=
+  .sql (FFI.Feedback.sql false) [bank,id,signal.code,context,FFI.Feedback.encodeDelta signal] fun receipt =>
+    match selectRows receipt with
+    | none => finish (.error .unavailable)
+    | some #[] => finish (.error .document)
+    | some #[row] =>
+      if attributed bank id signal row then
+        finish ((FFI.Feedback.event row).elim (.error .inconsistent) Except.ok)
+      else finish (.error .inconsistent)
+    | _ => finish (.error .inconsistent)
+
+def publish (signal : Signal) (data : Json) (receipt : Option Result) : Program :=
+  if commitConfirmed receipt then .done (ok (Json.mkObj [("status",.str "ok"),("outcome",.str "recorded"),
+    ("signal",.str signal.code),("accounting",data)])) else refuse .unconfirmed
+
+theorem recorded_requires_commit (s : Signal) (data : Json) (receipt : Option Result) (reply : Reply)
+    (h : publish s data receipt = .done reply) : receipt = some ⟨"COMMIT",#[]⟩ := by
+  unfold publish at h
+  split at h <;> simp_all [refuse, commitConfirmed_iff]
+
+inductive State where
+  | empty | tracked
+  deriving DecidableEq
+
+def state (r : FFI.Feedback.Report) : State := if r.tracked == 0 then .empty else .tracked
+
+theorem empty_iff (r : FFI.Feedback.Report) : state r = .empty ↔ r.tracked = 0 := by
+  simp [state]
+
+def accounting (bank : Cell) (limit : Nat) (receipt : Option Result) : Except Refusal FFI.Feedback.Report := do
+  let some rows := selectRows receipt | throw .unavailable
+  if rows.size > limit then throw .inconsistent
+  let some report := FFI.Feedback.report bank rows | throw .inconsistent
+  return report
+
+def run : Command → Program
+  | .record bank id signal context => checked bank <| beginChecked false fun _ =>
+    recordWith bank id signal context fun result => match result with
+    | .error why => .sql "ROLLBACK" [] fun _ => refuse why
+    | .ok data => .sql "COMMIT" [] (publish signal data)
+  | .summary bank limit => checked bank <|
+    .sql (FFI.Feedback.sql true) [bank,toString limit] fun receipt =>
+      match accounting bank limit receipt with
+      | .error why => refuse why
+      | .ok report =>
+        let name := match state report with | .empty => "empty" | .tracked => "tracked"
+        .done (ok (Json.mkObj [("status",.str "ok"),("outcome",.str name),("accounting",report.body)]))
 
 end
 end ProspectaSpec.Engine.Ledger
