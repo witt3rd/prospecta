@@ -195,10 +195,6 @@ void prospecta_cli_http_client_destroy(prospecta_cli_http_client_t *client) {
     free(client);
 }
 
-const char *prospecta_cli_http_client_base_url(const prospecta_cli_http_client_t *client) {
-    return client != nullptr ? client->base_url : nullptr;
-}
-
 void prospecta_cli_http_response_free(prospecta_cli_http_response_t *res) {
     if (res == nullptr) {
         return;

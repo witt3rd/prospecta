@@ -188,6 +188,18 @@ admin() {
     if [[ $1 == psql ]]; then shift; psql -d "${url%/*}/$db" "$@"; return; fi
     env -i PATH="$PATH" DATABASE_URL="${url%/*}/$db" "$@"
 }
+# Use the same directory reader and transaction as the service, not mock libpq.
+mkdir "$work/catalog"
+printf 'CREATE TABLE markers(n int);\n' >"$work/catalog/99_first.sql"
+printf 'INSERT INTO markers VALUES (1);\n' >"$work/catalog/100_second.sql"
+printf 'INVALID;\n' >"$work/catalog/001_ignore.txt"
+run migrate --migrations-dir "$work/catalog" --json | jq -e '.applied==[99,100]'
+run migrate --migrations-dir "$work/catalog" --json | jq -e '.applied==[] and .skipped==[99,100]'
+[[ $(sql 'SELECT count(*) FROM markers') == 1 ]]
+cp "$work/catalog/100_second.sql" "$work/catalog/0100_duplicate.sql"
+expect_exit 1 run migrate --migrations-dir "$work/catalog" --json
+jq -e '.ok==false' "$work/out" >/dev/null
+[[ $(sql 'SELECT count(*) FROM markers') == 1 ]]
 # Upgrade v19 banks with both empty and manually configured settings. Check
 # the original columns (including timestamps) separately from v21 additions.
 sql 'CREATE DATABASE upgrade'

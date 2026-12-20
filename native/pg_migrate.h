@@ -10,21 +10,6 @@
 extern "C" {
 #endif
 
-/**
- * Advisory-lock key for migration serialization (ASCII "prospec", 7 bytes / 56 bits).
- * Fits safely in a signed Postgres BIGINT; matches prospecta.db.migrate.MIGRATE_LOCK_KEY.
- */
-#define PROSPECTA_MIGRATE_LOCK_KEY INT64_C(0x70726F73706563)
-
-/**
- * Post-commit index-builder advisory keys (taken in ascending order, polled via pg_try_advisory_lock).
- * Matches ProspectaSpec.Engine.Builders.keys.
- */
-#define PROSPECTA_BUILDER_LOCK_0004 (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(1))
-#define PROSPECTA_BUILDER_LOCK_0005 (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(2))
-#define PROSPECTA_BUILDER_LOCK_KW   (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(3))
-#define PROSPECTA_BUILDER_LOCK_ETSV (PROSPECTA_MIGRATE_LOCK_KEY + INT64_C(4))
-
 typedef enum prospecta_pg_migrate_status {
     PROSPECTA_PG_MIGRATE_OK = 0,
     PROSPECTA_PG_MIGRATE_ERR_INVALID_ARG = 1,
@@ -64,14 +49,6 @@ typedef struct prospecta_pg_migrate_result {
 } prospecta_pg_migrate_result_t;
 
 /**
- * Render a migration SQL template by substituting every occurrence of
- * {{EXACT_TSV_EXPRESSION}} with the compiled engine expression.
- * Caller must free() the returned NUL-terminated string. Returns NULL on
- * invalid argument (sql == NULL) or out-of-memory.
- */
-char *prospecta_pg_migrate_render_sql(const char *sql);
-
-/**
  * Discover and sort NNNN_*.sql migration files from `migrations_dir` in ascending
  * numeric version order. On success sets `*out_entries` and `*out_count`.
  * Caller must release with `prospecta_pg_migrate_free_entries()`.
@@ -92,7 +69,6 @@ void prospecta_pg_migrate_free_entries(
 );
 
 /**
- * Apply pending migrations idempotently under pg_advisory_xact_lock(PROSPECTA_MIGRATE_LOCK_KEY).
  * If `config->entries` is non-NULL (and `entry_count > 0`), uses those entries; otherwise
  * discovers NNNN_*.sql files from `config->migrations_dir`.
  * Always initializes `*out_result`; caller must free with `prospecta_pg_migrate_result_free()`.
@@ -105,49 +81,6 @@ prospecta_pg_migrate_status_t prospecta_pg_migrate_report(
 prospecta_pg_migrate_status_t prospecta_pg_migrate_run(
     const prospecta_pg_migrate_config_t *config,
     prospecta_pg_migrate_result_t *out_result
-);
-
-/**
- * Query the highest applied migration version from `prospecta_schema_version`.
- * Sets `*out_has_version = false` and `*out_version = 0` if the table does not exist
- * or has no rows.
- */
-prospecta_pg_migrate_status_t prospecta_pg_migrate_get_version(
-    const char *conninfo,
-    const char *schema,
-    int32_t *out_version,
-    bool *out_has_version
-);
-
-/**
- * Post-commit helper for migration 0004 (batched backfill + kind/HNSW indexes).
- */
-prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0004(
-    PGconn *conn,
-    uint32_t batch_size
-);
-
-/**
- * Post-commit helper for migration 0005 (batched document filter backfill + indexes).
- */
-prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0005(
-    PGconn *conn,
-    uint32_t batch_size
-);
-
-/**
- * Ensure `memory_items_exact_tsv_gin` exists and is valid (rebuilding invalid leftovers).
- */
-prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_exact_tsv_index(
-    PGconn *conn,
-    bool rebuild
-);
-
-/**
- * Ensure per-bank partial GIN lexical indexes exist for every bank in `banks`.
- */
-prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_bank_lexical_indexes(
-    PGconn *conn
 );
 
 /**

@@ -441,28 +441,6 @@ void prospecta_pg_pool_discard(prospecta_pg_pool_t *pool, PGconn *conn) {
     PQfinish(conn);
 }
 
-size_t prospecta_pg_pool_reap_idle(prospecta_pg_pool_t *pool) {
-    if (pool == NULL) {
-        return 0u;
-    }
-    PGconn **stale = malloc((size_t)pool->max_size * sizeof(PGconn *));
-    if (stale == NULL) {
-        return 0u;
-    }
-
-    pthread_mutex_lock(&pool->mu);
-    size_t stale_count = reap_idle_locked(pool, stale);
-    pthread_mutex_unlock(&pool->mu);
-
-    for (size_t i = 0u; i < stale_count; i++) {
-        if (stale[i] != NULL) {
-            PQfinish(stale[i]);
-        }
-    }
-    free(stale);
-    return stale_count;
-}
-
 prospecta_pg_pool_status_t prospecta_pg_pool_stats(
     prospecta_pg_pool_t *pool,
     prospecta_pg_pool_stats_t *out_stats

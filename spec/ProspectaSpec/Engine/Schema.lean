@@ -35,7 +35,7 @@ def probe (s : String) (needVector : Bool) (next : Program) : Program :=
   let denied := refused "configured schema is not writable by this role"
   let table := s!"\"{s}\"._prospecta_write_probe"
   let rollback := fun result => Program.sql "ROLLBACK" [] fun r =>
-    if r.any (·.tag == "ROLLBACK") then result else denied
+    if rollbackConfirmed r then result else denied
   let check := if !needVector then next else
     query "SELECT 1 FROM pg_extension WHERE extname = 'vector'" [] "extension lookup failed" (fun r =>
       if r.rows.isEmpty then refused "vector extension is not installed in this database" else next)

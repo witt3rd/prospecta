@@ -308,8 +308,6 @@ class TestNativePgPool(unittest.TestCase):
         lib.prospecta_pg_pool_discard.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         lib.prospecta_pg_pool_discard.restype = None
 
-        lib.prospecta_pg_pool_reap_idle.argtypes = [ctypes.c_void_p]
-        lib.prospecta_pg_pool_reap_idle.restype = ctypes.c_size_t
 
         lib.prospecta_pg_pool_stats.argtypes = [
             ctypes.c_void_p,

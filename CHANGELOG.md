@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Removed the old C migration render, version and builder entry points, manual idle sweep
+  and CLI URL accessor, plus the unused Python note-file parser and `column_expression` alias.
+  Migrations and imports now use the engine's shared transaction receipt checks.
+
 - Generate 57 string ABI forwarders in the existing Lean export step. The TUI reads native
   retain JSON. Removed the unused Python sliding-window chunker, `stages.parse_json_object`
   and `bank_defaults.retire_block_code`; the Lean-backed paragraph chunker remains.

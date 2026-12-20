@@ -85,7 +85,7 @@ def document (r : Run) (row : Row) : Option Doc := do
 abbrev Continue := Progress → Program
 
 def advance (p : Progress) (chunks : Nat) (next : Continue) (receipt : Option Result) :=
-  if receipt.any (·.tag == "COMMIT") then next {p with copied := p.copied+1, chunks := p.chunks+chunks}
+  if commitConfirmed receipt then next {p with copied := p.copied+1, chunks := p.chunks+chunks}
   else Program.done (failure "document commit not confirmed; rerun migration")
 
 -- A rollback tag can be delivered as a successful libpq command.

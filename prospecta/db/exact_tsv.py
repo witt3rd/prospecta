@@ -51,11 +51,6 @@ def has_index(conn: psycopg.Connection, name: str) -> bool:
     return row is not None
 
 
-def column_expression() -> str:
-    """The SQL the column is generated from: the one word rule, over original_chunk."""
-    return indexed_expression()
-
-
 def has_exact_tsv_index(conn: psycopg.Connection) -> bool:
     """True when a valid exact_tsv index exists in the connection's schema."""
     return has_index(conn, INDEX_NAME)

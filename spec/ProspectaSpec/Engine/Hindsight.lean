@@ -101,7 +101,7 @@ def bindOrigin (t : Target) (raw : String) (next : Report → Program) : Program
     query "SELECT source_key FROM imported_records WHERE bank_id=$1 AND system='hindsight' AND kind='bank'"
       [t.bank] "cannot verify origin" (fun prior =>
         let committed := fun c => Program.sql "COMMIT" [] fun r =>
-          if r.any (·.tag == "COMMIT") then add bankRecord {} 1 c next
+          if commitConfirmed r then add bankRecord {} 1 c next
           else .done (failure "bank binding unconfirmed")
         match prior.rows with
         | #[] => query "INSERT INTO imported_records(bank_id,system,kind,source_key,data)

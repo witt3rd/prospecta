@@ -76,7 +76,7 @@ def save (t : Target) (xs : List Ready) (c : Counts) (next : Resume) (bad : Unit
       .sql insertUnits [t.bank,jsonText (.arr values),toString t.width,t.model] fun res =>
         if inserted res != some xs.length then rollback () else
         .sql "COMMIT" [] fun receipt =>
-          if !receipt.any (·.tag == "COMMIT") then .done (failure "unit commit unconfirmed; rerun the import") else
+          if !commitConfirmed receipt then .done (failure "unit commit unconfirmed; rerun the import") else
           let n := (xs.filter (·.1.vector.isSome)).length
           next {c with imported := c.imported+xs.length, carried := c.carried+n, embedded := c.embedded+(xs.length-n)}
 

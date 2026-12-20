@@ -97,12 +97,6 @@ void prospecta_pg_pool_release(prospecta_pg_pool_t *pool, PGconn *conn);
 void prospecta_pg_pool_discard(prospecta_pg_pool_t *pool, PGconn *conn);
 
 /**
- * Evict idle connections that have been idle for at least idle_timeout_ms
- * (or are no longer CONNECTION_OK). Returns the number of connections closed.
- */
-size_t prospecta_pg_pool_reap_idle(prospecta_pg_pool_t *pool);
-
-/**
  * Snapshot pool counters in a thread-safe manner.
  */
 prospecta_pg_pool_status_t prospecta_pg_pool_stats(

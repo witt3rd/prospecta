@@ -32,17 +32,6 @@ const char *prospecta_pg_migrate_status_str(prospecta_pg_migrate_status_t status
     }
 }
 
-char *prospecta_pg_migrate_render_sql(const char *sql) {
-    if (!sql) return NULL;
-    program_t *p = engine_start("schema.render", "", sql, strlen(sql), 0, false);
-    if (!p) return NULL;
-    jmin_val_t *v = engine_inspect(p);
-    char *result = jmin_obj_get_i64(v, "status", 500) == 200 ? dup_cstr(jmin_obj_get_str(v,"body",NULL)) : NULL;
-    jmin_free(v);
-    engine_drop(p);
-    return result;
-}
-
 static char *read_file_text(const char *path, prospecta_pg_migrate_status_t *out_status) {
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
@@ -207,65 +196,6 @@ static prospecta_pg_migrate_status_t session(PGconn *conn, const char *op, const
     }
     engine_drop(p);
     return result;
-}
-
-prospecta_pg_migrate_status_t prospecta_pg_migrate_get_version(
-    const char *conninfo,
-    const char *schema,
-    int32_t *out_version,
-    bool *out_has_version
-) {
-    if (out_version != NULL) {
-        *out_version = 0;
-    }
-    if (out_has_version != NULL) {
-        *out_has_version = false;
-    }
-    if (conninfo == NULL || conninfo[0] == '\0' || out_version == NULL || out_has_version == NULL) {
-        return PROSPECTA_PG_MIGRATE_ERR_INVALID_ARG;
-    }
-
-    const char *effective_schema = (schema != NULL && schema[0] != '\0') ? schema : NULL;
-    if (effective_schema != NULL && !validate_schema_name(effective_schema)) {
-        return PROSPECTA_PG_MIGRATE_ERR_SCHEMA;
-    }
-
-    PGconn *conn = connect_with_timeout(conninfo, effective_schema, 0, PROSPECTA_PG_MIGRATE_DEFAULT_CONNECT_TIMEOUT_MS, NULL);
-    if (conn == NULL) {
-        return PROSPECTA_PG_MIGRATE_ERR_CONNECT;
-    }
-
-    jmin_val_t *v = NULL;
-    prospecta_pg_migrate_status_t status = session(conn, "schema.version", "{}", effective_schema, NULL, 0, &v, NULL);
-    PQfinish(conn);
-    if (status != PROSPECTA_PG_MIGRATE_OK) return status;
-    int64_t n;
-    *out_has_version = jmin_as_i64(jmin_obj_get(v, "version"), &n);
-    if (*out_has_version) *out_version = (int32_t)n;
-    jmin_free(v);
-    return status;
-}
-
-static prospecta_pg_migrate_status_t batch(PGconn *conn, const char *op, uint32_t size) {
-    char payload[32];
-    snprintf(payload, sizeof(payload), "{\"batch\":%" PRIu32 "}", size);
-    return session(conn, op, payload, NULL, NULL, 0, NULL, NULL);
-}
-
-prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0004(PGconn *conn, uint32_t size) {
-    return batch(conn, "build.chunks", size);
-}
-
-prospecta_pg_migrate_status_t prospecta_pg_migrate_finish_0005(PGconn *conn, uint32_t size) {
-    return batch(conn, "build.filters", size);
-}
-
-prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_exact_tsv_index(PGconn *conn, bool rebuild) {
-    return session(conn, "build.exact", rebuild ? "{\"rebuild\":true}" : "{}", NULL, NULL, 0, NULL, NULL);
-}
-
-prospecta_pg_migrate_status_t prospecta_pg_migrate_ensure_bank_lexical_indexes(PGconn *conn) {
-    return session(conn, "build.lexical", "{}", NULL, NULL, 0, NULL, NULL);
 }
 
 prospecta_pg_migrate_status_t prospecta_pg_migrate_run(

@@ -60,11 +60,6 @@ prospecta_cli_http_client_t *prospecta_cli_http_client_create(
 void prospecta_cli_http_client_destroy(prospecta_cli_http_client_t *client);
 
 /**
- * Return the normalized base URL (no trailing slash) owned by `client`, or NULL.
- */
-const char *prospecta_cli_http_client_base_url(const prospecta_cli_http_client_t *client);
-
-/**
  * Perform an HTTP GET to `<base_url><path>` (where `path` starts with '/').
  * Always initializes `*out_res`; caller must free with `prospecta_cli_http_response_free()`.
  * Parses response body into `out_res->json` when non-empty and valid JSON.

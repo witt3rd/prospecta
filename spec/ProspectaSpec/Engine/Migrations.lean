@@ -72,7 +72,7 @@ def post (versions : List Nat) (size : Nat) (reply : Reply) : Program :=
     else next) (.done reply)
 
 def afterCommit (next : Unit → Program) (r : Option Result) : Program :=
-  if r.any (·.tag == "COMMIT") then next () else .done (failure "migration commit not confirmed")
+  if commitConfirmed r then next () else .done (failure "migration commit not confirmed")
 
 theorem rollback_blocks_builders (next : Unit → Program) (rows : Array Row) :
     afterCommit next (some ⟨"ROLLBACK",rows⟩) = .done (failure "migration commit not confirmed") := rfl
@@ -93,7 +93,7 @@ theorem failed_script_rolls_back (e : Entry) (next : Program) :
   exact ⟨_, rfl, rfl⟩
 
 theorem unconfirmed_commit_stops (next : Unit → Program) (r : Option Result)
-    (h : r.any (·.tag == "COMMIT") = false) :
+    (h : commitConfirmed r = false) :
     afterCommit next r = .done (failure "migration commit not confirmed") := by simp [afterCommit,h]
 
 def applyFiles (files : List Entry) (size : Nat) (skip : Bool) (r : Result) : Program := Id.run do
