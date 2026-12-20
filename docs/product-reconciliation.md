@@ -1,222 +1,295 @@
-# Prospecta Mission-Driven Product Reconciliation & Retrospective
+# Prospecta: what agents need, what works, and what remains
 
-> **Status:** Retrospective synthesis and proposed objectives for owner review.  
-> **Audited baseline:** `b2d6da9b69bda2285c00cdd88c38cf256fa3f2d8` (`main`).  
-> **Scope & authority:** Chief-directed synthesis of five completed read-only findings against committed source, specs, docs, and historical control-plane records. This document is **not** a new feature roadmap and confers **no** authority to change product behavior, edit databases, run live queries, add gates/tools, or deploy.
+**Captain’s retrospective for owner review · evidence baseline `b2d6da9b69bda2285c00cdd88c38cf256fa3f2d8` · 20 December 2026.** This replaces the first synthesis at `93356c3`. The objectives and acceptance criteria below are proposals, not a populated backlog, an assertion of completion or permission to change a running system.
 
----
+> To give agents durable, trustworthy memory across experiences and time, enabling them to recover what they have learned, preserve the integrity of their experience, and build understanding without losing their history.
 
-## 1. Executive Judgment
+> Prospecta is responsible for the integrity of an agent's memory. The agent is responsible for the meaning of its experience.
 
-Prospecta has a strong, formally verified pure core (`spec/ProspectaSpec.lean`, Lean 4.37.0, zero `sorry`/`axiom`/`partial` asserted by `AGENTS.md`/`PRINCIPLES.md`) and a working zero-Python bare-metal HTTP service (`prospecta-serve`) and CLI (`prospecta-cli`) covering 25 public routes (`docs/public-contract.md`). However, **product integrity and operational convergence remain incomplete across four critical seams**:
+— [Mission and Practical Resource Test](../MISSION.md)
 
-1. **Dual-runtime split & unmigrated consumers:** Both the native Lean/C23 engine and the 46-file legacy Python application (`prospecta/`) coexist with independent SQL, effect interpreters, and subtle behavioral divergence (e.g., `retain` hash-only source lookup vs. compiled refresh-vs-replace, Python `Memory.dream` bypassing service grants). Neither Animus nor Hermes (`hermes-prospecta` at `0c4a44b` / `07853c4`) has cut over to `prospecta-serve`, and the Rust TUI (`tui/src/db/`) still runs direct SQL reads and independent lexical ranking.
-2. **Observability blind spot in the native engine:** While `PRINCIPLES.md` (P19) commits to durable Postgres event trails, **no native writers exist** in `spec/` or `native/` for `retain_events`, `recall_events`, `recall_event_candidates`, or `llm_calls` (only `recall_feedback`/`note_accounting`, `sweep_passes`/`sweeper_state`, and `ghost_probe_runs` have native SQL writers).
-3. **Unestablished P24 unified ACL/retraction on primary paths:** Provenance/retraction/ACL gates (`AclPolicy.canReadOn`) are enforced in Archive (`epochs.*`), Probe (`ghost.probe`), and `ReembedSql`, **not** established in ordinary `Lookup.Postgres` search/recall/ask, `Documents`, or `Dreaming` SQL paths.
-4. **Factory over-production vs. owner-approved value:** Historical control-plane waves (166 landed / 134 cancelled across `P-01`–`P-07`, plus 272 archived plans) built substantial machinery—including unrequested or unresolved items (KG/overlays/watermarks, Probe Approach B)—while leaving core mission promises (full-bank resumable dreaming beyond 5,000 rows, automatic recall instrumentation, Animus/Hermes cutover) unfinished.
+## Judgment
 
-**Recommendation:** Hold deployment and profile/consumer switches (`docs/roadmap.md`, `docs/decisions/0002-consolidation-and-reflection.md`). Focus owner review on: (a) closing the P19 native telemetry gap, (b) resolving P24 ACL/retraction scope on ordinary notes/docs/dream, (c) completing M01–M03 resumable proposal-only dreaming and A17–A19 consumer cutovers, and (d) retiring the legacy Python application and TUI SQL paths once parity is verified.
+**Keep the engine. Finish the transitions. Do not rebuild the product.** An agent can already retain a note, retrieve a passage, cite it, revise a document and revisit an archived session through the compiled application. An operator can recover a database and rehearse an upgrade. Those are substantial results. They do not establish that every consumer can leave the legacy application, that every path honors a withdrawal, or that an operator can reconstruct what happened after a session ends.
 
----
+The decisive test is a single experience across time. An agent records a qualified observation, loses its working context, recovers the original evidence, encounters a correction, and revises its account. Another agent without permission cannot recover the protected material. The operator can explain the result, restore it and repeat it after replacing the client. **If a step depends on a different memory engine, silently drops the qualification, or mistakes an outage for absence, that journey is not complete.**
 
-## 2. Mission Goals, Outcome KRs / KPIs & Observable Verification
+My recommendations:
 
-Organized around Prospecta's five mission goals (`MISSION.md`, `PRINCIPLES.md`):
+- **Protect the commitments, not their implementations.** Keep durable accountability (P19) and visibility and retraction across channels (P24) as obligations. Do not declare them satisfied by the schema, or weaken them to match today’s code. Resolve what may be recorded before collecting sensitive payloads.
+- **Make real consumers the measure of convergence.** A Python-free server matters. A Python-free server alongside indispensable Python writers is not the destination. Preserve the existing feeds until their replacements have passed recovery and rollback rehearsals.
+- **Keep maintenance subordinate to agency.** A bounded preview is useful. It is neither full coverage nor consent. Defer activation, new consolidation capabilities and speculative interfaces. Keep unresolved historical commitments visible without treating them as orders to build.
 
-### Goal 1: Remember faithfully
-*Store verbatim notes, versioned documents, and deterministic session archives with zero write-time LLM lossiness and strict source/revision integrity.*
+### Owner’s scorecard
 
-| KR / KPI | Baseline (at `b2d6da9`) | Proposed Target | Observable Verification |
-|---|---|---|---|
-| **KR1.1** Write-path model-freedom & verbatim fidelity | `Notes.persist` (`spec/ProspectaSpec/Engine/Notes.lean`) embeds chunks only, no LLM call; `Documents` (`0023`) enforces SHA-256 + `expected_rev` CAS. **Gap:** Python `_retain.py` hash-only lookup can retain prior source on changed content. | 100% of writes through compiled `Notes`/`Documents`/`Archive` paths; zero Python `_retain` writers. | `tests/native_consumer.sh` + `docs/public-contract.md` retain/doc fixtures; `prospecta/` write path retired (A20). |
-| **KR1.2** Retain & doc write observability | **0** native writers for `retain_events` (`grep` on `spec/`, `native/`). | 100% of native `notes.retain` commits emit a `retain_events` row (or explicit P19 amendment). | Isolated PG test verifying `retain_events` row count & fields after `POST /retain`. |
-| **KR1.3** Source & file ingestion integrity | `SourceSync` locks references and rechecks host views; `FileInput` accepts caller-supplied `documents` (`plugin` mode) and markdown frontmatter. | All host/file ingestion verified for binding consistency and partial-batch attribution. | `tests/native_source_sync` / `docs/source-contract.md` checks; `coverage` reconciliation parity. |
+| Outcome | What we can rely on today at the audited revision | What prevents acceptance |
+|---|---|---|
+| Faithful capture | Compiled writes distinguish replay, refresh, replacement and conflict. | A changed source can mean a different operation to a legacy writer. |
+| Useful recall | Explicit and automatic paths return evidence and report degradation. | No paired acceptance baseline for real task recovery; the two task interfaces differ. |
+| Continuity | Documents retain revisions; epochs preserve attributed session material. | A restarted agent recovering, correcting and safely revising its account is not demonstrated across consumers. |
+| Integrity and agency | Scoped archive checks, read-only preview and grant checks exist. | Ordinary-channel retraction, legacy bypass, complete coverage and proposal-specific consent remain open. |
+| Independent operation | Native binaries and recovery fixtures exist. | Consumer SQL, missing event trails, handwritten host decisions and Python-dependent verification remain. |
 
-### Goal 2: Recover relevant attributable evidence
-*Retrieve verbatim chunks via single-query hybrid SQL + cross-encoder reranking with honest degradation and cited, recoverable evidence.*
+**Where I would start after review:** take one invented, corrected observation through the actual Animus and Hermes paths and the canonical engine. Compare identity, access, recovery after restart, citation and operator evidence. Use the first observed difference to decide what must be preserved, connected or removed. This tests all five goals without commissioning five parallel rebuilds. Do not start by adding telemetry columns, porting all SDK routes or redesigning dreaming.
 
-| KR / KPI | Baseline (at `b2d6da9`) | Proposed Target | Observable Verification |
-|---|---|---|---|
-| **KR2.1** Explicit & automatic recall outcome honesty | Compiled `Search`, `Answer`, `Recall` distinguish `skipped`, `empty`, `evidence`, `partial`, `incomplete`, `unavailable`, `deadline`, `withheld` (`docs/recall-stages.md`). | 100% of consumers (CLI, SDK, Animus, Hermes) consume `outcome` rather than `items.length == 0`. | `tests/native_consumer.sh` + Hermes `prefetch_contract.py` & Animus cutover rehearsal (A17–A18). |
-| **KR2.2** Citation binding vs. entailment clarity | `Answer.bind` proves verbatim `quote` occurrence in `hit.content` (`bound_quote` theorem); does **not** prove entailment. | All `/ask` answers pass `bound_quote` or return `unavailable`/`not in memory`; UI/docs state occurrence-only limit. | `tests/test_engine_answer.py` + Lean proof `Answer.bound_quote`. |
-| **KR2.3** Recall & LLM telemetry durability | **0** native writers for `recall_events`, `recall_event_candidates`, `llm_calls`. | Native engine writes `recall_events`, `recall_event_candidates`, `llm_calls` (or owner approves scoped alternative). | Isolated PG test asserting candidate ranks/scores and `llm_calls` cost/token persistence. |
-| **KR2.4** Retrieval quality & latency baseline | **Unknown** at scale on `main` (no attributed benchmark suite run on `b2d6da9`; `docs/exact-tsv.md` cites synthetic 73k-chunk bank). | Attributed latency/quality baseline across `standard`/`deep` and provider vs. deterministic fixtures. | A26 benchmark report on invented corpus (`docs/roadmap.md`). |
+## How to read this assessment
 
-### Goal 3: Maintain continuity across sessions
-*Preserve agent continuity via versioned context documents, deterministic skeletal epochs, on-demand ghost probing, and resumable consolidation.*
+The five objectives describe benefits. Each **key result** names a KPI, current evidence and a proposed acceptance target. Each **epic** groups a small number of beneficiary stories under those results. The right-hand column of each story table is its `done_when`; each epic ends with `not_required_for_this_pass`. These are acceptance examples for the existing product, not a sequence of implementation waves. The same exercise can satisfy several criteria.
 
-| KR / KPI | Baseline (at `b2d6da9`) | Proposed Target | Observable Verification |
-|---|---|---|---|
-| **KR3.1** Complete, resumable dream coverage | `Dream.Input.normalize` caps at 5,000 rows (`default 500`), oldest `(created_at, id)` first, no durable cursor (`docs/decisions/0002-consolidation-and-reflection.md`). | 100% bank coverage >5,000 notes via resumable proposal-only pass with durable checkpoint (M02). | Invented >5,000-note PG rehearsal testing cross-batch duplicates, equal timestamps, final row. |
-| **KR3.2** Skeletal epoch & ghost probe continuity | `Archive` (`epochs.put`/`get`) and `Probe` (`ghost-probe` Approaches A & C) implemented in Lean; **Approach B unresolved**. | Owner decision on Approach B; isolated opt-in rehearsal for Cookie/Forge/Augur/Lumen (M05). | `docs/queryable-memory.md` receipts (`created`/`appended`/`replayed`/`conflict`, `ProbeOutcome` theorems). |
-| **KR3.3** Versioned doc indexing & reflection primitives | `Documents` + `DocIndex` (`sync`/`async`/`none` via `doc_index_jobs` `0028`) implemented; async worker polling in `prospecta-serve`. | Cited, stale-write-safe reflection demonstrated with Lumen/Continuum (M06). | `expected_rev` CAS conflict tests + `docs.index_status` coverage checks. |
+**Measurement rules.** Use fixed, versioned, invented cases and the actual affected consumer, not just a simulated request. For parity, compare the same inputs, settings and initial data on the incumbent and candidate. Record the revision, environment, denominator, failures and exclusions. A skipped or unavailable case is not a pass. An empty denominator is **unknown**, not 100%. Zero-defect targets below mean zero observed exceptions in the named acceptance set, not a universal proof. Keep a separate result per consumer and per operating mode; do not average away a failed path. Live rates are unknown unless explicitly identified. Historical counts are not current telemetry.
 
-### Goal 4: Protect integrity and agency
-*Enforce unified ACLs, provenance/retractions, bank profile boundaries, and owner-authorized mutations (no silent consolidation).*
+**Evidence boundaries.** The five source reviews used the same committed baseline. The Captain checked the plan inventory, representative executable definitions, historical commits and a read-only Lung snapshot. Earlier build-host runs at `0e419c8` exercised 25 direct/HTTP pairs twice, the native image and synthetic provider and PostgreSQL fixtures. `b2d6da9` changed landing-area selection, not application code. The audit did not rerun the full integration suite or inspect private memories; one review sandbox passed the boundary check but lacked the build toolchain. File and test references below are locators, not fresh passes. The [public contract](public-contract.md) covers representative cases, not all branches.
 
-| KR / KPI | Baseline (at `b2d6da9`) | Proposed Target | Observable Verification |
-|---|---|---|---|
-| **KR4.1** Unified ACL & retraction enforcement (P24) | Enforced in `Archive`, `Probe`, `ReembedSql`. **Not established** in `Lookup.Postgres`, `Documents`, or `Dreaming`. No observed production disclosure. | Either P24 `AclPolicy.canReadOn` + `retracted_sources` enforced on ordinary search/docs/dream, or P24 scope explicitly narrowed by owner. | Cross-scope and soft-retraction leak tests across all 5 P24 channels. |
-| **KR4.2** Mutation authority & grant safety | `POST /dream` & CLI `dream --apply` require `PROSPECTA_DREAM_GRANTS` (`Dream.Authority`); **gap:** Python `Memory.dream` / `prospecta.dream` bypasses service grants; `being-dream@.service` lacks grants. | 100% of apply paths gated by scoped, proposal-bound authority (M01, M03); legacy Python dream retired. | `tests/native_archive_dream.sh` + denied mixed-batch & ungranted apply 403 checks. |
-| **KR4.3** Bank profile & provider disclosure boundaries | `staging` refuses recall (`403`); `lived_experience` blocks `auto_retire`. Provider URLs/keys are opt-in; `PROSPECTA_ZDR_ATTESTED=1` is operator-asserted. | Zero implicit provider disclosure; explicit per-agent approval before enabling probes or external models. | `docs/public-contract.md` refusal witnesses + `ServiceOptions` help/redaction checks. |
+Unless qualified, Lean names below are relative to [ProspectaSpec](../spec/ProspectaSpec), with engine modules under [Engine](../spec/ProspectaSpec/Engine). `Routes.table` → `Commands.decodePublic` → `Commands.execute` is the shared application entry. `Program` requests effects; native hosts supply receipts. A proof about a receipt does not prove the host truthful, durable storage, model quality or human consent.
 
-### Goal 5: Operate one independently verifiable engine
-*Converge on Lean 4 → VBM → generated C23 (`prospecta-serve`, `prospecta-cli`) with zero Python on the hot path and verified restore/build parity.*
+**Disposition key:** **Keep** justified working behavior; **Wire** connect an existing responsibility to its intended execution path; **Complete** finish a partial journey; **Consolidate** converge competing owners; **Simplify** remove unnecessary machinery around a needed behavior; **Remove** retire an obsolete path after its last dependency is gone; **Unresolved** evidence or owner choice is missing. A disposition is not permission to delete data or disable a caller.
 
-| KR / KPI | Baseline (at `b2d6da9`) | Proposed Target | Observable Verification |
-|---|---|---|---|
-| **KR5.1** Single engine & client footprint | 46 Python app files (`prospecta/`), 118 test `.py` files (154 total test/helper files), 11 landing/vendor `.py` files, 2 allowed `sdk/python/` `.py` files; TUI has `tui/src/db/` direct SQL. | 0 Python app files; 0 TUI SQL queries (`A19`, `A20`); `sdk/python/` remains optional with 6+ generated routes. | `tests/native_ownership.sh`, `tests/native_boundary.sh`, `tests/native_service.sh` passing from SDK-free checkout (A21). |
-| **KR5.2** Formal & ABI correspondence | `ProspectaSpec` compiled to `libprospecta_core.so`; 57 generated string forwarders; `vbm-json`/`vbm-simd` pinned (`LeanJson.parseFast` executed, **no explicit SIMD path** in engine object). | Independent proof/assumption audit (A23) + foreign effect audit (A24) completed. | `tests/native_abi.sh`, `tests/native_ownership.sh`, `PROSPECTA_TIER1=1` + Tier 2 PG suite. |
-| **KR5.3** Packaging, updates & restore readiness | `Dockerfile` / `deploy/Dockerfile.bare` parity; migrations `0001`–`0028` (`0020` `ACCESS EXCLUSIVE` lock). Roger at schema 28 (`9339b08`), newer dream grants not deployed. | Reproducible clean build + verified isolated restore rehearsal (A25, A27) before any Roger upgrade. | `tests/native_image.sh` + isolated restore & rollback rehearsal. |
+## 1. Remember faithfully
 
----
+**Objective:** An agent or corpus owner can put experience into memory once, recover its origin and know what happened when a write was interrupted or repeated.
 
-## 3. Bounded Epics & Beneficiary Stories
+| Key result and KPI | Baseline | Proposed target and measurement |
+|---|---|---|
+| 1A. Faithful capture: source journeys with correct bytes, date, identity and intended revision / journeys attempted | Compiled note transactions exist; Python and native replacement semantics differ. Consumer parity unknown. | Every accepted fixture round-trips with the intended identity and provenance. Zero unintended overwrites, rebinding or duplicate effects after replay. Compare stored rows and subsequent citations, not just write status. |
+| 1B. Recoverable ingestion: input identities accounted for after interruption / input identities in the agreed snapshot | File and source receipts exist; end-to-end corpus cursor recovery is unverified. | Every identity is current, explicitly excluded, or reported pending with a recoverable reason. Zero unexplained losses. On a healthy rerun no eligible record remains pending and no duplicate is introduced. |
 
-Capabilities are grouped into finite epics. **Shared exclusions across all epics for this pass:** no live database/production mutations, no new features/gates/tools, no automatic consolidation/reclassification, and no requirement to generate SDK wrappers for routes without an active consumer.
+### Epic: Save and correct a note · 1A
 
-### Epic E1: Verbatim Retention, Metadata, Ingestion & Sweeps
-- **Beneficiary story:** *As an agent or corpus operator (Hermes, Animus, CLI user), I can retain notes, markdown frontmatter, file inputs, and host view records idempotently so that identical content replays cleanly, metadata refreshes preserve document IDs, and drift is detected without silent deletion.*
-- **Capabilities:** `notes.retain` (`Notes.lean`), `FileInput.lean` (accepts supplied `documents` in plugin mode), `Sweep.lean` (presence-only `sweep_passes`/`sweeper_state`), `Sources`/`SourceSync`/`SourceCoverage` (`0017`), `Hindsight` import (`Hindsight.lean`).
-- **Done when:** Native retain, file/source sync, and sweep receipts match `docs/source-contract.md`; Animus/Hermes ingestion parity is rehearsed on isolated banks (A17–A18); Python `_retain.py` hash-only divergence is retired (A20).
-- **Not required for this pass:** Adding native `retain_events` writers unless prioritized by owner; changing Hindsight foreign dump formats.
+| Beneficiary story | Done when |
+|---|---|
+| As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. |
+| As a conversation client I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. |
+| As an operator I can tell a failed write from a committed one. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. |
 
-### Epic E2: Hybrid Retrieval, Citation & Evaluation
-- **Beneficiary story:** *As an agent caller, I can run explicit search/recall/ask or automatic chat/task expansion and receive cited verbatim chunks plus honest `outcome`/`degraded` receipts so I never mistake a failed search for an empty memory.*
-- **Capabilities:** `Lookup.Postgres` (Stage 1 semantic+stemmed+exact RRF), `Rerank.lean` (Stage 2 cross-encoder), `Answer.lean` (Mode 2B cited synthesis), `Sufficiency.lean` (Stage 3), `Recall.lean`/`Expansion.lean` (Mode 1 automatic recall & task lookup), `Evaluate.lean` (offline panel evaluation).
-- **Done when:** All callers handle `outcome` (`skipped`, `empty`, `evidence`, `partial`, `incomplete`, `unavailable`, `deadline`, `withheld`); explicit vs. automatic/task lookup contracts are reconciled (A07); A26 benchmark baseline is recorded.
-- **Not required for this pass:** Turning evaluation into automatic recall; proving semantic entailment beyond verbatim `bound_quote` occurrence.
+**Trace and disposition.** **Keep** `/retain` and `prospecta-cli retain` → `Notes.decode/locked`, `Retain.decideRetain`, `Decision.effects`, `Notes.publish` → `documents.original_text` plus `memory_items` chunks and generated lexical indexes. A refresh embeds again; `status` stays `replaced`, `explain:true` distinguishes `refreshed`. `unchanged` verifies the candidate, not every chunk. **Consolidate** `prospecta/_retain.py` and `Memory.retain`: the Python lookup matches the digest and can leave an earlier document under the same source. Python accepts broader metadata; compiled HTTP accepts `created_on`, `project`, `person`, `kind`. Require a reviewed mapping for consumer metadata, dates, path mirroring and duplicate provenance. Do not flatten append-only experience into replaceable keys. Evidence: [write semantics](schema.md#write-semantics), `tests/RetainContract.lean`, `tests/test_native_doc_transaction.py`.
 
-### Epic E3: Versioned Context, Continuity & Queryable Archives
-- **Beneficiary story:** *As an agent maintaining long-running narrative context or session history, I can read/write reverse-delta versioned documents with CAS and archive deterministic skeletal epochs for on-demand ghost probing without compaction rumor echoes.*
-- **Capabilities:** `Documents.lean` + `DocIndex.lean` (`0023`, `0028` `sync`/`async`/`none`), `Archive.lean` (`0025`, `0027` `epochs.put`/`get`), `Probe.lean`/`ProbeWire.lean` (`0026` `ghost-probe` Approaches A & C).
-- **Done when:** CAS/history/indexing receipts verified; Probe Approach B disposition decided by owner; per-agent opt-in privacy/disclosure policies approved before any episodic archival activation (M05–M06).
-- **Not required for this pass:** Implementing Probe Approach B; dereferencing external `EscapePointer` URIs in the engine.
+**Not required:** New chunking, question generation, silent deduplication across owners, or changing existing source keys.
 
-### Epic E4: Integrity, Profiles, Feedback, Accounting & Safe Dreaming
-- **Beneficiary story:** *As a memory owner/steward, I can isolate banks by profile, record explicit recall feedback, inspect accounting, and preview bounded consolidation proposals without risking silent rewrites or cross-scope leaks.*
-- **Capabilities:** `Banks.lean` (`0021` `task_domain`/`lived_experience`/`staging`), `Ledger.lean` (`0022` `recall_feedback`/`note_accounting`), `Dreaming.lean` (`Dream.Authority` `PROSPECTA_DREAM_GRANTS`), `AclPolicy`/`Provenance`/`GraphView`/`OverlayDream` (`0024`).
-- **Done when:** P24 ACL/retraction scope on ordinary search/docs/dream is decided and wired if required; M01–M03 resumable >5,000-note proposal-only dreaming and proposal-bound apply are complete; Python `Memory.dream` is retired.
-- **Not required for this pass:** Enabling fleet-wide dreaming; reclassifying Cookie's bank without owner/agent review (M04); building unrequested KG/overlay UI.
+### Epic: Synchronize a changing corpus · 1A, 1B
 
-### Epic E5: Single-Engine Convergence, Operations & Verification
-- **Beneficiary story:** *As an operator/maintainer, I can build, migrate, back up, re-embed, and monitor one Lean/C23 engine (`prospecta-serve`, `prospecta-cli`, `tui`) with zero Python on the hot path and verified upstream VBM pins.*
-- **Capabilities:** `ServiceOptions`/`ServiceSettings`/`Configuration`/`Routes`/`Http` (`Std.Http`), `Migrations` (`0001`–`0028`), `Reembed.lean`, `Stats.lean`, `tui/`, `sdk/python/` (6 generated routes), `scripts/tier1.sh` & `.land/land-direct`.
-- **Done when:** `tui/src/db/` direct SQL removed (A19); Python app & transitional tests retired (A20–A21); clean SDK-free build, isolated restore (A25), and independent proof/foreign-effect audits (A23–A24) completed.
-- **Not required for this pass:** Dropping `vbm-simd` (required by `vbm-json`); adding SDK methods for unused routes; rewriting applied migrations.
+| Beneficiary story | Done when |
+|---|---|
+| As a file owner I can index a directory and detect drift without turning a scan error into deletion. | Replay, rename, ignored file, symlink, unreadable directory and interrupted watch fixtures preserve ownership; the sweep reports failures and unseen files separately and never prunes on its own. |
+| As a host application I can change a record’s text or audience without publishing an obsolete projection. | A move to a different opaque revision, even one that sorts earlier, rebinds correctly. A change during embedding rolls back. Wrong binding, mixed audiences or an unreadable view cannot authorize removal. A confirmed tombstone removes only the intended projection. |
+| As Cookie’s operator I can restart corpus synchronization without losing a record or its independent sources. | Run the actual Animus delta loader and recall backend on isolated data, interrupt across a checkpoint, replay duplicates and replacements, compare cursor, provenance, embedding space and retrieved evidence, then roll back while preserving intervening writes. |
 
----
+**Trace and disposition.** **Keep** `index` → `FileInput.lean` (`Files.decode`) → `Files.index` and `sweep` → `Sweep.run` → owned documents, chunks, `sweep_passes` and `sweeper_state`. **Keep** `/index`, `/remove`, `/reconcile`, `/coverage` → `SourceRows`, `SourceSync`, `Sources`, `SourceCoverage` → text-free anchors, `source_refs`, derived chunks and reference-level outcomes. A successful view that omits a live row is not distinguishable from deletion; the host must change revisions and validate its view. **Complete** parser and caller parity: `FileInput` accepts supplied `documents` and raw file identity; this does not establish a replacement for every Python `ParserPlugin`. **Remove** the stepped Python adapters only after the actual consumer exercises the replacement. Evidence: [source contract](source-contract.md), [consumer checklist](agent-consumers.md), `tests/fixtures/source-contract.sh`, `tests/native_files.sh`.
 
-## 4. End-to-End Journey Traces & Dispositions
+**Not required:** A new plugin framework, a new corpus ledger, a live switch, or pausing ingestion.
 
-Dispositions use: **Keep** | **Wire** | **Complete** | **Consolidate** | **Simplify** | **Remove** | **Unresolved**.
+## 2. Recover relevant, attributable evidence
 
-### J1. Explicit & Compiled Retention (`POST /retain` / CLI `retain` / Python `Memory.retain`)
-- **Entry → Executing definitions:** `Routes.lean` (`notes.retain`) → `Commands.lean` → `Notes.decode` → `FFI.Retain.normalize` → `Notes.matching` (`FOR UPDATE` lock + SHA-256 check) → `Retain.decideRetain` → `Notes.persist` (`insertChunks` + `.embed`).
-- **Persistent effects & result:**
-  - Same content + same source + metadata/tags changed → `Decision.refresh`: **preserves `document_id`**, updates row, deletes & rebuilds `memory_items` chunks, returns `status: "replaced"` (with `explain: true` outcome `"refreshed"`).
-  - Changed content at same source → `Decision.replace`: inserts **new `document_id`**, prunes old source rows, embeds new chunks, returns `status: "replaced"`.
-  - Same content + different source → `409 source_conflict`.
-  - **Divergence:** Legacy Python `prospecta/_retain.py` performs a hash-only lookup first (`SELECT id, source ... WHERE content_hash = ...`) and can retain the prior source/behavior differently on changed content.
-  - **Observability gap:** No native writer for `retain_events`.
-- **Dispositions:** **Keep** compiled `Notes.lean` + `Retain/Types.lean`; **Wire** native `retain_events` emission (or amend P19); **Remove** `prospecta/_retain.py` after consumer cutover (A20).
+**Objective:** An agent can find what matters without knowing the exact wording, recognize limits on the answer, and return to the passage that supports or contradicts it.
 
-### J2. File Ingestion, Plugins & Sweeps (`index`, `sweep`, `FileInput`, `Sources`)
-- **Entry → Executing definitions:** `FileInput.decode` (`spec/ProspectaSpec/Engine/FileInput.lean`) accepts caller-supplied `documents` (`plugin` mode) or parses markdown frontmatter (`Retain.Frontmatter.split`); `Sweep.run` (`Engine/Sweep.lean`) records `sweep_passes` and `sweeper_state` (`files_pruned = 0`, presence-only per P14); `Sources`/`SourceSync`/`SourceCoverage` (`0017`) index host views read-only with reference locking and recheck before revision bind.
-- **Persistent effects & result:** Chunks written to `memory_items`, `source_refs` updated without storing original text on host anchors; `sweep_passes`/`sweeper_state` updated durably.
-- **Dispositions:** **Keep** `FileInput.lean`, `Sweep.lean`, `SourceSync.lean`, `SourceCoverage.lean`; **Remove** `prospecta/source.py` stepped Python adapter after cutover (A20).
+| Key result and KPI | Baseline | Proposed target and measurement |
+|---|---|---|
+| 2A. Useful recovery: hit@1, hit@10, reciprocal rank, multi-note coverage and time to usable evidence by query class | Explicit evaluation exists. Comparable current automatic, production-scale, p95 latency and cost baselines are unknown. | On paired panels, meet or exceed incumbent hit@10 and multi-note coverage per class, with no increase in p95 time or cost per useful turn unless the owner accepts a measured trade. Publish hit@1, MRR, missed cases, timeouts and unavailable share alongside. |
+| 2B. Honest evidence: attributable claims / claims returned; false clean misses / injected retrieval failures | Quotation checks and typed outcomes exist. Semantic support and consumer handling are not established. | Every returned claim has an accessible source passage. Zero unsupported claims on the independently reviewed acceptance panel and zero outages reported to a caller as absence. Score unsupported, qualified, abstained and unavailable separately. |
 
-### J3. Explicit Hybrid Retrieval & Answer Synthesis (`/lookup`, `/search`, `/recall`, `/ask`)
-- **Entry → Executing definitions:** `Search.decode` (`Engine/Search.lean`) → `Lookup.Postgres.render` (single SQL query: semantic HNSW 25 + stemmed `body_tsv` 20 + exact `exact_tsv` 20 → weighted RRF top 50, or `windowSql` for date-only) → `Rerank` (`PROSPECTA_RERANK_URL`) → `Search.recheckSql` (re-evaluates scope after provider latency) → `Answer.decode` / `Answer.bind` (`/ask`, optional `Sufficiency`).
-- **Persistent effects & result:** Read-only (`BEGIN` … `ROLLBACK`, `release_requires_close` theorem). Returns `outcome` (`skipped`/`empty`/`evidence`/`partial`/`incomplete`), `degraded`, `semantic_degraded`. `/ask` checks verbatim `quote` occurrence (`bound_quote`), **not** entailment; missing default bank returns `404 unknown_bank`.
-- **Observability & P24 gaps:** **No native writers** for `recall_events`, `recall_event_candidates`, or `llm_calls`. `Lookup.Postgres.scope` checks `superseded` (`0022`) and `_allow` (`audience_key`/`project`), **not** P24 `AclPolicy.canReadOn` or `retracted_sources`.
-- **Dispositions:** **Keep** `Lookup.Postgres`, `Search`, `Answer`; **Wire** native `recall_events`/`recall_event_candidates`/`llm_calls` (or amend P19); **Unresolved** P24 `AclPolicy`/`retracted_sources` on ordinary search/recall/ask; **Consolidate** request scope aliases (`bank` vs `bank_id`, blank `Ledger.scope` vs `Sources.decode`, `docs/public-contract.md` §1); **Remove** `prospecta/channels/` & `prospecta/stages.py` (A20).
+### Epic: Find and substantiate an answer · 2A, 2B
 
-### J4. Automatic Recall & Task Lookup (`POST /expand`, `POST /lookup {"task":...}`, `Evaluate`)
-- **Entry → Executing definitions:** `Recall.gate` (`PROSPECTA_DECISION_URL`, bypassed for tasks) → `Recall.write` (`PROSPECTA_QUERY_WRITER_URL`, deterministic `guardTerms` filter, fallback to prompt) → `.parallel` child searches → `Recall.receipt` + `Search.recheckWith` → `RecallMerge`. Separate from `Evaluate.lean` (offline panel scoring, `unavailable_skips_judge`).
-- **Persistent effects & result:** Read-only + structured `outcome` (`skipped`, `empty`, `evidence`, `partial`, `incomplete`, `unavailable`, `deadline`, `withheld`). Task lookup split between `POST /lookup {"task":...}` and `POST /expand` (`docs/public-contract.md` §3).
-- **Dispositions:** **Keep** `Recall.lean`, `RecallMerge.lean`, `Evaluate.lean`; **Consolidate** task lookup contract between `/lookup` and `/expand`; **Remove** `prospecta/_expand*.py` (A20).
+| Beneficiary story | Done when |
+|---|---|
+| As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. |
+| As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” |
+| As an operator I can decide whether reranking earns its cost. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. |
 
-### J5. Bank Profiles, Feedback, Accounting & Dreaming (`/banks*`, `/feedback`, `/accounting`, `/dream`)
-- **Entry → Executing definitions:** `Banks.lean` (`0021`, 409 on requested model mismatch); `Ledger.lean` + `FeedbackSql.lean` (`0022` `recall_feedback` + `note_accounting`); `Dreaming.lean` (`Dream.Input.normalize` cap 500/5,000 oldest-first + `Dream.Authority` `PROSPECTA_DREAM_GRANTS`).
-- **Persistent effects & result:** Explicit feedback updates `recall_feedback` and `note_accounting`; **no automatic instrumentation** in native search/recall. `Dreaming.classify` distinguishes `empty`, `no_eligible`, `no_proposals`, `incomplete`, `preview`, `blocked`, `applied`. **Gap:** Python `Memory.dream` (`prospecta/dream.py`) bypasses `PROSPECTA_DREAM_GRANTS`; `beings/systemd/being-dream@.service` requests apply without a grant (`docs/roadmap.md`).
-- **Dispositions:** **Keep** `Banks`, `Ledger`, `Dreaming` authority checks; **Complete** M01–M03 resumable >5,000-note proposal-only coverage & proposal-bound apply; **Remove** `prospecta/dream.py` after caller review (A20).
+**Trace and disposition.** **Keep** `/lookup` questions, `/search`, `/recall` → `Search.askOne`, `Lookup/Postgres.lean`, `Rerank.run` → scoped `memory_items`, `documents` and `note_accounting` → ordered hits. Weighted per-chunk RRF uses 0.45 semantic, 0.25 stemmed, 0.30 exact, k=60, lane limits 25/20/20. The output pool is **not always 50**: `Lookup/Plan.lean:candidatePool` and `Search.search` use 3× explicit limit, 25 for task lookup, at least 50 for answers and 50 for automatic searches. **Keep** `/ask` → `Search.respondAnswer`, `Sufficiency`, `Answer.bind` → cited claims, abstention or refusal. One broadened retry can remove the date window but must retain other scope. `bound_quote` proves occurrence, not entailment. `Search.guarded` rechecks evidence after remote ranking/synthesis; explicit embedding can still hold a connection across provider latency. Measure contention before prescribing a change.
 
-### J6. Versioned Docs & Queryable Memory (`/docs/*`, `/epochs/*`, `/ghost-probe`)
-- **Entry → Executing definitions:** `Documents.lean` (`0023` reverse-delta CAS, `expected_rev`, `checkedHead`/`checkedText`, `historySql`) + `DocIndex.lean` (`0028` `doc_index_jobs` `sync`/`async`/`none` vs. in-memory indexing); `Archive.lean` (`0025`/`0027` `epochs.put`/`get` enforcing `AclPolicy` + `retracted_sources`); `Probe.lean`/`ProbeWire.lean` (`0026` Approaches A & C, `ghost_probe_runs`, `ProbeOutcome` theorems).
-- **Persistent effects & result:** Verified CAS/history & durable async job claims (`FOR UPDATE SKIP LOCKED`, ticket recheck `changed_cannot_publish`). Epochs distinguish `created`/`appended`/`replayed`/`conflict` (`409`) and `found`/`not_found` (`404` for missing or denied)/`corrupt` (`503`). Ghost Probe enforces `PROSPECTA_ARCHIVE_ACL` ceiling + `retracted_sources` and withholds on unconfirmed trace.
-- **Dispositions:** **Keep** `Documents`, `DocIndex`, `Archive`, `Probe` (A & C); **Unresolved** Probe **Approach B** and P24 `AclPolicy` on `Documents`; **Remove** `prospecta/docs_store.py`, `prospecta/docs_reindex.py` (A20).
+**Consolidate** `prospecta/db/queries.py`, `channels/`, `stages.py`, `cited.py` and `Memory.ask` against those journeys. Check per-bank tuning: the compiled query fixes lane sizes and `hnsw.ef_search`, while legacy paths consult channel parameters. **Keep** `prospecta-cli eval` → `Evaluate.sample/panel/meter` and `Eval/Report.lean`; its explicit paired run is not an automatic-recall benchmark. See [evaluation](eval.md), [retrieval design](postgres-hybrid.md), `tests/fixtures/search-contract.sh` and `tests/fixtures/answer-contract.sh`.
 
-### J7. Operations, TUI, SDK & Build/Verification Tooling
-- **CLI & HTTP/Auth:** `prospecta-cli` (`CliGlobals`, `CliBinding`) and `prospecta-serve` (`Engine.Http` via `Std.Http`, `http_server.c` bearer token, `GET /healthz` unauthenticated). `ep_retain_crypto.c` still mutates/reads `PROSPECTA_TIMEZONE`/`TZ` in C (`docs/capabilities.md`).
-- **Migrations, Import, Re-embed, Backup:** `pg_migrate.c` (`0001`–`0028`, `0020` `ACCESS EXCLUSIVE` lock), `Hindsight.lean` (`accounts_for_all`), `Reembed.lean` (requires `--verify-only` or `--confirm-backup`), `cli_migrate.c` (`libpq` backup/restore).
-- **TUI & SDK:** `tui/src/shell.rs` reads CLI JSON retain receipt, but `tui/src/db/` still executes direct SQL and independent lexical ranking. `sdk/python/` has 2 allowed `.py` files exposing 6 generated routes (`create_bank`, `retain`, `search`, `recall`, `ask`, `expand`) as keyword dicts.
-- **VBM & Generators:** `vbm-json` (`0.2.4`) requires `vbm-simd` (`0.2.2`); engine object runs `LeanJson.parseFast` without explicit SIMD execution—absence of explicit SIMD execution does **not** justify dropping `vbm-simd`. Build generators (`FactoryBinding`, `ServiceBinding`, `CliBinding`, `ExportHeader`, `sdk/python/Generate.lean`) remain product-local pending upstream VBM consolidation (A08–A09).
-- **Dispositions:** **Keep** `prospecta-serve`, `prospecta-cli`, `vbm-simd` pin, 6-method `sdk/python/`; **Simplify** C timezone/provider env reads into Lean (A05/A14); **Remove** `tui/src/db/` SQL (A19), 46 Python app files & 118 test `.py` files after parity (A20–A21).
+**Not required:** A new ranker, expanded channel set, new gate, live inference or treating a model judge as proof of truth.
 
----
+### Epic: Resume a task without knowing the questions · 2A, 2B
 
-## 5. Consumer Cutover Status (Animus, Hermes, Lung & Agent Roles)
+| Beneficiary story | Done when |
+|---|---|
+| As an agent beginning a task I can recover the relevant context without a chat gate suppressing it. | A fixed brief exercises names, quoted identifiers, dates, related searches and own-project ordering. The chosen interface honors its documented deadline and evidence budget and cites how each item was found. |
+| As a returning conversational agent I can avoid recalling my own last answer. | After restart the real plugin recovers the last two source identities in order, distinguishes same-prefix sessions, and excludes only the intended turns. Skill/cron suppression stays with the caller. |
+| As a user of Forge or Augur I can continue a turn when a provider fails. | Rehearse each plugin separately: a single gate, relative dates, late siblings, missing writer, embedding or reranker failure, withdrawn evidence and no-record mode produce the correct notices, tool JSON and deadline behavior. Compare per-run latency, usage and cost to the incumbent. |
 
-- **Animus:** Direct library/corpus delta loader and recall backend not yet cut over to `prospecta-serve`. Cutover requires isolated bank rehearsal of cursor recovery, duplicate provenance, source replacements, embedding compatibility, and recall (`docs/agent-consumers.md`). Existing Animus ingestion is **not** a Prospecta consolidation job.
-- **Hermes (`hermes-prospecta`):** Two un-upgraded checkouts inspected (`0c4a44b` pinning v1.1.0; `07853c4` pinning v1.0.0). Must be exercised separately for **Forge** and **Augur** across: idempotent retain (replacing SQL `_existing_note`), session turn-source restart recovery (`_read_turn_sources`/`_recover_last_answer`), tool JSON/depth/windows (`_search_tool`/`_recall_tool`), `prefetch_contract.py` outcome mapping, background shadow/dual-write isolation, health/embedding spaces, and `cli.py`/`importer.py` (`docs/agent-consumers.md`).
-- **Lung:** Client-specific `POST /lung-memory/1` and `deploy/lung-memory/` were intentionally removed in `v2.0.0` (P2). Lung adopts/adapts `skills/` and coordinates HTTP/VBM infrastructure (`docs/roadmap.md` A11).
-- **Agent roles (per committed docs, no private names/text):**
-  - **Cookie:** Large ordinary-note bank (168,463 illustrative docs in `0002`); requires owner + agent profile review (autobiographical vs. task-domain) before any reclassification (M04).
-  - **Forge & Augur:** Hermes plugin consumers (80,300 and 12,003 illustrative docs in `0002`); separate Hermes cutover rehearsals (A18) and explicit episodic archival opt-in (M05).
-  - **Lumen & Continuum:** Co-developers for agent-owned reflection over versioned `stories/active/*` and `stories/now_threads.md` (M06); Lumen also scoped for episodic archival opt-in (M05).
+**Trace and disposition.** **Keep** `/expand` → `Expansion.decode`, `Recall.lean:gate/write/joined`, `RecallMerge.lean` → parallel scoped queries, revalidation and a cited block with per-search fallbacks. **Consolidate** with Python `_expand.py`, `_expand_run.py` and Hermes `prefetch_contract.py`. `/lookup {task:…}` instead concatenates one query, bypasses reranking and validates but does not enforce `max_tokens` (`FFI/LookupRequest.lean:taskFields`, `Search.rank/group`). It is not the multi-search journey. Prefer the existing expansion path where required; prove actual caller compatibility before retiring a wire form. Do not copy a permissive fallback if it would release unverifiable evidence. **Complete** missing timing, exclusion recovery and no-record behavior where the [Hermes contract](agent-consumers.md) requires them.
 
----
+**Not required:** Another task API, a second writer, removing the existing compatibility shape before adoption, or automatically enabling shadow traffic.
 
-## 6. Historical Commission Audit (`PROSPECTA-P0`, `P-01`–`P-07`) & Archived Plans
+## 3. Maintain continuity across sessions
 
-Assessed against each wave's **original commission** (using the chief's read-only control-plane snapshot; no live DB queries or automatic closures):
+**Objective:** After context loss an agent can recover a previous account, revisit the experience behind it and author a correction without surrendering its own interpretation.
 
-| Wave | Landed / Cancelled | Original Commission | Evidence-Qualified Assessment |
-|---|---:|---|---|
-| **PROSPECTA-P0** | 7 completed / 0 active | Shared dreaming and recall accounting | **Partially met in spirit, incomplete at scale:** `0021`/`0022` profiles, feedback, and accounting landed and are wired in Lean, but dreaming remains capped at 5,000 oldest-first rows without a durable cursor (`0002`), and native recall lacks automatic event instrumentation. |
-| **P-01** | 63 / 7 | Profiles, accounting, dreaming | **Delivered core schema & policy:** Migrations `0021`–`0022`, `ProfilePolicy`, `Dream`/`DreamCluster`, and `Dream.Authority` landed; Python `Memory.dream` bypass and >5,000-row coverage gap remained open. |
-| **P-02** | 5 / 0 | Zero-disk versioned context | **Delivered:** Migration `0023` (`doc_heads`, `document_revisions` reverse deltas, SHA-256 + `expected_rev` CAS) and `0028` (`doc_index_jobs`) landed and are tested in `Documents.lean` / `DocIndex.lean`. |
-| **P-03** | 20 / 2 | Lean formalization / differential gate | **Delivered:** `ProspectaSpec` formalized pure policy/scoring/ACL/docstore/epoch/probe invariants in Lean 4.37.0 with `prospecta-check` and `tests/native_abi.sh`; independent theorem/foreign-effect audit (A23–A24) still open. |
-| **P-04** | 41 / 7 | Thin Python shell and VBM reuse | **Mixed:** `libprospecta_core.so` FFI and `vbm-json`/`vbm-llm`/`vbm-docstore` pins landed, **but** 46 Python app files and 118 test `.py` files remain, and `vbm-simd` is pinned without active SIMD execution in the engine object. |
-| **P-05** | 24 / 114 | Bare-metal runtime | **High cancellation ratio (82.6% cancelled), core goal achieved:** `prospecta-serve` and `prospecta-cli` replaced the Python HTTP server (`v2.0.0`), but 114 cancelled items reflect excessive speculative/adapter churn before the A01 boundary was enforced. |
-| **P-06** | 9 / 0 | Audit remediation | **Delivered:** Addressed contract/receipt/integrity findings across banks, retain, feedback, sources, search/ask, expand, dream, docs, epochs, and probes (`CHANGELOG.md` `[Unreleased]`). |
-| **P-07** | 4 / 4 | Rational / sort / codec polish | **Delivered core:** `ExactRat`, `SortText`, and JSON/wire codec fixes landed; remaining 4 cancelled as unneeded. |
-| **Total** | **166 / 134** | | |
+| Key result and KPI | Baseline | Proposed target and measurement |
+|---|---|---|
+| 3A. Recoverable history: byte-exact readable revisions / expected revisions; stale updates accepted | CAS, reverse deltas and durable job paths exist. Current fleet-wide recovery rate unknown. | Recover every revision in an independent fixture manifest after restore; reject every stale CAS. Report missing, corrupt and inaccessible separately where disclosure permits. |
+| 3B. Continuity: interrupted sessions successfully resumed with authorized evidence / agreed scenarios | Epoch reads and A/C probes exist; end-to-end adoption and episodic-to-semantic lineage unknown. | Each approved scenario recovers the right session, qualifications and passage or the correct refusal. No inherited summary represented as firsthand evidence. No story changes without its author’s decision. |
 
-### Grouping of 272 Archived Plans & Factory Lessons
-*(Note: `docs/plans/` is empty on `b2d6da9`; this grouping synthesizes the historical 272-plan corpus referenced in the control-plane snapshot.)*
-- **Intentional retirements (good hygiene, do not resurrect):**
-  1. Question-indexing write path & question lane (`v1.0.0`, P7/P20).
-  2. Original entity/graph linker, `link` CLI, and map-reduce (`v1.0.0`).
-  3. Legacy channels (`dense_chunk`, `meta`, in-process BM25/keyword, `floor_union`, legacy Sonnet/Jev hops).
-  4. Python CLI (`prospecta` entry point) and Python HTTP server (`v2.0.0`, P25).
-  5. Lung-specific `POST /lung-memory/1` wire and `deploy/lung-memory/` (`v2.0.0`, P2).
-- **Lost promises & unresolved drift:**
-  1. Full-bank resumable dreaming beyond 5,000 rows (`0002` M02).
-  2. Native P19 observability writers (`retain_events`, `recall_events`, `recall_event_candidates`, `llm_calls`).
-  3. P24 unified ACL/retraction enforcement across ordinary search/docs/dream.
-  4. Animus/Hermes consumer cutover and TUI SQL removal (A17–A19).
-  5. Unrequested/unresolved machinery: KG/overlays/watermarks (`0024`), Probe Approach B.
-- **What a mission / real-journey / hard-stop rule would and would not have prevented:**
-  - *Would have prevented:* Speculative `P-05` churn (114 cancelled items), building KG/overlay/Approach B machinery without a beneficiary journey, and shipping `prospecta-serve` without P19 event writers or consumer cutover.
-  - *Would NOT have prevented:* Genuine upstream discovery (e.g., `vbm-simd` not being wired into `LeanJson.parseFast`), external provider ZDR constraints requiring model changes, or schema lock realities (`0020` `ACCESS EXCLUSIVE` rewrite).
-  - **Concrete Stop Condition (for future waves):** *Before starting any new wave or epic, require: (1) a named beneficiary and real-journey `done_when` (`MISSION.md` Practical Resource Test), (2) a deletion/cutover target if replacing an existing path, and (3) a hard stop if >30% of wave items are cancelled or if a foundational dependency (e.g., consumer rehearsal, P19/P24 decision) remains unresolved after 2 slices.*
+### Epic: Recover and revise an authored account · 3A, 3B
 
----
+| Beneficiary story | Done when |
+|---|---|
+| As an agent I can resume from versioned context without a required local copy. | On a clean client, list and read the intended head, a Unicode line range and an older revision. A missing intermediate row is distinguished from a nonexistent revision; a concurrent edit wins over stale input. |
+| As an operator I can tell stored from searchable. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. |
+| As an agent reflecting on an experience I can change my account without erasing the previous one. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. |
 
-## 7. Evidence Provenance & Unresolved Owner Decisions
+**Trace and disposition.** **Keep** `/docs/{put,get,list,history,index-status}` and one-way `sync-docs` → `Documents`, `DocsStore.Read.replay`, `DocsStore.Write.decideWrite`, `DocIndex.work` → `documents`, `doc_heads`, `document_revisions` (0023), durable `doc_index_jobs` (0028). CAS is optional for general writes; require it for competing authors. History pages check ledger structure, not historical text; offsets are not stable across independent snapshots. Unchanged writes do not repair gaps. **Consolidate** Python `docs_store.py` and `docs_reindex.py`: an in-memory executor is not durable job recovery. **Keep** reflection with the agent, not the engine. Evidence: `tests/DocumentSettings.lean`, `scripts/audit_docs.sql`, [Decision 0002](decisions/0002-consolidation-and-reflection.md).
 
-### Evidence Classification
-- **Historical intent:** `MISSION.md`, `PRINCIPLES.md`, `CHANGELOG.md`, `docs/decisions/0002-consolidation-and-reflection.md`, control-plane snapshot (`PROSPECTA-P0`, `P-01`–`P-07`, 272 archived plans).
-- **Source inspection (at `b2d6da9`):** `spec/ProspectaSpec/*.lean`, `native/`, `prospecta/` (46 files), `tests/` (118 `.py` / 154 total), `.land/` + `vendor/` (11 `.py`), `sdk/python/` (2 `.py`), `tui/src/`.
-- **Tests present vs. observed in this pass:** `python3 tests/test_docs_links.py` observed passing (230 files, 399 refs, 0 broken). `scripts/tier1.sh`, `uv run pytest`, `lake build`, `cargo test`, and Tier 2 Postgres suites are **present in repo, not executed** in this read-only doc pass (`uv`/`pytest` not on PATH here).
-- **Proof assumptions:** Lean theorems (`bound_quote`, `decideRetain` proofs, `Archive`/`ProbeOutcome` release proofs, `release_requires_close`) assume truthful libpq/OS receipts, UTF-8 environment strings, and pinned Lean runtime layout (`docs/capabilities.md`, `docs/queryable-memory.md`).
-- **Deployed vs. `main`:** Roger deployment recorded at schema 28 (`9339b08`, `docs/roadmap.md`), which **does not** include the later `PROSPECTA_DREAM_GRANTS` enforcement (`c185f58`/`2143f1a`); deployment remains on hold.
+**Not required:** Rewriting stories, flattening narratives into notes, background reflection, historical backfill or prescribing an agent’s beliefs.
 
-### Owner Decisions Still Needed
-1. **P19 native telemetry:** Wire native writers for `retain_events`, `recall_events`, `recall_event_candidates`, and `llm_calls` into `spec/`/`native/`, or formally narrow P19?
-2. **P24 unified ACL & retraction scope:** Wire `AclPolicy.canReadOn` and `retracted_sources` into ordinary `Lookup.Postgres`, `Documents`, and `Dreaming` SQL, or explicitly scope P24 to Archive/Probe/KG/Overlays?
-3. **Probe Approach B & `0024` KG/Overlays:** Keep dormant/unwired, complete, or remove?
-4. **Public contract & task lookup:** Reconcile `bank` vs. `bank_id`, blank-bank semantics (`Ledger.scope` vs. `Sources.decode`), and `POST /lookup {"task":...}` vs. `POST /expand`?
-5. **Cutover & deployment sequencing:** Approve isolated Animus/Hermes (Forge, Augur) cutover rehearsals, `being-dream@.service` grant migration, and Cookie's M04 profile review before lifting the Roger deployment hold?
+### Epic: Revisit a session with permission · 3B, 4A
+
+| Beneficiary story | Done when |
+|---|---|
+| As an archivist I can keep a growing journal without importing earlier summaries as facts. | Replay preserves identity; only complete new turns append. Attempts to alter prior text, provenance, audience or escape pointers fail. An authorized reader can distinguish damaged projection from absence. |
+| As an agent I can ask whether an earlier session contains relevant testimony. | Distinguish disabled, inline preview, zero authorized matches, provider unavailable, abstention, escalation and cited witness. A changed source, denied scope or failed trace releases no evidence. Compare an independent raw-wire excerpt where authorized. |
+| As a memory owner I can permit storage without permitting transmission. | For each proposed agent opt-in, an isolated rehearsal demonstrates separate capture, audience, retention, withdrawal and provider permissions. No access or disclosure is inferred from a service token. |
+
+**Trace and disposition.** **Keep** `/epochs/{put,get}` → `Archive` and `EpochSkeletal` → `skeletal_epochs` (0025); `/ghost-probe` → `Probe.discover/send/traceSql`, `Probe.afterTrace` in `ProbeOutcome.lean` → lexical term overlap (0027), decision/witness A or C and `ghost_probe_runs` (0026). A candidate count is not an archive count. An escape pointer is not proof that external bytes survived. **Unresolved:** the optional `memory_items` epoch coordinates have no demonstrated round trip from a learned note to a turn. Engine B being allowed in a table does not commission an implementation. Preserve storage compatibility, defer both pending a beneficiary and evidence.
+
+**Not required:** A new inference approach, raw URI fetching by the server, enabling capture or external inference for any agent.
+
+## 4. Protect integrity and agency
+
+**Objective:** An owner can restrict, correct or withdraw experience and know that neither an alternate client nor an unattended job will defeat that decision.
+
+| Key result and KPI | Baseline | Proposed target and measurement |
+|---|---|---|
+| 4A. Unauthorized releases or sends / denied and revoked cases, by channel | Archive controls and bank policies exist. P24 coverage on ordinary paths is not established. No production disclosure was observed in this audit. | Zero unauthorized results or post-revocation sends on each applicable path, paired with successful authorized controls. A missing path is unverified, not a pass. |
+| 4B. Unapproved mutations / attempted mutations; approved changes with recoverable provenance / applied changes | Read-only previews and process grants exist. Legacy bypass, per-proposal approval and undo remain open. | Zero unapproved mutations or promotion calls. Every accepted change maps to the approved proposal and can be undone without overwriting later work. |
+| 4C. Review coverage: distinct members accounted for / fixed pass population | Oldest-first prefix only. Decision 0002’s historical default scan could reach at most 0.30%, 0.62% and 4.17% of three example banks. | For a proposal-only pass beyond 5,000 notes, every member is examined or excluded with a reason; no pending rechecks at completion, no double effects, and both a cross-batch duplicate and qualifying final row detected. |
+
+### Epic: Enforce ownership and corrections · 4A
+
+| Beneficiary story | Done when |
+|---|---|
+| As a bank owner I can select a bank and profile without silently changing the embedding space or widening scope. | Matching creation preserves stored configuration. Wrong model or width fails. Omitted, blank, conflicting and wrongly typed selectors have agreed behavior across callers. Staging is recall-denied by default; an inherited retirement override cannot enter lived experience. |
+| As a principal I can confine an observation to the intended audience. | The same synthetic note is allowed for one reader and withheld from another through recall, answers, documents, diagnostics, previews and applicable secondary channels, including before provider transmission. |
+| As an author I can withdraw a source or dispute a claim. | A previously visible passage and dependent views are challenged after withdrawal, including during provider latency. Disputed testimony is not promoted as settled fact. Corrected and contrary evidence remain attributable; history is not silently rewritten. |
+
+**Trace and disposition.** **Keep** `/banks`, `/banks/profile` → `Banks.compatible/resolve/verifyProfile`, `ProfilePolicy` → `banks` (0021). `existing` is not an index audit. **Consolidate** alias handling and scope: `Ledger.scope` treats blank as all banks, `Sources.decode` rejects blank, and `bank_id` is not universally a synonym for `bank`. A bearer is not a principal. Documented [deployment boundaries](agent-consumers.md) matter even with a correct decoder.
+
+**Wire** the integrity requirement, not necessarily a new endpoint. P24 and 0024 specify visibility, standing, provenance and withdrawal. `Archive` and `Probe` check epoch access and retractions. `ReembedSql.ordinary` refuses restricted inputs; this is not a general read ACL. `Lookup/Postgres.lean:scope`, `Documents`, and `FFI/Dream.lean:snapshotSql` do not establish the same rule. Metadata filters, supersession and a bank profile are not substitutes. Python `extensions.py` offers separate helpers, not evidence that normal `Memory` queries enforce them. Rechecking the same incomplete scope cannot fix this.
+
+**Unresolved:** `GraphView` closed graphs and merges, `OverlayDream` four-gate promotion and watermarked rollups have specs, FFI or storage, but no demonstrated canonical consumer journey. `extensions.py:promote_overlay_doc` changes overlay metadata; it does not demonstrate publication of a base revision. Keep existing data and safety constraints. Defer additional interfaces until the owner confirms the need; do not infer that these capabilities were never requested.
+
+**Not required:** A graph UI, a second identity service, weakening P24, new tables, or altering any live access policy.
+
+### Epic: Review without giving up control · 4B, 4C
+
+| Beneficiary story | Done when |
+|---|---|
+| As an agent I can record how evidence was used without changing its text. | `/feedback` and `/accounting` distinguish considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. |
+| As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. |
+| As a reviewer I can refuse a merge, retirement or promotion and know exactly what an approved action changed. | Reject uncovered batches before effects. Bind approval to reviewed evidence and destination, recheck identity and standing, preserve contrary sources and demonstrate reversal. Failed closure reports no applied changes as successful. |
+
+**Trace and disposition.** **Keep** `Ledger.recordWith/publish` → `recall_feedback` and `note_accounting` (0022). Feedback is additive. Explicit supersession affects default recall; it is not permission for unrelated maintenance. **Keep** `Dreaming.load/execute/publish`, `Dream.Run.effects` and `Authority.covers` → ordinary notes, annotations, target copies and feedback in one transaction. Preview requires read-only rollback. One lookahead reports incomplete scans; default 500, maximum 5,000, no cursor. Process grants are a ceiling, not individual approval. `retireReason?` includes configured retention expiry as well as feedback; the “never calendar-based” wording in the source contract cannot establish consent.
+
+**Complete** Decision 0002 coverage and proposal-specific controls before any activation; **Remove** the unguarded Python `Memory.dream` path after caller migration. Existing ingestion is not consolidation. Treat ambiguous autobiographical material conservatively pending agent and owner review. Contradiction handling, reinforcement, salience and decay remain design commitments to assess, not authority to rank away or rewrite experience.
+
+**Not required:** Running maintenance, granting a scheduler permission, changing an agent profile, or implementing new reflection or decay features in this retrospective.
+
+## 5. Operate one independently verifiable engine
+
+**Objective:** Operators can run, diagnose, move and recover Prospecta without a second application or a fragile client dependency.
+
+| Key result and KPI | Baseline | Proposed target and measurement |
+|---|---|---|
+| 5A. Consumer independence: supported journeys passing without a competing implementation / agreed journeys, separately per consumer | Native CLI and service exist. Animus and Hermes still have library dependencies; TUI reads SQL. | All agreed journeys pass after removing the old path in isolation. Restart and rollback lose no intervening writes. A live switch is a separate decision. |
+| 5B. Explainability: sampled operations an authorized operator can reconstruct after restart / sampled operations | Explicit feedback, sweeps and probes persist. Native ordinary write, candidate and inference trails are not established. | Reconstruct each agreed success, rejection, fallback and interruption with attributable scope, outcome and available cost. Zero forbidden payloads in no-record or restricted cases; missing cost is unknown, not zero. |
+| 5C. Recovery: verified restored objects / manifest; unexplained losses, recovery duration and write interruption | Synthetic restore evidence and one recorded Roger rehearsal. Current fleet recovery times and cloud readiness unknown. | All supported data and revisions reconcile; zero silent loss or unintended caller switches. Record restore time and blocking time against the operator-approved window before any upgrade. |
+| 5D. Independent operation: clean environments completing the full journey / supported environments | Python-free deployed artifact is possible, not Python-free engineering. No complete independent reproduction recorded. | A second operator builds, proves, tests, packages and runs the engine without Python, SDK or client code; retains, retrieves, verifies and restores via the standalone boundary. Zero duplicate application decision owners or unexplained foreign assumptions. |
+
+### Epic: Replace clients without changing the agent’s experience · 5A
+
+| Beneficiary story | Done when |
+|---|---|
+| As an Animus operator I can use the shared engine for both corpus and conversation memory. | The actual ingestion and recall paths meet 1A, 1B and 2B under interruption and restart, with no direct SQL or legacy package dependency. |
+| As a Hermes operator I can run each agent independently. | Forge and Augur each pass the task and restart cases, tool formats, health, stats and import requirements. Shadow reads and dual writes preserve origin, isolation and failure behavior where required. A failed service request never silently switches to local storage. |
+| As a Lung or SDK caller I can replace the client without moving memory logic into it. | Equivalent requests give equivalent evidence and refusals on actual consumer paths. Removing the SDK changes no engine capability; an application failure inside HTTP 200 is not displayed as success. |
+
+**Trace and disposition.** **Consolidate** `Memory`, `db/queries.py`, channels, callbacks, `_engine.py` and native `engine.c`/`pg_migrate.c` interpreters. Preserve the separate read-only import capability. The [consumer inventory](agent-consumers.md) identifies Hermes pins `07853c4` and `0c4a44b`, not current live state. The plugin’s dump importer is not a live Hindsight database; sweep needs an explicit corpus. **Keep** Lung’s standalone REST boundary, the CLI’s explicit local mode and the optional SDK’s six generated methods. `sdk/python/Generate.lean` generates routes, not field contracts. **Complete** only the bindings required by demonstrated callers; no SQL, retrieval policy or provider orchestration in clients.
+
+**Not required:** A 25-method SDK quota, restoring `/lung-memory/1`, live cutover or enabling shadow disclosure.
+
+### Epic: Explain and operate a running bank · 5B, 4A
+
+| Beneficiary story | Done when |
+|---|---|
+| As an operator I can go from a provisioned substrate to my first cited retrieval. | Reproduce P16’s init → retain → search path with declared provider prerequisites, then restart. A missing bank, inaccessible database or wrong embedding space does not look like an empty bank. |
+| As an investigator I can explain why a note was or was not used. | After restart correlate an authorized write, query, candidate ranks, cuts, provider outcome and feedback. Distinguish no activity from absent instrumentation. Verify no-record behavior independently. |
+| As a deployment owner I know which data and credentials can leave the system. | Exercise local and remote provider routing, missing credentials, custom endpoints, redirects and a denied scope with synthetic data. Only the approved destination receives the permitted payload. Verify redaction, timeout behavior and concurrent dates across a timezone boundary. |
+
+**Trace and disposition.** **Wire** the P19 journey. `observability/postgres_sink.py` under `prospecta/` writes legacy traces. No ordinary compiled writers were identified for `retain_events`, `recall_events`, `recall_event_candidates` or `llm_calls`; `Stats.tables` counts some of them. `Ledger`, `Sweep`, `ghost_probe_runs` and evaluation metering do not replace these traces. P19’s verbatim prompts and responses conflict with unrestricted collection under no-record or private use. Obtain an explicit retention/access decision; do not silently enable logging. **Keep** TUI presentation, event history and CLI JSON retain. **Consolidate** `tui/src/db/` reads and `tui/.sqlx/` bindings behind authorized data access. Its `search.rs` lexical diagnostic is not agent ranking; distinguish historical question-generation labels from current events before removing it.
+
+**Simplify** `ServiceSettings`, `EmbeddingSettings`, `ProviderSettings`, `CliGlobals`, `native/engine.c` and `ep_retain_crypto.c`: 17 distinct native setting names remain; process-wide `TZ` changes warrant concurrency review. `native/http_server.c` serves plain HTTP with a shared bearer and loopback guard; verify the actual TLS boundary per deployment. `embed_client.c` and `cli_http.c` use curl with different rules. A custom embedding base can inherit a router or OpenAI key; other provider roles restrict plaintext differently. Configuration and ZDR attestation are not proof of authorization or provider behavior. See [deployment](deployment.md) and [capability evidence](capabilities.md).
+
+**Not required:** Logging all private text, a new telemetry system, mandatory provider SDKs, or automatic provisioning of cloud infrastructure.
+
+### Epic: Move and recover data safely · 5C
+
+| Beneficiary story | Done when |
+|---|---|
+| As an operator I can upgrade the right schema and resume interrupted work. | On a verified restore, rerun a noncontiguous ledger, inject a failed script and interrupted index build, confirm rollback and repair, and show that another schema is untouched. Measure lock impact. |
+| As an importer I can account for foreign history without modifying it. | A read-only source stays unchanged. Imported, duplicate, failed and deliberately omitted rows balance by table; replay preserves provenance and does not double-count edges. Unknown model identity never silently authorizes vector reuse. |
+| As a bank owner I can change embedding space without losing the original. | A separate target resumes after interruption. Verify all eligible documents, metadata, accounting and chunk coverage, reject a changed source, then assess retrieval quality independently before any switch. |
+| As a recovery operator I can restore a usable bank, not just produce a dump. | Restore into an isolated empty target, verify counts, identities, revisions, indexes and cited retrieval against an independent manifest. Reject a nonempty target and a damaged dump. Demonstrate how writes since the snapshot survive rollback. |
+
+**Trace and disposition.** **Keep** startup/CLI → `Engine.Migrations`, `Schema`, `Builders` → `prospecta_schema_version`, transactions and concurrent index repair. Check missing migration directories explicitly. `0020` rewrites `memory_items`; `0027` builds a write-blocking index. Never edit applied migrations. **Keep** `import hindsight` → `Hindsight.run/bindOrigin`, `HindsightBatch`, `HindsightSql` → units, `imported_records` and `imported_edges`; 17 mapped tables plus reported exclusions, not universal foreign-format support. A source name alone is not globally unique. **Keep** `migrate-bank` → `Reembed` and `ReembedSql` → separately bound ordinary-note target. `--verify-only` checks structure, not semantic equivalence. Restricted or incompatible inputs are not silently converted.
+
+**Keep** `ProspectaCli/Backup.lean` → `pg_dump` private plain SQL → guarded single-transaction `psql` restore. The operator’s custom-format `pg_dump -Fc`/`pg_restore` is a different, legitimate recovery path. The CLI refuses schema-only scope; a checksum alone proves neither path. Evidence: [backup](backup-restore.md), [import](import-hindsight.md), [re-embedding](embedding-migration.md), `tests/native_files.sh`, `tests/native_import.sh`, `tests/native_reembed.sh`.
+
+**Not required:** Live migration, rewriting historical formats, automated rollback infrastructure or silently changing provider, model or dimension.
+
+### Epic: Reproduce the product without its clients · 5D
+
+| Beneficiary story | Done when |
+|---|---|
+| As a maintainer I can identify the one implementation that makes each application decision. | Trace representative success, denial, retry and rollback from request to actual effect. Removing each superseded adapter leaves the journey intact. No handwritten C or Rust application policy is relabeled as infrastructure. |
+| As an independent reviewer I can establish what the proof covers. | Match source obligation to executed definition, non-vacuous witness, assumptions, compiled symbol and boundary exercise. Record unsupported claims separately. Compare against independently chosen expected outcomes, not two adapters calling the same function. |
+| As a distributor I can reproduce operation without Python. | From a clean checkout without Python or `sdk/python/`, repeat the full 5D journey, including gates, migration assets, isolated deployment, restart and restore. The optional SDK installs independently without database dependencies. |
+
+**Trace and disposition.** **Keep** [the binding mandate](../AGENTS.md): Lean 4 → VBM → generated C23, one canonical executable implementation, not necessarily one binary. `scripts/build_core.sh` builds hosted, service and stepped bindings; `build_engine.sh`, `build_serve.sh`, `build_cli.sh`, `link_native.sh` link the runtime. `ExportHeader.lean` generates prototypes and 57 string forwarders. `FactoryBinding`, `ServiceBinding` and `CliBinding` still depend on template anchors and runtime layout. **Simplify** remaining ownership and effect glue after checking ABI consumers. Five legacy request exports lack known internal callers; that does not prove no external dependency.
+
+**Keep** actual VBM JSON codecs, embedding wire codec and docstore digest. `vbm-json` requires `vbm-simd`; no explicit SIMD execution was demonstrated. `vbm-memory` dependency is not domain-policy adoption. **Consolidate** shared HTTP, database and runtime responsibilities where compatible. Do not substitute mandatory CAS, unweighted document RRF or incompatible Unicode offsets for the existing semantics. `spec/lean-toolchain` pins 4.37.0; stale version strings and the conflicting LiteLLM core/extras declarations need reconciliation with the shipped artifact. See [ownership](ownership.md), [capabilities](capabilities.md) and `.land/pins.lock`.
+
+**Remove after replacement:** 46 legacy Python application files, root package and lockfile, Python verification dependencies (118 tests/helpers, two landing and nine vendor files). Resolve upstream tooling upstream. Two optional SDK Python files are outside this target. The 5,698 handwritten native lines are a diagnostic, not a completion metric. **Keep** the existing landing boundary and independent evidence. `scripts/tier1.sh` still invokes Python and skips database-backed cases; Rust, SDK, container and PostgreSQL evidence must be identified separately. A passing fast gate does not establish release readiness. **Simplify** the duplicate Docker recipe when its compatibility caller is retired; Compose providing only PostgreSQL is not evidence of a missing server. Operator guides, skills, templates and historical plans support these journeys; none is runtime evidence by itself.
+
+**Not required:** New audit machinery, replacement of compatible foreign effects for appearance, deleting an active test without evidence, or a release.
+
+## Historical reconciliation: what “completed” meant
+
+The read-only Lung snapshot showed one goal (`PROSPECTA-P0`: shared dreaming and recall accounting with minimal fleet glue), seven initiatives recorded completed, none active, 166 landed items and 134 cancelled. **Keep the delivery history. Do not infer beneficiary acceptance from those statuses.** Explicit feedback and bounded proposals are available; shared adoption, automatic observation and large-bank coverage remain unestablished. The original goal had no recorded quantitative target in the snapshot.
+
+The audited Git tree contains **272** JSON files in `docs/plans/`, grouped below by filename. **51** have nonempty `items`; **221** do not. These are planning records, not item counts. An empty plan can mean an appropriate stop. Locators are archived assessments, corroborated where indicated by commits or current paths. They are not independent verification of every historical assertion.
+
+| Commission | Landed / cancelled | Plans / nonempty | Original acceptance and recommended record correction |
+|---|---:|---:|---|
+| P-01: reliability, profiles, accounting, dreaming | 63 / 7 | 229 / 20 | `plan-P-01-98.json`, 0021–22: **core delivered, integration incomplete**. Keep profile, feedback and preview behavior. The retired wire emitted automatic considered/recalled signals; canonical equivalence is not established. Later proposal approval and complete coverage are separate Decision 0002 obligations. |
+| P-02: zero-disk versioned context | 5 / 0 | 2 / 1 | `plan-P-02-1.json`, `ec0b678`, `df579ff`, `3f4f99e`, `06e3e9f`: **original five slices recorded delivered; wire superseded**. Verify actual client continuity after the transition. Durable job migration 0028 is later evidence, not original completion evidence. |
+| P-03: formalize and compare | 20 / 2 | 10 / 7 | `plan-P-03-9.json`, `58712cf`, `1883110`: **formal modules and differential harness delivered**. `CheckMain.lean` and fixture parity do not establish whole-engine verification. Distinguish the original 4.35 target from the present pin. |
+| P-04: compiled core and thin Python shell | 41 / 7 | 8 / 6 | `plan-P-04-7.json`, `dc4d68e`, `74987da`: **partial**. FFI sharing and removal of some duplicate glue are real. Python still decides and orchestrates; extraction labels do not demonstrate downstream adoption. |
+| P-05: bare-metal runtime | 24 / 114 | 18 / 15 | `plan-P-05-18.json` at `1ebeb30`: **partial**. Server, CLI and native runtime exist. No-stub reports do not establish the approximate 5 MB target, shared substrate reuse, LAN/Spire/Cloudflare readiness or removal of caller dependencies. Cancellation reasons require item-level evidence. |
+| P-06: arithmetic, shared codecs, sorting and witness audit | 9 / 0 | 2 / 1 | `plan-P-06-1.json`, `e30b263`, `7cb5fdb`, `848f5fe`, `9442d04`, `c91b190`: **specific remediation evidenced**. Check the original witness scope before claiming universal coverage. Later application receipts were not this commission. |
+| P-07: normalization, codec migration and sorting | 4 / 4 | 3 / 1 | `plan-P-07-2.json`, `5b7ba7e`, `4bcd575`, `9b646af`, `42352fe`: **named mechanisms evidenced** in `ExactRat.normalize`, `FFI.Codec`, `SortText.mergeSortBy`. No inference about why four items were cancelled, measured speedup, SIMD execution or later memory features. |
+
+**Retirements versus lost behavior.** [CHANGELOG](../CHANGELOG.md) v1 and `fe68efd` retired question-space generation, the original linker, map-reduce, in-process keyword alternatives and legacy channels. Preserve the user’s ability to retrieve evidence, not those implementations. P24’s later closed-graph requirement is a different question. `9412952` retired the Lung-specific wire; `ed3b48b` removed the old service and `e29dcc9` completed Python CLI retirement after the native replacement. Confirm any still-needed old behaviors separately: automatic accounting, custom parsers, shadow comparisons, prompt/provider overrides and scoped scratch-bank cleanup. Do not restore an entire retired API to recover one behavior. A historical option without a current beneficiary is **Unresolved**, not permission to build or delete.
+
+## What went wrong in the factory, including this review
+
+| Observed discrepancy | What mission-driven work could catch | What it would not establish |
+|---|---|---|
+| A protocol, migration or proof exists without a demonstrated caller. | Require the beneficiary to exercise the real path, including denial and correction; stop when that outcome is observed. | A green build cannot decide who needs graph access or grant disclosure rights. |
+| Native runtime shipped alongside a second application. | Require the incumbent dependency to be absent in the isolated acceptance run. Record the remaining consumer as blocked rather than closing the entire transition. | Removing a dependency cannot prove equivalent historical meaning, acceptable relevance or safe switching. |
+| Many repeated plans and cancellations; individual improvements continued while whole consumers remained unmigrated. | Check what still fails on main before dispatch. If no stated result fails without the change, dispatch nothing. Judge a wave by the recipient’s changed state. | Counts do not explain cancellations or prove waste. A path-based runtime check can misclassify executable Lean under `spec/` and count non-product edits elsewhere. |
+| The first reconciliation itself landed as verified despite factual mistakes. | The brief mixed a large evidence synthesis with a formatting and landing assignment. The gate checked document reachability, not the historical claims. `a63a62f` added the document; `93356c3` added a README link during repair, outside the one-file brief. The Captain must check facts and own judgments. | The outcome record cannot tell us why the worker said the plans directory was empty, or establish that the new discipline would have prevented every error. |
+
+**My commissioning error.** I asked one worker to reconcile five evidence sets and decide historical completion but supplied a compressed brief, not the complete evidence. I also required only one changed file when `tests/test_docs_links.py:test_every_doc_is_reachable_from_the_readme` requires a discovery link. The first landing added that link in a second commit. I should have checked that constraint before dispatch. The stronger test of a future commission is whether another reader can reproduce a disputed conclusion from its cited source. A worker can collect evidence; I own the resolution of conflicts, the recommendation and the decision to stop. No new process or gate is needed.
+
+**Corrections to the first synthesis.** The archive is present and counted above. The ranking pool varies by mode. The source rehearsal is `tests/fixtures/source-contract.sh`. P-06 and P-07 have been reassessed against their own mandates. Neither the proposed cancellation percentage nor a fixed number of slices is an acceptance criterion. The five goals are proposals derived from the mission, not goals already in Lung.
+
+## Decisions and stop
+
+**Recommend accepting now:** one canonical engine; preservation of actual intake, retrieval, recovery and client journeys; P19 accountability subject to explicit privacy boundaries; P24 as an integrity obligation; no consent inferred from policy or elapsed time. Use the [existing tests](testing.md) and direct evidence. Do not start a parallel verification program.
+
+**Owner decisions still open:** which payloads may be durably logged and who may inspect them; the intended principal and deployment boundary for shared banks; which legacy task, diagnostic, shadow and plugin behaviors active consumers require; what measured retrieval or resource trade-offs are acceptable. Explicitly defer graph publication, overlay workflows, rollups, probe B and unused lineage mechanisms pending a beneficiary decision. Preserve data and restrictions in the meantime. These are recommendations, not approved deferrals.
+
+**Deployment hold:** the [recorded Roger rehearsal](roadmap.md) is `9339b08`, schema 28, not a fresh inspection or a claim that main is deployed. The scheduled caller requests apply without the newer grant. Do not upgrade over it, supply a grant, change schedules, alter profiles, transmit history or interrupt agents. Cloud readiness remains unverified. No record in this document authorizes a release, cutover or production action.
+
+**Stop this review** when the owner accepts or corrects the objectives, evidence boundaries and outstanding choices. Only then reconcile the live records against the agreed outcomes. **Stop the subsequent cleanup** when significant first-party responsibilities have a justified owner, unnecessary machinery is gone, promised capabilities are demonstrated or explicitly deferred, existing operations and recovery are preserved, and the factory records match that evidence. Do not turn a discovery into work unless it prevents a named outcome.
