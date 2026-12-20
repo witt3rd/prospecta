@@ -8,7 +8,6 @@
         "README.md",
         "AGENTS.md",
         "PRINCIPLES.md",
-        "CHANGELOG.md",
         "LICENSE",
         "skills/*",
         ".agents/*",
@@ -19,6 +18,12 @@
       "steps": [
         { "run": "PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q -p no:cacheprovider tests/test_docs_links.py tests/test_skills.py" }
       ]
+    },
+    {
+      "name": "root-markdown",
+      "paths": ["*.md"],
+      "exclude": ["*/*", "README.md", "AGENTS.md", "PRINCIPLES.md"],
+      "steps": []
     },
     {
       "name": "plans",
