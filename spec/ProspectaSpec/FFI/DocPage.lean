@@ -1,12 +1,13 @@
 module
 import VbmLlm.OpenAI.Request
+public import LeanJson.Value
 import LeanJson.Parse
 import LeanJson.PrintBytes
 
 namespace ProspectaSpec.FFI.DocPage
 open LeanJson
 
-private abbrev Row := Array (Option String)
+public abbrev Row := Array (Option String)
 
 private def nullable (s : Option String) := (s.map Value.str).getD Value.null
 private def number (s : Option String) : Option Value := do
@@ -40,15 +41,18 @@ private def revision (r : Row) : Option (Value × Value) := do
     ("size_bytes", ← number r[5]!), ("author", nullable r[6]!), ("message", nullable r[7]!),
     ("metadata", ← json r[8]!), ("created_at", stamp)])
 
-private def page (rows : Array Row) (history : Bool) (offset : Nat) : Option (List (String × Value)) := do
-  if !history then return [("status", .str "ok"), ("docs", .arr (← rows.toList.mapM doc))]
-  if rows.isEmpty && offset == 0 then
-    return [("status", .str "unavailable"), ("reason", .str "scope"), ("detail", .str "document not found")]
+public def fields (rows : Array Row) (history : Bool) : Option (List (String × Value)) := do
+  guard (rows.all (·.size == 10))
+  if !history then return [("docs", .arr (← rows.toList.mapM doc))]
   let entries ← rows.toList.mapM revision
-  return [("status", .str "ok"), ("versions", .arr (entries.map Prod.fst)), ("history", .arr (entries.map Prod.snd))]
+  return [("versions", .arr (entries.map Prod.fst)), ("history", .arr (entries.map Prod.snd))]
 
 @[export prospecta_lean_doc_page_reply]
 public def reply (rows : Array (Array (Option String))) (retention : String) (history : Bool) (offset : UInt64) : String :=
-  let fields := (page rows history offset.toNat).getD [("status", .str "unavailable"), ("reason", .str "provider")]
-  String.fromUTF8! (printBytes (.obj (("retention", .str retention) :: fields)))
+  let output := if history && rows.isEmpty && offset == 0 then
+      [("status", Value.str "unavailable"), ("reason", .str "scope"), ("detail", .str "document not found")]
+    else match fields rows history with
+      | some data => ("status", .str "ok") :: data
+      | none => [("status", .str "unavailable"), ("reason", .str "provider")]
+  String.fromUTF8! (printBytes (.obj (("retention", .str retention) :: output)))
 end ProspectaSpec.FFI.DocPage

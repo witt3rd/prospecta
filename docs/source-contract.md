@@ -361,6 +361,22 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
     includes storage and connection failures. `commit_unconfirmed` means no valid commit
     receipt was received. Check the current head and revision before retrying; never assume
     rollback or retry an unconstrained write blindly. Failed writes report no index action.
+- `docs.list` and `docs.history` use zero-based row offsets (unlike `docs.get` line offsets).
+  On `status:"ok"`, `outcome:"page"` contains records, `empty` is an empty initial list,
+  and `exhausted` means a positive offset returned no records. The engine reads one extra
+  row. Only `has_more:true` supplies `next_offset`; repeat the **same** filter and bank with
+  that offset. A full page need not have a successor. Calls are separate snapshots: concurrent
+  writes can move offsets. This is not a stable cursor or a backup protocol.
+  - Lists match literal prefixes, sort by source, and check document bindings for the page
+    and its lookahead. A failed binding returns `corrupt`, not a partial list.
+  - History returns `versions` and `history` in the same newest-first order. A missing head
+    returns `not_found` even at a nonzero offset. The page query checks the source's entire
+    ledger in one statement: the document identity, sequence 1 through HEAD and the head
+    revision's recorded digest and size. A mismatch returns `history_incomplete` with no page.
+    This scans revision metadata for that document on **each** request. It does not replay
+    deltas or verify historical text. Use `docs.get` for that. Storage faults return
+    `unavailable`; unknown banks and invalid sources are not empty collections. This does
+    not add user-specific document authorization or change the deployment trust boundary.
 - `POST /docs/index-status` takes `{"bank"?,"source"}` and reports `rev`, `chunks`, `expected`,
   `failures` and `status` (`pending`, `gap` or `covered`). Coverage compares chunk counts against
   the current verified head, not chunk contents or retrieval quality. Deliberately unindexed text can

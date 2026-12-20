@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Document lists and histories report whether a next page exists. A missing document no
+  longer looks like an exhausted history at a positive offset. Structurally incomplete
+  histories withhold both the full and compact pages.
+
 - Document reads distinguish missing sources and future revisions from damaged history and
   broken bindings. Confirmed writes report the indexing action separately from live coverage.
   See [document receipts](docs/source-contract.md).

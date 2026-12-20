@@ -347,6 +347,18 @@ for i in {1..100}; do
 done
 post docs/index-status "$ref" | jq -e '.status=="covered" and .rev==3 and .chunks==1' >/dev/null
 echo 'document settings: service vs caller, sync, none, invalid, CAS and async passed'
+start "$current" PROSPECTA_DOCS_REINDEX_MODE=none
+post docs/list '{"bank":"trial","prefix":"inventory%"}' | jq -e '.outcome=="empty" and .docs==[] and .has_more==false' >/dev/null
+for source in 'inventory%b' 'inventory%a' 'inventory-decoy'; do
+    post docs/put "$(jq -cn --arg source "$source" '{bank:"trial",source:$source,content:$source}')" | jq -e '.outcome=="created"' >/dev/null
+done
+post docs/list '{"bank":"trial","prefix":"inventory%","limit":1}' | jq -e '.outcome=="page" and .has_more and .next_offset==1 and [.docs[].source]==["inventory%a"]' >/dev/null
+post docs/list '{"bank":"trial","prefix":"inventory%","limit":1,"offset":1}' | jq -e '.outcome=="page" and .has_more==false and (has("next_offset")|not) and [.docs[].source]==["inventory%b"]' >/dev/null
+post docs/list '{"bank":"trial","prefix":"inventory%","offset":2}' | jq -e '.outcome=="exhausted" and .docs==[]' >/dev/null
+post docs/history '{"bank":"trial","source":"missing","offset":4}' | jq -e '.outcome=="not_found" and (has("history")|not)' >/dev/null
+post docs/history "$(jq -c '.limit=2' <<<"$ref")" | jq -e '.outcome=="page" and .has_more and .next_offset==2 and [.history[].rev]==[3,2] and [.versions[].version]==[3,2]' >/dev/null
+post docs/history "$(jq -c '.offset=2' <<<"$ref")" | jq -e '.outcome=="page" and .has_more==false and [.history[].rev]==[1]' >/dev/null
+post docs/history "$(jq -c '.offset=3' <<<"$ref")" | jq -e '.outcome=="exhausted" and .history==[] and .versions==[]' >/dev/null
 # A request above HEAD is missing. A gap below HEAD is not. Break only the
 # disposable fixture after checking a successful two-step reconstruction.
 old=$(jq -c '.rev=1' <<<"$ref")
@@ -354,6 +366,16 @@ post docs/get "$old" | jq -e '.outcome=="found" and .doc.content=="First revisio
 post docs/get "$(jq -c '.rev=4' <<<"$ref")" | jq -e '.outcome=="revision_not_found" and (has("doc")|not)' >/dev/null
 post docs/get "$(jq -c '.source="absent.md"' <<<"$ref")" | jq -e '.outcome=="not_found" and (has("doc")|not)' >/dev/null
 sql "UPDATE document_revisions SET rev=9 WHERE bank_id='trial' AND source='fixture.md' AND rev=2" >/dev/null
+# Same count, wrong sequence. Neither an intact tail page nor an offset
+# past the end may hide the discrepancy. Compare independent front doors.
+for skip in 2 9; do
+    req=$(jq -c --argjson n "$skip" '.offset=$n | .limit=1' <<<"$ref")
+    post docs/history "$req" | jq -Se . >"$work/page"
+    jq -e '.outcome=="history_incomplete" and .status=="unavailable" and (has("history") or has("versions") or has("next_offset")|not)' "$work/page" >/dev/null
+    env -i ENGINE_FIXTURE_DB="$url" "$work/client" docs.history trial "$req" >"$work/direct"
+    [[ $(head -1 "$work/direct") == 200 ]]
+    tail -n +2 "$work/direct" | jq -Se . | diff -u "$work/page" -
+done
 post docs/get "$old" | jq -e '.outcome=="reconstruction_failed" and .reason=="provider" and (has("doc")|not)' >/dev/null
 post docs/get "$ref" | jq -e '.outcome=="found" and .doc.rev==3' >/dev/null
 sql "UPDATE document_revisions SET rev=2,reverse_delta='malformed' WHERE bank_id='trial' AND source='fixture.md' AND rev=9" >/dev/null
@@ -361,6 +383,9 @@ post docs/get "$old" | jq -e '.outcome=="reconstruction_failed" and (has("doc")|
 sql "UPDATE documents SET source='wrong-binding.md' WHERE bank_id='trial' AND source='fixture.md'" >/dev/null
 post docs/get "$ref" | jq -e '.outcome=="corrupt" and (has("doc")|not)' >/dev/null
 post docs/index-status "$ref" 500 | jq -e '.error=="invalid head"' >/dev/null
+post docs/list '{"bank":"trial","prefix":"fixture"}' | jq -e '.outcome=="corrupt" and (has("docs")|not)' >/dev/null
+post docs/history "$ref" | jq -e '.outcome=="history_incomplete" and (has("versions")|not)' >/dev/null
+echo 'document pages: literal prefix, continuation, exhaustion, missing source and broken ledger passed'
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Replacement"}' 500 | jq -e '.outcome=="corrupt"' >/dev/null
 [[ $(sql "SELECT head_rev FROM doc_heads WHERE bank_id='trial' AND source='fixture.md'") == 3 ]]
 echo 'document outcomes: history gaps, invalid deltas and broken head bindings withheld'

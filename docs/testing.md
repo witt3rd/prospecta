@@ -101,6 +101,14 @@ chunk counts. `Documents.confirmed_requires_commit` and `DocIndex.covered_iff` c
 decisions, not database durability or index content. `DocsStore.Read.replay_verified` covers the
 reconstructed bytes before line slicing, given the stored facts and digest function.
 
+For `docs.list` and `docs.history`, `DocumentSettings.lean` drives the actual page continuation
+with malformed receipts, wrong scope, mismatched identities, nonconsecutive revisions and an
+invalid lookahead. `Documents.continuation_iff` and `missing_not_exhausted` cover the Lean
+decisions given those receipts. `tests/native_archive_dream.sh` checks literal prefix matching,
+exactly-full final pages, exhaustion and missing heads, then moves a middle revision above HEAD
+without changing the row count. It checks both direct and HTTP refusals at an intact tail page
+and beyond the end. These are structural checks, not an audit of the historical contents.
+
 `tests/native_service.sh` runs `tests/ArchiveSettings.lean` with the pinned toolchain against
 the engine command decoder and continuations. It injects synthetic receipts for forbidden
 rows and expired deadlines, checks opt-in and ACL narrowing, and compares the projection

@@ -38,7 +38,36 @@ def confirmation : Except String Unit := do
     let v ← Json.parse raw
     unless v.getObjValD "outcome" == .str "unavailable" do throw "storage fault reported as absence"
 
+def pages : Except String Unit := do
+  let body := r#"{"bank":"trial","source":"guide","limit":1,"offset":1}"#
+  let .ok v := LeanJson.parseFast body.toUTF8 | throw "invalid fixture"
+  let req ← Documents.decode .history "trial" v
+  let c : Documents.Context := ⟨req,"unattested",.ok .none⟩
+  let .sql _ args resume := Documents.page c | throw "missing query"
+  unless args == [some "trial",some "guide",some "2",some "1"] do throw "wrong lookahead"
+  let row : Row := #["trial","guide","3","id","digest","1",none,some "","{}","stamp"]
+  let next := row.set! 2 (some "2")
+  let .done reply := resume (some ⟨"SELECT 2",#[row,next]⟩) | throw "missing page"
+  let page ← Json.parse reply.body
+  let .arr #[entry] := page.getObjValD "history" | throw "lookahead escaped"
+  let .arr #[compact] := page.getObjValD "versions" | throw "wrong compact page"
+  unless page.getObjValD "next_offset" == .num 2 && entry.getObjValD "rev" == .num 3 &&
+      entry.getObjValD "message" == .str "" && entry.getObjValD "author" == .null &&
+      !(compact.getObjVal? "reason").isOk do throw "page mismatch"
+  for (receipt,expected) in [(none,"unavailable"), (some ⟨"SELECT 0",#[]⟩,"not_found"),
+      (some ⟨"SELECT 0",#[row]⟩,"unavailable"), (some ⟨"SELECT 1",#[#[]]⟩,"unavailable"),
+      (some ⟨"SELECT 1",#[row.set! 0 (some "other")]⟩,"unavailable"),
+      (some ⟨"SELECT 2",#[row,next.set! 3 (some "other")]⟩,"history_incomplete"),
+      (some ⟨"SELECT 2",#[row,next.set! 2 (some "1")]⟩,"history_incomplete"),
+      (some ⟨"SELECT 2",#[row,next.set! 8 (some "bad")]⟩,"unavailable")] do
+    let .structured 200 raw := resume receipt | throw "bad receipt accepted"
+    let refused ← Json.parse raw
+    unless refused.getObjValD "outcome" == .str expected &&
+        ["versions","history","has_more","next_offset"].all (fun k => !(refused.getObjVal? k).isOk) do
+      throw "partial history released"
+
 def main : IO Unit := do
+  if let .error e := pages then throw (IO.userError e)
   if let .error e := confirmation then throw (IO.userError e)
   let request := r#"{"source":"fixture","retention":"attested","zdr_attested":true}"#.toUTF8
   retention (← beginService "docs.get" "trial" request 0 false) "attested"

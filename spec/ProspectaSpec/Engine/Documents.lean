@@ -32,7 +32,7 @@ structure Context extends Request where
 
 inductive Failure where
   | storage | connection | bank (detail : String) | source | missing | revision
-  | corrupt | reconstruction | writeIntegrity | indexing | unconfirmed
+  | corrupt | reconstruction | writeIntegrity | indexing | unconfirmed | incomplete
 
 def Failure.fields : Failure → String × String × Cell × Nat
   | .storage => ("unavailable", "provider", none, 200)
@@ -46,6 +46,7 @@ def Failure.fields : Failure → String × String × Cell × Nat
   | .writeIntegrity => ("corrupt", "provider", "head integrity check failed", 500)
   | .indexing => ("indexing_failed", "provider", "document indexing failed; retry the write", 503)
   | .unconfirmed => ("commit_unconfirmed", "provider", none, 200)
+  | .incomplete => ("history_incomplete", "provider", "revision ledger inconsistent", 200)
 
 def unavailable (c : Context) (failure : Failure := .storage) : Program :=
   let (outcome, reason, detail, code) := failure.fields
@@ -57,19 +58,28 @@ def count (c : Context) (key : String) := (nat? (get c.fields key)).getD 0
 
 def stamp (column : String) := "to_char(" ++ column ++ r#" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')"#
 
-def page (c : Context) : Program :=
-  let history := c.op == .history
-  let sql := if history then
-    "SELECT bank_id, source, rev, document_id::text, content_sha256, size_bytes, author, message, COALESCE(metadata::text, '{}'), " ++
-    stamp "created_at" ++ " FROM document_revisions WHERE bank_id = $1 AND source = $2 ORDER BY rev DESC LIMIT $3::int OFFSET $4::bigint"
-    else "SELECT bank_id, source, document_id::text, head_rev, content_hash, size_bytes, COALESCE(metadata::text, '{}'), COALESCE(array_to_json(tags)::text, '[]'), " ++
-    stamp "created_at" ++ ", " ++ stamp "updated_at" ++ " FROM doc_heads WHERE bank_id = $1 AND starts_with(source, $2) ORDER BY source ASC LIMIT $3::int OFFSET $4::bigint"
-  let offset := count c "offset"
-  .sql sql [c.bank, c.source, toString (count c "limit"), toString offset] fun result =>
-    match result with
-    | some r => if r.rows.all (·.size == 10) then
-        .done ⟨200, FFI.DocPage.reply r.rows c.retention history offset.toUInt64⟩ else unavailable c
-    | none => unavailable c
+/-- 0023: positive revisions, unique per (bank,source,rev). A count equal to
+    head_rev with no revision above it implies a full sequence. The aggregate
+    and page share one statement snapshot. NULL document_id signals a failed
+    binding/ledger check; a valid id with NULL rev witnesses an exhausted page. -/
+def historySql := "SELECT h.bank_id,h.source,p.rev,
+    CASE WHEN d.id IS NOT NULL AND audit.n=h.head_rev AND audit.consistent THEN h.document_id::text END,
+    p.content_sha256,p.size_bytes,p.author,p.message,p.metadata::text," ++ stamp "p.created_at" ++ "
+  FROM doc_heads AS h LEFT JOIN documents AS d ON d.id=h.document_id AND d.bank_id=h.bank_id
+    AND d.source=h.source AND d.versioned AND d.content_hash=h.content_hash
+  CROSS JOIN LATERAL (SELECT count(*) n, bool_and(r.document_id=h.document_id AND
+    (r.rev<h.head_rev OR (r.rev=h.head_rev AND r.content_sha256=h.content_hash AND r.size_bytes=h.size_bytes))) consistent
+    FROM document_revisions r WHERE r.bank_id=h.bank_id AND r.source=h.source) audit
+  LEFT JOIN LATERAL (SELECT rev,content_sha256,size_bytes,author,message,metadata,created_at
+    FROM document_revisions WHERE bank_id=$1 AND source=$2 ORDER BY rev DESC LIMIT $3::int OFFSET $4::bigint) p ON true
+  WHERE h.bank_id=$1 AND h.source=$2 ORDER BY p.rev DESC"
+
+def listSql := "SELECT h.bank_id,h.source,d.id::text,h.head_rev,h.content_hash,h.size_bytes,h.metadata::text,
+    array_to_json(h.tags)::text," ++ stamp "h.created_at" ++ "," ++ stamp "h.updated_at" ++ "
+  FROM (SELECT * FROM doc_heads WHERE bank_id=$1 AND starts_with(source,$2)
+    ORDER BY source ASC LIMIT $3::int OFFSET $4::bigint) h
+  LEFT JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id AND d.source=h.source
+    AND d.versioned AND d.content_hash=h.content_hash ORDER BY h.source ASC"
 
 /-- Migration 0023: document_id is a non-null FK with ON DELETE CASCADE.
     Join by that identity so both rows can be locked. A bad binding must
@@ -91,6 +101,66 @@ def selectRows (receipt : Option Result) : Option (Array Row) := do
   let r ← receipt
   guard (r.tag == "SELECT " ++ toString r.rows.size)
   return r.rows
+
+inductive Page where
+  | empty | exhausted | last | more (nextOffset : Nat)
+  deriving DecidableEq
+
+def classify (offset limit received : Nat) : Page :=
+  if received == 0 then (if offset == 0 then .empty else .exhausted)
+  else if limit < received then .more (offset + limit) else .last
+
+theorem continuation_iff (offset limit received next : Nat) :
+    classify offset limit received = .more next ↔ limit < received ∧ next = offset + limit := by
+  by_cases zero : received = 0
+  · by_cases first : offset = 0 <;> simp [classify, zero, first]
+  by_cases more : limit < received <;> simp [classify, zero, more] <;> omega
+
+def Page.fields : Page → List (String × Value)
+  | .empty => [("outcome", .str "empty"), ("has_more", .bool false)]
+  | .exhausted => [("outcome", .str "exhausted"), ("has_more", .bool false)]
+  | .last => [("outcome", .str "page"), ("has_more", .bool false)]
+  | .more n => [("outcome", .str "page"), ("has_more", .bool true),
+      ("next_offset", .num (VbmLlm.OpenAI.natNumber n))]
+
+def pageRows (c : Context) (history : Bool) (rows : Array Row) : Except Failure (Array Row) := do
+  if history && rows.isEmpty then throw .missing
+  for row in rows do
+    unless row.size == 10 && row[0]! == some c.bank do throw .storage
+    let some source := row[1]! | throw .storage
+    if history then
+      unless source == c.source do throw .storage
+      if row[3]!.isNone then throw .incomplete
+    else
+      unless source.startsWith c.source do throw .storage
+      if row[2]!.isNone then throw .corrupt
+  if history && rows.size == 1 && rows[0]![2]!.isNone then
+    unless count c "offset" > 0 && (rows[0]!.extract 4 10).all Option.isNone do throw .incomplete
+    return #[]
+  let mut previous : Option Nat := none
+  for row in rows do
+    let some rev := (row[if history then 2 else 3]!).bind String.toNat? | throw .storage
+    if rev == 0 then throw .storage
+    if history && (row[3]! != rows[0]![3]! || previous.any (· != rev + 1)) then throw .incomplete
+    previous := some rev
+  return rows
+
+theorem missing_not_exhausted (c : Context) : pageRows c true #[] = .error .missing := by rfl
+
+def page (c : Context) : Program :=
+  let history := c.op == .history
+  let limit := count c "limit"
+  let offset := count c "offset"
+  .sql (if history then historySql else listSql) [c.bank,c.source,toString (limit+1),toString offset] fun result => Id.run do
+    let some rows := selectRows result | return unavailable c
+    if rows.size > limit + 1 then return unavailable c
+    match pageRows c history rows with
+    | .error why => return unavailable c why
+    | .ok records =>
+      if records.size > limit && (FFI.DocPage.fields #[records[limit]!] history).isNone then return unavailable c
+      let some data := FFI.DocPage.fields (records.take limit) history | return unavailable c
+      let fields := (classify offset limit records.size).fields
+      return .done ⟨200,jsonText (.obj ([("status",.str "ok"),("retention",.str c.retention)] ++ fields ++ data))⟩
 
 def read (c : Context) : Program := .sql readSql [c.bank, c.source] fun result => Id.run do
   let some rows := selectRows result | return unavailable c
