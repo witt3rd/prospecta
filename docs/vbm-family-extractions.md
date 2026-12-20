@@ -13,6 +13,8 @@ All candidate declarations are tagged in their Lean docstrings with `incubating:
 | `vbm-docstore/v0.1.0`, `vbm-memory` (transitive) | `VbmDocstore.sha256`, `VbmDocstore.Delta`, `VbmDocstore.Store`, `VbmMemory.Scope` | `FFI.Digest.digestBytes` calls `VbmDocstore.sha256`, and `scripts/build_core.sh` links `VbmDocstore/{Types,Delta}.c` and `VbmMemory/Scope.c`. | `native/prospecta_core_shim.c` (`prospecta_ep_retain_sha256_*`) forwards to `FFI.Digest`; local `DocsStore.Read`/`Write` still owns optional `expected_rev` CAS (whereas `VbmDocstore.Store.put` requires a revision) and line-level reverse deltas (`eq`/`rep`/`ins`). Domain authorization (`AclPolicy`) and durable document indexing (`doc_index_jobs`, migration `0028`) remain local; `VbmMemory` being linked is not domain-policy adoption. |
 | `vbm-rank`, `vbm-chunk` (unpinned) | Present upstream (`VbmRank.Rrf.rrfTerm`, `VbmChunk.Paragraph`) | Not pinned in `.land/pins.lock`; local `ProspectaSpec.Fusion`, `Scorecut`, and `ChunkerRegistry` execute. | Upstream `VbmRank.Rrf.rrfTerm` is unweighted `1/(k+rank)` over document IDs without relative score cuts; local `Fusion` uses weighted per-chunk RRF (`w/(k+rank)`) with `Scorecut.relCut` and `splitBatches`. Upstream `VbmChunk.Paragraph` partitions contiguous **byte** ranges, whereas local `ChunkerRegistry` uses overlapping **character** offsets (`sliceChars`, `charStart`/`charEnd`) matching Python `text[s:e]`. |
 
+See [P23 checks for existing stories](p23-story-traces.md) for caller traces, contract differences and proposed comparisons before replacing these implementations.
+
 ## Candidate Families
 
 ### 1. `vbm-rank` — Ranking, Weighted RRF Fusion, Score Cuts & Token Batching
