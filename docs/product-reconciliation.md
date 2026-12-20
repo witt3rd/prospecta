@@ -46,6 +46,14 @@ Unless qualified, Lean names below are relative to [ProspectaSpec](../spec/Prosp
 
 **Disposition key:** **Keep** justified working behavior; **Wire** connect an existing responsibility to its intended execution path; **Complete** finish a partial journey; **Consolidate** converge competing owners; **Simplify** remove unnecessary machinery around a needed behavior; **Remove** retire an obsolete path after its last dependency is gone; **Unresolved** evidence or owner choice is missing. A disposition is not permission to delete data or disable a caller.
 
+### Two tests for every story
+
+**Acceptance:** Can the beneficiary achieve the stated outcome on the real path, including the relevant failure cases?
+
+**Necessity:** What did we add or keep that the outcome does not require? Review the whole change, including dependencies, configuration, permissions, stored data and ongoing work. For each material addition or existing mechanism, ask: **If we omitted it or used the simplest existing alternative, which acceptance case or binding obligation would fail, and how do we know?**
+
+A specific safety, privacy, recovery, compatibility or verification obligation counts even if the happy path works without it. Cite the requirement and show the failure with an isolated comparison, a counterexample or a proof. “A test uses it” and “we might need it later” are not enough. If the simpler version meets the same obligations, use it. Leave unjustified additions out. For existing machinery, check dependents before removal; if the evidence is missing, mark it **Unresolved**. Passing acceptance does not excuse unnecessary scope.
+
 ## 1. Remember faithfully
 
 **Objective:** An agent or corpus owner can put experience into memory once, recover its origin and know what happened when a write was interrupted or repeated.
@@ -205,6 +213,8 @@ Unless qualified, Lean names below are relative to [ProspectaSpec](../spec/Prosp
 | The next worker loads it | `impl/Lung/CoreMain.lean:135–145` invokes static and dynamic document hydration. Context injection is not proof that the skill resolver selected the correct overlay. Likewise, `OverlayDream.canPromoteOverlay` checks attestations; `prospecta/extensions.py:promote_overlay_doc` updates metadata, not a parent content revision. Neither should be required just to save locally. |
 
 **Single acceptance case — project learning, not publication.** Give projects A and B the same synthetic role and base skill at revision 12. A’s authorized specialist changes one instruction containing a unique, non-sensitive marker. A save is successful only if an independent read finds the approved content, actor, project and parent revision in durable history. Compare the saved content with the intended edit, not just its receipt: if redaction changed the instruction, report the difference. Discard the workspace. A fresh A worker must load and use the changed instruction; B must still use the original, and the base must remain at 12. Replay a stale save and verify the winner remains intact. An unavailable store must not be reported as a successful save. **Stop there.** Shared promotion has a separate authority decision.
+
+**Necessity case.** Compare an explicit, journaled save with a proposed background file watcher. If the fresh A worker loads the saved change, B stays isolated, and stale and failed saves are handled correctly without the watcher, leave it out. By contrast, omitting the revision check permits a stale writer to overwrite the winner. The check earns its place. Publishing to the shared base would violate this story, not improve it.
 
 **Not required:** A Spire-specific memory engine, new graph UI, an arbitrary file watcher, automatic publication, a new probe algorithm, live tenant data or a cloud deployment. The durable outcome is required; the exact save trigger, grant handoff and overlay conflict policy need agreement with the Spire and Lung owners.
 
