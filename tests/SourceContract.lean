@@ -55,7 +55,32 @@ def batches : Except String Unit := do
         obj.getObjValD "absent" == .num 0 do throw name
   unless (batchReply none [ref.wire] #[]).status == 503 do throw "accepted incomplete batch"
 
+-- Independent expected membership, not a comparison between two calls to
+-- tallyCoverage. sha256sum of the UTF-8 bytes of [["r1", "v1"]] (no LF).
+def coverageChecks : Except String Unit := do
+  let digest := "e99f10e00f89ef72d014d031a3db8817b50fec4c95f7ef9458aea5d6d05b29dc"
+  let host := fun (id rev : String) (title gone indexed : Cell) =>
+    (#["note",id,rev,title,none,none,"proj-a",none,none,gone,indexed,"f",indexed.map (fun _ => "t")] : Row)
+  let derived := fun (id rev : String) =>
+    (#["note",id,none,none,none,none,"proj-a",none,none,none,rev,"t","t"] : Row)
+  let rows := #[host "r1" "v1" "Doc1" none "v1",host "r2" "v1" none none none,
+    host "r3" "v2" none none "v1",host "r4" "v1" none "gone" "v1",
+    host "r5" "v1" none "gone" none,derived "r-orphan" "v1",
+    derived r#"doc:["proj-a", "Doc1"]"# digest]
+  let .sql _ _ finish := Sources.coverage "fixture" "trial" "note" "proj-a" | throw "missing coverage"
+  let .done result := finish (some ⟨"SELECT 7",rows⟩) | throw "unexpected effect"
+  let expected ← Json.parse r#"{"outcome":"reported","coverage":[{"kind":"note","project":"proj-a",
+    "live":4,"indexed":2,"missing":[{"record_id":"r2","revision":"v1"}],
+    "stale":[{"record_id":"r3","revision":"v2","indexed_revision":"v1"}],
+    "orphaned":[{"record_id":"r4","indexed_revision":"v1"},{"record_id":"r-orphan","indexed_revision":"v1"}]}]}"#
+  unless result.status == 200 && (← Json.parse result.body) == expected do throw "wrong membership"
+  for bad in [none,some ⟨"SELECT 0",rows⟩,one (rows[0]!.set! 12 "f"),one (rows[0]!.set! 6 "other"),
+      some ⟨"SELECT 2",#[rows[0]!,rows[0]!]⟩] do
+    let .done refused := finish bad | throw "unexpected coverage effect"
+    unless refused.status ≥ 400 do throw "invalid coverage accepted"
+
 def main : IO Unit := do
   readChecks
+  if let .error e := coverageChecks then throw (IO.userError e)
   if let .error e := batches then throw (IO.userError e)
   IO.println "source contract: scoped host reads, retirement controls and worker receipts passed"

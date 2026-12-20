@@ -64,7 +64,9 @@ checks that invalid pool settings and the explicit skip flag leave a restored ve
 untouched. It then migrates a separate schema and writes through its pool without changing the
 public ledger or inserting a public document, before upgrading the default schema.
 
-`tests/SourceContract.lean` replaces the Python stepped source-read test. It checks the real
+`tests/SourceContract.lean` replaces the Python stepped source-read test and the coverage
+self-comparison. Its seven-row coverage fixture checks exact membership, including a grouped
+document revision computed independently with `sha256sum`. It checks the real
 lock and lookup receipts, parameter binding, failed and wrong-identity reads, a successful
 zero-row removal control and malformed or misattributed worker replies. `unconfirmed_read_stops`,
 `accepted_bound` and `complete_iff` cover the decision functions, assuming truthful PostgreSQL
