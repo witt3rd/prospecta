@@ -55,7 +55,9 @@ Start each story with the beneficiary and the result, **before** naming a client
 - **VBM** owns reusable primitives and proofs that make sense independently of both memory and agent execution. Use Lean core or `Std` first. A reusable algorithm is not a reason to move the whole product feature into a library.
 - **Leaf applications** own their business facts, domain decisions and experience. Spire determines who holds a role, which project is served and who may authorize publication. It should consume shared behavior, not maintain a parallel implementation of it.
 
-One product owns each guarantee. Other products supply inputs or consume the result. Treat the ownership below as the intended split, not a claim about current wiring. Do not commission a generic subsystem without an acceptance case that needs it.
+**Ownership test:** replace the named customer with another organization. What still has to work? That behavior belongs in a shared product. The epic lead answers for the end-to-end result. Each story inherits that owner unless it names a different one in bold. An exception assigns only that guarantee, not a second implementation. Customer names in the acceptance cases identify where to prove the outcome, not where to build it. This is the intended split, not a claim about current wiring.
+
+A requirement in a leaf’s theory can be satisfied by applying a shared law to the leaf’s facts. Keep the proof that the mapping is correct; do not keep two implementations of the law. Extract only the part a second product could use unchanged. No shared component earns a commission merely by being general.
 
 ### Two tests for every story
 
@@ -74,25 +76,29 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 1A. Faithful capture: source journeys with correct bytes, date, identity and intended revision / journeys attempted | Compiled note transactions exist; Python and native replacement semantics differ. Consumer parity unknown. | Every accepted fixture round-trips with the intended identity and provenance. Zero unintended overwrites, rebinding or duplicate effects after replay. Compare stored rows and subsequent citations, not just write status. |
 | 1B. Recoverable ingestion: input identities accounted for after interruption / input identities in the agreed snapshot | File and source receipts exist; end-to-end corpus cursor recovery is unverified. | Every identity is current, explicitly excluded, or reported pending with a recoverable reason. Zero unexplained losses. On a healthy rerun no eligible record remains pending and no duplicate is introduced. |
 
-### Epic: Save and correct a note · 1A
+### Epic: Record an observation once and correct it safely · 1A
+
+**Lead: Prospecta.** The author identifies the source and decides whether a change is a correction or a new observation. Prospecta owns identity, replay, replacement and the write receipt. Lung must reconcile an uncertain tool result before retrying.
 
 | Beneficiary story | Done when |
 |---|---|
 | As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. |
-| As a conversation client I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. |
-| As an operator I can tell a failed write from a committed one. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. |
+| As an agent I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. |
+| As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. |
 
 **Trace and disposition.** **Keep** `/retain` and `prospecta-cli retain` → `Notes.decode/locked`, `Retain.decideRetain`, `Decision.effects`, `Notes.publish` → `documents.original_text` plus `memory_items` chunks and generated lexical indexes. A refresh embeds again; `status` stays `replaced`, `explain:true` distinguishes `refreshed`. `unchanged` verifies the candidate, not every chunk. **Consolidate** `prospecta/_retain.py` and `Memory.retain`: the Python lookup matches the digest and can leave an earlier document under the same source. Python accepts broader metadata; compiled HTTP accepts `created_on`, `project`, `person`, `kind`. Require a reviewed mapping for consumer metadata, dates, path mirroring and duplicate provenance. Do not flatten append-only experience into replaceable keys. Evidence: [write semantics](schema.md#write-semantics), `tests/RetainContract.lean`, `tests/test_native_doc_transaction.py`.
 
 **Not required:** New chunking, question generation, silent deduplication across owners, or changing existing source keys.
 
-### Epic: Synchronize a changing corpus · 1A, 1B
+### Epic: Keep memory current as source material changes · 1A, 1B
+
+**Lead: Prospecta.** The source owner supplies stable identities, revisions, audience changes and deletion facts. Prospecta owns safe synchronization and coverage. A source-specific feed owns its checkpoint, not its own indexing or deduplication engine.
 
 | Beneficiary story | Done when |
 |---|---|
 | As a file owner I can index a directory and detect drift without turning a scan error into deletion. | Replay, rename, ignored file, symlink, unreadable directory and interrupted watch fixtures preserve ownership; the sweep reports failures and unseen files separately and never prunes on its own. |
 | As a host application I can change a record’s text or audience without publishing an obsolete projection. | A move to a different opaque revision, even one that sorts earlier, rebinds correctly. A change during embedding rolls back. Wrong binding, mixed audiences or an unreadable view cannot authorize removal. A confirmed tombstone removes only the intended projection. |
-| As Cookie’s operator I can restart corpus synchronization without losing a record or its independent sources. | Run the actual Animus delta loader and recall backend on isolated data, interrupt across a checkpoint, replay duplicates and replacements, compare cursor, provenance, embedding space and retrieved evidence, then roll back while preserving intervening writes. |
+| **Animus** — As a corpus operator I can restart an interrupted feed without losing an observation or its independent sources. | Interrupt Cookie’s actual delta loader across a checkpoint in isolation. Compare its cursor to Prospecta’s committed identities and provenance after replaying duplicates and replacements. No source is skipped or acknowledged ahead of storage. |
 
 **Trace and disposition.** **Keep** `index` → `FileInput.lean` (`Files.decode`) → `Files.index` and `sweep` → `Sweep.run` → owned documents, chunks, `sweep_passes` and `sweeper_state`. **Keep** `/index`, `/remove`, `/reconcile`, `/coverage` → `SourceRows`, `SourceSync`, `Sources`, `SourceCoverage` → text-free anchors, `source_refs`, derived chunks and reference-level outcomes. A successful view that omits a live row is not distinguishable from deletion; the host must change revisions and validate its view. **Complete** parser and caller parity: `FileInput` accepts supplied `documents` and raw file identity; this does not establish a replacement for every Python `ParserPlugin`. **Remove** the stepped Python adapters only after the actual consumer exercises the replacement. Evidence: [source contract](source-contract.md), [consumer checklist](agent-consumers.md), `tests/fixtures/source-contract.sh`, `tests/native_files.sh`.
 
@@ -109,11 +115,13 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Find and substantiate an answer · 2A, 2B
 
+**Lead: Prospecta.** Rank and cite authorized evidence once for all clients. The reader judges its meaning. Portable ranking or text primitives belong in VBM when they preserve the same semantics; the choice of memory ranking policy stays here.
+
 | Beneficiary story | Done when |
 |---|---|
 | As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. |
 | As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” |
-| As an operator I can decide whether reranking earns its cost. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. |
+| As an operator I can choose the less expensive retrieval path when the extra ranking step does not improve answers. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. |
 
 **Trace and disposition.** **Keep** `/lookup` questions, `/search`, `/recall` → `Search.askOne`, `Lookup/Postgres.lean`, `Rerank.run` → scoped `memory_items`, `documents` and `note_accounting` → ordered hits. Weighted per-chunk RRF uses 0.45 semantic, 0.25 stemmed, 0.30 exact, k=60, lane limits 25/20/20. The output pool is **not always 50**: `Lookup/Plan.lean:candidatePool` and `Search.search` use 3× explicit limit, 25 for task lookup, at least 50 for answers and 50 for automatic searches. **Keep** `/ask` → `Search.respondAnswer`, `Sufficiency`, `Answer.bind` → cited claims, abstention or refusal. One broadened retry can remove the date window but must retain other scope. `bound_quote` proves occurrence, not entailment. `Search.guarded` rechecks evidence after remote ranking/synthesis; explicit embedding can still hold a connection across provider latency. Measure contention before prescribing a change.
 
@@ -123,11 +131,13 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Resume a task without knowing the questions · 2A, 2B
 
+**Lead: Lung** for the agent turn. Lung knows the session, turn type, remaining time and what the worker has already seen. Prospecta owns the memory search, expansion, ordering and honest outcome. Other hosts must meet the same caller obligations, not import Lung to use Prospecta.
+
 | Beneficiary story | Done when |
 |---|---|
-| As an agent beginning a task I can recover the relevant context without a chat gate suppressing it. | A fixed brief exercises names, quoted identifiers, dates, related searches and own-project ordering. The chosen interface honors its documented deadline and evidence budget and cites how each item was found. |
-| As a returning conversational agent I can avoid recalling my own last answer. | After restart the real plugin recovers the last two source identities in order, distinguishes same-prefix sessions, and excludes only the intended turns. Skill/cron suppression stays with the caller. |
-| As a user of Forge or Augur I can continue a turn when a provider fails. | Rehearse each plugin separately: a single gate, relative dates, late siblings, missing writer, embedding or reranker failure, withdrawn evidence and no-record mode produce the correct notices, tool JSON and deadline behavior. Compare per-run latency, usage and cost to the incumbent. |
+| **Prospecta** — As an agent beginning a task I can recover the relevant context without a chat gate suppressing it. | A fixed brief exercises names, quoted identifiers, dates, related searches and own-project ordering. The chosen interface honors its documented deadline and evidence budget and cites how each item was found. |
+| As a returning agent I can resume without treating my last answer as independent evidence. | Restart the host. Recover the last two source identities in order, distinguish same-prefix sessions and pass only the intended exclusions to Prospecta. The host suppresses skill and scheduled turns where required. |
+| As a user I can continue a turn when a provider fails and tell which evidence is missing. | Rehearse Forge and Augur separately through Hermes: a single gate, relative dates, late siblings, missing writer, embedding or reranker failure, withdrawn evidence and no-record mode produce the correct notices, tool JSON and deadline behavior. Compare per-run latency, usage and cost to the incumbent. |
 
 **Trace and disposition.** **Keep** `/expand` → `Expansion.decode`, `Recall.lean:gate/write/joined`, `RecallMerge.lean` → parallel scoped queries, revalidation and a cited block with per-search fallbacks. **Consolidate** with Python `_expand.py`, `_expand_run.py` and Hermes `prefetch_contract.py`. `/lookup {task:…}` instead concatenates one query, bypasses reranking and validates but does not enforce `max_tokens` (`FFI/LookupRequest.lean:taskFields`, `Search.rank/group`). It is not the multi-search journey. Prefer the existing expansion path where required; prove actual caller compatibility before retiring a wire form. Do not copy a permissive fallback if it would release unverifiable evidence. **Complete** missing timing, exclusion recovery and no-record behavior where the [Hermes contract](agent-consumers.md) requires them.
 
@@ -144,11 +154,13 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Recover and revise an authored account · 3A, 3B
 
+**Lead: Prospecta.** Preserve versions and protect competing edits. Lung supplies authorized context and write tools. The agent, not the store or scheduler, owns the decision to change its account.
+
 | Beneficiary story | Done when |
 |---|---|
 | As an agent I can resume from versioned context without a required local copy. | On a clean client, list and read the intended head, a Unicode line range and an older revision. A missing intermediate row is distinguished from a nonexistent revision; a concurrent edit wins over stale input. |
-| As an operator I can tell stored from searchable. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. |
-| As an agent reflecting on an experience I can change my account without erasing the previous one. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. |
+| As an author I can tell whether a saved revision can already be found by search. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. |
+| **Authoring agent** — As an agent I can reconsider what an experience meant without erasing my earlier account. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. |
 
 **Trace and disposition.** **Keep** `/docs/{put,get,list,history,index-status}` and one-way `sync-docs` → `Documents`, `DocsStore.Read.replay`, `DocsStore.Write.decideWrite`, `DocIndex.work` → `documents`, `doc_heads`, `document_revisions` (0023), durable `doc_index_jobs` (0028). CAS is optional for general writes; require it for competing authors. History pages check ledger structure, not historical text; offsets are not stable across independent snapshots. Unchanged writes do not repair gaps. **Consolidate** Python `docs_store.py` and `docs_reindex.py`: an in-memory executor is not durable job recovery. **Keep** reflection with the agent, not the engine. Evidence: `tests/DocumentSettings.lean`, `scripts/audit_docs.sql`, [Decision 0002](decisions/0002-consolidation-and-reflection.md).
 
@@ -156,12 +168,14 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Revisit a session with permission · 3B, 4A
 
+**Lead: Prospecta.** Preserve and probe attributable session evidence. The host owns capture and raw-wire custody; the memory owner authorizes the audience and disclosure. Lung brings the right evidence into a subsequent run.
+
 | Beneficiary story | Done when |
 |---|---|
 | As an archivist I can keep a growing journal without importing earlier summaries as facts. | Replay preserves identity; only complete new turns append. Attempts to alter prior text, provenance, audience or escape pointers fail. An authorized reader can distinguish damaged projection from absence. |
 | As an agent I can ask whether an earlier session contains relevant testimony. | Distinguish disabled, inline preview, zero authorized matches, provider unavailable, abstention, escalation and cited witness. A changed source, denied scope or failed trace releases no evidence. Compare an independent raw-wire excerpt where authorized. |
 | As a memory owner I can permit storage without permitting transmission. | For each proposed agent opt-in, an isolated rehearsal demonstrates separate capture, audience, retention, withdrawal and provider permissions. No access or disclosure is inferred from a service token. |
-| As a new specialist I can recover why a previous decision was qualified, so I do not repeat a ruled-out approach. | Lung supplies the authorized session context. Prospecta returns a cited passage with the qualification, distinguishes a missing provider from no match and withholds revoked material before disclosure. The worker can identify the ruled-out approach. |
+| **Lung** — As a new specialist I can recover why a previous decision was qualified, so I do not repeat a ruled-out approach. | Lung supplies the authorized session context. Prospecta returns a cited passage with the qualification, distinguishes a missing provider from no match and withholds revoked material before disclosure. The worker can identify the ruled-out approach. |
 
 **Trace and disposition.** **Keep** `/epochs/{put,get}` → `Archive` and `EpochSkeletal` → `skeletal_epochs` (0025); `/ghost-probe` → `Probe.discover/send/traceSql`, `Probe.afterTrace` in `ProbeOutcome.lean` → lexical term overlap (0027), decision/witness A or C and `ghost_probe_runs` (0026). A candidate count is not an archive count. An escape pointer is not proof that external bytes survived. **Unresolved:** the optional `memory_items` epoch coordinates have no demonstrated round trip from a learned note to a turn. Engine B being allowed in a table does not commission an implementation. Preserve storage compatibility, defer both pending a beneficiary and evidence.
 
@@ -177,14 +191,16 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 4B. Unapproved mutations / attempted mutations; approved changes with recoverable provenance / applied changes | Read-only previews and process grants exist. Legacy bypass, per-proposal approval and undo remain open. | Zero unapproved mutations or promotion calls. Every accepted change maps to the approved proposal and can be undone without overwriting later work. |
 | 4C. Review coverage: distinct members accounted for / fixed pass population | Oldest-first prefix only. Decision 0002’s historical default scan could reach at most 0.30%, 0.62% and 4.17% of three example banks. | For a proposal-only pass beyond 5,000 notes, every member is examined or excluded with a reason; no pending rechecks at completion, no double effects, and both a cross-batch duplicate and qualifying final row detected. |
 
-### Epic: Enforce ownership and corrections · 4A
+### Epic: Share knowledge without exposing restricted or withdrawn evidence · 4A
+
+**Lead: Prospecta.** Enforce access, standing and provenance on every memory path, including relationship queries. The leaf supplies authenticated authority and the business meaning of the relationships. Lung must carry that scope without widening it.
 
 | Beneficiary story | Done when |
 |---|---|
-| As a bank owner I can select a bank and profile without silently changing the embedding space or widening scope. | Matching creation preserves stored configuration. Wrong model or width fails. Omitted, blank, conflicting and wrongly typed selectors have agreed behavior across callers. Staging is recall-denied by default; an inherited retirement override cannot enter lived experience. |
+| As a memory owner I can choose whose knowledge is consulted without mixing incompatible collections. | Matching creation preserves stored configuration. Wrong model or width fails. Omitted, blank, conflicting and wrongly typed selectors have agreed behavior across callers. Staging is recall-denied by default; an inherited retirement override cannot enter lived experience. |
 | As a principal I can confine an observation to the intended audience. | The same synthetic note is allowed for one reader and withheld from another through recall, answers, documents, diagnostics, previews and applicable secondary channels, including before provider transmission. |
 | As an author I can withdraw a source or dispute a claim. | A previously visible passage and dependent views are challenged after withdrawal, including during provider latency. Disputed testimony is not promoted as settled fact. Corrected and contrary evidence remain attributable; history is not silently rewritten. |
-| As a project member I can recover our decision without seeing another team’s material. | Two projects share a term. The same request with different grants returns the appropriate evidence. Missing scope or revoked membership never broadens access. An unavailable service is not reported as absence. |
+| **Spire** — As a project member I can act in the right role without borrowing another team’s authority. | Two projects share a term. Change the actor’s membership and revoke a grant. Spire supplies only the resulting authorized scope, and the returned evidence changes accordingly. Missing scope never broadens access. An unavailable service is not reported as absence. |
 | As a decision maker I can follow a commitment to the people, policies and facts supporting it. | The authorized reader sees the expected relationships and their evidence. An outsider sees neither protected nodes nor revealing edges. Filtering, result limits and retraction leave no dangling edges. An unavailable graph differs from a successful empty query. |
 
 **Trace and disposition.** **Keep** `/banks`, `/banks/profile` → `Banks.compatible/resolve/verifyProfile`, `ProfilePolicy` → `banks` (0021). `existing` is not an index audit. **Consolidate** alias handling and scope: `Ledger.scope` treats blank as all banks, `Sources.decode` rejects blank, and `bank_id` is not universally a synonym for `bank`. A bearer is not a principal. Documented [deployment boundaries](agent-consumers.md) matter even with a correct decoder.
@@ -195,15 +211,15 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 **Not required:** A graph UI, a second identity service, weakening P24, new tables, or altering any live access policy.
 
-### Epic: Teach the next specialist without changing the shared procedure · 3B, 4A
+### Epic: Teach the next specialist without changing the shared procedure · 3B, 4A, 4B
 
-**Prospecta owns scoped procedural memory.** An authorized refinement survives independently of its author’s workspace and does not modify the shared procedure. **Lung owns the worker handoff:** load the right revision, make an authorized save explicit and recover interrupted work. **Spire owns the business decision:** which team may change its practice, and whether that improvement merits wider adoption. Treat Spire as the first acceptance customer, not as a dependency of the implementation.
+**Lead: Lung** for the worker handoff. Prospecta owns the scoped, recoverable revision and enforces the publication boundary. Spire decides which team may change a practice and whether to adopt it more widely. The business result is fewer repeated mistakes, not more skill files.
 
 | Beneficiary story | Done when |
 |---|---|
-| As a specialist I can improve my team’s procedure so the next worker need not rediscover it. | Starting from a known base revision, an authorized local edit produces a durable, versioned database overlay with the skill identity, parent revision, scope and authorship. Verify content and history independently. A failed write is visible and recoverable, not reported as saved. Retrying a lost acknowledgment does not duplicate the change. The shared base remains byte-identical. |
+| **Prospecta** — As a specialist I can save my team’s improvement without changing anyone else’s procedure. | Starting from a known base revision, an authorized local edit produces a durable, versioned database overlay with the skill identity, parent revision, scope and authorship. Verify content and history independently. A failed write is visible and recoverable, not reported as saved. Retrying a lost acknowledgment does not duplicate the change. The shared base remains byte-identical. |
 | As the next authorized specialist I can resume with that improved skill without the previous workspace. | Destroy the synthetic workspace, start a fresh worker and inspect the skill it actually loads. It must match the saved overlay. A sibling scope still gets its own authorized version or base. A concurrent edit or changed parent cannot be silently overwritten. Revoking access prevents subsequent hydration. |
-| As a responsible publisher I can distinguish an improvement local to my team from a change to the shared skill. | Without explicit authority the parent never changes. Where publication is authorized, require sanitization, preservation of the access floor, evaluation certification and a recorded grant. Verify the resulting parent content and revision, provenance, conflict handling and recoverability; an attestation row alone is not publication. |
+| **Spire** — As a responsible publisher I can decide whether a local improvement should become shared practice. | Without explicit authority the parent never changes. Where publication is authorized, require sanitization, preservation of the access floor, evaluation certification and a recorded grant. Verify the resulting parent content and revision, provenance, conflict handling and recoverability; an attestation row alone is not publication. |
 
 The publisher story is a separate authorization boundary (4B), not a condition for saving or using a local improvement.
 
@@ -251,11 +267,13 @@ The publisher story is a separate authorization boundary (4B), not a condition f
 
 **Not required:** A Spire-specific memory engine, new graph UI, an arbitrary file watcher, automatic publication, a new probe algorithm, live tenant data or a cloud deployment. The durable outcome is required; the exact save trigger, grant handoff and overlay conflict policy need agreement with the Spire and Lung owners.
 
-### Epic: Review without giving up control · 4B, 4C
+### Epic: Review memory without giving up control · 4B, 4C
+
+**Lead: Prospecta.** Record evidence of use, account for coverage and enforce the limits of an approved change. The agent supplies feedback; the memory owner decides consent. Neither a host schedule nor a client-side filter can substitute for enforcement.
 
 | Beneficiary story | Done when |
 |---|---|
-| As an agent I can record how evidence was used without changing its text. | `/feedback` and `/accounting` distinguish considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. |
+| As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. |
 | As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. |
 | As a reviewer I can refuse a merge, retirement or promotion and know exactly what an approved action changed. | Reject uncovered batches before effects. Bind approval to reviewed evidence and destination, recheck identity and standing, preserve contrary sources and demonstrate reversal. Failed closure reports no applied changes as successful. |
 
@@ -278,21 +296,25 @@ The publisher story is a separate authorization boundary (4B), not a condition f
 
 ### Epic: Replace clients without changing the agent’s experience · 5A
 
+**Lead: Prospecta** for a replaceable memory interface. Each consuming product owns its cutover and rollback, not a private fork of the behavior. Passing a protocol fixture is insufficient for accepting a consumer switch.
+
 | Beneficiary story | Done when |
 |---|---|
-| As an Animus operator I can use the shared engine for both corpus and conversation memory. | The actual ingestion and recall paths meet 1A, 1B and 2B under interruption and restart, with no direct SQL or legacy package dependency. |
-| As a Hermes operator I can run each agent independently. | Forge and Augur each pass the task and restart cases, tool formats, health, stats and import requirements. Shadow reads and dual writes preserve origin, isolation and failure behavior where required. A failed service request never silently switches to local storage. |
-| As a Lung or SDK caller I can replace the client without moving memory logic into it. | Equivalent requests give equivalent evidence and refusals on actual consumer paths. Removing the SDK changes no engine capability; an application failure inside HTTP 200 is not displayed as success. |
+| **Animus** — As an operator I can switch memory backends without interrupting conversation capture or corpus updates. | In isolation, switch the actual ingestion and recall paths, accept a new turn and a corpus update, then roll back. Both writes remain recoverable and attributable. The replacement needs no direct SQL or legacy package. |
+| **Hermes** — As an operator I can change one agent’s memory connection without affecting another agent. | Forge and Augur each pass the task and restart cases, tool formats, health, stats and import requirements. Shadow reads and dual writes preserve origin, isolation and failure behavior where required. A failed service request never silently switches to local storage. |
+| As an integrator I can replace a client without changing what my users can remember or who can see it. | Equivalent requests give equivalent evidence and refusals on actual consumer paths. Removing the SDK changes no engine capability; an application failure inside HTTP 200 is not displayed as success. |
 
 **Trace and disposition.** **Consolidate** `Memory`, `db/queries.py`, channels, callbacks, `_engine.py` and native `engine.c`/`pg_migrate.c` interpreters. Preserve the separate read-only import capability. The [consumer inventory](agent-consumers.md) identifies Hermes pins `07853c4` and `0c4a44b`, not current live state. The plugin’s dump importer is not a live Hindsight database; sweep needs an explicit corpus. **Keep** Lung’s standalone REST boundary, the CLI’s explicit local mode and the optional SDK’s six generated methods. `sdk/python/Generate.lean` generates routes, not field contracts. **Complete** only the bindings required by demonstrated callers; no SQL, retrieval policy or provider orchestration in clients.
 
 **Not required:** A 25-method SDK quota, restoring `/lung-memory/1`, live cutover or enabling shadow disclosure.
 
-### Epic: Explain and operate a running bank · 5B, 4A
+### Epic: Diagnose a memory failure without exposing private data · 5B, 4A
+
+**Lead: Prospecta.** Give operators a trustworthy account of memory operations and disclosure. Lung supplies run context, clients present results and VBM supplies reusable codecs and transport primitives. Deployment owners approve destinations and retention.
 
 | Beneficiary story | Done when |
 |---|---|
-| As an operator I can go from a provisioned substrate to my first cited retrieval. | Reproduce P16’s init → retain → search path with declared provider prerequisites, then restart. A missing bank, inaccessible database or wrong embedding space does not look like an empty bank. |
+| As an operator I can establish that a newly installed bank actually remembers a note, not just that a process is listening. | Reproduce P16’s init → retain → search path with declared provider prerequisites, then restart. A missing bank, inaccessible database or wrong embedding space does not look like an empty bank. |
 | As an investigator I can explain why a note was or was not used. | After restart correlate an authorized write, query, candidate ranks, cuts, provider outcome and feedback. Distinguish no activity from absent instrumentation. Verify no-record behavior independently. |
 | As a deployment owner I know which data and credentials can leave the system. | Exercise local and remote provider routing, missing credentials, custom endpoints, redirects and a denied scope with synthetic data. Only the approved destination receives the permitted payload. Verify redaction, timeout behavior and concurrent dates across a timezone boundary. |
 
@@ -303,6 +325,8 @@ The publisher story is a separate authorization boundary (4B), not a condition f
 **Not required:** Logging all private text, a new telemetry system, mandatory provider SDKs, or automatic provisioning of cloud infrastructure.
 
 ### Epic: Move and recover data safely · 5C
+
+**Lead: Prospecta.** Own format compatibility, memory identity, migration accounting and recovery checks. Use standard database utilities for transport. The operator owns the backup destination, downtime and cutover decision.
 
 | Beneficiary story | Done when |
 |---|---|
@@ -317,13 +341,15 @@ The publisher story is a separate authorization boundary (4B), not a condition f
 
 **Not required:** Live migration, rewriting historical formats, automated rollback infrastructure or silently changing provider, model or dimension.
 
-### Epic: Reproduce the product without its clients · 5D
+### Epic: Run and verify the same engine independently of its clients · 5D
+
+**Lead: Prospecta.** Own the runnable distribution and evidence for its claims. VBM owns reusable implementations and their local guarantees; Prospecta still has to demonstrate correct composition and actual use. Independent review cannot be replaced by a library pin.
 
 | Beneficiary story | Done when |
 |---|---|
-| As a maintainer I can identify the one implementation that makes each application decision. | Trace representative success, denial, retry and rollback from request to actual effect. Removing each superseded adapter leaves the journey intact. No handwritten C or Rust application policy is relabeled as infrastructure. |
+| As a maintainer I can correct a memory rule once and have every client observe the correction. | Trace representative success, denial, retry and rollback from request to actual effect. Removing each superseded adapter leaves the journey intact. No handwritten C or Rust application policy is relabeled as infrastructure. |
 | As an independent reviewer I can establish what the proof covers. | Match source obligation to executed definition, non-vacuous witness, assumptions, compiled symbol and boundary exercise. Record unsupported claims separately. Compare against independently chosen expected outcomes, not two adapters calling the same function. |
-| As a distributor I can reproduce operation without Python. | From a clean checkout without Python or `sdk/python/`, repeat the full 5D journey, including gates, migration assets, isolated deployment, restart and restore. The optional SDK installs independently without database dependencies. |
+| As a distributor I can deliver a working memory service without installing a client or a Python environment. | From a clean checkout without Python or `sdk/python/`, repeat the full 5D journey, including gates, migration assets, isolated deployment, restart and restore. The optional SDK installs independently without database dependencies. |
 
 **Trace and disposition.** **Keep** [the binding mandate](../AGENTS.md): Lean 4 → VBM → generated C23, one canonical executable implementation, not necessarily one binary. `scripts/build_core.sh` builds hosted, service and stepped bindings; `build_engine.sh`, `build_serve.sh`, `build_cli.sh`, `link_native.sh` link the runtime. `ExportHeader.lean` generates prototypes and 57 string forwarders. `FactoryBinding`, `ServiceBinding` and `CliBinding` still depend on template anchors and runtime layout. **Simplify** remaining ownership and effect glue after checking ABI consumers. Five legacy request exports lack known internal callers; that does not prove no external dependency.
 
