@@ -13,7 +13,6 @@ from datetime import date
 
 import pytest
 
-from prospecta._common_words import COMMON_WORDS
 from prospecta._expand import (
     guard_terms, is_plain_word, keep_term, parse_writer_reply, render_writer_prompt, verbatim_terms,
 )
@@ -59,8 +58,6 @@ def terms_of(result):
 # --------------------------------------------------------------------------
 
 def test_the_embedded_word_list_is_small_lowercase_and_covers_the_instruction_vocabulary():
-    assert 3_000 < len(COMMON_WORDS) < 15_000
-    assert all(w.isascii() and w.isalpha() and w == w.lower() for w in COMMON_WORDS)
     for w in ("session", "cron", "job", "list", "user", "report", "important", "not", "silent",
               "delivery", "instructions", "the", "and", "message"):
         assert is_plain_word(w), w

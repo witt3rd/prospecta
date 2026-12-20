@@ -24,7 +24,6 @@ typedef struct {
 void jmin_sb_init(jmin_sb_t *sb);
 void jmin_sb_init_cap(jmin_sb_t *sb, size_t initial_cap);
 void jmin_sb_free(jmin_sb_t *sb);
-void jmin_sb_reset(jmin_sb_t *sb);
 
 /**
  * Transfer ownership of the NUL-terminated buffer to the caller (must free()).
@@ -42,15 +41,6 @@ bool jmin_sb_append_char(jmin_sb_t *sb, char c);
 __attribute__((format(printf, 2, 3)))
 #endif
 bool jmin_sb_append_fmt(jmin_sb_t *sb, const char *fmt, ...);
-
-/* JSON-escaped serialization helpers */
-bool jmin_sb_append_json_str_n(jmin_sb_t *sb, const char *s, size_t n);
-bool jmin_sb_append_json_str(jmin_sb_t *sb, const char *s);
-bool jmin_sb_append_json_str_or_null(jmin_sb_t *sb, const char *s);
-bool jmin_sb_append_json_i64(jmin_sb_t *sb, int64_t val);
-bool jmin_sb_append_json_u64(jmin_sb_t *sb, uint64_t val);
-bool jmin_sb_append_json_f64(jmin_sb_t *sb, double val);
-bool jmin_sb_append_json_bool(jmin_sb_t *sb, bool val);
 
 /**
  * Return a newly allocated JSON-quoted & escaped string (caller must free()).
@@ -123,10 +113,8 @@ const jmin_val_t *jmin_obj_val_at(const jmin_val_t *v, size_t idx);
 const char *jmin_obj_get_str(const jmin_val_t *obj, const char *key, const char *def);
 bool jmin_obj_get_bool(const jmin_val_t *obj, const char *key, bool def);
 int64_t jmin_obj_get_i64(const jmin_val_t *obj, const char *key, int64_t def);
-double jmin_obj_get_f64(const jmin_val_t *obj, const char *key, double def);
 
 /* DOM serialization */
-bool jmin_serialize_sb(const jmin_val_t *v, jmin_sb_t *sb);
 char *jmin_serialize(const jmin_val_t *v);
 char *jmin_pretty(const jmin_val_t *v);
 

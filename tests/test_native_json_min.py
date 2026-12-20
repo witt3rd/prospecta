@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ctypes
 import json
-import math
 import shutil
 import subprocess
 import tempfile
@@ -102,8 +101,6 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_sb_init_cap.restype = None
         lib.jmin_sb_free.argtypes = [ctypes.POINTER(_JminSb)]
         lib.jmin_sb_free.restype = None
-        lib.jmin_sb_reset.argtypes = [ctypes.POINTER(_JminSb)]
-        lib.jmin_sb_reset.restype = None
         lib.jmin_sb_take.argtypes = [ctypes.POINTER(_JminSb)]
         lib.jmin_sb_take.restype = ctypes.c_void_p
         lib.jmin_sb_append_n.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_char_p, ctypes.c_size_t]
@@ -116,20 +113,6 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_sb_append_fmt.restype = ctypes.c_bool
 
         # JSON-escaped serialization signatures
-        lib.jmin_sb_append_json_str_n.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_char_p, ctypes.c_size_t]
-        lib.jmin_sb_append_json_str_n.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_str.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_char_p]
-        lib.jmin_sb_append_json_str.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_str_or_null.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_char_p]
-        lib.jmin_sb_append_json_str_or_null.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_i64.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_int64]
-        lib.jmin_sb_append_json_i64.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_u64.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_uint64]
-        lib.jmin_sb_append_json_u64.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_f64.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_double]
-        lib.jmin_sb_append_json_f64.restype = ctypes.c_bool
-        lib.jmin_sb_append_json_bool.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_bool]
-        lib.jmin_sb_append_json_bool.restype = ctypes.c_bool
         lib.jmin_escape_json_str.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         lib.jmin_escape_json_str.restype = ctypes.c_void_p
 
@@ -174,11 +157,6 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_obj_get_bool.restype = ctypes.c_bool
         lib.jmin_obj_get_i64.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int64]
         lib.jmin_obj_get_i64.restype = ctypes.c_int64
-        lib.jmin_obj_get_f64.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double]
-        lib.jmin_obj_get_f64.restype = ctypes.c_double
-
-        lib.jmin_serialize_sb.argtypes = [ctypes.c_void_p, ctypes.POINTER(_JminSb)]
-        lib.jmin_serialize_sb.restype = ctypes.c_bool
         lib.jmin_serialize.argtypes = [ctypes.c_void_p]
         lib.jmin_serialize.restype = ctypes.c_void_p
 
@@ -221,10 +199,6 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_sb_init(ctypes.byref(sb))
         for i in range(200):
             self.assertTrue(lib.jmin_sb_append_fmt(ctypes.byref(sb), b"%03d,", i))
-        lib.jmin_sb_reset(ctypes.byref(sb))
-        self.assertEqual(sb.len, 0)
-        self.assertTrue(lib.jmin_sb_append(ctypes.byref(sb), b"after_reset"))
-        self.assertEqual(self._take_cstr(lib.jmin_sb_take(ctypes.byref(sb))), "after_reset")
         lib.jmin_sb_free(ctypes.byref(sb))
 
     def test_json_escaped_serialization(self) -> None:
@@ -240,48 +214,6 @@ class TestNativeJsonMin(unittest.TestCase):
 
         # NULL string to jmin_escape_json_str -> ""
         self.assertEqual(self._take_cstr(lib.jmin_escape_json_str(None, 0)), '""')
-
-        sb = _JminSb()
-        lib.jmin_sb_init(ctypes.byref(sb))
-        lib.jmin_sb_append(ctypes.byref(sb), b"{")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"s")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_str_or_null(ctypes.byref(sb), None)
-        lib.jmin_sb_append(ctypes.byref(sb), b",")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"i")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_i64(ctypes.byref(sb), -(2**63))
-        lib.jmin_sb_append(ctypes.byref(sb), b",")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"u")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_u64(ctypes.byref(sb), 2**64 - 1)
-        lib.jmin_sb_append(ctypes.byref(sb), b",")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"f")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_f64(ctypes.byref(sb), -0.0)
-        lib.jmin_sb_append(ctypes.byref(sb), b",")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"nan")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_f64(ctypes.byref(sb), math.nan)
-        lib.jmin_sb_append(ctypes.byref(sb), b",")
-        lib.jmin_sb_append_json_str(ctypes.byref(sb), b"b")
-        lib.jmin_sb_append(ctypes.byref(sb), b":")
-        lib.jmin_sb_append_json_bool(ctypes.byref(sb), True)
-        lib.jmin_sb_append(ctypes.byref(sb), b"}")
-
-        out = self._take_cstr(lib.jmin_sb_take(ctypes.byref(sb)))
-        parsed = json.loads(out)
-        self.assertEqual(
-            parsed,
-            {
-                "s": None,
-                "i": -(2**63),
-                "u": 2**64 - 1,
-                "f": 0,
-                "nan": None,
-                "b": True,
-            },
-        )
 
     def test_parse_and_accessors_roundtrip(self) -> None:
         lib = self._lib
@@ -312,8 +244,6 @@ class TestNativeJsonMin(unittest.TestCase):
             self.assertEqual(lib.jmin_obj_get_i64(root, b"int", 0), -42)
             self.assertEqual(lib.jmin_obj_get_i64(root, b"int_max", 0), 2**63 - 1)
             self.assertEqual(lib.jmin_obj_get_i64(root, b"int_min", 0), -(2**63))
-            self.assertAlmostEqual(lib.jmin_obj_get_f64(root, b"float", 0.0), 3.125)
-            self.assertAlmostEqual(lib.jmin_obj_get_f64(root, b"exp", 0.0), 1.5e-4)
             self.assertEqual(
                 lib.jmin_obj_get_str(root, b"str", b"").decode("utf-8"),
                 doc["str"],

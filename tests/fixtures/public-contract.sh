@@ -69,10 +69,10 @@ post epochs/put "$epoch" | jq -e '.outcome=="created"' >/dev/null
 compare epochs.put POST:epochs/put "$epoch" '.outcome=="replayed"'
 compare epochs.get POST:epochs/get '{"bank":"trial","agent_id":"unit","session_id":"demo","epoch_seq":0}' '.outcome=="found" and .epoch.session_id=="demo"'
 compare ghost.probe POST:ghost-probe '{"bank":"trial","query":"absentterm"}' '.outcome=="empty" and .count_source=="archive" and .visible_epoch_count==0'
-doc='{"bank":"trial","source":"guide","content":"Silver harp"}'
+doc='{"bank":"trial","source":"guide","content":"Prelude\nSilver harp\nFinale"}'
 post docs/put "$doc" | jq -e '.outcome=="created"' >/dev/null
 compare docs.put POST:docs/put "$doc" '.outcome=="unchanged" and .result.rev==1 and (.doc.updated_at|type)=="string"'
-compare docs.get POST:docs/get '{"bank":"trial","source":"guide"}' '.outcome=="found" and .doc.content=="Silver harp"'
+compare docs.get POST:docs/get '{"bank":"trial","source":"guide","offset":2,"limit":1}' '.outcome=="found" and .doc.content=="Silver harp\n" and .doc.total_lines==3 and .doc.lines_returned==1 and .doc.truncated'
 compare docs.list POST:docs/list '{"bank":"trial"}' '.outcome=="page" and .docs[0].source=="guide"'
 compare docs.history POST:docs/history '{"bank":"trial","source":"guide"}' '.outcome=="page" and .history[0].rev==1'
 compare docs.index_status POST:docs/index-status '{"bank":"trial","source":"guide"}' '.status=="covered" and .rev==1'

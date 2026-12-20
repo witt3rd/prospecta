@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Removed the retired C endpoint adapters, their Python mock servers, unused JSON builders
+  and private Python epoch and vocabulary wrappers. Production routes are unchanged.
+
 - Public requests reject duplicate JSON keys (including nested objects) and repeated recognized
   query selectors with HTTP 400. See the [route audit](docs/public-contract.md).
 

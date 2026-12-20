@@ -54,7 +54,6 @@ def _load_prospecta_expand():
         pkg = sys.modules.setdefault("prospecta", types.ModuleType("prospecta"))
         pkg.__path__ = [str(_REPO_ROOT / "prospecta")]
         _types = _load_local_module("prospecta._types", "prospecta/_types.py")
-        _load_local_module("prospecta._common_words", "prospecta/_common_words.py")
         try:
             _load_local_module("prospecta._template", "prospecta/_template.py")
         except ModuleNotFoundError:

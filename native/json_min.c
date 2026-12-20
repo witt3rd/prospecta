@@ -1,9 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "json_min.h"
 
-#include <ctype.h>
-#include <errno.h>
-#include <inttypes.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -48,17 +45,6 @@ void jmin_sb_free(jmin_sb_t *sb) {
     sb->len = 0u;
     sb->cap = 0u;
     sb->oom = false;
-}
-
-void jmin_sb_reset(jmin_sb_t *sb) {
-    if (sb == nullptr) {
-        return;
-    }
-    sb->len = 0u;
-    sb->oom = false;
-    if (sb->data != nullptr && sb->cap > 0u) {
-        sb->data[0] = '\0';
-    }
 }
 
 char *jmin_sb_take(jmin_sb_t *sb) {
@@ -168,56 +154,6 @@ bool jmin_sb_append_fmt(jmin_sb_t *sb, const char *fmt, ...) {
     return true;
 }
 
-/* =========================================================================
- * JSON-Escaped Serialization Helpers
- * ========================================================================= */
-
-bool jmin_sb_append_json_str_n(jmin_sb_t *sb, const char *s, size_t n) {
-    if (!sb || sb->oom) return false;
-    char *encoded = jmin_escape_json_str(s, n);
-    if (!encoded) { sb->oom = true; return false; }
-    bool ok = jmin_sb_append(sb, encoded);
-    free(encoded);
-    return ok;
-}
-
-bool jmin_sb_append_json_str(jmin_sb_t *sb, const char *s) {
-    if (s == nullptr) {
-        return jmin_sb_append_json_str_n(sb, "", 0u);
-    }
-    return jmin_sb_append_json_str_n(sb, s, strlen(s));
-}
-
-bool jmin_sb_append_json_str_or_null(jmin_sb_t *sb, const char *s) {
-    if (s == nullptr) {
-        return jmin_sb_append_n(sb, "null", 4u);
-    }
-    return jmin_sb_append_json_str_n(sb, s, strlen(s));
-}
-
-bool jmin_sb_append_json_i64(jmin_sb_t *sb, int64_t val) {
-    return jmin_sb_append_fmt(sb, "%" PRId64, val);
-}
-
-bool jmin_sb_append_json_u64(jmin_sb_t *sb, uint64_t val) {
-    return jmin_sb_append_fmt(sb, "%" PRIu64, val);
-}
-
-bool jmin_sb_append_json_f64(jmin_sb_t *sb, double val) {
-    if (!isfinite(val)) {
-        return jmin_sb_append_n(sb, "null", 4u);
-    }
-    if (val == 0.0) {
-        /* Normalize -0.0 to 0 */
-        return jmin_sb_append_char(sb, '0');
-    }
-    return jmin_sb_append_fmt(sb, "%.17g", val);
-}
-
-bool jmin_sb_append_json_bool(jmin_sb_t *sb, bool val) {
-    return val ? jmin_sb_append_n(sb, "true", 4u) : jmin_sb_append_n(sb, "false", 5u);
-}
-
 jmin_val_t *jmin_parse_cstr(const char *src, jmin_err_t *err) {
     if (src == nullptr) {
         return jmin_parse(nullptr, 0u, err);
@@ -256,23 +192,4 @@ int64_t jmin_obj_get_i64(const jmin_val_t *obj, const char *key, int64_t def) {
     const jmin_val_t *v = jmin_obj_get(obj, key);
     int64_t iv = def;
     return jmin_as_i64(v, &iv) ? iv : def;
-}
-
-double jmin_obj_get_f64(const jmin_val_t *obj, const char *key, double def) {
-    const jmin_val_t *v = jmin_obj_get(obj, key);
-    double dv = def;
-    return jmin_as_f64(v, &dv) ? dv : def;
-}
-
-/* =========================================================================
- * DOM Serialization
- * ========================================================================= */
-
-bool jmin_serialize_sb(const jmin_val_t *v, jmin_sb_t *sb) {
-    if (!sb || sb->oom) return false;
-    char *encoded = jmin_serialize(v);
-    if (!encoded) { sb->oom = true; return false; }
-    bool ok = jmin_sb_append(sb, encoded);
-    free(encoded);
-    return ok;
 }

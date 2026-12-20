@@ -53,6 +53,18 @@ for route in docs/work docs/reindex docs/sync banks/migrate schema.migrate files
 done
 request retain 404
 request accounting 404 '{}'
+# Exercise the real generated callbacks, without a mock PostgreSQL protocol.
+request banks 400 '{"bank_id":"trial","embedding_dim":true}'
+request banks/profile 400 '{"bank":"one","bank_id":"other","profile":"staging"}'
+request retain 400 '{"source":"n","content":"x","metadata":{"created_on":"2026-02-30"}}'
+request feedback 400 '{"document_id":"invalid","signal":"used"}'
+request dream 400 '{"limit":5001}'
+request lookup 400 '{"questions":["q"],"allowed_projects":["a\u0000b"]}'
+request lookup 400 '{"task":{"title":"t","ask":"q"},"limit":5}'
+request docs/get 400 '{"source":"guide","offset":0}'
+request docs/put 400 '{"source":"guide","content":"x","expected_rev":-1}'
+request docs/list 400 '{"prefix":12}'
+request docs/history 400 '{"source":"guide","limit":501}'
 request index 400 '{}'
 request reconcile 400 '{"references":[]}'
 request index 400 '{"bank":"other","kind":"note","record_id":"one"}'

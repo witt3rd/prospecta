@@ -53,7 +53,7 @@ method/path and command pairs. It checks empty bodies, body-size exceptions and 
 refusals. `tests/native_service.sh` also counts generated registrations, rejects legacy endpoint
 objects in the service build and runs the compiled binary against invalid selectors and methods.
 `tests/native_archive_dream.sh` checks actual profile and accounting queries on populated banks.
-The old `test_native_ep_*` mock adapters are not evidence of production route registration.
+The old endpoint adapters and mock PostgreSQL servers have been removed. `tests/test_native_ep_lookup.py` retains only shared loopback test helpers. Run the service and consumer tests against the actual generated bindings.
 The SDK check is separate: `bash sdk/python/check.sh` verifies generated method paths and
 exercises the wheel against a disposable instance after building the service.
 

@@ -41,6 +41,11 @@ def traceFailure (p : Program) : Except String Json := do
   return r
 
 def epoch : Except String Unit := do
+  unless ProspectaSpec.FFI.Digest.proposalId "merge" "trial" #["b","a"] == "ff699513b4fe7bb7" do
+    throw "proposal identity changed"
+  let project := ProspectaSpec.FFI.EpochSkeletal.epochSkeletonizeJson
+  let bad ← Json.parse (project r#"{"agent_id":"unit","session_id":"test","turns":[{"role":"bogus","content":"x","turn_index":0}]}"#)
+  unless bad.compress.contains "invalid turn role" do throw "invalid role accepted"
   let body := r#"{"agent_id":"agent-1","session_id":"sess-9","epoch_seq":1,"raw_wire_uri":"fixture://wire",
     "max_tool_chars":16,"visibility_scope":"confined","acl_principals":["agent-1"],
     "provenance_refs":[{"source_key":"src-a","content_hash":"h1"}],"turns":[
@@ -48,6 +53,12 @@ def epoch : Except String Unit := do
     {"role":"user","turn_index":1,"content":"check hypothesis"},
     {"role":"tool","turn_index":2,"content":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
      "wire_uri":"fixture://wire","byte_start":10,"byte_end":90,"sha256":"fixture"}]}"#
+  let projected ← Json.parse (project body)
+  let .arr #[user,tool] := projected.getObjValD "turns" | throw "wrong turn count"
+  let ptr ← Json.parse r#"{"wire_uri":"fixture://wire","byte_start":10,"byte_end":90,"sha256":"fixture"}"#
+  unless user.getObjValD "content" == .str "check hypothesis" && tool.getObjValD "trimmed" == .bool true &&
+      tool.getObjValD "escape_pointer" == ptr && projected.getObjValD "escape_pointers" == .arr #[ptr] do
+    throw "invalid epoch projection"
   let put ← decode "epochs.put" "trial" body.toUTF8
   let .connect connect := execute ⟨3,false⟩ {} put | throw "missing storage"
   let .sql _ params finish := connect true | throw "missing insert"

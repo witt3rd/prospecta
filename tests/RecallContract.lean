@@ -73,6 +73,9 @@ def check : Except String Unit := do
   pure ()
 
 def main : IO Unit := do
+  unless Expand.Terms.common.size == 7462 && Expand.Terms.common.toList.all (fun w =>
+      !w.isEmpty && w.toList.all (fun c => 'a' ≤ c && c ≤ 'z')) do
+    throw (IO.userError "invalid embedded vocabulary")
   match check with
   | .error e => throw (IO.userError e)
   | .ok _ => IO.println "automatic recall: clean, partial, late, malformed and withheld receipts passed"

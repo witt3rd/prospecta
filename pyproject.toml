@@ -48,7 +48,6 @@ packages = ["prospecta"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "db/migrations" = "prospecta/db/migrations"
-"spec/ProspectaSpec/Expand/common_words.txt" = "prospecta/common_words.txt"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
