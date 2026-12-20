@@ -71,15 +71,16 @@ def page (c : Context) : Program :=
         .done ⟨200, FFI.DocPage.reply r.rows c.retention history offset.toUInt64⟩ else unavailable c
     | none => unavailable c
 
-def boundHead := " FROM doc_heads h JOIN documents d ON d.id = h.document_id WHERE h.bank_id = $1 AND h.source = $2 AND d.bank_id=h.bank_id AND d.source=h.source AND d.versioned"
+/-- Migration 0023: document_id is a non-null FK with ON DELETE CASCADE.
+    Join by that identity so both rows can be locked. A bad binding must
+    produce a row with no text, never a clean miss or another bank's text. -/
+def checkedHead := " FROM doc_heads h JOIN documents d ON d.id=h.document_id WHERE h.bank_id=$1 AND h.source=$2"
 
-/-- Keep a broken binding visible to integrity checks, never as a clean miss.
-    Only select text from the same bank, source and versioned document. -/
-def checkedHead := " FROM doc_heads h LEFT JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id
- AND d.source=h.source AND d.versioned AND d.content_hash=h.content_hash WHERE h.bank_id=$1 AND h.source=$2"
+def checkedText := "CASE WHEN d.bank_id=h.bank_id AND d.source=h.source AND d.versioned
+    AND d.content_hash=h.content_hash AND octet_length(d.original_text)=h.size_bytes THEN d.original_text END"
 
 def readSql := "SELECT h.document_id::text, h.head_rev, h.content_hash, h.size_bytes, COALESCE(h.metadata::text, '{}'), COALESCE(array_to_json(h.tags)::text, '[]'), " ++
-  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", d.original_text, d.versioned" ++ checkedHead
+  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", " ++ checkedText ++ ", d.versioned" ++ checkedHead
 
 def revisions := "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESCE(metadata::text, '{}'), " ++ stamp "created_at" ++
   " FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int AND rev < $4::int AND document_id=$5::uuid ORDER BY rev DESC"
@@ -221,18 +222,11 @@ def put (c : Context) (width : Nat) : Program :=
     if !begun.any (·.tag == "BEGIN") then failed else
     .sql "SELECT pg_advisory_xact_lock(hashtextextended('doc_put:' || $1::text || ':' || $2::text, 0))" key fun lock =>
       if lock.isNone then failed else
-      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, d.original_text, d.content_hash, h.size_bytes" ++ boundHead ++ " FOR UPDATE OF h,d") key fun result =>
+      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, " ++ checkedText ++ checkedHead ++ " FOR UPDATE OF h,d") key fun result =>
         match selectRows result with
-        | some #[] =>
-          -- FOR UPDATE cannot lock the nullable side of the read's outer join.
-          -- Under the same advisory lock, distinguish a new source from a broken binding.
-          .sql "SELECT 1 FROM doc_heads WHERE bank_id=$1 AND source=$2" key fun check =>
-            match selectRows check with
-            | some #[] => choose c width 0 "" "" ""
-            | some _ => abort (unavailable c .writeIntegrity)
-            | none => failed
-        | some #[#[some id, some rev, some hash, some text, some digest, some bytes]] =>
-          if digest != hash || bytes.toNat? != some text.utf8ByteSize then abort (unavailable c .writeIntegrity) else
+        | some #[] => choose c width 0 "" "" ""
+        | some #[#[_, _, _, none]] => abort (unavailable c .writeIntegrity)
+        | some #[#[some id, some rev, some hash, some text]] =>
           match rev.toNat? with
           | some n => if n > 0 then choose c width n id hash text else failed
           | none => failed
@@ -287,7 +281,7 @@ def sync (req : Request) (preview : Bool) : Program :=
     | none => match req.fields with
       | .obj fields => run {req with fields := .obj (("expected_rev",num rev) :: fields)} none true
       | _ => .done (failure "invalid sync document" 400)
-  query ("SELECT h.head_rev,h.content_hash,d.original_text,h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ boundHead)
+  query ("SELECT h.head_rev,h.content_hash," ++ checkedText ++ ",h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ checkedHead)
     [req.bank,req.source,md,tags] "cannot read document head" fun r => match r.rows with
     | #[] => decide 0 false
     | #[#[some rev,some hash,some old,some equal]] => match rev.toNat? with

@@ -120,7 +120,7 @@ def Coverage.fields : Coverage → String × Nat
 def status (bank source : String) : Program :=
   let offline := Program.done (failure "status read failed" 503)
   .connect fun ready => if !ready then offline else
-  .sql ("SELECT h.head_rev,d.original_text,h.content_hash,h.size_bytes,
+  .sql ("SELECT h.head_rev," ++ Documents.checkedText ++ ",h.content_hash,h.size_bytes,
     (SELECT j.failures FROM doc_index_jobs j WHERE j.bank_id=h.bank_id AND j.source=h.source),
     (SELECT count(*) FROM memory_items m WHERE m.bank_id=h.bank_id AND m.document_id=h.document_id AND m.kind='chunk')"
     ++ Documents.checkedHead) [bank,source] fun receipt => Id.run do
