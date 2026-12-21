@@ -453,6 +453,43 @@ if grep -Fxq /checked/answer "$work/routes"; then exit 1; fi
 source tests/fixtures/answer-contract.sh
 source tests/fixtures/search-contract.sh
 
+# Lose A's reply, not its commit. Only the independent observer sees A's ID.
+start "$current"
+post banks '{"bank_id":"receipts","embedding_dim":3}' >/dev/null
+seed='{"bank":"receipts","source":"report","content":"Initial","expected_state":"absent"}'
+state=$(post retain "$seed" | jq -er 'select(.outcome=="created")|.source_state')
+post retain "$seed" | jq -e --arg s "$state" '.outcome=="unchanged" and .source_state==$s' >/dev/null
+post retain "$(jq -c '.expected_state=null' <<<"$seed")" 400 >/dev/null
+attempt=$(jq -c --arg s "$state" '.expected_state=$s|.content="Amberdraft"' <<<"$seed")
+exec 8<>/dev/tcp/127.0.0.1/${addr##*:}
+printf 'POST /retain HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s' "$addr" "${#attempt}" "$attempt" >&8
+for i in {1..100}; do
+    observed=$(sql "SELECT id FROM documents WHERE bank_id='receipts' AND original_text='Amberdraft'")
+    [[ -z $observed ]] || break
+    sleep .05
+done
+exec 8>&-
+[[ -n $observed ]]
+correction=$(jq -c 'del(.expected_state)|.explain=true|.content="Jadecorrection"' <<<"$seed")
+winner=$(post retain "$correction" | jq -ec 'select(.outcome=="replaced")')
+start "$current" PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_RERANKER_MODEL=fixture
+before=$(wc -l <"$work/routes")
+post retain "$attempt" 409 | jq -e '.outcome=="state_conflict" and (has("document_id")|not)' >/dev/null
+[[ $(wc -l <"$work/routes") == "$before" ]]
+post lookup '{"bank":"receipts","questions":["Jadecorrection"]}' | jq -e --argjson w "$winner" '
+    .degraded==false and (.results[0].results[0]|.document_id==$w.document_id and .content=="Jadecorrection")' >/dev/null
+# One observed state allows only one competing edit, even for in-place refreshes.
+for label in red blue; do
+    body=$(jq -c --arg label "$label" --argjson w "$winner" '.expected_state=$w.source_state|.tags=[$label]' <<<"$correction")
+    curl -qsS --max-time 20 --json "$body" "http://$addr/retain" -o "$work/$label" -w '%{http_code}\n' >"$work/$label.code" &
+    if [[ $label == red ]]; then red=$!; else blue=$!; fi
+done
+wait "$red"; wait "$blue"
+[[ $(sort "$work/red.code" "$work/blue.code") == $'200\n409' ]]
+jq -se 'map(.outcome)|sort==["refreshed","state_conflict"]' "$work/red" "$work/blue" >/dev/null
+jq -se --argjson w "$winner" 'any(.[]; .document_id==$w.document_id and .source_state!=$w.source_state)' "$work/red" "$work/blue" >/dev/null
+echo 'conditional retain: lost reply, restart, stale retry and competing refreshes passed'
+
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.
 if [[ ${PROSPECTA_TEST_PROVIDER_TLS:-0} != 1 ]]; then

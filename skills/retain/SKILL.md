@@ -41,7 +41,12 @@ happened. Pass the real date whenever you know it (a backfill, an import). *Evid
 - **Compiled retain:** the same content and source with matching ordered tags and supplied metadata
   is an unchanged replay. Different tags or metadata refresh the same ID. Changed content replaces
   that source with a new ID. `explain:true` on `/retain` distinguishes refresh from replacement.
-  Never treat an unconfirmed commit as proof of rollback or blindly retry over an intervening edit.
+  On a confirmed supporting `/retain` service, guard a new note with `expected_state:"absent"`
+  or a correction with the previous receipt’s `source_state` as `expected_state`. Preserve this
+  condition with the original intent before sending. After a lost reply replay it unchanged;
+  stop on `409 state_conflict`. Never refresh the condition automatically. `unchanged` confirms
+  current state, not who wrote it. Unguarded retries can overwrite later corrections.
+  See [conditional ordinary notes](../../docs/source-contract.md).
 - **Legacy Python: same content, same source: replace** (the document row stays; its chunks are rewritten). **Same
   content, different source: `DocumentSourceConflictError`**; the caller routes, the library never
   re-binds silently. **New content: a new document.** *Why:* a retry or a re-run must not duplicate

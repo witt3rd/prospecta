@@ -24,12 +24,12 @@
 
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
-| Faithful capture | 4 | 1 | 0 | 1 | 0 | 6 |
+| Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
 | Useful recall | 0 | 4 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **8** | **23** | **2** | **10** | **0** | **43** |
+| **Total** | **9** | **22** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
@@ -41,7 +41,7 @@ These are not equally sized units or a percentage of the product built. The two 
 
 For a lost success, the caller discarded the HTTP reply while a separate connection confirmed the committed note and chunk. An immediate replay returned `unchanged` with the same ID and no embedding request. In the competing case, A committed without a received reply, B corrected the same source, and `/lookup` recovered B before and after service restart. Resending A byte for byte then returned `replaced` with a third ID. Only the replayed A remained for that source, even when searching for B.
 
-**Stop before replay.** [Source locking](spec/ProspectaSpec/Engine/Notes.lean#L177) serializes writes but cannot distinguish a retry from a deliberate correction. Prospecta needs a way to bind a retry to its original attempt or observed source state and reject stale application atomically. A lookup followed by an unconditional write is not a guard. Lung must preserve the original intent across uncertainty. No automatic caller retry or live data loss was established.
+**Satisfied for guarded compiled writes.** Repeating the [lost-reply case](tests/native_archive_dream.sh) with the correction against `350e77c`, the caller kept A’s original `expected_state`. After B and restart, A’s retry returned `409 state_conflict` before embedding. B’s rows were unchanged and lookup still cited B. Two competing tag refreshes against one token yielded one success and one conflict despite retaining the same ID. Immediate replay returned `unchanged`; deliberate unconditional replacement still worked. This [guard](docs/source-contract.md) reconciles current state, not historical authorship. Existing unguarded callers remain exposed to the original behavior; Lung adoption and deployment were not tested.
 
 ### Directory drift · 1A, 1B
 
@@ -159,7 +159,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Satisfied — faithful capture, new compiled notes.** [Unicode rehearsal and repeated-passage control](#faithful-capture--1a) verified the source, caller date, qualification, citation and returned body span. Only embeddings ran on write. |
 | As an agent I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. | **Satisfied — replay and replacement, compiled ordinary notes.** Those tests and `native_archive_dream.sh` exercise concurrent identical inputs, embedding count, refresh, conflict and changed identity. This is not acceptance of the Python source policy. |
-| As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Partial — uncertain writes.** [Lost-reply rehearsal](#uncertain-note-writes--1a) at `c8ca9f7`: an immediate replay was safe, but an unconditional replay after a correction replaced the newer note. No safe reconciliation across that edit was demonstrated. |
+| As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Satisfied — uncertain writes, conditional `/retain`.** [Lost-reply rehearsal](#uncertain-note-writes--1a) distinguished current, stale, refused and unconfirmed results. The caller must preserve the original condition; this does not make unconditional retries safe. |
 
 **Not required:** New chunking, question generation, silent deduplication across owners, or changing existing source keys. [Trace](docs/product-reconciliation.md#note-identity)
 

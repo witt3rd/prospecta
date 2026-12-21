@@ -34,6 +34,7 @@ structure Note where
   metadata : String
   projection : Frontmatter.Projection
   explain : Bool
+  expected : Option String
 
 def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String Note := do
   let v ← FFI.Retain.normalize raw fallback promotion
@@ -44,16 +45,33 @@ def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String 
   let .bool create := get v "create" | throw "invalid create"
   let .obj fields := raw | throw "invalid request"
   let .bool explain := go fields "explain" (.bool false) | throw "explain must be true or false"
+  let expected ← match fields.lookup "expected_state" with
+    | none => pure none
+    | some (.str s) => do
+      unless s == "absent" || (s.length == 64 && s.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+        throw "expected_state must be absent or a source_state token"
+      pure (some s)
+    | some _ => throw "expected_state must be a string"
   let metadata := jsonText (get v "metadata")
   let caller ← FFI.FiltersIgnore.decodeFilterSource (← Compat.Json.parse metadata)
   let digest := String.fromUTF8! (FFI.Digest.digestHex content.toUTF8)
   return ⟨bank, source, content, digest, create && !promotion, promotion, pgArray (tags.filterMap str?),
-    jsonText (.arr tags), metadata, Frontmatter.project content caller, explain⟩
+    jsonText (.arr tags), metadata, Frontmatter.project content caller, explain || expected.isSome, expected⟩
+
+def ordinary := " FROM documents WHERE bank_id=$1 AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id)"
+
+/-- Fingerprint persisted state, not just content: refresh preserves ID.
+    Two rows establish ambiguity, never select an arbitrary source owner. -/
+def stateSql := "SELECT id::text, jsonb_build_array(bank_id,source,id,content_hash,tags,document_metadata,
+ created_on,person,source_kind,updated_at AT TIME ZONE 'UTC')::text" ++ ordinary ++
+ " AND source=$2 LIMIT 2 FOR UPDATE"
+
+def stateToken (raw : String) := String.fromUTF8! (FFI.Digest.digestHex raw.toUTF8)
 
 /-- Keep the candidate locked even on corruption. A NULL metadata cell is
     the failed integrity witness, not an absent note or an empty object. -/
 def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'),
- CASE WHEN content_hash=encode(sha256(convert_to(original_text,'UTF8')),'hex') THEN COALESCE(document_metadata::text,'{}') END FROM documents WHERE bank_id=$1 AND NOT versioned AND retain_params->>'origin' IS DISTINCT FROM 'file' AND NOT EXISTS (SELECT FROM source_refs r WHERE r.document_id=documents.id) AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
+ CASE WHEN content_hash=encode(sha256(convert_to(original_text,'UTF8')),'hex') THEN COALESCE(document_metadata::text,'{}') END" ++ ordinary ++ " AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
 
 def decide (n : Note) (rows : Array Row) : Option Decision := do
   if rows.isEmpty then return .create
@@ -128,7 +146,7 @@ def persist (n : Note) (dim : Nat) (today : String) (finish : Finish) (d : Decis
   return run initial
 
 inductive Refusal where
-  | conflict (source : String) | integrity | embedding | storage | unconfirmed
+  | conflict (source : String) | integrity | embedding | storage | unconfirmed | stale
 
 def refuse (why : Refusal) : Program :=
   let (status,outcome,detail) := match why with
@@ -137,6 +155,7 @@ def refuse (why : Refusal) : Program :=
     | .embedding => (503,"embedding_failed","embedding failed")
     | .storage => (500,"unavailable","note operation unavailable")
     | .unconfirmed => (500,"commit_unconfirmed","note commit not confirmed")
+    | .stale => (409,"state_conflict","note state changed; reconcile before retrying")
   .structured status (jsonText (.obj [("outcome",.str outcome),("error",.str detail)]))
 
 def abort (why : Refusal) : Program := .sql "ROLLBACK" [] fun _ => refuse why
@@ -151,25 +170,60 @@ theorem publication_requires_commit (reply released : Reply) (receipt : Option R
   unfold publish at h
   split at h <;> simp_all [refuse, commitConfirmed_iff]
 
-def commit (explain : Bool) (d : Decision) (id : String) : Program := Id.run do
+def commit (n : Note) (d : Decision) (id : String) : Program := Id.run do
   let outcome ← match d with
     | .create => pure "created"
     | .replace => pure "replaced"
     | .refresh _ => pure "refreshed"
     | .unchanged _ => pure "unchanged"
     | .conflict s => return abort (.conflict s)
-  let body := if explain then jsonText (.obj [("document_id",.str id),("status",.str d.status),
-    ("outcome",.str outcome)]) else FFI.Retain.reply id d.status
-  return .sql "COMMIT" [] (publish ⟨200,body⟩)
+  let send := fun body => Program.sql "COMMIT" [] (publish ⟨200,body⟩)
+  if !n.explain then return send (FFI.Retain.reply id d.status)
+  return .sql stateSql [n.bank,n.source] fun receipt =>
+    match selectRows receipt with
+    | some #[#[some key,some raw]] =>
+      if key != id then abort .storage else
+      send (jsonText (.obj [("document_id",.str id),("status",.str d.status),
+        ("outcome",.str outcome),("source_state",.str (stateToken raw))]))
+    | _ => abort .storage
+
+/-- USER_STORIES.md 1A: “An ambiguous commit is reconciled before retrying
+    over newer work.” Only mutations need the guard; state equality cannot
+    establish which writer committed. Assumes a truthful locked state. -/
+def guardedWrite (expected actual : String) (write : Unit → Program) : Program :=
+  if expected = actual then write () else abort .stale
+
+theorem guardedWrite_result (expected actual : String) (write : Unit → Program) :
+    (expected ≠ actual → guardedWrite expected actual write = abort .stale) ∧
+    (expected = actual → guardedWrite expected actual write = write ()) := by
+  by_cases h : expected = actual <;> simp [guardedWrite, h]
+
+example : ("absent" : String) ≠ "current" ∧ ("current" : String) = "current" := by decide
 
 def applyDecision (n : Note) (dim : Nat) (today : String) (d : Decision) : Program :=
   match d with
   | .conflict s => abort (.conflict s)
-  | .unchanged id => commit n.explain d id
-  | _ => persist n dim today (fun err => abort (if err.status == 503 then .embedding else .storage)) d (commit n.explain d)
+  | .unchanged id => commit n d id
+  | _ =>
+    let write := fun _ : Unit => persist n dim today
+      (fun err => abort (if err.status == 503 then .embedding else .storage)) d (commit n d)
+    match n.expected with
+    | none => write ()
+    | some expected => .sql stateSql [n.bank,n.source] fun receipt =>
+      match selectRows receipt with
+      | some #[] => guardedWrite expected "absent" write
+      | some #[#[some _,some raw]] => guardedWrite expected (stateToken raw) write
+      | some #[_,_] => abort .stale
+      | _ => abort .storage
 
+/-- A replay starts no write. The explained path reads the current token;
+    the compatibility path still goes straight to COMMIT. -/
 theorem replay_only_commits (n : Note) (dim : Nat) (today id : String) :
-    ∃ k, applyDecision n dim today (.unchanged id) = .sql "COMMIT" [] k := ⟨_,rfl⟩
+    ∃ k, applyDecision n dim today (.unchanged id) =
+      if n.explain then .sql stateSql [n.bank,n.source] k else .sql "COMMIT" [] k := by
+  cases n with
+  | mk bank source content digest create promotion tags tagsJson metadata projection explain expected =>
+    cases explain <;> exact ⟨_,rfl⟩
 
 theorem conflict_only_rolls_back (n : Note) (dim : Nat) (today source : String) :
     applyDecision n dim today (.conflict source) = abort (.conflict source) := rfl

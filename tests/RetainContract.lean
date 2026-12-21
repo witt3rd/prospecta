@@ -16,17 +16,29 @@ def rolledBack (p : Program) (code : Nat) (reason : String) : Except String Unit
   denied (finish (some ⟨"ROLLBACK",#[]⟩)) code reason
 
 def confirmed (p : Program) (why : String) : Except String Unit := do
-  let .sql "COMMIT" [] finish := p | throw "unexpected effect before commit"
+  let .sql sql _ inspect := p | throw "missing state readback"
+  unless sql == Notes.stateSql do throw "unexpected effect before commit"
+  rolledBack (inspect none) 500 "unavailable"
+  rolledBack (inspect (one #["other","state"])) 500 "unavailable"
+  let .sql "COMMIT" [] finish := inspect (one #["id","state"]) | throw "no commit"
   for receipt in [none,some ⟨"ROLLBACK",#[]⟩,some ⟨"COMMIT",#[#["unexpected"]]⟩] do
     denied (finish receipt) 500 "commit_unconfirmed"
   let .done reply := finish (some ⟨"COMMIT",#[]⟩) | throw "no success"
   let v ← Json.parse reply.body
   unless reply.status == 200 && v.getObjValD "document_id" == .str "id" &&
+      v.getObjValD "source_state" == .str (Notes.stateToken "state") &&
       v.getObjValD "outcome" == .str why do throw why
 
 def receipts : Except String Unit := do
   let .retain note ← decode "notes.retain" "trial"
     r#"{"source":"guide","content":"Blue lamp","explain":true}"#.toUTF8 | throw "missing note"
+  let guarded := {note with expected := some (Notes.stateToken "old")}
+  for d in [ProspectaSpec.Retain.Decision.create, .refresh "id", .replace] do
+    let .sql sql _ check := Notes.applyDecision guarded 3 "2026-01-01" d | throw "missing guard"
+    unless sql == Notes.stateSql do throw "mutation before guard"
+    rolledBack (check none) 500 "unavailable"
+    rolledBack (check (one #["id","new"])) 409 "state_conflict"
+    rolledBack (check (some ⟨"SELECT 0",#[]⟩)) 409 "state_conflict"
   let .sql _ _ lock := Notes.locked note 3 "2026-01-01" | throw "missing lock"
   for bad in [none,some ⟨"SELECT 0",#[]⟩,one #["wrong"]] do
     rolledBack (lock bad) 500 "unavailable"
