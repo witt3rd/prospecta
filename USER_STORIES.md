@@ -35,6 +35,12 @@ These are not equally sized units or a percentage of the product built. The two 
 
 ## Current delivery brief
 
+### Faithful capture · 1A
+
+**Partial — the agent gets the passage but not its position.** At `1a9d360`, the compiled service retained a 162-byte CRLF note with multibyte frontmatter, composed and decomposed accents, an emoji and a qualified measurement. The original bytes and SHA-256 matched. The only write-time provider request was for embeddings. The caller’s `created_on` won: `QZ7429` matched on 2024-02-29, not the frontmatter date. Both lookups were non-degraded. Task context cited the same source and date and preserved “only in the dry run; not verified under load.”
+
+The exact hit matched the retained document ID and the original substring at character range `[63,150)`. That range came from independent SQL inspection, **not** the response. [Insertion](spec/ProspectaSpec/Engine/Notes.lean#L75) stores the offsets; [candidate selection](spec/ProspectaSpec/Lookup/Postgres.lean#L61) omits them. Return the matched chunk’s original character span with the evidence. Do not infer it by text search: the same passage can occur twice. No chunker or ranking change is indicated.
+
 ### Author-visible search recovery
 
 **[3A/3B](#epic-recover-and-revise-an-authored-account--3a-3b) · Completed.** At `e2c328c`, `prospecta-serve` against disposable PostgreSQL 16 and loopback embedding and ranking providers passed all four cases without engine changes. This extends [existing recovery coverage](tests/test_engine_doc_index.py) with [actual search visibility](docs/p23-story-traces.md#search-visibility).
@@ -137,7 +143,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Partial — faithful capture.** `test_native_doc_transaction.py:test_retain_locked_decisions` checks frontmatter, Unicode and stored offsets; `test_engine.py:test_standalone_memory` checks caller date and returned citation. The same qualified observation has not been traced through both checks together. |
+| As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Partial — faithful capture.** [Compiled rehearsal at `1a9d360`](#faithful-capture--1a) preserved the passage, date, source and qualification without generation. `/lookup` omitted the stored character offsets. Verify the returned range against the original text without database access. |
 | As an agent I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. | **Satisfied — replay and replacement, compiled ordinary notes.** Those tests and `native_archive_dream.sh` exercise concurrent identical inputs, embedding count, refresh, conflict and changed identity. This is not acceptance of the Python source policy. |
 | As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Partial — uncertain writes.** `RetainContract.lean` withholds an unconfirmed ID and the deferred-failure rehearsal preserved the original. No demonstrated caller reconciles a lost success after an intervening edit. |
 
