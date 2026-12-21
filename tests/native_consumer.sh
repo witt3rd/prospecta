@@ -65,7 +65,8 @@ post search '{"bank":"trial","query":"lantern","date_to":"2000-01-01"}' | jq -e 
 post recall '{"bank":"other","query":"lantern","limit":1}' | jq -e '.outcome=="empty" and .degraded==false and .results[0].results==[]'
 post ask '{"bank":"trial","question":"lantern","sufficiency":false}' | jq -e --arg id "$id" '
     .status=="ok" and .answer=="Copper [1]" and .retried==false and .citations[0].document_id==$id and
-    .citations[0].snippet=="Copper lantern" and (.rendered|contains("turn:demo:1"))'
+    .citations[0].snippet=="Copper lantern" and .answer_outcome=="cited_unverified" and
+    (.rendered|startswith("Generated interpretation. Quotes matched; claim support was not verified.\nCopper [1]\n") and contains("turn:demo:1"))'
 post expand '{"bank":"trial","prompt":"Which lantern?","gate":false}' | jq -e --arg id "$id" '
     .outcome=="partial" and .items[0].document_id==$id and (.block|contains("Copper lantern")) and .degraded and
     (.fallbacks | index("writer_fallback") != null)'

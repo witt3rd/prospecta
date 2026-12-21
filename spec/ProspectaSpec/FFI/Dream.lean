@@ -6,6 +6,7 @@ public import ProspectaSpec.ProfilePolicy.Types
 public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.Dream.Run
 public import ProspectaSpec.Dream.Snapshot
+import ProspectaSpec.Provenance.Types
 import ProspectaSpec.FFI.ProfilePolicy
 public import ProspectaSpec.DreamCluster.Types
 import ProspectaSpec.FFI.Codec
@@ -47,6 +48,7 @@ public def promotionSql (driver : String) : String :=
    JOIN note_accounting a ON a.document_id=d.id AND a.bank_id=d.bank_id
    JOIN banks t ON t.bank_id=%(bank)s
    WHERE d.bank_id=%(origin)s AND d.id=%(id)s::uuid AND NOT d.versioned
+     AND " ++ Provenance.activeNoteSql ++ "
      AND b.profile='staging' AND t.profile<>'staging'
      AND b.embedding_model_id IS NOT DISTINCT FROM t.embedding_model_id
      AND b.embedding_dim=t.embedding_dim
@@ -84,6 +86,7 @@ public def snapshotSql (driver : String) : String :=
   ) mi ON true
   LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
   WHERE NOT d.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id) AND d.bank_id = " ++ bank ++ "
+    AND " ++ Provenance.activeNoteSql ++ "
   ORDER BY d.created_at ASC, d.id ASC LIMIT " ++ count
 
 /-! ## JSON decoding helpers -/

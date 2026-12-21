@@ -58,6 +58,14 @@ def receipts : Except String Unit := do
   for bad in [Json.null, .bool true, .str "", .str "auto"] do
     let .done reply := run [("query_format", bad)] | throw "invalid format reached provider"
     unless reply.body == "invalid_rerank_config" do throw "unreported format error"
+  -- No provider request is reachable if even one previously selected row
+  -- is no longer in the active view. A successful check must still send.
+  let .sql sql _ before := Search.guarded r #[row] .synth "fixture" 100 (fun _ => .done ⟨200,""⟩)
+    | throw "missing pre-send check"
+  unless sql == Search.recheckSql do throw "different disclosure scope"
+  closeRead (before (one #["0"])) 503 "withheld"
+  let .sql "ROLLBACK" [] releaseRead := before (one #["1"]) | throw "missing read close"
+  let .post .synth "fixture" 100 _ := releaseRead closed | throw "valid send lost"
   let .sql _ _ verify := Search.recheck r #[row] (fun _ => Search.finish ⟨200,"lantern"⟩) | throw "no recheck"
   for bad in [none,one #["0"],some ⟨"SELECT 0",#[#["1"]]⟩] do
     closeRead (verify bad) 503 "withheld"

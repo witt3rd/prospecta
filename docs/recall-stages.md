@@ -58,6 +58,19 @@ all three retrievers: `date_from` / `date_to` (the note's date, inclusive), `exc
 (the anti-echo list of `documents.source` values) and `metadata_filter`; they apply to every bank.
 Needs pgvector 0.8 or newer (`docs/deployment.md`).
 
+### The active evidence rule
+
+With migration 0024, each compiled retrieval lane filters before ranking. Every hit,
+including a date-listing hit, requires active standing on both the document and matched
+chunk. A `provenance_refs` link to a bank-local `retracted_sources.source_key` on
+either row excludes the hit. Disputed and retracted rows stay stored but are not
+active evidence, even with `include_superseded:true`. The check follows recorded
+links, not inferred relationships. It does not authenticate the reader.
+
+The engine rechecks the selected rows before and after sending evidence to a
+provider. A failed check withholds that result; it cannot recall an earlier send.
+The check is a database snapshot, not a lock across the network call.
+
 ## Standalone engine: explicit search and answers
 
 `notes.search`, `notes.recall`, and `notes.lookup` (question form) run explicit retrieval. `notes.ask` and

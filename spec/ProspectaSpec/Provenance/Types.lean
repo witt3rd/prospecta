@@ -56,6 +56,30 @@ def isSourceRetracted (retracted : List String) (item : DerivedItem) : Bool :=
 def isVisible (retracted : List String) (item : DerivedItem) : Bool :=
   (item.standing == .active) && !isSourceRetracted retracted item
 
+/-- PostgreSQL projection of `isVisible` for migration 0024. The database owns
+    bank-local string keys. Malformed links cannot establish active standing.
+    Only internal table aliases are supplied here. -/
+def activeSql (document : Bool) : String :=
+  let row := if document then "d" else "m"
+  let refs := row ++ ".provenance_refs"
+  "(" ++ row ++ ".standing='" ++ Standing.active.toString ++ "' AND CASE
+    WHEN " ++ refs ++ "='[]'::jsonb THEN true
+    WHEN jsonb_typeof(" ++ refs ++ ")='array' THEN NOT EXISTS (
+      SELECT FROM jsonb_array_elements(" ++ refs ++ ") AS link(ref)
+      LEFT JOIN retracted_sources withdrawn ON withdrawn.bank_id=" ++ row ++ ".bank_id
+        AND withdrawn.source_key=link.ref->>'source_key'
+      WHERE jsonb_typeof(link.ref->'source_key') IS DISTINCT FROM 'string'
+         OR btrim(link.ref->>'source_key')='' OR withdrawn.source_key IS NOT NULL)
+    ELSE false END)"
+
+def activeDocumentSql := activeSql true
+def activeChunkSql := activeSql false
+
+/-- A whole-note proposal may expose more than the representative chunk. -/
+def activeNoteSql := activeDocumentSql ++ " AND NOT EXISTS (
+  SELECT FROM memory_items m WHERE m.document_id=d.id AND m.kind='chunk'
+    AND (m.bank_id<>d.bank_id OR NOT " ++ activeChunkSql ++ "))"
+
 /-- Filter derived items to those visible in active read views. -/
 def filterVisible (retracted : List String) (items : List DerivedItem) : List DerivedItem :=
   items.filter (isVisible retracted)

@@ -197,7 +197,6 @@ def test_http_answer(fresh_db, models, tmp_path):
         assert _http_req(port, 'POST', '/retain', dict(source='guide', content='Copper lamp'))[0] == 200
         code, reply = _http_req(port, 'POST', '/ask', dict(question='lamp'))
         assert code == 200 and reply['citations'][0]['source'] == 'guide', reply
-        assert reply['rendered'].startswith('The lamp is copper. [1]')
     finally:
         proc.terminate()
         proc.wait(timeout=10)

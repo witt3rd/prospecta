@@ -52,3 +52,30 @@ start "$current" PROSPECTA_EMBED_BASE_URL="http://$endpoint/down/v1" PROSPECTA_R
 post lookup "$mixed" 503 | jq -e '.outcome=="withheld" and (has("results")|not) and (tostring|contains("orchid")|not)' >/dev/null
 [[ $(sql "SELECT count(*) FROM note_accounting WHERE bank_id='questions' AND verification_status='superseded'") == 1 ]]
 echo 'explicit search: mixed lanes, no-call paths, lexical fallback and prior-hit withdrawal passed'
+
+# Ordinary evidence: withdraw one provenance key during ranking. Include a
+# clean control and verify that supersession opt-in never bypasses withdrawal.
+start "$current" PROSPECTA_RERANK_URL="http://$endpoint/retract" PROSPECTA_RERANKER_MODEL=fixture
+post banks '{"bank_id":"standing","embedding_dim":3}' >/dev/null
+for src in doc_ref chunk_ref disputed withdrawn malformed control; do
+    text="RestrictedMarker lantern $src"; if [[ $src == control ]]; then text='Copper lantern'; fi
+    key=$(post retain "$(jq -nc --arg s "$src" --arg t "$text" '{bank:"standing",source:$s,content:$t}')" | jq -er .document_id)
+    post feedback "{\"bank\":\"standing\",\"document_id\":\"$key\",\"signal\":\"harmful\"}" >/dev/null
+done
+sql "UPDATE documents SET provenance_refs='[{\"source_key\":\"origin\"}]' WHERE bank_id='standing' AND source='doc_ref';
+ UPDATE memory_items m SET provenance_refs='[{\"source_key\":\"origin\"}]' FROM documents d WHERE m.document_id=d.id AND d.bank_id='standing' AND d.source='chunk_ref';
+ INSERT INTO retracted_sources(bank_id,source_key) VALUES ('questions','origin')" >/dev/null
+post search '{"bank":"standing","query":"lantern"}' 503 | jq -e '.outcome=="withheld" and (has("results")|not)' >/dev/null
+sql "UPDATE documents SET standing='disputed' WHERE bank_id='standing' AND source='disputed';
+ UPDATE memory_items m SET standing='retracted' FROM documents d WHERE m.document_id=d.id AND d.bank_id='standing' AND d.source='withdrawn';
+ UPDATE documents SET provenance_refs='[{}]' WHERE bank_id='standing' AND source='malformed'" >/dev/null
+start "$current" PROSPECTA_RERANK_URL="http://$endpoint/active-only" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_SYNTH_URL="http://$endpoint/answer" PROSPECTA_SYNTH_MODEL=fixture \
+    PROSPECTA_QUERY_WRITER_URL="http://$endpoint/writer" PROSPECTA_QUERY_WRITER_MODEL=fixture
+post lookup '{"bank":"standing","questions":["lantern","..."],"date_from":"2000-01-01","include_superseded":true}' |
+    jq -e '.degraded==false and [.results[].results[].source]==["control","control"]' >/dev/null
+post expand '{"bank":"standing","prompt":"lantern","gate":false}' | jq -e '[.items[].source]==["control"]' >/dev/null
+post ask '{"bank":"standing","question":"lantern"}' | jq -e '[.citations[].source]==["control"]' >/dev/null
+post dream '{"bank":"standing","dry_run":true}' | jq -e '.notes_scanned==1 and .summary.applied_total==0 and [.proposals[].provenance.sources[]]==["control"]' >/dev/null
+if grep -Fxq unexpected-evidence "$work/routes"; then exit 1; fi
+[[ $(sql "SELECT count(*) FROM documents WHERE bank_id='standing'") == 6 ]]

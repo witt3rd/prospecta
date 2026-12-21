@@ -68,6 +68,9 @@ already in the agent's context is excluded in SQL; every item is cited.
 
 ## 5. Superseded notes and bank recall policy
 
+- **Withdrawal is not supersession.** Compiled searches exclude disputed and retracted
+  documents and chunks, and hits with withdrawn provenance links. `include_superseded`
+  cannot override this. Treat a withheld result as unavailable, not a clean miss.
 - **Superseded notes are excluded by default (`include_superseded=False`).** Notes marked
   `verification_status = 'superseded'` in `note_accounting` are filtered out in Stage 1 unless a caller
   explicitly opts in (`include_superseded=True` on `Memory.expand_and_recall` / `Memory.recall_for_task` or

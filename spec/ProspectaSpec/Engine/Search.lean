@@ -128,18 +128,31 @@ def recheckSql := "SELECT count(*)" ++ Postgres.scope ++ r#" AND EXISTS (
 def witness (row : Row) : Value :=
   .arr ([0,1,2,4,5,6,13,14].map fun i => ((row[i]?.join).map Value.str).getD .null)
 
+/-- P24: “soft-retracting a source immediately hides every derived item
+    that references it.” Assumes a truthful snapshot count over distinct
+    candidate IDs. No match authorizes a later snapshot. -/
+def checkedCount (expected : Nat) (actual : Option Nat) (stale : Program) (next : Unit → Program) :=
+  if actual = some expected then next () else stale
+
+theorem checkedCount_result (n : Nat) (actual : Option Nat) (stale : Program) (next : Unit → Program) :
+    (actual ≠ some n → checkedCount n actual stale next = stale) ∧
+    (actual = some n → checkedCount n actual stale next = next ()) := by
+  by_cases h : actual = some n <;> simp [checkedCount, h]
+
+example : (some 2 : Option Nat) ≠ some 8 ∧ (some 8 : Option Nat) = some 8 := by decide
+
 def recheckWith (r : Request) (rows : Array Row) (stale : Program) (next : Unit → Program) : Program :=
   let args : List Cell := [r.bank, jsonText (.arr (rows.toList.map witness)), r.lo, r.hi, r.excluded,
     toString r.superseded, r.scope]
   .sql recheckSql args fun result => match selectRows result with
-    | some #[#[some n]] => if n.toNat? == some rows.size then next () else stale
+    | some #[#[some n]] => checkedCount rows.size n.toNat? stale next
     | _ => stale
 
 def recheck (r : Request) (rows : Array Row) : (Unit → Program) → Program :=
   recheckWith r rows (stop .withheld "evidence changed during retrieval")
 
 def guarded (r : Request) (rows : Array Row) : Remote := fun service payload timeout resume =>
-  close <| .post service payload timeout fun response =>
+  recheck r rows fun _ => close <| .post service payload timeout fun response =>
       beginRead fun _ =>
         .sql bankSql [r.bank] fun info =>
           if selectRows info != some r.authorization then stop .withheld "bank policy changed" else

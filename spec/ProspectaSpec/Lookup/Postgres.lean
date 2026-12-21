@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Lookup.Plan
+public import ProspectaSpec.Provenance.Types
 
 namespace ProspectaSpec.Lookup.Postgres
 @[expose] public section
@@ -8,6 +9,7 @@ namespace ProspectaSpec.Lookup.Postgres
     $7 metadata, $8 pool size, $9 optional query vector. One scope for all lanes. -/
 def scope := r#" FROM memory_items m JOIN documents d ON d.id = m.document_id
  WHERE m.bank_id = $1 AND d.bank_id = m.bank_id AND m.kind = 'chunk'
+ AND "# ++ Provenance.activeDocumentSql ++ " AND " ++ Provenance.activeChunkSql ++ r#"
  AND ($3::date IS NULL OR COALESCE(d.created_on, d.created_at::date) >= $3::date)
  AND ($4::date IS NULL OR COALESCE(d.created_on, d.created_at::date) <= $4::date)
  AND ($5::text[] IS NULL OR d.source IS NULL OR NOT (d.source = ANY($5::text[])))

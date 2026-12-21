@@ -35,8 +35,14 @@ case $route in
     /probe) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({unlisted_clue:"NONE",answers:[{question_id:"q1",chosen_option:"yes",confidence_pct:100,needs_analysis_pct:0,entropy_pct:0,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /no-clue) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({mentioned:false}|tojson)}}]}') ;;
     /witness) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({summary:"Recorded lantern",quote:"Copper lantern"}|tojson)}}]}') ;;
-    /withdraw)
-        if [[ $payload == *glacier* ]]; then
+    /retract|/active-only|/withdraw)
+        if [[ $route == /retract && $payload == *RestrictedMarker* ]]; then
+            [[ ${FIXTURE_DB:?} == postgresql://postgres@127.0.0.1:*/rehearsal ]] || exit 2
+            psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "INSERT INTO retracted_sources(bank_id,source_key) VALUES ('standing','origin')" >&2 || exit 1
+        elif [[ $route == /active-only && $payload == *RestrictedMarker* ]]; then
+            echo unexpected-evidence >>"${FIXTURE_ROUTES:?}"
+            exit 1
+        elif [[ $route == /withdraw && $payload == *glacier* ]]; then
             [[ ${FIXTURE_DB:?} == postgresql://postgres@127.0.0.1:*/rehearsal ]] || exit 2
             psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "INSERT INTO note_accounting(bank_id,document_id,verification_status) SELECT bank_id,id,'superseded' FROM documents WHERE bank_id='questions' AND source='first'" >&2
         fi

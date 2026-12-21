@@ -542,6 +542,11 @@ transaction does not itself imply a change. Read `outcome` and `summary.applied_
 | `blocked` | Apply requested, but policy blocked all proposals. No effects applied. |
 | `applied` | At least one proposal had effects and the transaction committed. Other proposals may be blocked. |
 
+The compiled scan excludes a note before the scan limit if its document or any
+chunk fails the [active evidence rule](recall-stages.md#the-active-evidence-rule). A proposal
+concerns the whole note, not just the chunk chosen for similarity. `notes_scanned`
+is therefore not a count of all historical rows.
+
 Always inspect `scan_complete`, including on `preview`, `blocked` and `applied`. The engine fetches
 one extra row in the ordered snapshot to detect further work. Only the first `scan_limit` rows
 enter planning. `notes_scanned` counts that prefix before filtering; `notes_eligible` counts its
