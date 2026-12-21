@@ -35,6 +35,14 @@ These are not equally sized units or a percentage of the product built. The two 
 
 ## Current delivery brief
 
+### Feedback replay · 4B
+
+**Partial at `345ba5e`.** Two isolated compiled HTTP runs against disposable PostgreSQL 16. All seven signals produced the expected counter and status transitions, and the ledger and projection survived restart. Wrong-bank and replaced IDs returned `not_found`. A deferred commit rejection returned `commit_unconfirmed` without accounting; independent inspection confirmed neither table changed. The note and chunks stayed identical and search returned the original passage.
+
+**Lost receipt:** starting at `used=1`, a second use committed but the caller discarded the reply. After restart a separate legitimate use brought the total to 3. `/accounting` exposed totals, not whether the specific request committed. Repeating its identical `/feedback` body, including the same context marker, returned `recorded` with a new event ID. Both events and `used=4` survived restart. This was a deliberate replay, not evidence of a live caller retrying.
+
+**Missing guarantee:** distinguish a retry from another use. Bind a caller-preserved event identity to the bank, document, signal and context. An identical retry must recover the original event without applying its effect again; conflicting reuse must fail and distinct uses must still count. [Existing atomic publication](spec/ProspectaSpec/Dream/FeedbackSql.lean#L7) alone cannot make that distinction.
+
 ### Historical testimony · 3B, 4A
 
 **Satisfied on a synthetic archive at `a6ce44f`.** Three isolated compiled runs, disposable PostgreSQL 16 and scripted loopback providers. The caller wrote a UTF-8 conversation before ingestion, including an inherited summary, assertion, qualification and correcting tool result. The [probe](docs/queryable-memory.md) cited the correction with the right bank, agent, session, epoch, URI and projection digest. Using those coordinates to read the authorized epoch, the caller recovered raw bytes `[300,612)` via its escape pointer, verified the independent turn digest and matched the 77-byte quote exactly. Shifting the range one byte failed the caller’s check. The engine did not read the file.
@@ -347,7 +355,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. | **Partial — feedback.** `LedgerContract.lean` and `native_files.sh` exercise all signals and transaction refusal. Reconciliation of a lost successful acknowledgment across restart is not demonstrated; sending the signal twice can count twice. |
+| As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. | **Partial — feedback.** [Lost-receipt rehearsal](#feedback-replay--4b) at `345ba5e` counted three uses as four. The ledger and projection agreed with each other but not with the intended events. |
 | As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. | **Missing — whole-corpus review.** `Dreaming.load` and `FFI.Dream.snapshotSql` have lookahead but no durable position. The engine cannot resume beyond the oldest prefix. A truthful truncation flag does not visit the last row. |
 | As a reviewer I can refuse a merge, retirement or promotion and know exactly what an approved action changed. | Reject uncovered batches before effects. Bind approval to reviewed evidence and destination, recheck identity and standing, preserve contrary sources and demonstrate reversal. Failed closure reports no applied changes as successful. | **Partial — authorized change.** `DreamContract.lean` and `native_archive_dream.sh` cover denial and commit failure. The reviewed proposal is not yet bound to individual approval and demonstrated undo, and the legacy apply path bypasses the grant check. |
 
