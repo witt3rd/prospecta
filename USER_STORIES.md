@@ -15,7 +15,7 @@
 | Outcome | What we can rely on today at the audited revision | What prevents acceptance |
 |---|---|---|
 | Faithful capture | Compiled writes distinguish replay, refresh, replacement and conflict. | A changed source can mean a different operation to a legacy writer. |
-| Useful recall | Explicit and automatic paths return evidence and report degradation. | No paired acceptance baseline for real task recovery; the two task interfaces differ. |
+| Useful recall | Compiled `/expand` recovers budgeted task context and reports late searches. | Host restart and degraded turns remain unverified. Authentic quotations can accompany unsupported answers. |
 | Continuity | Documents retain revisions; epochs preserve attributed session material. | A restarted agent recovering, correcting and safely revising its account is not demonstrated across consumers. |
 | Integrity and agency | Scoped archive checks, read-only preview and grant checks exist. | Ordinary-channel retraction, legacy bypass, complete coverage and proposal-specific consent remain open. |
 | Independent operation | Native binaries and recovery fixtures exist. | Consumer SQL, missing event trails, handwritten host decisions and Python-dependent verification remain. |
@@ -25,15 +25,23 @@
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
-| Useful recall | 2 | 2 | 0 | 2 | 0 | 6 |
+| Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **11** | **20** | **2** | **10** | **0** | **43** |
+| **Total** | **12** | **19** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
+
+### Task context · 2A, 2B
+
+**Satisfied for compiled `POST /expand` at `ed2d418`.** Three disposable PostgreSQL runs used one invented brief, six notes, local MiniLM embeddings and scripted gate, writer and ranker responses. The chat gate suppressed the same text as chat, but no task called it. Expansion restored the omitted name and quoted ID to search 1. All three searches carried the requested day. Out-of-window, excluded and disallowed-project controls never reached the ranker.
+
+- The three cited passages matched their source, document ID, date and search indices (`1,2`, `3`, `1`). Switching the preferred project reversed the two project groups around the shared note. The allowed set did not change.
+- At the [estimated evidence budget](docs/limits.md) of 113, two items fit; at 112 only one fit. A budget of 1 still kept the first, as documented. Omitted items were counted and their passages absent. Direct task `/lookup` returned four hits from one query at 1; it is not the budgeted path.
+- With a 650 ms deadline and 1.6 s ranker delay on slot 3, slots 1 and 2 survived as `partial`; delaying all three yielded `deadline` with no evidence. Removing the delay restored the original block. The first delay fixture matched documents as well as queries; the corrected control counted one and then three delayed requests. This tests orchestration, not writer quality, strict wall time or a live host.
 
 ### Ranking value · 2A
 
@@ -249,7 +257,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| **Prospecta** — As an agent beginning a task I can recover the relevant context without a chat gate suppressing it. | A fixed brief exercises names, quoted identifiers, dates, related searches and own-project ordering. The chosen interface honors its documented deadline and evidence budget and cites how each item was found. | **Partial — task context.** `test_engine_expand.py` exercises task bypass, identifiers, dates and deadlines. The chosen caller path still needs to demonstrate the evidence budget; `Search.group` task lookup is not equivalent to expansion. |
+| **Prospecta** — As an agent beginning a task I can recover the relevant context without a chat gate suppressing it. | A fixed brief exercises names, quoted identifiers, dates, related searches and own-project ordering. The chosen interface honors its documented deadline and evidence budget and cites how each item was found. | **Satisfied — compiled task expansion.** The [fixed brief at `ed2d418`](#task-context--2a-2b) exercised gate bypass, scope, ordering, citations, budget boundaries and deadline recovery through `/expand`. |
 | As a returning agent I can resume without treating my last answer as independent evidence. | Restart the host. Recover the last two source identities in order, distinguish same-prefix sessions and pass only the intended exclusions to Prospecta. The host suppresses skill and scheduled turns where required. | **Unverified — restart exclusions.** The [Hermes checklist](docs/agent-consumers.md) names `_recover_last_answer` and `_echo_sources`. Supplying an exclusion list in a fixture does not show the host recovers it for the right session. |
 | As a user I can continue a turn when a provider fails and tell which evidence is missing. | Rehearse Forge and Augur separately through Hermes: a single gate, relative dates, late siblings, missing writer, embedding or reranker failure, withdrawn evidence and no-record mode produce the correct notices, tool JSON and deadline behavior. Compare per-run latency, usage and cost to the incumbent. | **Unverified — degraded turns.** `RecallContract.lean` covers engine failures, not separate Forge and Augur runs through `prefetch_contract.py` with timing, cost and no-record evidence. |
 

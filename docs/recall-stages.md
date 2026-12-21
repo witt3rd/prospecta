@@ -277,8 +277,14 @@ mapping with `needs_memory`); `gate=False` switches it off; with neither a calla
 `Memory(jev=)` the gate does not run (recorded in `fallbacks`). Mode 1 reranks with the
 cross-encoder only, and only when the bank's `rerank.stage` is `cross_encoder` **and** the Memory
 has a rerank transport; otherwise each search keeps its Stage 1 order cut to the candidates within
-`fallback_min_rel` of its best RRF score. `POST /lookup {"task": ...}` returns the same block
-plus `searches`, `fallbacks` and `error`, and takes no `limit`.
+`fallback_min_rel` of its best RRF score.
+
+For compiled task recovery use `POST /expand` with `task`. Its `max_tokens` is an
+estimate for evidence, not a bound on the full rendered block. It charges each item
+`floor(content characters / 4) + 41`, always keeps the first available item and stops
+before the next item would exceed a positive budget. Zero disables the valve.
+`POST /lookup` with `task` instead runs a single composed query; it validates but does
+not enforce `max_tokens` and takes no `limit`.
 
 ## Cited evidence and the modes
 

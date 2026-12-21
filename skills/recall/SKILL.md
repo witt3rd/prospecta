@@ -18,7 +18,7 @@ paragraph says which side owns the rule.
   answer must come from a live tool, never from an old note. The library does it with the Stage 0 gate:
   the decision model answers `needs_memory`; at or above 0.5 the message goes on.
   *Evidence:* `docs/postgres-hybrid.md` section 1, point 1; `docs/limits.md` (gate threshold).
-- **A task is never gated; it always expands.** *Why:* a brief is never an acknowledgement. *Evidence:* same section.
+- **For compiled task context use `POST /expand` with `task`.** A brief is never an acknowledgement, so tasks bypass the chat gate. Direct task `/lookup` runs one query and does not enforce `max_tokens`. On `/expand`, the estimate always keeps the first available item. Read `dropped` for budget omissions and `late` for missed deadlines; `found_by` refers to the original search indices. See [automatic recall](../../docs/recall-stages.md#standalone-engine-automatic-recall).
 - **A skill turn or a cron turn gets no recall at all, and its text is never expanded or searched.**
   *Why:* the text is instructions the skill already follows; the writer copied that vocabulary into the
   exact-match terms and a block of noise came back (one skill-wake prompt: 83 to 262 items from 18 to 56
