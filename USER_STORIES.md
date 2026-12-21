@@ -24,16 +24,22 @@
 
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
-| Faithful capture | 3 | 2 | 0 | 1 | 0 | 6 |
+| Faithful capture | 4 | 1 | 0 | 1 | 0 | 6 |
 | Useful recall | 0 | 4 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **7** | **24** | **2** | **10** | **0** | **43** |
+| **Total** | **8** | **23** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
+
+### Directory drift · 1A, 1B
+
+**Satisfied at `a690f0f`.** Using the [native file fixture](tests/native_files.sh) setup with disposable PostgreSQL 16 and loopback providers, `sweep` indexed one Markdown file, skipped its unchanged replay and excluded an ignored file and a symlink. Renaming without changing the bytes reported a conflict at the new path and one unseen source. Making the directory unreadable instead reported `scan_failed` with `files_unseen: null`. Both exited 2; neither changed the original identity.
+
+After editing the renamed file, we stopped `--watch` while the embedding response was held. No partial document or completed pass appeared. A fresh watcher indexed the edit once and skipped it on replay. Non-degraded `search --local` returned each marker first with its own path and document ID. All six completed passes recorded zero pruned files. The old path remained unseen but searchable: this is drift reporting, not an automatic move or deletion.
 
 ### Faithful capture · 1A
 
@@ -157,7 +163,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As a file owner I can index a directory and detect drift without turning a scan error into deletion. | Replay, rename, ignored file, symlink, unreadable directory and interrupted watch fixtures preserve ownership; the sweep reports failures and unseen files separately and never prunes on its own. | **Partial — directory drift.** `native_files.sh` exercises ignored paths, symlinks, an unavailable root and a running watch. Evidence is missing for a rename across interruption and restart without unintended loss. |
+| As a file owner I can index a directory and detect drift without turning a scan error into deletion. | Replay, rename, ignored file, symlink, unreadable directory and interrupted watch fixtures preserve ownership; the sweep reports failures and unseen files separately and never prunes on its own. | **Satisfied — directory drift, compiled CLI.** [Isolated watch rehearsal](#directory-drift--1a-1b) at `a690f0f` distinguished an ownership conflict from a failed scan. Restart recovered the edit without rebinding or pruning the original. |
 | As a host application I can change a record’s text or audience without publishing an obsolete projection. | A move to a different opaque revision, even one that sorts earlier, rebinds correctly. A change during embedding rolls back. Wrong binding, mixed audiences or an unreadable view cannot authorize removal. A confirmed tombstone removes only the intended projection. | **Satisfied — host projection.** `fixtures/source-contract.sh` and `test_engine_source.py` cover backwards-looking revisions, audience changes, mid-embedding changes, conflicting bindings, mixed audiences, unavailable views and tombstones in disposable PostgreSQL. |
 | **Animus** — As a corpus operator I can restart an interrupted feed without losing an observation or its independent sources. | Interrupt Cookie’s actual delta loader across a checkpoint in isolation. Compare its cursor to Prospecta’s committed identities and provenance after replaying duplicates and replacements. No source is skipped or acknowledged ahead of storage. | **Unverified — feed checkpoint.** The [Animus requirements](docs/agent-consumers.md) describe the test, not a comparison of the actual loader’s cursor with committed records after interruption. |
 
