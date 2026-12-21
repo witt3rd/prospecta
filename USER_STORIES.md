@@ -55,7 +55,9 @@ Timing used 36 separate `search --local` calls per path in alternating panel ord
 | Prefixed | 0/12 | 0/12 | 0 | 0% | 0/216 | 221.5 / 271 ms | 344 ms |
 | Plain | 11/12 | 11/12 | 0.917 | 100% | 20/216 | 145.5 / 169 ms | 196 ms |
 
-Against hybrid alone, plain improved Q05 (3→1) and Q08 (2→1), but lost Q04 (1→empty). `earns: true` reflects the hit@1 gain, not an overall win: hit@10 fell and the extra call still costs time. The prefix explains the collapse for this model, not the remaining miss. An explicit plain-query option is justified for compatible providers; neither a global format change nor enabling reranking by default follows.
+Against hybrid alone, plain improved Q05 (3→1) and Q08 (2→1), but lost Q04 (1→empty). `earns: true` reflects the hit@1 gain, not an overall win: hit@10 fell and the extra call still costs time. The prefix explains the collapse for this model, not the remaining miss. Neither a global format change nor enabling reranking by default follows.
+
+**Compiled format selection against `083bf0a`.** Repeating the panel with [bank configuration](docs/recall-stages.md#stage-2-the-cross-encoder) and no query rewriting in the transport reproduced both rankings three times. The provider received identical candidate lists, the legacy prefix for both omission and `instruct`, and the original questions for `plain`. Q04 still disappeared with plain reranking. An invalid value skipped the provider, reported `invalid_rerank_config` in search and failed evaluation.
 
 ### Answer substantiation · 2B
 

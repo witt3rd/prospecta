@@ -13,6 +13,17 @@ open LeanJson VbmLlm Lookup Stages Scorecut
 
 def instruction := "Instruct: Retrieve memory records that directly answer or provide factual background for the query, honoring exact names, dates, and quoted phrases.\nQuery: "
 
+/-- USER_STORIES.md, Ranking value: only the query changes. Use the same
+    formatted text for batch costing and every actual provider request. -/
+def formatQuery (format : QueryFormat) (query : String) : String :=
+  match format with
+  | .plain => query
+  | .instruct => instruction ++ query
+
+theorem query_formats (q : String) :
+    formatQuery .plain q = q ∧ formatQuery .instruct q = instruction ++ q ∧
+    formatQuery ({} : RerankConfig).queryFormat q = instruction ++ q := ⟨rfl, rfl, rfl⟩
+
 def stageItem (h : Hit) : StageItem :=
   let fields := [some (if h.source.isEmpty then h.document else h.source), h.date, h.person]
   { documentId := h.document, evidence := h.content,
@@ -99,7 +110,7 @@ def run (post : Remote) (config : Compat.Json) (overrideModel : Option String) (
   return .model .rerank fun configured => Id.run do
     let some model := configured | return next hits (some .unavailable)
     let model := Provider.rerank.selectModel (overrideModel.or cfg.model) model
-    let q := instruction ++ query
+    let q := formatQuery cfg.queryFormat query
     let bankDepth := (config.getObjValD "depth").getStr?.toOption.bind RecallDepth.ofString?
     let pool := relCut (fun h : Hit => (score h.score).getD ExactRat.zero)
       (poolMinRel depth cfg.minRelScore bankDepth) hits

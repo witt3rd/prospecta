@@ -32,7 +32,7 @@ stage the library does not have therefore keeps the Stage 1 order. (`hybrid_chun
 
 | `recall_config` key | what | page section |
 |---|---|---|
-| `rerank` | Stage 2: `enabled`, `stage` (`cross_encoder`), `model`, `top_n`, `min_score`, `timeout_s`, `retries`, `deduplicate_near_copies`; `min_rel_score` (the pool cut) | Stage 2 |
+| `rerank` | Stage 2: `enabled`, `stage` (`cross_encoder`), `model`, `query_format` (compiled engine), `top_n`, `min_score`, `timeout_s`, `retries`, `deduplicate_near_copies`; `min_rel_score` (the pool cut) | Stage 2 |
 | `expansion` | Mode 1: `max_searches`, `max_concurrency`, `deadline_s`, `max_tokens`, `fallback_min_rel`, `near_copy_cosine` | Mode 1 settings |
 | `stage0_gate` | Mode 1 gate: `enabled`, `needs_memory_threshold` | Mode 1 settings |
 | `stage3_sufficiency` | Stage 3: `enabled`, `threshold` | Stage 3 |
@@ -132,8 +132,19 @@ pooled note (header plus best chunk) is scored against the query by a cross-enco
 OpenRouter's rerank endpoint, which returns a calibrated `relevance_score` per note. Wire shape,
 verified against <https://openrouter.ai/docs/api/api-reference/rerank/submit-a-rerank-request.md>
 (read 2026-10-17) and one live call: `POST https://openrouter.ai/api/v1/rerank`, body
-`{model, query, documents, top_n}` (the query is `Instruct: ...\nQuery: <query>`), reply
+`{model, query, documents, top_n}`, reply
 `{model, provider, results: [{index, relevance_score, document}], usage: {total_tokens, cost}}`.
+The compiled engine reads `banks.recall_config.rerank.query_format`. Omission or
+`"instruct"` sends the existing `Instruct: ...\nQuery: <query>` string. `"plain"` sends
+just the query, unchanged. For example, the rerank section for a plain-query
+cross-encoder can be `{"enabled":true,"stage":"cross_encoder","query_format":"plain"}`.
+The format applies to that bank even with a model override; no model name selects it.
+Batch sizing uses the actual formatted query. Documents and score thresholds do not
+change. Unknown values, including null, fail validation. On a stored invalid format,
+text search with candidates reports `invalid_rerank_config` and retains Stage 1 order
+without calling the reranker; evaluation rejects the configuration. This option does
+not configure the legacy Python reranker.
+
 Default model `qwen/qwen3-reranker-8b` (served by Fireworks, $0.20 per M tokens). `top_n` sent is
 the number of documents in the request, because the cuts below need every score.
 

@@ -39,6 +39,12 @@ window (`match_kind` `date`); no words and no window is empty. It is **not reran
 
 ## Stage 2: the cross-encoder
 
+For compiled retrieval, match `recall_config.rerank.query_format` to the provider's
+input contract. `instruct` (default) prefixes the question; `plain` passes the question
+unchanged. Check the same pool with `eval --ablate` before switching. A successful
+provider response can still score every candidate below the floor. Check lost hits
+as well as improvements at rank one. See [Stage 2](../../docs/recall-stages.md#stage-2-the-cross-encoder).
+
 `qwen/qwen3-reranker-8b` through OpenRouter's rerank endpoint scores every `(query, note)` pair with a
 calibrated 0..1 `relevance_score`. Then: notes under the **floor 0.15** are cut; near-copies collapse
 (token Jaccard 0.88); the best `top_n` (10) stay (Mode 1 keeps everything above the floor). The floor is

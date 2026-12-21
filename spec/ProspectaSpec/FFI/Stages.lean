@@ -151,6 +151,11 @@ public def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig
   | .obj m =>
     let entries := m.toList
     checkAllowedKeys "rerank" rerankKeys entries
+    let format ← match entries.find? (·.1 == "query_format") with
+      | none => .ok ({} : RerankConfig).queryFormat
+      | some (_, .str "instruct") => .ok QueryFormat.instruct
+      | some (_, .str "plain") => .ok QueryFormat.plain
+      | _ => .error .invalidQueryFormat
     let en ← match entries.find? (·.1 == "enabled") with
       | none => .ok false
       | some (_, v) => jsonToBoolWithDefault "rerank.enabled" false v
@@ -190,6 +195,7 @@ public def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig
       deduplicateNearCopies := dedup
       minScore := minScore
       minRelScore := minRelScore
+      queryFormat := format
     }
   | _ => .error (.invalidSection "rerank")
 

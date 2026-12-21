@@ -3,6 +3,7 @@ module
 public import LeanJson.Compat
 public import ProspectaSpec
 public import ProspectaSpec.FFI.Codec
+import ProspectaSpec.FFI.Stages
 
 open LeanJson.Compat (Json)
 open ProspectaSpec
@@ -700,54 +701,6 @@ private def parseExpansionSection (j : Json) : Except RecallConfigError Expansio
     }
   | _ => .error (.invalidSection "expansion")
 
-private def parseRerankSection (j : Json) : Except RecallConfigError RerankConfig := do
-  match j with
-  | .null => .ok {}
-  | .obj m =>
-    let entries := m.toList
-    checkAllowedKeys "rerank" rerankKeys entries
-    let en ← match entries.find? (·.1 == "enabled") with
-      | none => .ok false
-      | some (_, v) => jsonToBoolWithDefault "rerank.enabled" false v
-    let st ← match entries.find? (·.1 == "stage") with
-      | none => .ok none
-      | some (_, .null) => .ok none
-      | some (_, .str s) => .ok (some s)
-      | some (_, _) => .error (.invalidStage "<non-string>")
-    let mdl ← match entries.find? (·.1 == "model") with
-      | none => .ok none
-      | some (_, v) => jsonToOptStr "model" v
-    let topN ← match entries.find? (·.1 == "top_n") with
-      | none => .ok none
-      | some (_, v) => jsonToOptInt "rerank.top_n" 1 v
-    let timeoutS ← match entries.find? (·.1 == "timeout_s") with
-      | none => .ok none
-      | some (_, v) => jsonToOptRat (.invalidPositiveNum "rerank.timeout_s") v
-    let retries ← match entries.find? (·.1 == "retries") with
-      | none => .ok none
-      | some (_, v) => jsonToOptInt "rerank.retries" 0 v
-    let dedup ← match entries.find? (·.1 == "deduplicate_near_copies") with
-      | none => .ok true
-      | some (_, v) => jsonToBoolWithDefault "rerank.deduplicate_near_copies" true v
-    let minScore ← match entries.find? (·.1 == "min_score") with
-      | none => .ok none
-      | some (_, v) => jsonToOptRat (.invalidUnitInterval "min_score") v
-    let minRelScore ← match entries.find? (·.1 == "min_rel_score") with
-      | none => .ok none
-      | some (_, v) => jsonToOptRat (.invalidUnitInterval "min_rel_score") v
-    .ok {
-      enabled := en
-      stage := st
-      model := mdl
-      topN := topN
-      timeoutS := timeoutS
-      retries := retries
-      deduplicateNearCopies := dedup
-      minScore := minScore
-      minRelScore := minRelScore
-    }
-  | _ => .error (.invalidSection "rerank")
-
 private def parseRawRecallConfig (j : Json) : Except RecallConfigError RecallConfig := do
   match j with
   | .obj m =>
@@ -772,7 +725,7 @@ private def parseRawRecallConfig (j : Json) : Except RecallConfigError RecallCon
       | some (_, v) => parseExpansionSection v
     let rr ← match entries.find? (·.1 == "rerank") with
       | none => .ok {}
-      | some (_, v) => parseRerankSection v
+      | some (_, v) => FFI.Stages.parseRerankSection v
     validateRecallConfig {
       depth := depth
       models := models

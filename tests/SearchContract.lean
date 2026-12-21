@@ -39,6 +39,25 @@ def receipts : Except String Unit := do
   closeRead (lexical (one #["malformed"])) 503 "unavailable"
   let row : Row := #["item","doc","fixture",none,"Copper lantern","{}","2025-01-02",none,none,"1","0.7",none,none,"3","17"]
   closeRead (lexical (one row)) 200 "partial"
+  -- Check the actual provider payload, including omission, explicit null and
+  -- an instruction-like query which plain mode must not trim or reinterpret.
+  let some hits := ProspectaSpec.FFI.Lookup.hits #[row] | throw "bad fixture"
+  let q := "Instruct: café\nQuery:  lamp "
+  let run := fun (fields : List (String × Json)) =>
+    let cfg := Json.mkObj [("rerank", Json.mkObj ([("enabled", .bool true),
+      ("stage", .str "cross_encoder")] ++ fields))]
+    Rerank.run (fun _ body _ _ => .done ⟨200, body⟩) cfg none none q hits fun _ reason =>
+      .done ⟨400, (reason.map Rerank.Fallback.code).getD "missing fallback"⟩
+  for (fields, expected) in [([], Rerank.instruction ++ q),
+      ([("query_format", Json.str "instruct")], Rerank.instruction ++ q),
+      ([("query_format", Json.str "plain")], q)] do
+    let .model .rerank send := run fields | throw "no rerank request"
+    let .done reply := send (some "fixture") | throw "missing payload"
+    let body ← Json.parse reply.body
+    unless body.getObjValD "query" == .str expected do throw "wrong query format"
+  for bad in [Json.null, .bool true, .str "", .str "auto"] do
+    let .done reply := run [("query_format", bad)] | throw "invalid format reached provider"
+    unless reply.body == "invalid_rerank_config" do throw "unreported format error"
   let .sql _ _ verify := Search.recheck r #[row] (fun _ => Search.finish ⟨200,"lantern"⟩) | throw "no recheck"
   for bad in [none,one #["0"],some ⟨"SELECT 0",#[#["1"]]⟩] do
     closeRead (verify bad) 503 "withheld"

@@ -48,10 +48,10 @@ def supportedStages : List String := ["cross_encoder"]
 def recallConfigKeys : List String :=
   ["rerank", "depth", "models", "stage3_sufficiency", "stage0_gate", "expansion"]
 
-/-- Allowed `recall_config.rerank` keys (`prospecta/stages.py:RERANK_KEYS`). -/
+/-- Allowed compiled `recall_config.rerank` keys. -/
 def rerankKeys : List String :=
   ["enabled", "stage", "model", "top_n", "timeout_s", "retries",
-   "deduplicate_near_copies", "min_score", "min_rel_score"]
+   "deduplicate_near_copies", "min_score", "min_rel_score", "query_format"]
 
 /-! ## 2. `recall_config` Schema & Validation (`prospecta/stages.py:validate_recall_config`) -/
 
@@ -68,6 +68,7 @@ inductive RecallConfigError where
   | invalidHalfOpenUnitInterval (field : String)
   | emptyModelString (field : String)
   | invalidStage (raw : String)
+  | invalidQueryFormat
   | missingStageWhenEnabled
   deriving Repr, DecidableEq, BEq, Inhabited
 
@@ -84,6 +85,7 @@ def toString : RecallConfigError → String
   | .invalidUnitInterval f => s!"{f} must be a number in [0, 1]"
   | .invalidHalfOpenUnitInterval f => s!"{f} must be a number in (0, 1]"
   | .emptyModelString f => s!"{f} must be a non-empty string"
+  | .invalidQueryFormat => "rerank.query_format must be 'instruct' or 'plain'"
   | .invalidStage s => s!"rerank.stage must be one of ('cross_encoder',), got {s}"
   | .missingStageWhenEnabled => "rerank.stage is required when rerank is enabled: one of ('cross_encoder',)"
 
@@ -117,6 +119,10 @@ structure ExpansionConfig where
   nearCopyCosine : Option ExactRat := none
   deriving Repr, DecidableEq, BEq, Inhabited
 
+inductive QueryFormat where
+  | instruct | plain
+  deriving Repr, DecidableEq, BEq, Inhabited
+
 /-- `recall_config.rerank` section. -/
 structure RerankConfig where
   enabled : Bool := false
@@ -128,6 +134,7 @@ structure RerankConfig where
   deduplicateNearCopies : Bool := true
   minScore : Option ExactRat := none
   minRelScore : Option ExactRat := none
+  queryFormat : QueryFormat := .instruct
   deriving Repr, DecidableEq, BEq, Inhabited
 
 /-- Typed representation of `banks.recall_config` (`prospecta/stages.py`). -/
