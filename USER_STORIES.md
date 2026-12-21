@@ -26,14 +26,20 @@
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
 | Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
-| Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
+| Continuity | 4 | 0 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **12** | **19** | **2** | **10** | **0** | **43** |
+| **Total** | **13** | **18** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
+
+### Historical testimony · 3B, 4A
+
+**Satisfied on a synthetic archive at `a6ce44f`.** Three isolated compiled runs, disposable PostgreSQL 16 and scripted loopback providers. The caller wrote a UTF-8 conversation before ingestion, including an inherited summary, assertion, qualification and correcting tool result. The [probe](docs/queryable-memory.md) cited the correction with the right bank, agent, session, epoch, URI and projection digest. Using those coordinates to read the authorized epoch, the caller recovered raw bytes `[300,612)` via its escape pointer, verified the independent turn digest and matched the 77-byte quote exactly. Shifting the range one byte failed the caller’s check. The engine did not read the file.
+
+Disabled, inline preview, empty, provider unavailable, abstention, escalation and witness results were distinct. Invented quotes failed. Neither inherited summary nor trimmed middle reached the provider. A denied reader got no epoch, match or inference call. Trace rejection, a concurrent epoch append and an in-flight source withdrawal each withheld evidence and counts. A fresh probe after append cited the new digest; after withdrawal no further call was made. This does not establish live archive custody, user authentication or model reliability.
 
 ### Task context · 2A, 2B
 
@@ -293,7 +299,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
 | As an archivist I can keep a growing journal without importing earlier summaries as facts. | Replay preserves identity; only complete new turns append. Attempts to alter prior text, provenance, audience or escape pointers fail. An authorized reader can distinguish damaged projection from absence. | **Satisfied — journal integrity, synthetic archive.** `ArchiveSettings.lean`, `test_engine_archive.py` and `native_archive_dream.sh` cover summary exclusion, stable replay, append boundaries, refused edits, pointer preservation and authorized corruption reporting. |
-| As an agent I can ask whether an earlier session contains relevant testimony. | Distinguish disabled, inline preview, zero authorized matches, provider unavailable, abstention, escalation and cited witness. A changed source, denied scope or failed trace releases no evidence. Compare an independent raw-wire excerpt where authorized. | **Partial — historical testimony.** `ArchiveSettings.lean` and `native_archive_dream.sh` cover probe outcomes and refusal paths. The quoted projection has not been compared with an independently recovered authorized raw-wire excerpt. |
+| As an agent I can ask whether an earlier session contains relevant testimony. | Distinguish disabled, inline preview, zero authorized matches, provider unavailable, abstention, escalation and cited witness. A changed source, denied scope or failed trace releases no evidence. Compare an independent raw-wire excerpt where authorized. | **Satisfied — historical testimony, synthetic archive.** [Independent wire comparison](#historical-testimony--3b-4a) at `a6ce44f` matched the qualified correction and verified denial, revalidation and failed-trace withholding. |
 | As a memory owner I can permit storage without permitting transmission. | For each proposed agent opt-in, an isolated rehearsal demonstrates separate capture, audience, retention, withdrawal and provider permissions. No access or disclosure is inferred from a service token. | **Unverified — separate permissions.** `Probe.run` checks deployment opt-in; individual capture, withdrawal and provider-disclosure rehearsals in Decision 0002 are not evidenced. |
 | **Lung** — As a new specialist I can recover why a previous decision was qualified, so I do not repeat a ruled-out approach. | Lung supplies the authorized session context. Prospecta returns a cited passage with the qualification, distinguishes a missing provider from no match and withholds revoked material before disclosure. The worker can identify the ruled-out approach. | **Unverified — learning from a past session.** Lung’s `QueryableMemory.lean` provides the call. No fresh specialist has demonstrated identifying the ruled-out approach from that authorized evidence. |
 
