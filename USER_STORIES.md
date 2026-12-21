@@ -25,15 +25,28 @@
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
-| Useful recall | 1 | 3 | 0 | 2 | 0 | 6 |
+| Useful recall | 2 | 2 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **10** | **21** | **2** | **10** | **0** | **43** |
+| **Total** | **11** | **20** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
+
+### Ranking value · 2A
+
+**Choose Stage 1 alone for this local configuration.** At `a71f0e5`, retain the 18 invented [notes](tests/fixtures/ranking/notes.txt) (`source|content`) in a disposable bank and run [`eval --ablate`](docs/eval.md) at standard depth on the frozen [12 questions](tests/fixtures/ranking/questions.txt). Three each: identifiers, paraphrases, competing accounts and multi-note questions. CPU TEI 1.8 served `all-MiniLM-L6-v2` (`1110a243`, 384 dimensions) and `cross-encoder/ms-marco-MiniLM-L6-v2` (`233902d2`); a loopback translator mapped wire fields, preserving query, indices and scores.
+
+| Same ordered pool, three identical ranking runs | Hit@1 | Hit@10 | MRR | Multi-note cover@10 | Separate CLI median / p95 |
+|---|---:|---:|---:|---:|---:|
+| Hybrid alone | 10/12 | 12/12 | 0.903 | 100% | 25 / 28 ms |
+| With cross-encoder | 0/12 | 0/12 | 0 | 0% | 216 / 235 ms |
+
+No fallbacks or timeouts in scored runs. Q05 and Q08 began at ranks 3 and 2; all others, including the three identifiers, lost first-place hits. No gains. All 216 scores in a diagnostic replay fell below the 0.15 floor (maximum 0.0004981, rounded up). Replaying Q01 directly on the same 18 texts gave 0.0000618 for D01 with the [engine instruction](spec/ProspectaSpec/Engine/Rerank.lean#L14) versus 0.99929 without it. This single control isolates query formatting for Q01, not a general fix. A separate outage produced 12 fallbacks and `earns: null`, not the healthy `false` verdict.
+
+Timing used 36 separate `search --local` calls per path in alternating panel order, matching each top list to the ablation. Reranking added 36 calls (648 pairs) and about 335 ms of ranker-container CPU per query. Embedding CPU averaged 9.0 / 9.8 ms off / on. No price receipts; these are resource costs, not a monetary estimate. Pool timing alone excludes process startup and wire translation affects latency. No production or other-model inference, configuration change or answer-quality claim follows.
 
 ### Answer substantiation · 2B
 
@@ -215,7 +228,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. | **Satisfied — scoped discovery, compiled host records.** [Local embedding panel](#scoped-discovery--2a-2b) at `af6db8c` recovered the intended paraphrase by semantic match alone, alongside identifier, stem, date and exclusion controls. |
 | As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” | **Partial — substantiation.** [Independent review at `160d611`](#answer-substantiation--2b) found two unsupported claims released with real quotes. The corrected path distinguishes abstention from absence and labels interpretations unverified. It still releases both unsupported claims. |
-| As an operator I can choose the less expensive retrieval path when the extra ranking step does not improve answers. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. | **Partial — ranking value.** `native_files.sh` demonstrates paired ranking and synthetic displacement. `Evaluate.measure` reports provider receipts, not comparable end-to-end cost and latency for the incumbent and candidate. |
+| As an operator I can choose the less expensive retrieval path when the extra ranking step does not improve answers. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. | **Satisfied — local ranking choice.** The [paired panel at `a71f0e5`](#ranking-value--2a) identified the cheaper and more useful path by end-to-end time, provider CPU and recall. Monetary and production trade-offs remain unmeasured. |
 
 **Not required:** A new ranker, expanded channel set, new gate, live inference or treating a model judge as proof of truth. [Trace](docs/product-reconciliation.md#explicit-retrieval)
 

@@ -1,0 +1,36 @@
+## Q01 | identifier
+QZ7429
+gold: D01
+## Q02 | identifier
+ZX180
+gold: D03
+## Q03 | identifier
+RP409
+gold: D05
+## Q04 | paraphrase
+How do I recover forgotten login credentials?
+gold: D07
+## Q05 | paraphrase
+When must the bill be paid after the goods arrive?
+gold: D08
+## Q06 | paraphrase
+What is the safe cold storage temperature for immunizations?
+gold: D09
+## Q07 | competing
+Why did the emergency pump fail during live testing?
+gold: D11
+## Q08 | competing
+What is the current departure time on the revised ferry timetable?
+gold: D13
+## Q09 | competing
+Which batch had cracked seals and was not shipped?
+gold: D05
+## Q10 | multi
+When does the orchard harvest begin and end?
+gold: D14, D15
+## Q11 | multi
+What must the operator and supervisor each provide to open the vault?
+gold: D16, D17
+## Q12 | multi
+Compare emergency pump startup during the dry run and the live test.
+gold: D10, D11

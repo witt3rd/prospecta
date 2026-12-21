@@ -1,0 +1,18 @@
+D01|QZ7429 passed the voltage calibration at 12 volts.
+D02|QZ7428 failed voltage calibration at 12 volts; discard the unit.
+D03|Fault ZX180 means the cooling fan is jammed. Stop the motor.
+D04|Fault ZX181 means the cooling fan is too hot. Allow it to cool.
+D05|Batch RP409 was quarantined for cracked seals.
+D06|Batch RP408 passed inspection and was shipped to the depot.
+D07|Locked out? Request a password reset email.
+D08|Invoices are payable within thirty days after delivery.
+D09|Keep vaccines refrigerated between two and eight degrees Celsius.
+D10|Dry run results only: the emergency pump started. Live testing has not begun.
+D11|During the live test the emergency pump failed to start because of a blown fuse.
+D12|The original ferry timetable listed an 8 AM departure.
+D13|The corrected ferry schedule moves departure to 10 AM, replacing the old timetable.
+D14|The orchard harvest begins in September.
+D15|The orchard harvest ends in November.
+D16|To open the vault, the operator must present a badge.
+D17|A supervisor must also enter a PIN to open the vault.
+D18|The inactive prototype vault used only a key, with no PIN required.
