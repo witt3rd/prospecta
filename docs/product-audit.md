@@ -4,6 +4,8 @@ Start with two independent accounts: **what people need to accomplish** and **wh
 
 The result is an acceptance record, not a queue. A good review can end with no new code, a smaller product, or a decision for the owner. [Copy the outline](#copyable-outline) or see a [living example](../USER_STORIES.md).
 
+**Before using a retrofit to commission work**, read the [second-product retrospective and reconciliation protocol](product-audit-retrospective.md). Two documents written from the same implementation context are not independent accounts. A passing panel is not a beneficiary outcome.
+
 ## 1. Establish purpose and authority
 
 Ask a beneficiary to walk through the last real occasion they needed the product. What triggered it? What did they do before, what did they have to double-check afterwards, and what happened when it failed? Ask an operator how they recover. Ask someone affected by the result what must **not** happen. Include people who abandoned the path or use a workaround. Use synthetic examples in the published record.
