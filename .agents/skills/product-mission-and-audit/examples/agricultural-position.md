@@ -1,0 +1,9 @@
+### Synthetic example: what quantity remains available?
+
+- **Claim and authority:** an authorized grower asks what can still be physically committed for one enterprise, crop and season at a stated time. Establish current access to the underlying records. The grower decides whether to sell.
+- **Facts and representation:** identify ownership, measured production, physical commitments, deliveries, losses and adjustments, including source, units, effective dates and revision vintage. Pricing is not physical commitment; settlement is not delivery; unknown is not zero.
+- **Independent control:** assume 100 owned units, no losses or adjustments, one binding commitment for 40, of which 15 have been delivered. Reconcile 85 physically held less 25 still owed = 60 available. Subtracting the full 40 from 85 counts delivery twice. Compare against an independently prepared ledger, not a second call to the same routine.
+- **Challenge:** introduce a duplicate commitment, missing delivery evidence, oversale, stale revision or revoked access separately. Specify in advance when to flag a deficit, qualify or withhold the amount, or deny access. Check the actual reader after correction, including derived views and caches. Observe whether the person can explain the distinction.
+- **Report separately:** fidelity of facts to representation, validity of the calculation, support for the economic conclusion, and observed delivery. A conservation proof alone cannot establish ownership or source completeness. A failed reconstruction does not disprove the underlying claim.
+
+A shared domain library such as AgEconomics can own reusable agricultural calculations without deciding which observations a product accepts. Lean/Std or VBM owns general laws; the leaf owns business facts and entitlements; Lung owns delegated execution and Prospecta durable memory. Check authority to share across commercial boundaries as well as technical reuse. Use invented examples only.
