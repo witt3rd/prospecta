@@ -225,6 +225,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 | [`docs/backup-restore.md`](docs/backup-restore.md), [`docs/embedding-migration.md`](docs/embedding-migration.md), [`docs/import-hindsight.md`](docs/import-hindsight.md), [`docs/testing.md`](docs/testing.md), [`docs/eval.md`](docs/eval.md), [`docs/decisions/0001-land-direct.md`](docs/decisions/0001-land-direct.md) | operations |
 | [User stories and scorecard](USER_STORIES.md) | Start here for objectives, ownership, acceptance status and the current delivery brief. |
 | [How to produce a user-story scorecard](docs/product-audit.md) | Define the mission, audit existing behavior, assign ownership and write measurable acceptance cases. |
+| [Continuing-agent contracts](docs/continuing-agent-contracts.md) | Proposed Lung and Prospecta authority, round recovery and synthetic acceptance cases. |
 | [Product reconciliation](docs/product-reconciliation.md) | Source traces, historical commissions and the evidence behind the scorecard. |
 | [Architecture roadmap](docs/roadmap.md) | Technical constraints, dependencies and release criteria. |
 | [Memory evolution: plan of record](docs/decisions/0002-consolidation-and-reflection.md) | Prospecta consolidates notes; agents own reflection and narrative. Coverage and approval requirements before activation. |
