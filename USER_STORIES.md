@@ -25,15 +25,24 @@
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
-| Useful recall | 0 | 4 | 0 | 2 | 0 | 6 |
+| Useful recall | 1 | 3 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **9** | **22** | **2** | **10** | **0** | **43** |
+| **Total** | **10** | **21** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
+
+### Scoped discovery · 2A, 2B
+
+**Satisfied for compiled `/lookup` at `af6db8c`.** Nine invented host records in two disposable PostgreSQL 16 banks: four eligible and five distractors, each outside one [filter](docs/source-contract.md#allowed-audience-filter). Local `all-MiniLM-L6-v2` (`1110a243`, 384 dimensions, TEI CPU 1.8) embedded records and queries. The loopback ranker assigned equal scores. Expected targets were fixed before inference.
+
+- Three runs each: identifier, inflected word and paraphrase ranked the intended record first 9/9 times (`exact+semantic`, `lexical`, `semantic` respectively). All returned exactly the four eligible IDs with the expected revision and date. Three wordless date listings returned those same IDs with no embedding or ranking calls.
+- Empty project or audience lists, a date outside the panel and exclusion of all eligible sources gave 12/12 non-degraded empty results. No distractor reached the reranker under the restricted scope. Changing only bank, date, excluded sources, audience or project recovered the corresponding distractor first in 5/5 controls.
+
+This checks supplied filters, not who may choose them. Repeats are not independent queries. One paraphrase and a fixed-score ranker do not establish production relevance, ranking lift or [upstream equivalence](docs/p23-story-traces.md#ranking).
 
 ### Uncertain note writes · 1A
 
@@ -194,7 +203,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. | **Partial — scoped discovery.** `fixtures/search-contract.sh` and `test_native_doc_transaction.py` demonstrate scoped lexical and date paths. Synthetic vectors establish plumbing, not recovery of an intended paraphrase under the same restrictions. |
+| As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. | **Satisfied — scoped discovery, compiled host records.** [Local embedding panel](#scoped-discovery--2a-2b) at `af6db8c` recovered the intended paraphrase by semantic match alone, alongside identifier, stem, date and exclusion controls. |
 | As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” | **Partial — substantiation.** `fixtures/answer-contract.sh` rejects unbound quotes and separates failure from abstention. No independent judgment of meaning and omitted contrary evidence is recorded for the answer panel. |
 | As an operator I can choose the less expensive retrieval path when the extra ranking step does not improve answers. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. | **Partial — ranking value.** `native_files.sh` demonstrates paired ranking and synthetic displacement. `Evaluate.measure` reports provider receipts, not comparable end-to-end cost and latency for the incumbent and candidate. |
 
