@@ -26,16 +26,19 @@ check_answer() {
         .fallback_reason=="reranker_unavailable"' "$work/synthesis" >/dev/null
     case $expected in
         abstained)
-            jq -e '.status=="ok" and .answer=="not in memory" and .citations==[] and .degraded!=true' "$work/http-answer"
-            jq -e '.unavailable==0 and .not_in_memory==1 and .judged==1' "$work/synthesis" ;;
+            jq -e '.status=="ok" and .answer_outcome=="abstained" and .answer!="not in memory" and
+                .rendered==.answer and .citations==[] and .degraded!=true and (has("citation_check")|not) and
+                (.results[0].results|length)>0' "$work/http-answer"
+            jq -e '.unavailable==0 and .not_in_memory==0 and .abstained_with_evidence==1 and
+                .questions[0].answer_outcome=="abstained" and .judged==1' "$work/synthesis" ;;
         cited)
-            jq -e '.status=="ok" and .answer=="Copper [1]" and .citations[0].snippet=="Copper lantern" and
+            jq -e '.status=="ok" and .answer_outcome=="cited_unverified" and .answer=="Copper [1]" and .citations[0].snippet=="Copper lantern" and
                 .degraded and .reason=="semantic_unavailable"' "$work/http-answer"
             jq -e '.not_in_memory==0 and .unavailable==0 and .questions[0].citations==["lamp"] and
                 .questions[0].synthesis_reason=="semantic_unavailable" and .questions[0].reason=="judge_unavailable" and
                 .judge_unavailable==1 and .judged==0' "$work/synthesis" ;;
         *)
-            jq -e --arg why "$expected" '.status=="unavailable" and .answer==null and .citations==[] and
+            jq -e --arg why "$expected" '.status=="unavailable" and .answer_outcome=="unavailable" and .answer==null and .citations==[] and
                 .degraded and .reason==$why and (has("rendered")|not)' "$work/http-answer"
             jq -e --arg why "$expected" '.unavailable==1 and .not_in_memory==0 and .judged==0 and
                 .questions[0].synthesis_reason==$why and .questions[0].correct==null' "$work/synthesis"

@@ -33,7 +33,7 @@ structure Synthesis where
     abstention.” Do not classify a model response by comparing display text. -/
 def abstention : Engine.Answer.Outcome → Option AbstentionRow
   | .unavailable _ => none
-  | .abstained => some ⟨true, some true⟩
+  | .noEvidence | .abstained => some ⟨true, some true⟩
   | .cited .. => some ⟨false, some true⟩
 
 theorem unavailable_not_abstention (reason : Engine.Answer.Failure) :
@@ -90,6 +90,7 @@ def synthesis (xs : List Trial) : Json := Id.run do
   let mut rows := #[]
   let mut cited := 0
   let mut abst := []
+  let mut noEvidence := 0
   let mut correct := 0
   let mut judged := 0
   let mut askMs := 0
@@ -102,6 +103,7 @@ def synthesis (xs : List Trial) : Json := Id.run do
     let hit := (dedupNorm sources).any (dedupNorm t.question.gold).contains
     if hit then cited := cited+1
     if let some row := abstention s.outcome then abst := row :: abst
+    if let .noEvidence := s.outcome then noEvidence := noEvidence + 1
     let issue := s.outcome.reason.map (·.code)
     let mut reason := issue
     let mut grade := Json.null
@@ -116,13 +118,13 @@ def synthesis (xs : List Trial) : Json := Id.run do
       grade := .bool verdict
       if verdict then correct := correct+1
     rows := rows.push (Json.mkObj [("id",.str t.question.id),("synthesis",s.outcome.text.elim .null Json.str),
-      ("citations",strings sources),("cited_gold",.bool hit),("correct",grade),
+      ("answer_outcome",.str s.outcome.code), ("citations",strings sources),("cited_gold",.bool hit),("correct",grade),
       ("latency_ms",num s.askMs),("reason",reason.elim .null Json.str),
       ("synthesis_reason",issue.elim .null Json.str), ("semantic_degraded",.bool s.semanticMissing),
       ("fallback_reason",s.fallback.elim .null (fun f => Json.str f.code))])
   let counts := abstentionCounts abst
   return .mkObj [("questions",.arr rows),("n",num rows.size),("unavailable",num (rows.size-abst.length)),
-    ("not_in_memory",num counts.abstained),("false_abstain",counts.falseAbstain.elim .null num),
+    ("not_in_memory",num noEvidence),("abstained_with_evidence",num (counts.abstained - noEvidence)),("false_abstain",counts.falseAbstain.elim .null num),
     ("cited_gold_rate",rate cited abst.length),("judged",num judged),("judge_unavailable",num judgeFailures),("answer_correct",num correct),
     ("answer_correct_rate",rate correct judged),("ask_ms",num askMs),("judge_ms",num judgeMs)]
 

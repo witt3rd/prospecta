@@ -87,9 +87,16 @@ def Failure.code : Failure → String
     unless the semantic search failed.” A positive answer requires at least
     one bound claim. A failed operation carries neither claims nor answer text. -/
 inductive Outcome where
+  | noEvidence
   | abstained
   | cited (first : Claim) (rest : List Claim) (semanticMissing : Bool)
   | unavailable (failure : Failure)
+
+def Outcome.code : Outcome → String
+  | .noEvidence => "no_evidence"
+  | .abstained => "abstained"
+  | .cited .. => "cited_unverified"
+  | .unavailable _ => "unavailable"
 
 def conclude (semanticMissing : Bool) : List Claim → Outcome
   | [] => if semanticMissing then .unavailable .semantic else .abstained
@@ -101,7 +108,8 @@ def Outcome.claims : Outcome → List Claim
 
 def Outcome.text (o : Outcome) : Option String := match o with
   | .unavailable _ => none
-  | .abstained => some "not in memory"
+  | .noEvidence => some "not in memory"
+  | .abstained => some "Evidence found, but no answer was drawn from it."
   | .cited .. => some (String.intercalate "\n" (o.claims.map fun c => s!"{c.text} [{c.number}]"))
 
 def Outcome.reason : Outcome → Option Failure
@@ -110,15 +118,19 @@ def Outcome.reason : Outcome → Option Failure
   | _ => none
 
 def Outcome.fields (o : Outcome) : List (String × Value) := Id.run do
-  let detail : List (String × Value) := match o.reason with
+  let detail := ("answer_outcome", Value.str o.code) :: match o.reason with
     | none => []
     | some reason => [("degraded", .bool true), ("reason", .str reason.code)]
   let some answer := o.text | return [("status", .str "unavailable"), ("answer", .null), ("citations", .arr [])] ++ detail
   let claims := o.claims
   let citations := claims.map fun c =>
     { c.citation with source := some (header c.hit.source), snippet := some (c.quote.replace "\n" "\n    ") }
+  let (rendered, check) := match o with
+    | .cited .. => ("Generated interpretation. Quotes matched; claim support was not verified.\n" ++
+        Cited.renderAnswer answer citations, [("citation_check", Value.str "verbatim_passage")])
+    | _ => (answer, [])
   return [("status", .str "ok"), ("answer", .str answer), ("citations", .arr (claims.map Claim.wire)),
-    ("rendered", .str (Cited.renderAnswer answer citations)), ("citation_check", .str "verbatim_passage")] ++ detail
+    ("rendered", .str rendered)] ++ check ++ detail
 
 def fromProvider (hits : List Hit) (semanticMissing : Bool) (body : Cell) : Outcome :=
   match body with
@@ -129,7 +141,7 @@ def fromProvider (hits : List Hit) (semanticMissing : Bool) (body : Cell) : Outc
 
 def synthesize (post : Remote) (q : String) (hits : List Hit) (semanticMissing : Bool)
     (next : Outcome → Program) : Program :=
-  if hits.isEmpty then next (conclude semanticMissing []) else
+  if hits.isEmpty then next (if semanticMissing then .unavailable .semantic else .noEvidence) else
   .model .synth fun model => match model with
     | none | some "" => next (.unavailable .noModel)
     | some name => post .synth (request name q hits) 30000 fun receipt =>
@@ -137,7 +149,18 @@ def synthesize (post : Remote) (q : String) (hits : List Hit) (semanticMissing :
 
 -- skills/search-and-ask/SKILL.md, ask(): “With no evidence ... no model is called.”
 theorem empty_skips_synthesis (post : Remote) (q : String) (failed : Bool) (next : Outcome → Program) :
-    synthesize post q [] failed next = next (conclude failed []) := rfl
+    synthesize post q [] failed next = next (if failed then .unavailable .semantic else .noEvidence) := rfl
+
+/-- USER_STORIES.md 2B: a provider declining to make claims about supplied
+    evidence is not a report of absence. Even a malformed reply cannot select it. -/
+theorem provider_never_reports_absence (hits : List Hit) (failed : Bool) (body : Cell) :
+    fromProvider hits failed body ≠ .noEvidence := by
+  cases body with
+  | none => simp [fromProvider]
+  | some raw =>
+    cases h : decode hits raw with
+    | none => simp [fromProvider, h]
+    | some cs => cases cs <;> cases failed <;> simp [fromProvider, h, conclude]
 
 -- Empty claims are not evidence of absence after incomplete retrieval.
 theorem abstained_iff (failed : Bool) (cs : List Claim) :
@@ -150,7 +173,7 @@ example : conclude true [] = .unavailable .semantic := rfl
 -- docs/recall-stages.md: “status: unavailable, a null answer and a reason”.
 theorem unavailable_fields (why : Failure) : (Outcome.unavailable why).fields =
     [("status", .str "unavailable"), ("answer", .null), ("citations", .arr []),
-     ("degraded", .bool true), ("reason", .str why.code)] := rfl
+     ("answer_outcome", .str "unavailable"), ("degraded", .bool true), ("reason", .str why.code)] := rfl
 
 end
 end ProspectaSpec.Engine.Answer

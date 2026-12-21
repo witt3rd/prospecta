@@ -18,6 +18,15 @@ def main : IO Unit := do
   let answer := Answer.fromProvider [hit] true (some (response ("[" ++ good ++ "]")))
   let .cited claim [] true := answer | throw (IO.userError "valid partial evidence lost")
   unless claim.hit.document == "d" && answer.text == some "Copper [1]" do throw (IO.userError "citation changed")
+  -- An authentic quote can contradict the interpretation. Label both cases
+  -- alike: occurrence is checked, semantic support is not.
+  let contrary := r#"[{"text":"The lantern is not copper.","n":1,"quote":"Copper lantern"}]"#
+  for o in [answer, Answer.fromProvider [hit] false (some (response contrary))] do
+    let wire := Value.obj o.fields
+    unless str? (get wire "answer_outcome") == some "cited_unverified" &&
+        str? (get wire "citation_check") == some "verbatim_passage" &&
+        (str? (get wire "rendered")).any (·.contains "claim support was not verified") do
+      throw (IO.userError "unverified interpretation not labelled")
   for failed in [true,false] do
     let mixed := Answer.fromProvider [hit] failed (some (response ("[" ++ good ++ "," ++ bad ++ "]")))
     let .unavailable .invalidCitation := mixed | throw (IO.userError "invalid claim did not withhold answer")
@@ -32,5 +41,6 @@ def main : IO Unit := do
     let .done reply := p | throw (IO.userError "empty result attempted a provider or database effect")
     let .ok wire := parseFast reply.body.toUTF8 | throw (IO.userError "invalid answer JSON")
     unless str? (get wire "status") == some (if failed then "unavailable" else "ok") &&
+        str? (get wire "answer_outcome") == some (if failed then "unavailable" else "no_evidence") &&
         isNull (get wire "answer") == failed do throw (IO.userError "incorrect empty-result status")
   IO.println "answer contract: cited, abstained and unavailable outcomes passed"

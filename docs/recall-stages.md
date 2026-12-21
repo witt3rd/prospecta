@@ -105,14 +105,18 @@ citations, even for earlier successful questions. This cannot recall data alread
 The reranker must score every candidate once. `fallback_reason` reports a missing or failed reranker;
 `score` retains the fusion score and `relevance_score` carries the cross-encoder score when available.
 `/ask` also returns `results`, `answer`, `citations`, `rendered`, `sufficient`, `gate`, and `retried`.
-The compiled engine distinguishes a cited answer, a clean abstention and unavailability:
+Read `answer_outcome` on compiled answer receipts. `status: ok` is not a judgement of truth.
+`answer` retains the raw cited interpretation; display `rendered` or show its warning alongside
+that text. Only `cited_unverified` carries `citation_check: verbatim_passage`.
 
 | Evidence and provider outcome | `/ask` response |
 |---|---|
-| Complete retrieval, no hits or no supported claims | `status: ok`, `answer: "not in memory"`, no citations |
-| Semantic retrieval failed and no supported claims remain | `status: unavailable`, `answer: null`, `reason: semantic_unavailable` |
-| Lexical evidence supports claims while semantic retrieval is down | `status: ok`, cited answer, `degraded: true`, `reason: semantic_unavailable` |
-| Missing synthesis configuration, failed call or invalid citation | `status: unavailable`, `answer: null`, no citations; `reason` is `synthesis_unavailable`, `synthesis_failed` or `invalid_cited_answer` |
+| No selected hits, no semantic failure | `no_evidence`, `answer: "not in memory"` for this selection only, no citations |
+| Hits supplied, synthesis returned no claims | `abstained`, evidence retained in `results`, no citations or absence claim |
+| Claims bound to passages | `cited_unverified`, `status: ok`; evidence may contradict the generated interpretation |
+| Semantic retrieval failed and no claims remain | `unavailable`, `answer: null`, `reason: semantic_unavailable` |
+| Lexical passages bind claims while semantic retrieval is down | `cited_unverified`, `degraded: true`, `reason: semantic_unavailable` |
+| Missing synthesis configuration, failed call or invalid citation | `unavailable`, `answer: null`, no citations; `reason` is `synthesis_unavailable`, `synthesis_failed` or `invalid_cited_answer` |
 
 `semantic_degraded: true` records a semantic outage even when a more specific synthesis failure
 occupies `reason`. Reranker fallback is independent and reported in `fallback_reason`. No hits

@@ -49,7 +49,10 @@ Share counts and metrics, not raw reports.
   (inconclusive). Inspect the error counts and per-question fallback reasons.
 - `--synth` additionally runs the production ask path, including its optional
   sufficiency retry and verbatim citation checks. It reports citation hits and
-  abstentions. An unavailable answer is counted separately, not as an abstention.
+  abstentions. `not_in_memory` counts no selected hits; `abstained_with_evidence` counts
+  empty claim lists after hits. Both contribute to `false_abstain` on gold questions.
+  An unavailable answer is counted separately, not as an abstention. Each synthesis row
+  includes `answer_outcome` as defined in [answer synthesis](recall-stages.md#answer-synthesis).
   The evaluator consumes the same typed outcome as `/ask`, not the displayed answer text.
   `synthesis_reason` describes the answer outcome independently of a judge failure in `reason`.
   `semantic_degraded` and `fallback_reason` describe this synthesis retrieval, which can differ

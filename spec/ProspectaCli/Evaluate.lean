@@ -31,7 +31,7 @@ def showReport (report : Value) : IO Unit := do
       IO.println s!"  {label}: {field v "because"}"
   let s := get report "synthesis"
   if !isNull s then
-    IO.println s!"ask: cited gold {field s "cited_gold_rate"}; unavailable {field s "unavailable"}; not in memory {field s "not_in_memory"}; false abstain {field s "false_abstain"}; answer-correct {field s "answer_correct"}/{field s "judged"}"
+    IO.println s!"ask: cited gold {field s "cited_gold_rate"}; unavailable {field s "unavailable"}; not in memory {field s "not_in_memory"}; abstained with evidence {field s "abstained_with_evidence"}; false abstain {field s "false_abstain"}; answer-correct {field s "answer_correct"}/{field s "judged"}"
   if let .arr calls := get report "provider_calls" then
     for c in calls do IO.println s!"  {text c "provider"}: {field c "latency_ms"} ms, reported cost {field c "reported_cost"}"
 

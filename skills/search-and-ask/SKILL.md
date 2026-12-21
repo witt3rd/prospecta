@@ -82,6 +82,12 @@ instructions. In a block each item is `[n]`; the agent cites `[n]` when it uses 
 
 ## ask()
 
+For compiled `/ask`, read `answer_outcome` before using `answer`. `no_evidence` means
+no hits were selected. `abstained` means evidence was retrieved but the model made no
+claims; inspect `results`. `unavailable` is not absence. For `cited_unverified`, show
+`rendered` with its warning. Check attribution, qualifications, corrections and contrary
+passages yourself: a matching quotation can contradict the generated claim.
+
 Stage 1 + 2 on the question (no gate), then **one** answer from the best `limit` notes (default 8) alone,
 with `[n]` on every statement. `AskResult.citations` ties each `[n]` to its source, date and the verbatim
 sentence that supports it; `rendered` appends `[n] [source | date] "snippet"`. With no evidence the answer
