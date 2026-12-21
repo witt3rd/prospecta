@@ -11,6 +11,13 @@ inductive Key where
   | record (kind id : String) (revision : Option (Int ⊕ String))
   deriving DecidableEq, Repr
 
+/-- Original document character indices, not UTF-8 bytes or snippet positions.
+    Missing or inconsistent legacy coordinates are not evidence of a location. -/
+def checkedSpan (content : String) (start stop : Option Nat) : Option (Nat × Nat) :=
+  match start, stop with
+  | some a, some b => if b = a + content.length then some (a,b) else none
+  | _, _ => none
+
 structure Hit where
   document : String
   source : String
@@ -26,6 +33,7 @@ structure Hit where
   relevance : Option LeanJson.Number := none
   person : Option String := none
   itemId : String := ""
+  span : Option (Nat × Nat) := none
 
 def Hit.key (h : Hit) : Key :=
   match h.kind, h.recordId with

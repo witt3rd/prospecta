@@ -24,12 +24,12 @@
 
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
-| Faithful capture | 2 | 3 | 0 | 1 | 0 | 6 |
+| Faithful capture | 3 | 2 | 0 | 1 | 0 | 6 |
 | Useful recall | 0 | 4 | 0 | 2 | 0 | 6 |
 | Continuity | 3 | 1 | 0 | 3 | 0 | 7 |
 | Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **6** | **25** | **2** | **10** | **0** | **43** |
+| **Total** | **7** | **24** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
@@ -37,9 +37,9 @@ These are not equally sized units or a percentage of the product built. The two 
 
 ### Faithful capture · 1A
 
-**Partial — the agent gets the passage but not its position.** At `1a9d360`, the compiled service retained a 162-byte CRLF note with multibyte frontmatter, composed and decomposed accents, an emoji and a qualified measurement. The original bytes and SHA-256 matched. The only write-time provider request was for embeddings. The caller’s `created_on` won: `QZ7429` matched on 2024-02-29, not the frontmatter date. Both lookups were non-degraded. Task context cited the same source and date and preserved “only in the dry run; not verified under load.”
+**Satisfied for new compiled notes.** At `1a9d360`, the compiled service retained a 162-byte CRLF note with multibyte frontmatter, composed and decomposed accents, an emoji and a qualified measurement. The original bytes and SHA-256 matched. The only write-time provider request was for embeddings. The caller’s `created_on` won: `QZ7429` matched on 2024-02-29, not the frontmatter date. Both lookups were non-degraded. Task context cited the same source and date and preserved “only in the dry run; not verified under load.”
 
-The exact hit matched the retained document ID and the original substring at character range `[63,150)`. That range came from independent SQL inspection, **not** the response. [Insertion](spec/ProspectaSpec/Engine/Notes.lean#L75) stores the offsets; [candidate selection](spec/ProspectaSpec/Lookup/Postgres.lean#L61) omits them. Return the matched chunk’s original character span with the evidence. Do not infer it by text search: the same passage can occur twice. No chunker or ranking change is indicated.
+Previously `[63,150)` was visible only through SQL. The compiled correction against `5289b63` returned that range through both question and task lookup. A [repeated-passage control](tests/fixtures/search-contract.sh) caught a second error: retention chose the first occurrence in frontmatter at 14. Anchoring the parsed body at the trimmed source end now gives `[112,179)` for both ranked and date-only retrieval. Slicing the original by the returned coordinates recovers the qualified body without database access. Older rows were not rewritten; a previously mislocated span can still point to identical text in frontmatter.
 
 ### Author-visible search recovery
 
@@ -52,7 +52,7 @@ The exact hit matched the retained document ID and the original substring at cha
 
 All searches were non-degraded. The fixture used identical vectors, so unrelated semantic hits were possible. We matched source and unique passage against the head, not result counts or a revision field (`null` on these hits). This checks publication, not ranking quality.
 
-**What can proceed independently.** Across the open stories at `d8cc5a2`, Prospecta can exercise capture and retry, file drift, answer substantiation, document visibility, synthetic archive excerpts, withdrawal, feedback, proposal-only coverage, first recall, upgrade, restore and proof correspondence in isolation. This says where to test, not that the features pass. The five satisfied cases retain their stated boundaries.
+**What can proceed independently.** Across the open stories at `d8cc5a2`, Prospecta can exercise capture and retry, file drift, answer substantiation, document visibility, synthetic archive excerpts, withdrawal, feedback, proposal-only coverage, first recall, upgrade, restore and proof correspondence in isolation. This says where to test, not that the features pass. Satisfied cases retain their stated boundaries.
 
 **Where independent evidence stops.** Actual feed, turn, skill, reflection and client-switch outcomes need the named hosts. Audience, relationship and publication cases need current authority; provider disclosure, durable diagnostics and consequential edits need explicit permission boundaries. Retrieval comparisons can run locally, but choosing a provider, embedding space or compatibility trade-off needs agreed criteria. Removing competing clients or upstream tooling requires replacement evidence from their owners. These constraints do not block the author’s search check.
 
@@ -143,7 +143,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Partial — faithful capture.** [Compiled rehearsal at `1a9d360`](#faithful-capture--1a) preserved the passage, date, source and qualification without generation. `/lookup` omitted the stored character offsets. Verify the returned range against the original text without database access. |
+| As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Satisfied — faithful capture, new compiled notes.** [Unicode rehearsal and repeated-passage control](#faithful-capture--1a) verified the source, caller date, qualification, citation and returned body span. Only embeddings ran on write. |
 | As an agent I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. | **Satisfied — replay and replacement, compiled ordinary notes.** Those tests and `native_archive_dream.sh` exercise concurrent identical inputs, embedding count, refresh, conflict and changed identity. This is not acceptance of the Python source policy. |
 | As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Partial — uncertain writes.** `RetainContract.lean` withholds an unconfirmed ID and the deferred-failure rehearsal preserved the original. No demonstrated caller reconciles a lost success after an intervening edit. |
 

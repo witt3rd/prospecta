@@ -20,14 +20,15 @@ def scope := r#" FROM memory_items m JOIN documents d ON d.id = m.document_id
    AND ($7::jsonb->'_allow'->'project' IS NULL OR COALESCE(m.metadata->>'project','') IN
      (SELECT jsonb_array_elements_text($7::jsonb->'_allow'->'project'))))) "#
 
-def windowSql :=
-  "WITH win AS (SELECT m.id, m.document_id, d.source, m.content, m.original_chunk, m.metadata, " ++
+def windowSql (spans : Bool) :=
+  "WITH win AS (SELECT m.id, m.document_id, d.source, m.content, m.original_chunk, m.metadata, m.char_start, m.char_end, " ++
   "COALESCE(d.created_on, d.created_at::date) AS created_on, d.created_at AS note_created_at, m.ordinal" ++ scope ++
   r#"AND $2::text IS NOT NULL
   ORDER BY COALESCE(d.created_on, d.created_at::date) DESC, d.created_at DESC, m.document_id, m.ordinal, m.id LIMIT $8::int)
   SELECT id::text, document_id::text, COALESCE(source, ''), content, original_chunk,
     metadata::text, to_char(created_on, 'YYYY-MM-DD'), NULL::bigint, NULL::bigint, NULL::bigint,
-    (1.0 / (60 + ROW_NUMBER() OVER w))::float8, NULL::text, ROW_NUMBER() OVER w AS date_rank
+    (1.0 / (60 + ROW_NUMBER() OVER w))::float8, NULL::text, ROW_NUMBER() OVER w AS date_rank"# ++
+  (if spans then ", char_start, char_end" else "") ++ r#"
   FROM win WINDOW w AS (ORDER BY created_on DESC, note_created_at DESC, document_id, ordinal, id)
   ORDER BY date_rank"#
 
@@ -51,7 +52,7 @@ def lexical (exact : Bool) :=
 
 /-- Preserve the deployed weighted per-chunk sum. VBM's unweighted document RRF
     is not equivalent. Keep ordering and limiting inside PostgreSQL. -/
-def fusion := r#"fused AS (
+def fusion (spans : Bool) := r#"fused AS (
  SELECT COALESCE(s.id, st.id, ex.id) AS id,
  s.rank_ix AS sem_rank, st.rank_ix AS stem_rank, ex.rank_ix AS exact_rank,
  (COALESCE(0.45 / (60 + s.rank_ix), 0.0) + COALESCE(0.25 / (60 + st.rank_ix), 0.0) + COALESCE(0.30 / (60 + ex.rank_ix), 0.0))::float8 AS rrf_score
@@ -63,14 +64,14 @@ def fusion := r#"fused AS (
  f.sem_rank, f.stem_rank, f.exact_rank, f.rrf_score,
  CASE WHEN f.exact_rank IS NOT NULL THEN ts_headline('simple', c.original_chunk, (SELECT exact FROM q), 'StartSel=<<, StopSel=>>, MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=" … "')
  WHEN f.stem_rank IS NOT NULL THEN ts_headline('english', c.original_chunk, (SELECT stem FROM q), 'StartSel=<<, StopSel=>>, MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter=" … "') END AS exact_snippet,
- NULL::bigint AS date_rank FROM fused f JOIN memory_items c ON c.id = f.id JOIN documents d ON d.id = c.document_id
+ NULL::bigint AS date_rank"# ++ (if spans then ", c.char_start, c.char_end" else "") ++ r#" FROM fused f JOIN memory_items c ON c.id = f.id JOIN documents d ON d.id = c.document_id
  ORDER BY f.rrf_score DESC, c.id"#
 
-def renderWithExact (p : Plan) (exactParam : String) :=
-  if p.window then windowSql else
+def renderWithExact (p : Plan) (exactParam : String) (spans := true) :=
+  if p.window then windowSql spans else
   "WITH q AS (SELECT " ++ stem p.web ++ " AS stem, websearch_to_tsquery('simple', " ++ exactParam ++ ") AS exact), " ++
   "semantic_hits AS (" ++ semantic p.width ++ "), stemmed_hits AS (" ++ lexical false ++
-  "), exact_hits AS (" ++ lexical true ++ "), " ++ fusion
+  "), exact_hits AS (" ++ lexical true ++ "), " ++ fusion spans
 
 def render (p : Plan) := renderWithExact p "$2"
 

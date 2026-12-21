@@ -4,6 +4,16 @@ public import ProspectaSpec.Lookup.Types
 namespace ProspectaSpec.Lookup
 public section
 
+/-- USER_STORIES.md 1A: “original passage, correct date, source and offsets”.
+    Both endpoints must come from this row and count exactly the returned characters.
+    Assumes storage supplied the correct position; length alone cannot prove that. -/
+theorem checkedSpan_iff (text : String) (lo hi : Option Nat) (a b : Nat) :
+    checkedSpan text lo hi = some (a,b) ↔ lo = some a ∧ hi = some b ∧ b = a + text.length := by
+  cases lo <;> cases hi <;> simp [checkedSpan] <;> grind
+
+example : checkedSpan "é🌙" (some 3) (some 5) = some (3,5) ∧
+    checkedSpan "é🌙" (some 3) (some 9) = none := by decide
+
 theorem distinct_sublist (xs : List Hit) (seen : List Key) :
     (distinctFrom seen xs).Sublist xs := by
   induction xs generalizing seen with

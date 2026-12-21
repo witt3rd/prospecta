@@ -267,6 +267,13 @@ plus `searches`, `fallbacks` and `error`, and takes no `limit`.
 
 ## Cited evidence and the modes
 
+Compiled `/lookup` and `/search` chunk results include `char_start` and `char_end`
+when stored coordinates are available and match the passage length. Slice the
+original, unnormalized document at `[char_start, char_end)` in Unicode code points,
+including any frontmatter and CRLF in the count. These locate the full chunk, not
+its highlighted snippet. Missing coordinates are not position zero. External
+record references do not claim a span in a locally stored document.
+
 Every `RecalledMemory` carries the cited-evidence contract next to `source` and `original_chunk`:
 `created_on` (`YYYY-MM-DD`), `kind` (`documents.source_kind`), `match_kind` (`exact+semantic`,
 `exact`, `lexical`, `semantic`, `date`; from the retrievers that found the note; `date` is a note

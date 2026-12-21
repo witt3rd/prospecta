@@ -6,6 +6,18 @@ import ProspectaSpec.FiltersIgnore.Proofs
 namespace ProspectaSpec.Retain
 public section
 
+/-- USER_STORIES.md 1A: “correct date, source and offsets”. Given a nonblank
+    parsed suffix, even an identical earlier occurrence cannot move its start. -/
+theorem body_at_suffix (text body : String) (pre : List Char)
+    (nonblank : (FiltersIgnore.stripWS body).isEmpty = false)
+    (suffix : Expand.stripTrailingWS text.toList = pre ++ body.toList) :
+    Frontmatter.bodyProjection text body = (body, pre.length) := by
+  simp [Frontmatter.bodyProjection, nonblank, suffix, String.length_toList]
+
+example : (FiltersIgnore.stripWS "é").isEmpty = false ∧
+    Expand.stripTrailingWS "éé ".toList = ['é'] ++ "é".toList ∧
+    Frontmatter.bodyProjection "éé " "é" = ("é", 1) := by decide
+
 theorem same_digest_other_source_refused (row : Existing) (s : String) (h : row.source ≠ s) :
     decideRetain s row.digest (some row) = .conflict row.source := by
   simp [decideRetain, h]

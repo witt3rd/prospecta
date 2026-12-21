@@ -121,10 +121,12 @@ def recheckSql := "SELECT count(*)" ++ Postgres.scope ++ r#" AND EXISTS (
  SELECT 1 FROM jsonb_array_elements($2::jsonb) e WHERE m.id::text=e->>0
  AND m.document_id::text=e->>1 AND COALESCE(d.source,'')=e->>2
  AND m.original_chunk=e->>3 AND m.metadata::text=e->>4
+ AND m.char_start::text IS NOT DISTINCT FROM (e->>6)
+ AND m.char_end::text IS NOT DISTINCT FROM (e->>7)
  AND to_char(COALESCE(d.created_on,d.created_at::date),'YYYY-MM-DD')=e->>5)"#
 
 def witness (row : Row) : Value :=
-  .arr ([0,1,2,4,5,6].map fun i => ((row[i]?.join).map Value.str).getD .null)
+  .arr ([0,1,2,4,5,6,13,14].map fun i => ((row[i]?.join).map Value.str).getD .null)
 
 def recheckWith (r : Request) (rows : Array Row) (stale : Program) (next : Unit → Program) : Program :=
   let args : List Cell := [r.bank, jsonText (.arr (rows.toList.map witness)), r.lo, r.hi, r.excluded,

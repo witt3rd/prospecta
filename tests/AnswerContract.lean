@@ -5,7 +5,7 @@ open ProspectaSpec Engine LeanJson VbmLlm
 -- A transport success is not evidence that synthesis succeeded. The fixture
 -- uses the production OpenAI decoder, not a second parser or a live model.
 def hit : Lookup.Hit := ⟨"d", "fixture", "Copper lantern", none, none, none, none, none,
-  none, none, OpenAI.natNumber 1, none, none, "chunk"⟩
+  none, none, OpenAI.natNumber 1, none, none, "chunk", none⟩
 
 def response (claims : String) : String :=
   jsonText (.obj [("choices", .arr [.obj [("index", .num (OpenAI.natNumber 0)),

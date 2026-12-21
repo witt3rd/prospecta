@@ -6,7 +6,7 @@ open ProspectaSpec Engine Expansion LeanJson VbmLlm
 -- receipts. A failed slot deliberately carries a perfectly usable body.
 def policy : Array Row := #[#["trial", "3", "task_domain", "{}", "{}"]]
 def blank := r#"{"items":[],"fallbacks":[]}"#
-def found := r#"{"items":[[["item","document","fixture",null,"Copper lantern","{}","2024-05-03",null,null,"1","0.7",null,null],0.9]],"fallbacks":[]}"#
+def found := r#"{"items":[[["item","document","fixture",null,"Copper lantern","{}","2024-05-03",null,null,"1","0.7",null,null,"3","17"],0.9]],"fallbacks":[]}"#
 
 def plan : Except String Plan := do
   let input ← Expansion.decode (.obj [("prompt",.str "lamp"),("gate",.bool false)]) "trial"

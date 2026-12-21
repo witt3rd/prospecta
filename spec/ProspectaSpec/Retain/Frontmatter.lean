@@ -99,9 +99,15 @@ structure Projection where
   metadata : FilterSource
   fields : FilterFields
 
+/-- `split` returns a suffix of the trimmed source. Anchor at the right
+    edge: the same passage may already occur in the frontmatter. -/
+def bodyProjection (content parsed : String) : String × Nat :=
+  if (stripWS parsed).isEmpty then (content, 0)
+  else (parsed, (stripTrailingWS content.toList).length - parsed.length)
+
 def project (content : String) (caller : FilterSource) : Projection :=
   let (fm, parsed) := split content
-  let (body, offset) := bodyAndOffset content parsed
+  let (body, offset) := bodyProjection content parsed
   ⟨body, offset, docMetadata caller fm, filterFields [caller, fm]⟩
 
 end

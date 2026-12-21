@@ -26,20 +26,26 @@ private def revJson : Option (Int ⊕ String) → Value
   | some (.inr s) => .str s
   | some (.inl i) => .num { VbmLlm.OpenAI.natNumber i.natAbs with neg := decide (i < 0) }
 
-/-- The 13-column native Stage 1 projection. Preserve Postgres's score lexeme. -/
+/-- Engine rows append the matched span to the legacy 13-column projection. -/
 private def hit (r : Row) : Option Hit := do
   let .ok (.num score) := parseFast (← r[10]!).toUTF8 | none
   let .ok md := parseFast (r[5]!.getD "{}").toUTF8 | none
   let field := fun k => VbmLlm.str? (VbmLlm.get md k)
+  let content ← r[4]!
+  let coord := fun (i : Nat) => r[i]?.join.bind String.toNat?
   return {
-    itemId := ← r[0]!, document := ← r[1]!, source := r[2]!.getD "", content := ← r[4]!, date := r[6]!,
+    itemId := ← r[0]!, document := ← r[1]!, source := r[2]!.getD "", content, date := r[6]!,
+    span := checkedSpan content (coord 13) (coord 14),
     person := field "person", kind := field "kind", recordId := field "record_id", project := field "project",
     revision := revision (VbmLlm.get md "revision"), score, snippet := r[11]!,
     why := Cited.matchKind r[9]!.isSome r[8]!.isSome r[7]!.isSome r[12]!.isSome }
 
 public def common (h : Hit) : List (String × Value) :=
   [("created_on", opt h.date), ("match_kind", opt (h.why.map Cited.MatchKind.toString)),
-   ("exact_snippet", opt h.snippet), ("relevance_score", .num (h.relevance.getD h.score))]
+   ("exact_snippet", opt h.snippet), ("relevance_score", .num (h.relevance.getD h.score))] ++
+  match h.key, h.span with
+  | .chunk _, some (a,b) => [("char_start", number a), ("char_end", number b)]
+  | _, _ => []
 
 private def ranked (h : Hit) (rank : Nat) (explain : Bool) : Value :=
   let identity : List (String × Value) := match h.key with
@@ -65,13 +71,13 @@ public def task (q project lo hi : String) (hits : List Hit) (fallbacks : List S
       ("date_to", optional hi)]]), ("results", .arr results), ("fallbacks", .arr (fallbacks.map Value.str)), ("error", .null)])]
 
 public def hits (rows : Array (Array (Option String))) : Option (List Hit) := do
-  guard (rows.all (·.size == 13))
+  guard (rows.all (·.size == 15))
   rows.toList.mapM hit
 
 public def renderValue (rows : Array (Array (Option String))) (fields : Array String)
     (limit : Nat) (explain : Bool) : Option Value := do
-  guard (fields.size == 4)
-  let hits ← hits rows
+  guard (fields.size == 4 && rows.all (·.size == 13))
+  let hits ← rows.toList.mapM hit
   return if limit == 0 then task fields[0]! fields[1]! fields[2]! fields[3]! hits
          else question fields[0]! hits limit explain
 
@@ -94,5 +100,6 @@ public def pool (limit : UInt32) : UInt32 := (candidatePool limit.toNat).toUInt3
 
 @[export prospecta_lean_lookup_sql]
 public def sql (query : String) (window : Bool) (width : UInt32) : String :=
-  Postgres.render (makePlan window query width.toNat)
+  -- prospecta_lookup_reply in the legacy shim consumes exactly 13 columns.
+  Postgres.renderWithExact (makePlan window query width.toNat) "$2" false
 end ProspectaSpec.FFI.Lookup

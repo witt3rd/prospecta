@@ -13,6 +13,26 @@ post lookup '{"bank":"questions","questions":["..."],"explain":true}' | jq -e '.
 post search '{"bank":"questions","query":"...","date_from":"2000-01-01"}' | jq -e '.outcome=="evidence" and .results[0].mode=="window" and .degraded==false' >/dev/null
 [[ $(wc -l <"$work/routes") == "$before_search" ]]
 start "$current" PROSPECTA_EMBED_BASE_URL="http://$endpoint/mixed/v1" PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_RERANKER_MODEL=fixture
+# The same passage occurs earlier in frontmatter. Locate the body from the
+# returned character range alone, including CRLF and non-ASCII source text.
+(
+    post banks '{"bank_id":"spans","embedding_dim":3}' >/dev/null
+    passage=$(jq -nr '"QZ7429 Café / Cafe\u0301 🌙 only in the dry run; not verified under load."')
+    prefix=$(printf '%s\r\nsummary: %s\r\ncreated_on: 2020-08-19\r\n%s\r\n.' --- "$passage" ---)
+    prefix=${prefix%.}
+    text=$prefix$passage$'\r\n'
+    before=$(wc -l <"$work/routes")
+    id=$(post retain "$(jq -cn --arg t "$text" '{bank:"spans",source:"field.md",content:$t,metadata:{created_on:"2024-02-29"}}')" | jq -er .document_id)
+    [[ $(wc -l <"$work/routes") == $((before+1)) && $(tail -1 "$work/routes") == /mixed/v1/embeddings ]]
+    for query in QZ7429 ...; do
+        post lookup "$(jq -cn --arg q "$query" '{bank:"spans",questions:[$q],date_from:"2024-02-29",date_to:"2024-02-29"}')" |
+            jq -e --arg id "$id" --arg t "$text" --arg pre "$prefix" --arg p "$passage" '
+            .degraded==false and (.results[0].results | length==1 and (.[0] |
+            .document_id==$id and .source=="field.md" and .created_on=="2024-02-29" and
+            .content==$p and .char_start==($pre|length) and .char_end==(($pre+$p)|length) and
+            ($t[.char_start:.char_end]==$p)))' >/dev/null
+    done
+)
 mixed='{"bank":"questions","questions":["orchid","glacier","..."],"limit":1}'
 post lookup "$mixed" | jq -Se . >"$work/mixed"
 jq -e '.outcome=="partial" and .semantic_degraded and .reason=="semantic_unavailable" and

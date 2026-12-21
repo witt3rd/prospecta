@@ -37,7 +37,7 @@ def receipts : Except String Unit := do
   closeRead (lexical (some ⟨"SELECT 0",#[]⟩)) 200 "incomplete"
   closeRead (lexical (some ⟨"SELECT 1",#[]⟩)) 503 "unavailable"
   closeRead (lexical (one #["malformed"])) 503 "unavailable"
-  let row : Row := #["item","doc","fixture",none,"Copper lantern","{}","2025-01-02",none,none,"1","0.7",none,none]
+  let row : Row := #["item","doc","fixture",none,"Copper lantern","{}","2025-01-02",none,none,"1","0.7",none,none,"3","17"]
   closeRead (lexical (one row)) 200 "partial"
   let .sql _ _ verify := Search.recheck r #[row] (fun _ => Search.finish ⟨200,"lantern"⟩) | throw "no recheck"
   for bad in [none,one #["0"],some ⟨"SELECT 0",#[#["1"]]⟩] do
