@@ -35,6 +35,14 @@ These are not equally sized units or a percentage of the product built. The two 
 
 ## Current delivery brief
 
+### Uncertain note writes · 1A
+
+**Partial at `c8ca9f7`.** In a disposable PostgreSQL 16 bank, the compiled service refused a source conflict and a corrupt candidate without acknowledging either. Embedding failure and deferred transaction rejection preserved the prior document and chunks. The latter returned `commit_unconfirmed` without an ID; only independent database inspection established rollback.
+
+For a lost success, the caller discarded the HTTP reply while a separate connection confirmed the committed note and chunk. An immediate replay returned `unchanged` with the same ID and no embedding request. In the competing case, A committed without a received reply, B corrected the same source, and `/lookup` recovered B before and after service restart. Resending A byte for byte then returned `replaced` with a third ID. Only the replayed A remained for that source, even when searching for B.
+
+**Stop before replay.** [Source locking](spec/ProspectaSpec/Engine/Notes.lean#L177) serializes writes but cannot distinguish a retry from a deliberate correction. Prospecta needs a way to bind a retry to its original attempt or observed source state and reject stale application atomically. A lookup followed by an unconditional write is not a guard. Lung must preserve the original intent across uncertainty. No automatic caller retry or live data loss was established.
+
 ### Directory drift · 1A, 1B
 
 **Satisfied at `a690f0f`.** Using the [native file fixture](tests/native_files.sh) setup with disposable PostgreSQL 16 and loopback providers, `sweep` indexed one Markdown file, skipped its unchanged replay and excluded an ignored file and a symlink. Renaming without changing the bytes reported a conflict at the new path and one unseen source. Making the directory unreadable instead reported `scan_failed` with `files_unseen: null`. Both exited 2; neither changed the original identity.
@@ -151,7 +159,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | As an agent I can save exactly what I observed so later retrieval does not substitute a summary. | A Unicode note with frontmatter, a caller-supplied date and a qualification returns the original passage, correct date, source and offsets. No generative call occurs on write. | **Satisfied — faithful capture, new compiled notes.** [Unicode rehearsal and repeated-passage control](#faithful-capture--1a) verified the source, caller date, qualification, citation and returned body span. Only embeddings ran on write. |
 | As an agent I can retry after losing a reply without inventing another turn. | Same input preserves the ID without another embedding; different source with identical content conflicts. Changed tags refresh the same ID and rebuild the chunks. Changed content replaces the ordinary source with a new ID only where that is the agreed source policy. | **Satisfied — replay and replacement, compiled ordinary notes.** Those tests and `native_archive_dream.sh` exercise concurrent identical inputs, embedding count, refresh, conflict and changed identity. This is not acceptance of the Python source policy. |
-| As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Partial — uncertain writes.** `RetainContract.lean` withholds an unconfirmed ID and the deferred-failure rehearsal preserved the original. No demonstrated caller reconciles a lost success after an intervening edit. |
+| As an operator I can distinguish a confirmed write, a refusal and an unknown result so I know when it is safe to retry. | A failed embedding or rejected transaction preserves prior content and chunks; a damaged candidate is not acknowledged or silently repaired. An ambiguous commit is reconciled before retrying over newer work. | **Partial — uncertain writes.** [Lost-reply rehearsal](#uncertain-note-writes--1a) at `c8ca9f7`: an immediate replay was safe, but an unconditional replay after a correction replaced the newer note. No safe reconciliation across that edit was demonstrated. |
 
 **Not required:** New chunking, question generation, silent deduplication across owners, or changing existing source keys. [Trace](docs/product-reconciliation.md#note-identity)
 
