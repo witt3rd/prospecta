@@ -83,7 +83,7 @@ start "$current" PROSPECTA_SKIP_MIGRATE=1 PROSPECTA_MIGRATIONS_DIR="$work/missin
 [[ $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
 start "$current" PROSPECTA_SKIP_MIGRATE=true PROSPECTA_SCHEMA=isolated PROSPECTA_DB_POOL_MAX=1 \
     PROSPECTA_DB_POOL_IDLE_SECONDS=1 PROSPECTA_REQUEST_TIMEOUT=2 PROSPECTA_BANK=isolated_trial
-[[ $(sql 'SELECT count(*) FROM isolated.prospecta_schema_version') == 28 ]]
+[[ $(sql 'SELECT count(*) FROM isolated.prospecta_schema_version') == 29 ]]
 [[ $(sql 'SELECT max(version) FROM public.prospecta_schema_version') == 26 ]]
 post banks '{"bank_id":"isolated_trial","embedding_dim":3}' | jq -e '.outcome=="created"' >/dev/null
 post banks '{"bank_id":"identity","embedding_dim":3,"embedding_model_id":"fixture-a","profile":"staging"}' |
@@ -130,7 +130,7 @@ echo 'retain receipts: replay, conflict, refresh, replacement, deferred failure 
 [[ $(sql "SELECT count(*) FROM public.documents WHERE bank_id='isolated_trial'") == 0 ]]
 source tests/fixtures/source-contract.sh
 start "$current" PROSPECTA_SCHEMA=''
-[[ $(sql 'SELECT count(*) FROM prospecta_schema_version WHERE version IN (27,28)') == 2 ]]
+[[ $(sql 'SELECT count(*) FROM prospecta_schema_version WHERE version IN (27,28,29)') == 3 ]]
 post epochs/get "$ref" | jq -e '.epoch.skeletal_text|contains("Copper lantern")'
 post ghost-probe "$probe" | jq -e '.degraded and .outcome=="provider_unavailable" and
     .reason=="archive_probe_unavailable" and .count_source=="archive" and .visible_epoch_count==14 and
@@ -489,6 +489,46 @@ wait "$red"; wait "$blue"
 jq -se 'map(.outcome)|sort==["refreshed","state_conflict"]' "$work/red" "$work/blue" >/dev/null
 jq -se --argjson w "$winner" 'any(.[]; .document_id==$w.document_id and .source_state!=$w.source_state)' "$work/red" "$work/blue" >/dev/null
 echo 'conditional retain: lost reply, restart, stale retry and competing refreshes passed'
+
+# Separate legitimate observations from retries of one lost acknowledgment.
+feedback=$(jq -nc --argjson w "$winner" '{bank:"receipts",document_id:$w.document_id,signal:"used",
+    event_id:"00000000-0000-4000-8000-000000000001",context:{turn:1,phase:"review"}}')
+post feedback "$(jq -c '.event_id=null' <<<"$feedback")" 400 >/dev/null
+sql 'CREATE FUNCTION refuse_feedback() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION $m$fixture$m$; END $$;
+ CREATE CONSTRAINT TRIGGER reject_feedback AFTER INSERT ON recall_feedback DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_feedback()' >/dev/null
+post feedback "$feedback" 500 | jq -e '.outcome=="commit_unconfirmed" and (has("accounting")|not)' >/dev/null
+sql 'DROP TRIGGER reject_feedback ON recall_feedback' >/dev/null
+[[ $(sql "SELECT count(*) FROM recall_feedback WHERE bank_id='receipts'") == 0 ]]
+exec 8<>/dev/tcp/127.0.0.1/${addr##*:}
+printf 'POST /feedback HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s' "$addr" "${#feedback}" "$feedback" >&8
+for i in {1..100}; do
+    original=$(sql "SELECT id FROM recall_feedback WHERE bank_id='receipts'")
+    [[ -z $original ]] || break
+    sleep .05
+done
+exec 8>&-
+[[ -n $original ]]
+start "$current"
+second=$(jq -c '.event_id="00000000-0000-4000-8000-000000000002"' <<<"$feedback")
+pids=()
+for i in {1..8}; do
+    curl -qfsS --noproxy '*' --max-time 15 --json "$second" "http://$addr/feedback" >"$work/event-$i" &
+    pids+=("$!")
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+jq -se 'map(.accounting.feedback_id)|unique|length==1' "$work"/event-* >/dev/null
+jq -se 'map(.outcome)|sort==(["recorded"]+[range(7)|"replayed"])' "$work"/event-* >/dev/null
+post feedback "$(jq -c '.context={phase:"review",turn:1}' <<<"$feedback")" |
+    jq -e --argjson id "$original" --argjson req "$feedback" '.outcome=="replayed" and .accounting.used==2 and
+      .accounting.feedback_id==$id and .accounting.event_id==$req.event_id and .accounting.feedback_at!=.accounting.last_feedback_at' >/dev/null
+other=$(post retain '{"bank":"receipts","source":"other","content":"Silver"}' | jq -er .document_id)
+for change in '.signal="harmful"' '.context.turn=2' '.document_id=$other'; do
+    post feedback "$(jq -c --arg other "$other" "$change" <<<"$feedback")" 409 |
+        jq -e '.outcome=="event_conflict" and (has("accounting")|not)' >/dev/null
+done
+[[ $(sql "SELECT count(*) FROM recall_feedback WHERE bank_id='receipts'") == 2 ]]
+get 'accounting?bank=receipts' | jq -e '.accounting.used==2 and .accounting.harmful==0' >/dev/null
+echo 'feedback identity: rejection, lost reply, restart, concurrent replay and conflicts passed'
 
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.

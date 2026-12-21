@@ -27,9 +27,9 @@
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
 | Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
 | Continuity | 4 | 0 | 0 | 3 | 0 | 7 |
-| Integrity and agency | 0 | 8 | 1 | 2 | 0 | 11 |
+| Integrity and agency | 1 | 7 | 1 | 2 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **13** | **18** | **2** | **10** | **0** | **43** |
+| **Total** | **14** | **17** | **2** | **10** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern complete journeys: resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
@@ -41,7 +41,7 @@ These are not equally sized units or a percentage of the product built. The two 
 
 **Lost receipt:** starting at `used=1`, a second use committed but the caller discarded the reply. After restart a separate legitimate use brought the total to 3. `/accounting` exposed totals, not whether the specific request committed. Repeating its identical `/feedback` body, including the same context marker, returned `recorded` with a new event ID. Both events and `used=4` survived restart. This was a deliberate replay, not evidence of a live caller retrying.
 
-**Missing guarantee:** distinguish a retry from another use. Bind a caller-preserved event identity to the bank, document, signal and context. An identical retry must recover the original event without applying its effect again; conflicting reuse must fail and distinct uses must still count. [Existing atomic publication](spec/ProspectaSpec/Dream/FeedbackSql.lean#L7) alone cannot make that distinction.
+**Satisfied for keyed compiled feedback.** With the correction against `f0bb2c1` and migration 0029, replay after restart returned the original event ID and current count of 3 without changing either table. Replaying an earlier harmful signal preserved a later verified status. The [concurrency control](tests/native_archive_dream.sh) gave one recording and seven replays of a distinct event. Conflicting target, signal or context failed. The caller must keep the same `event_id` for retries. Unkeyed calls remain additive; no consumer cutover or historical repair is implied.
 
 ### Historical testimony · 3B, 4A
 
@@ -355,7 +355,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
-| As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. | **Partial — feedback.** [Lost-receipt rehearsal](#feedback-replay--4b) at `345ba5e` counted three uses as four. The ledger and projection agreed with each other but not with the intended events. |
+| As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. | **Satisfied — keyed `/feedback`.** [Lost-receipt and race controls](#feedback-replay--4b) verified one effect per bank-scoped event, distinct legitimate uses, status preservation and unchanged note text. |
 | As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. | **Missing — whole-corpus review.** `Dreaming.load` and `FFI.Dream.snapshotSql` have lookahead but no durable position. The engine cannot resume beyond the oldest prefix. A truthful truncation flag does not visit the last row. |
 | As a reviewer I can refuse a merge, retirement or promotion and know exactly what an approved action changed. | Reject uncovered batches before effects. Bind approval to reviewed evidence and destination, recheck identity and standing, preserve contrary sources and demonstrate reversal. Failed closure reports no applied changes as successful. | **Partial — authorized change.** `DreamContract.lean` and `native_archive_dream.sh` cover denial and commit failure. The reviewed proposal is not yet bound to individual approval and demonstrated undo, and the legacy apply path bypasses the grant check. |
 

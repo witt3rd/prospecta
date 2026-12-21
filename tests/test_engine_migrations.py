@@ -3,7 +3,6 @@ import subprocess
 
 import psycopg
 
-from prospecta.db.migrate import MIGRATIONS_DIR, get_schema_version, run_migrations
 from tests.engine_steps import Steps
 from tests.test_engine import client  # noqa: F401
 
@@ -34,24 +33,12 @@ def migrate(client, db, directory, schema=''):
     return tuple(map(int, raw.split()))
 
 
-def test_standalone_shared_ledger_does_not_inherit_public(client, fresh_db):
-    assert get_schema_version(fresh_db) == 28
-    assert get_schema_version(fresh_db, schema='new_scope') is None
-    assert migrate(client, fresh_db, MIGRATIONS_DIR, 'new_scope') == (0, 28, 0, 28)
-    assert migrate(client, fresh_db, MIGRATIONS_DIR, 'new_scope') == (0, 0, 28, 28)
-    assert run_migrations(fresh_db, schema='new_scope')['skipped'] == list(range(1, 29))
-    with psycopg.connect(fresh_db) as db:
-        assert db.execute('SELECT count(*) FROM new_scope.prospecta_schema_version').fetchone() == (28,)
-        assert db.execute('SELECT count(*) FROM public.prospecta_schema_version').fetchone() == (28,)
-
-
 def test_standalone_atomic_failure_and_retry(client, fresh_db, tmp_path):
     (tmp_path / '100_second.sql').write_text('INSERT INTO markers VALUES (1); SELECT 1/0;')
     (tmp_path / '99_first.sql').write_text('CREATE TABLE markers (n int);')
     assert migrate(client, fresh_db, tmp_path) == (6, 0, 0, 0)
     with psycopg.connect(fresh_db) as db:
         assert db.execute("SELECT to_regclass('markers')").fetchone() == (None,)
-    assert get_schema_version(fresh_db) == 28
     (tmp_path / '100_second.sql').write_text('INSERT INTO markers VALUES (1);')
     assert migrate(client, fresh_db, tmp_path) == (0, 2, 0, 100)
     assert migrate(client, fresh_db, tmp_path) == (0, 0, 2, 100)

@@ -35,7 +35,15 @@ public def normalize (v : Value) (fallback : String) : Except String Value := do
   let bank := if isNull b then fallback else (str? b).getD ""
   if bank.isEmpty then throw "bank must be a non-empty string"
   unless SourceContract.isValidBankId bank do throw "invalid bank_id"
-  return .obj [("bank", .str bank), ("document_id", .str id), ("signal", .str signal), ("context", .obj fields)]
+  let key ← match v with
+    | .obj members => match members.lookup "event_id" with
+      | none => pure []
+      | some (.str s) => do
+        let some k := uuid s | throw "event_id must be a UUID"
+        pure [("event_id", Value.str k)]
+      | _ => throw "event_id must be a UUID"
+    | _ => throw "invalid feedback request"
+  return .obj (key ++ [("bank", .str bank), ("document_id", .str id), ("signal", .str signal), ("context", .obj fields)])
 
 @[export prospecta_lean_feedback_request]
 public def request (body : View) (fallback : String) : View :=
@@ -80,10 +88,12 @@ private def envelope (result : Option Json) : String :=
   | none => ""
   | some obj => (Json.mkObj [("status", .str "ok"), ("accounting", obj)]).compress
 
-public def event (row : Row) : Option Json := do
+/-- Replay pairs the original event time with the current projection, which
+    may already reflect later observations. New events must still match both. -/
+public def event (row : Row) (replay := false) : Option Json := do
   guard (row.size == 10)
   let id ← count row[8]!
-  guard (id > 0 && row[9]!.isSome && row[7]! == row[9]!)
+  guard (id > 0 && row[9]!.isSome && row[7]!.isSome && (replay || row[7]! == row[9]!))
   return Json.mkObj ([("feedback_id", num id), ("feedback_at", opt row[9]!)] ++ (← note row 2))
 
 @[export prospecta_lean_feedback_reply]

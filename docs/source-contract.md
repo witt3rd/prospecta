@@ -165,7 +165,7 @@ the standard library parser, sockets or peer behavior.
 | `POST /banks` | `{"bank_id","embedding_dim"?,"embedding_model_id"?,"mission"?,"retain_mission"?,"profile"?,"profile_config"?}` | `{"bank":{...}}` |
 | `GET /banks/profile?bank=` | | `{"bank_id","profile","profile_config","effective_profile_config"}` |
 | `POST /banks/profile` | `{"bank"\|"bank_id"?,"profile"?,"profile_config"?}` (at least one of `profile` or `profile_config`) | `{"bank":{...}}` |
-| `POST /feedback` | `{"document_id","signal","bank"?,"context"?:{...}}` | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"}}` |
+| `POST /feedback` | `{"document_id","signal","bank"?,"context"?:{...},"event_id"?:UUID}` | `{"status":"ok","accounting":{"feedback_id","feedback_at","bank_id","document_id","considered","recalled","used","harmful","verification_status","last_feedback_at"}}` |
 | `GET /accounting?bank=&limit=` | | `{"status":"ok","accounting":{"notes_tracked","considered","recalled","used","harmful","by_status":{...},"review_candidates":[...]}}` |
 | `POST /dream` | `{"bank"?,"target_bank"?,"dry_run"?:true,"cosine_threshold"?:0.90,"jaccard_threshold"?:0.85,"promote_used_min"?:1,"limit"?:500,"include_superseded"?:false,"include_harmful"?:true,"as_of_date"?:"YYYY-MM-DD"}` | `{"status":"ok","bank_id","profile","target_bank_id","dry_run","include_superseded","include_harmful","notes_scanned","clusters_found","summary":{...},"proposals":[...]}` |
 | `POST /index` | `{"kind","record_id"}` or `{"kind","reindex":true,"concurrency"?}` | status per above |
@@ -482,8 +482,20 @@ before commit. A dream's internal feedback stays in the enclosing transaction. I
 return 400. `unknown_bank` and `not_found` (404) distinguish a nonexistent bank from a missing
 document in that bank. An old ID is never redirected to a replacement at the same source.
 `unavailable`, `inconsistent` and `commit_unconfirmed` (500) release no accounting payload.
-**Feedback is additive.** A lost acknowledgment does not prove rollback: reconcile before
-retrying or the signal may be counted twice.
+**Safe retries on a supporting engine (migration 0029).** Pick a fresh UUID `event_id`
+for each observation and persist it with the request before sending. Repeat the same
+request after a lost acknowledgment. The first confirmed write returns `recorded`;
+`replayed` returns the original `accounting.feedback_id` and `feedback_at`, plus the
+**current** projection, without incrementing counters or restoring an earlier status.
+Both include `accounting.event_id`. An event key is unique within the bank. Reusing it
+for a different existing document, signal or context returns `event_conflict` (409)
+without accounting. Context equality is PostgreSQL JSONB equality. Missing targets still
+return 404. The key expires with the event when its document or bank is deleted; never
+redirect a retry to a new identity.
+
+**Unkeyed feedback remains additive.** Omission, including the existing CLI feedback
+command, records each submission independently. Null and malformed keys are invalid.
+Do not assume older servers honor `event_id` or infer rollback from a lost receipt.
 
 `GET /accounting` returns `notes_tracked`, totals, `by_status` and `review_candidates` within
 `accounting`. `outcome:"empty"` means zero tracked notes, not zero documents. `tracked` can

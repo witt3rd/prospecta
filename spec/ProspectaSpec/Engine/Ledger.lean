@@ -10,7 +10,7 @@ open LeanJson.Compat (Json)
 @[expose] public section
 
 inductive Command where
-  | record (bank id : String) (signal : Signal) (context : String)
+  | record (bank id : String) (signal : Signal) (context : String) (eventId : Option String)
   | summary (bank : Option String) (limit : Nat)
 
 def record (fallback : String) (body : Value) : Except String Command := do
@@ -19,7 +19,7 @@ def record (fallback : String) (body : Value) : Except String Command := do
   let some bank := str? (get v "bank") | throw "invalid bank_id"
   let some id := str? (get v "document_id") | throw "invalid document_id"
   let some signal := (str? (get v "signal")).bind Signal.parse | throw "invalid signal"
-  return .record bank id signal (String.fromUTF8! (printBytes (get v "context")))
+  return .record bank id signal (String.fromUTF8! (printBytes (get v "context"))) (str? (get v "event_id"))
 
 /-- GET /accounting?bank=&limit= at 36cc3ca. Only absent or empty bank
     selects all banks. A malformed selector must never widen scope. -/
@@ -48,12 +48,13 @@ def summary (v : Value) : Except String Command := do
   return .summary (← scope (get v "bank")) n
 
 inductive Refusal where
-  | bank | document | unavailable | inconsistent | unconfirmed
+  | bank | document | unavailable | inconsistent | unconfirmed | conflict
 
 def refuse (why : Refusal) : Program :=
   let (code,kind,msg) := match why with
     | .bank => (404,"unknown_bank","no such bank")
     | .document => (404,"not_found","no such document")
+    | .conflict => (409,"event_conflict","event_id belongs to different feedback")
     | .unavailable => (500,"unavailable","ledger operation unavailable")
     | .inconsistent => (500,"inconsistent","invalid ledger receipt")
     | .unconfirmed => (500,"commit_unconfirmed","feedback commit not confirmed")
@@ -84,23 +85,25 @@ theorem attributed_identity (bank id : String) (signal : Signal) (row : Row)
   exact h.1.1.1.1.1
 
 def recordWith (bank id : String) (signal : Signal) (context : String)
-    (finish : Except Refusal Json → Program) : Program :=
-  .sql (FFI.Feedback.sql false) [bank,id,signal.code,context,FFI.Feedback.encodeDelta signal] fun receipt =>
+    (finish : Except Refusal Json → Program) (keyed : Option (String × Program) := none) : Program :=
+  let args : List Cell := [bank,id,signal.code,context,FFI.Feedback.encodeDelta signal]
+  .sql (insertSql keyed.isSome) (args ++ keyed.toList.map (fun k => some k.1)) fun receipt =>
     match selectRows receipt with
     | none => finish (.error .unavailable)
     | some #[] => finish (.error .document)
     | some #[row] =>
-      if attributed bank id signal row then
+      if let some (_, retry) := keyed.filter (fun _ => row == Array.replicate 10 none) then retry
+      else if attributed bank id signal row then
         finish ((FFI.Feedback.event row).elim (.error .inconsistent) Except.ok)
       else finish (.error .inconsistent)
     | _ => finish (.error .inconsistent)
 
-def publish (signal : Signal) (data : Json) (receipt : Option Result) : Program :=
-  if commitConfirmed receipt then .done (ok (Json.mkObj [("status",.str "ok"),("outcome",.str "recorded"),
+def publish (signal : Signal) (data : Json) (receipt : Option Result) (replayed := false) : Program :=
+  if commitConfirmed receipt then .done (ok (Json.mkObj [("status",.str "ok"),("outcome",.str (if replayed then "replayed" else "recorded")),
     ("signal",.str signal.code),("accounting",data)])) else refuse .unconfirmed
 
 theorem recorded_requires_commit (s : Signal) (data : Json) (receipt : Option Result) (reply : Reply)
-    (h : publish s data receipt = .done reply) : receipt = some ⟨"COMMIT",#[]⟩ := by
+    (replayed : Bool) (h : publish s data receipt replayed = .done reply) : receipt = some ⟨"COMMIT",#[]⟩ := by
   unfold publish at h
   split at h <;> simp_all [refuse, commitConfirmed_iff]
 
@@ -119,11 +122,37 @@ def accounting (bank : Cell) (limit : Nat) (receipt : Option Result) : Except Re
   let some report := FFI.Feedback.report bank rows | throw .inconsistent
   return report
 
+/-- USER_STORIES.md 4B: a lost reply must not count twice. The unique
+    bank/key index selects one event. Check the target, signal and PostgreSQL
+    JSONB equality witness before releasing any data from that event. -/
+def sameIntent (bank id : String) (s : Signal) (row : Row) : Bool :=
+  row[0]?.join == some bank && row[1]?.join == some id &&
+  row[10]?.join == some s.code && row[11]?.join == some "true"
+
+theorem sameIntent_iff (bank id : String) (s : Signal) (row : Row) :
+    sameIntent bank id s row = true ↔ row[0]?.join = some bank ∧ row[1]?.join = some id ∧
+      row[10]?.join = some s.code ∧ row[11]?.join = some "true" := by
+  simp [sameIntent, and_assoc]
+
+def replay (bank id : String) (s : Signal) (ctx key : String)
+    (finish : Except Refusal Json → Program) : Program :=
+  .sql replaySql [bank,key,ctx] fun receipt => match selectRows receipt with
+    | some #[row] =>
+      if row.size != 12 then finish (.error .inconsistent)
+      else if !sameIntent bank id s row then finish (.error .conflict)
+      else finish ((FFI.Feedback.event (row.extract 0 10) true).elim (.error .inconsistent) Except.ok)
+    | none => finish (.error .unavailable)
+    | _ => finish (.error .inconsistent)
+
 def run : Command → Program
-  | .record bank id signal context => checked bank <| beginChecked false fun _ =>
-    recordWith bank id signal context fun result => match result with
-    | .error why => .sql "ROLLBACK" [] fun _ => refuse why
-    | .ok data => .sql "COMMIT" [] (publish signal data)
+  | .record bank id signal context key => checked bank <| beginChecked false fun _ =>
+    let finish := fun (again : Bool) (result : Except Refusal Json) => match result with
+      | .error why => Program.sql "ROLLBACK" [] fun _ => refuse why
+      | .ok data =>
+        let data := key.elim data fun k => data.setObjVal! "event_id" (.str k)
+        Program.sql "COMMIT" [] fun receipt => publish signal data receipt again
+    recordWith bank id signal context (finish false)
+      (key.map fun k => (k, replay bank id signal context k (finish true)))
   | .summary bank limit => checked bank <|
     .sql (FFI.Feedback.sql true) [bank,toString limit] fun receipt =>
       match accounting bank limit receipt with

@@ -21,7 +21,17 @@ for i in {1..60}; do
 done
 sql() { psql -XAt -v ON_ERROR_STOP=1 -d "$url" -c "$1"; }
 run() { env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial "$@"; }
-run migrate --json | jq -e .ok
+# Full catalog coverage in both public and isolated schemas, including replay.
+for scope in public new_scope; do
+  opts=(); if [[ $scope != public ]]; then opts=(--schema "$scope"); fi
+  run "${opts[@]}" migrate --json | jq -e '.ok and .applied==[range(1;30)] and .skipped==[] and .schema_version==29'
+  run "${opts[@]}" migrate --json | jq -e '.ok and .applied==[] and .skipped==[range(1;30)] and .schema_version==29'
+done
+env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SCHEMA=new_scope "$cli" migrate --json |
+    jq -e '.applied==[] and .skipped==[range(1;30)] and .schema_version==29'
+for scope in public new_scope; do
+  [[ $(sql "SELECT count(*) FROM $scope.prospecta_schema_version") == 29 ]]
+done
 expect_exit() {
     local expected=$1 rc=0
     shift
@@ -193,6 +203,12 @@ mkdir "$work/catalog"
 printf 'CREATE TABLE markers(n int);\n' >"$work/catalog/99_first.sql"
 printf 'INSERT INTO markers VALUES (1);\n' >"$work/catalog/100_second.sql"
 printf 'INVALID;\n' >"$work/catalog/001_ignore.txt"
+printf 'SELECT 1/0;\n' >>"$work/catalog/100_second.sql"
+rc=0; run migrate --migrations-dir "$work/catalog" --json >"$work/out" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.ok==false and .error=="sql"' "$work/out" >/dev/null
+[[ $(sql "SELECT max(version)=29 AND to_regclass('markers') IS NULL FROM prospecta_schema_version") == t ]]
+printf 'INSERT INTO markers VALUES (1);\n' >"$work/catalog/100_second.sql"
 run migrate --migrations-dir "$work/catalog" --json | jq -e '.applied==[99,100]'
 run migrate --migrations-dir "$work/catalog" --json | jq -e '.applied==[] and .skipped==[99,100]'
 [[ $(sql 'SELECT count(*) FROM markers') == 1 ]]

@@ -17,7 +17,7 @@ def check (p : Program) (code : Nat) (expected : String) : Except String Unit :=
       (v.getObjVal? "accounting").isOk == (code == 200) do throw expected
 
 def writes : Except String Unit := do
-  let .sql _ _ bank := Ledger.run (.record "trial" id1 .harmful "{}") | throw "missing bank check"
+  let .sql _ _ bank := Ledger.run (.record "trial" id1 .harmful "{}" none) | throw "missing bank check"
   check (bank (selected #[])) 404 "unknown_bank"
   let .sql "BEGIN" _ start := bank (selected #[#["task_domain","{}"]]) | throw "missing transaction"
   let .sql _ _ write := start (some ⟨"BEGIN",#[]⟩) | throw "missing event"
@@ -30,6 +30,17 @@ def writes : Except String Unit := do
   for receipt in [none,some ⟨"ROLLBACK",#[]⟩,some ⟨"COMMIT",#[good]⟩] do
     check (finish receipt) 500 "commit_unconfirmed"
   check (finish (some ⟨"COMMIT",#[]⟩)) 200 "recorded"
+  let .sql _ _ checkBank := Ledger.run (.record "trial" id1 .harmful "{}" (some id2)) | throw "missing scope"
+  let .sql "BEGIN" _ beginTxn := checkBank (selected #[#["task_domain","{}"]]) | throw "missing begin"
+  let .sql _ _ insert := beginTxn (some ⟨"BEGIN",#[]⟩) | throw "missing insert"
+  let .sql _ _ replay := insert (selected #[Array.replicate 10 none]) | throw "missing replay lookup"
+  let prior := (good.set! 7 "later") ++ #[some "harmful", some "true"]
+  for bad in [prior.set! 1 id2, prior.set! 10 "used", prior.set! 11 "false"] do
+    let .sql "ROLLBACK" _ fail := replay (selected #[bad]) | throw "conflict accepted"
+    check (fail none) 409 "event_conflict"
+  let .sql "COMMIT" _ release := replay (selected #[prior]) | throw "missing replay commit"
+  check (release none) 500 "commit_unconfirmed"
+  check (release (some ⟨"COMMIT",#[]⟩)) 200 "replayed"
 
 def summaries : Except String Unit := do
   let .sql _ _ bank := Ledger.run (.summary "trial" 2) | throw "missing summary scope"

@@ -1,6 +1,6 @@
 # Schema
 
-The Postgres schema as the migrations `0001` to `0028` build it
+The Postgres schema as the migrations `0001` to `0029` build it
 (`db/migrations/`). It is the reference for anyone who queries or operates the
 database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
 `spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
@@ -182,7 +182,7 @@ The ledger of records indexed **in place** from host-provided views
 `revision`, the filter columns the view supplied (`person`, `project`, `created_date`,
 `audience_key`) and the `document_id` of an empty anchor document. It holds no record text.
 
-### recall_feedback and note_accounting (0022)
+### recall_feedback and note_accounting (0022, 0029)
 
 Evidence-gated recall accounting for documents, used by `POST /feedback`, `GET /accounting`, and offline dreaming
 (`prospecta/dream.py`):
@@ -191,7 +191,9 @@ Evidence-gated recall accounting for documents, used by `POST /feedback`, `GET /
   `document_id` → `documents` cascade, `signal` text, `context` jsonb `'{}'`, `created_at`
   timestamptz). Valid signals: `'considered'`, `'recalled'`, `'used'`, `'harmful'`,
   `'verified'`, `'unverified'`, `'superseded'`. Indexes: `(bank_id, document_id, created_at DESC)`
-  and `(bank_id, created_at DESC)`.
+  and `(bank_id, created_at DESC)`. Nullable `event_id` UUID identifies one caller
+  observation; a partial unique index on `(bank_id, event_id)` excludes unkeyed rows.
+  See [feedback retries](source-contract.md) for the distinction from the generated `id`.
 - **`note_accounting`**: per-note counters and status keyed by `(bank_id, document_id)` (both
   foreign keys cascade on delete): `considered`, `recalled`, `used`, `harmful` (integer >= 0,
   default `0`), `verification_status` (`'unverified'` default, `'verified'`, `'harmful'`, or
@@ -351,3 +353,4 @@ source rather than silently moving it. Ignored or unreadable inputs are not dele
 | 0026 | `ghost_probe_runs` table (durable trace of ACL/provenance-gated Ghost Probe runs, escalations, and timings) (additive) |
 | 0027 | `prospecta_epoch_terms` and `skeletal_epochs_active_terms`, a partial GIN index for [archive discovery](queryable-memory.md). Builds over existing active epochs and can block concurrent writes. |
 | 0028 | `doc_index_jobs`: one pending [native document index request](source-contract.md) per `(bank_id, source)`, cascading from `doc_heads`. Stores revision, digest, embedding configuration, ticket, retry time and failure count, not another text copy. No backfill. |
+| 0029 | `recall_feedback.event_id` and bank-scoped unique index for keyed retries. No backfill. Index creation scans the ledger; plan for a write lock during migration. |
