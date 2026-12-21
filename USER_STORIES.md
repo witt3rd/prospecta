@@ -239,6 +239,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Keep memory current as source material changes · 1A, 1B
 
+[Proposed Animus replay case](docs/continuing-agent-contracts.md#feed-and-switch): exclude generated turn context even across a checkpoint restart.
+
 [Compatibility check: source spans](docs/p23-story-traces.md#source-spans). A replacement must preserve the cited substring, not just the chunk count.
 
 **Lead: Prospecta.** The source owner supplies stable identities, revisions, audience changes and deletion facts. Prospecta owns safe synchronization and coverage. A source-specific feed owns its checkpoint, not its own indexing or deduplication engine.
@@ -261,6 +263,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 2B. Honest evidence: attributable claims / claims returned; false clean misses / injected retrieval failures | Quotation checks and typed outcomes exist. Semantic support and consumer handling are not established. | Every returned claim has an accessible source passage. Zero unsupported claims on the independently reviewed acceptance panel and zero outages reported to a caller as absence. Score unsupported, qualified, abstained and unavailable separately. |
 
 ### Epic: Find and substantiate an answer · 2A, 2B
+
+[Proposed continuing-agent panel](docs/continuing-agent-contracts.md#recall-and-reflection): compare oblique cues against Stage 1 and distinguish unavailable from empty at the consumer.
 
 [Ranking comparison](docs/p23-story-traces.md#ranking). Check which evidence survives the cut before comparing retrieval cost or quality.
 
@@ -297,6 +301,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 
 ### Epic: Recover and revise an authored account · 3A, 3B
 
+[Proposed reflection cases](docs/continuing-agent-contracts.md#recall-and-reflection): distinguish correction, unresolved disagreement and an intentional decision not to write.
+
 [Revision identity](docs/p23-story-traces.md#revision-identity) and [search visibility](docs/p23-story-traces.md#search-visibility) need separate observations: a matching digest does not establish publication.
 
 **Lead: Prospecta.** Preserve versions and protect competing edits. Lung supplies authorized context and write tools. The agent, not the store or scheduler, owns the decision to change its account.
@@ -310,6 +316,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 **Not required:** Rewriting stories, flattening narratives into notes, background reflection, historical backfill or prescribing an agent’s beliefs. [Trace](docs/product-reconciliation.md#authored-accounts)
 
 ### Epic: Revisit a session with permission · 3B, 4A
+
+[Proposed Lung delivery contract · J4](docs/continuing-agent-contracts.md#round-delivery): recover a lost acknowledgement without duplicating a completed round or widening its audience.
 
 **Lead: Prospecta.** Preserve and probe attributable session evidence. The host owns capture and raw-wire custody; the memory owner authorizes the audience and disclosure. Lung brings the right evidence into a subsequent run.
 
@@ -333,6 +341,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 4C. Review coverage: distinct members accounted for / fixed pass population | Oldest-first prefix only. Decision 0002’s historical default scan could reach at most 0.30%, 0.62% and 4.17% of three example banks. | For a proposal-only pass beyond 5,000 notes, every member is examined or excluded with a reason; no pending rechecks at completion, no double effects, and both a cross-batch duplicate and qualifying final row detected. |
 
 ### Epic: Share knowledge without exposing restricted or withdrawn evidence · 4A
+
+[Proposed shared authority contract · J1–J3](docs/continuing-agent-contracts.md#memory-authority): exercise organizational and conversational audiences before judging and again before disclosure. Existing ordinary withdrawal failures remain open.
 
 **Lead: Prospecta.** Enforce access, standing and provenance on every memory path, including relationship queries. The leaf supplies authenticated authority and the business meaning of the relationships. Lung must carry that scope without widening it.
 
@@ -382,6 +392,8 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | 5D. Independent operation: clean environments completing the full journey / supported environments | Python-free deployed artifact is possible, not Python-free engineering. No complete independent reproduction recorded. | A second operator builds, proves, tests, packages and runs the engine without Python, SDK or client code; retains, retrieves, verifies and restores via the standalone boundary. Zero duplicate application decision owners or unexplained foreign assumptions. |
 
 ### Epic: Replace clients without changing the agent’s experience · 5A
+
+[Proposed synthetic comparison and switch-back](docs/continuing-agent-contracts.md#feed-and-switch): measure the incumbent before changing any live context budget.
 
 **Lead: Prospecta** for a replaceable memory interface. Each consuming product owns its cutover and rollback, not a private fork of the behavior. Passing a protocol fixture is insufficient for accepting a consumer switch.
 
