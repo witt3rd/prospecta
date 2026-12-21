@@ -35,6 +35,14 @@ These are not equally sized units or a percentage of the product built. The two 
 
 ## Current delivery brief
 
+### Answer substantiation · 2B
+
+**Partial at `160d611`.** Two isolated runs of compiled `/ask` with disposable PostgreSQL 16 and scripted loopback providers gave the same results. For each of six synthesis cases, all four invented passages (preliminary assertion, correction, qualification and disputed contrary report) reached the provider and remained in the reader’s results. We checked each returned citation against the original bytes, document ID, source, date and numbered hit, then reviewed what the claim asserted.
+
+- The faithful answer retained the withdrawal, the limited test conditions and the disputed cause. All three claims were supported. An invented quote mixed with a valid claim withheld the whole answer. A genuine quote assigned to the wrong hit was also refused.
+- Two single-claim answers passed `citation_check: verbatim_passage` with `status: ok` despite failing review. One treated the withdrawn preliminary result as current and omitted the correction. The other asserted verification while quoting an explicit statement of non-verification. All five emitted claims per run had authentic citations; only three were supported. [The binding check](spec/ProspectaSpec/Engine/Answer.lean#L25) proves occurrence, not support. These injected cases measure the release rule, not model error rates.
+- With no claims despite four hits, the answer said `not in memory`, just as for a healthy empty bank. The result lists distinguished the cases. An embedding outage without lexical hits returned `unavailable`, `semantic_unavailable` and a null answer. Neither no-hit case called synthesis.
+
 ### Scoped discovery · 2A, 2B
 
 **Satisfied for compiled `/lookup` at `af6db8c`.** Nine invented host records in two disposable PostgreSQL 16 banks: four eligible and five distractors, each outside one [filter](docs/source-contract.md#allowed-audience-filter). Local `all-MiniLM-L6-v2` (`1110a243`, 384 dimensions, TEI CPU 1.8) embedded records and queries. The loopback ranker assigned equal scores. Expected targets were fixed before inference.
@@ -204,7 +212,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
 | As an investigator I can find an identifier, a paraphrase or a dated observation without crossing my scope. | Exact, stemmed, semantic, date-only and negative cases recover the intended evidence under the same bank, date, exclusions, audience and project. A wordless date listing needs no model. | **Satisfied — scoped discovery, compiled host records.** [Local embedding panel](#scoped-discovery--2a-2b) at `af6db8c` recovered the intended paraphrase by semantic match alone, alongside identifier, stem, date and exclusion controls. |
-| As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” | **Partial — substantiation.** `fixtures/answer-contract.sh` rejects unbound quotes and separates failure from abstention. No independent judgment of meaning and omitted contrary evidence is recorded for the answer panel. |
+| As a reader I can check the answer instead of trusting a fluent paraphrase. | Each claim resolves to the quoted bytes and source. A reviewer checks meaning, contrary evidence and qualifications. An invented quote withholds synthesis; an unavailable search never becomes “not in memory.” | **Partial — substantiation.** [Independent review at `160d611`](#answer-substantiation--2b) found two unsupported claims released with real quotes. The reader could recover the contrary evidence, but a successful citation check did not establish the answer’s meaning. |
 | As an operator I can choose the less expensive retrieval path when the extra ranking step does not improve answers. | Compare the same initial pool with and without reranking, separating healthy and degraded trials. Show panel membership, provider, latency, cost and losses, including cases where a strong lexical match was displaced. | **Partial — ranking value.** `native_files.sh` demonstrates paired ranking and synthetic displacement. `Evaluate.measure` reports provider receipts, not comparable end-to-end cost and latency for the incumbent and candidate. |
 
 **Not required:** A new ranker, expanded channel set, new gate, live inference or treating a model judge as proof of truth. [Trace](docs/product-reconciliation.md#explicit-retrieval)
