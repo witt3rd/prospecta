@@ -48,6 +48,15 @@ No fallbacks or timeouts in scored runs. Q05 and Q08 began at ranks 3 and 2; all
 
 Timing used 36 separate `search --local` calls per path in alternating panel order, matching each top list to the ablation. Reranking added 36 calls (648 pairs) and about 335 ms of ranker-container CPU per query. Embedding CPU averaged 9.0 / 9.8 ms off / on. No price receipts; these are resource costs, not a monetary estimate. Pool timing alone excludes process startup and wire translation affects latency. No production or other-model inference, configuration change or answer-quality claim follows.
 
+**Query-format control at `7dfcf8d`.** Same frozen inputs and models. Across three paired `eval --ablate` runs and 36 timed CLI searches per format, we checked that each incoming query and its 18 ordered candidate texts matched byte for byte. The loopback translator removed only the fixed instruction for the plain arm. Same 0.15 floor, no fallbacks, identical ranks across repeats.
+
+| Cross-encoder input | Hit@1 | Hit@10 | MRR | Multi-note cover@10 | Scores clearing floor per panel | CLI median / p95 | Ranker CPU/query |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Prefixed | 0/12 | 0/12 | 0 | 0% | 0/216 | 221.5 / 271 ms | 344 ms |
+| Plain | 11/12 | 11/12 | 0.917 | 100% | 20/216 | 145.5 / 169 ms | 196 ms |
+
+Against hybrid alone, plain improved Q05 (3→1) and Q08 (2→1), but lost Q04 (1→empty). `earns: true` reflects the hit@1 gain, not an overall win: hit@10 fell and the extra call still costs time. The prefix explains the collapse for this model, not the remaining miss. An explicit plain-query option is justified for compatible providers; neither a global format change nor enabling reranking by default follows.
+
 ### Answer substantiation · 2B
 
 **Partial at `160d611`.** Two isolated runs of compiled `/ask` with disposable PostgreSQL 16 and scripted loopback providers gave the same results. For each of six synthesis cases, all four invented passages (preliminary assertion, correction, qualification and disputed contrary report) reached the provider and remained in the reader’s results. We checked each returned citation against the original bytes, document ID, source, date and numbered hit, then reviewed what the claim asserted.
