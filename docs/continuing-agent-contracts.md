@@ -1,5 +1,7 @@
 # Continuing agents: Prospecta response to the Beings handoff
 
+**Historical review.** Make all further protocol proposals, objections and sign-offs in the [shared Lung memory wire and fixtures](https://github.com/witt3rd/lung/blob/main/docs/memory-wire.md). This page retains Prospecta acceptance context; do not negotiate in a parallel copy or through the owner.
+
 **Proposed acceptance cases, not a wire release or a pass.** [Beings handoff at 8db1a52](https://github.com/witt3rd/beings/blob/8db1a52/docs/handoffs/prospecta-user-stories-handoff.md) and [S14/J1–J4](https://github.com/witt3rd/beings/blob/8db1a52/USER_STORIES.md), reconciled against Prospecta `fda138a`. Lung `96e06749` identifies a source snapshot, not evidence of joint sign-off. Keep [existing verdicts and deployment hold](../USER_STORIES.md) unchanged. Use invented inputs and disposable banks only. No private transcripts, live retuning, cutover or freeze exception.
 
 ## Prospecta disposition of the four-point proposal
