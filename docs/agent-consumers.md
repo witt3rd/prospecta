@@ -66,6 +66,24 @@ The service reported `writer_fallback`. These were deterministic fixtures, not t
 of the pinned packages, either running host, real provider quality or production data.
 Repeat this check at the actual host boundary, including outgoing provider inputs.
 
+### Explicit search integrations
+
+[Animus `60cc036`](https://github.com/witt3rd/animus-engine/commit/60cc036289e4b981b1c46985897761738a96b1a1)
+is on `feat/sdk-explicit-search`, not merged. [Hermes `80303a5`](https://github.com/witt3rd/hermes-prospecta/commit/80303a5953175073d75d22824326f61bdf321639)
+landed on plugin `main`. Neither was deployed. Both pin `sdk/python` at `a007ec1`;
+explicit search requires `PROSPECTA_SERVICE_URL` and the service's configured token.
+Before activation verify service identity, bank, embedding space, approved providers
+and the deployed engine's withdrawal support. A package pin does not upgrade the server.
+
+The actual edited Animus CLI, related-note check and Hermes tool handler ran against
+an isolated `a007ec1` service with the installed SDK, no legacy package, driver or
+client database URL. Only the external Hermes base class was substituted. Audience,
+date, cited evidence, category, refusal, outage and provider-marker checks passed.
+Animus rejects incomplete lists; Hermes exposes partial evidence and does not shadow
+explicit search. This does not cover host startup, writes, answer recall, prefetch,
+or the live agents. Their legacy dependencies remain. The earlier comparison below
+used temporary adaptations, not these source changes.
+
 ### Explicit search rehearsal
 
 At Prospecta `bdac2dc`, the installed SDK wheel served both hosts' explicit search
