@@ -402,6 +402,37 @@ done
 post docs/index-status "$ref" | jq -e '.status=="covered" and .rev==3 and .chunks==1' >/dev/null
 echo 'document settings: service vs caller, sync, none, invalid, CAS and async passed'
 start "$current" PROSPECTA_DOCS_REINDEX_MODE=none
+# Versioned heads survive equal bytes at another source, an ordinary note,
+# and file indexing/removal at the same source. Check history independently.
+(
+    post banks '{"bank_id":"versions","embedding_dim":3}' >/dev/null
+    mkdir "$work/collision"
+    text=$'Café 🌙\r\nsecond line\n'
+    printf %s "$text" >"$work/collision/guide.md"
+    digest=$(sha256sum "$work/collision/guide.md" | cut -d' ' -f1)
+    req=$(jq -cn --arg t "$text" '{bank:"versions",source:"files/guide.md",content:$t,expected_rev:0,author:"fixture",message:"initial"}')
+    post docs/put "$(jq -c '.expected_rev=1' <<<"$req")" | jq -e '.outcome=="conflict" and .actual_rev==0' >/dev/null
+    head_id=$(post docs/put "$req" | jq -er 'select(.outcome=="created")|.result.document_id')
+    post docs/put "$(jq -c '.source="archive"' <<<"$req")" |
+        jq -e --arg id "$head_id" '.outcome=="created" and .result.document_id!=$id' >/dev/null
+    post docs/put "$(jq -c '.expected_rev=1|.content=""' <<<"$req")" | jq -e '.result.rev==2' >/dev/null
+    for pass in 1 2; do
+        env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_MODEL=fixture PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
+            "$cli" --bank versions index "$work/collision" --source-prefix files --json |
+            jq -e --argjson pass "$pass" '.errors==0 and (if $pass==1 then .documents_added else .documents_replaced end)==1' >/dev/null
+        printf 'changed' >"$work/collision/guide.md"
+    done
+    env -i ENGINE_FIXTURE_DB="$url" "$work/client" notes.remove versions '{"sources":["files/guide.md","archive"]}' |
+        tail -n +2 | jq -e '.removed==1' >/dev/null
+    post retain "$(jq -c '{bank,source:"note",content}' <<<"$req")" | jq -e '.status=="created"' >/dev/null
+    post docs/get "$req" | jq -e --arg id "$head_id" '.doc.document_id==$id and .doc.rev==2 and .doc.content=="" and .doc.size_bytes==0' >/dev/null
+    post docs/get "$(jq -c '.rev=1' <<<"$req")" | jq -e --arg t "$text" --arg h "$digest" '.doc.content==$t and .doc.content_hash==$h' >/dev/null
+    post docs/get '{"bank":"versions","source":"archive"}' | jq -e --arg t "$text" '.doc.content==$t' >/dev/null
+    post docs/history "$req" | jq -e '[.history[].rev]==[2,1] and .history[1].author=="fixture" and .history[1].message=="initial"' >/dev/null
+    sql "UPDATE document_revisions SET content_sha256=repeat('0',64) WHERE document_id='$head_id' AND rev=1" >/dev/null
+    post docs/get "$(jq -c '.rev=1' <<<"$req")" | jq -e '.outcome=="reconstruction_failed" and (has("doc")|not)' >/dev/null
+    echo 'document ownership: file, removal, note, shared digest and damaged reverse history passed'
+)
 post docs/list '{"bank":"trial","prefix":"inventory%"}' | jq -e '.outcome=="empty" and .docs==[] and .has_more==false' >/dev/null
 for source in 'inventory%b' 'inventory%a' 'inventory-decoy'; do
     post docs/put "$(jq -cn --arg source "$source" '{bank:"trial",source:$source,content:$source}')" | jq -e '.outcome=="created"' >/dev/null

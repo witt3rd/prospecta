@@ -6,7 +6,6 @@ and compares Lean specification outputs against the Python reference implementat
   2. `prospecta.bank_defaults`: `validate_profile_config`, `effective_profile_config`
   3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `run_dream`
   4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
-  5. `prospecta.docs_store` (`DocsStore`): `compute_reverse_delta`, `apply_reverse_delta`, `doc_put`, `doc_get`
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
   9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
@@ -27,7 +26,6 @@ import re
 import shutil
 import subprocess
 import unittest
-import uuid
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -60,12 +58,8 @@ from prospecta.channels import registry as channel_registry  # noqa: E402
 from prospecta.channels.base import Candidate  # noqa: E402
 from prospecta.channels.fusion import FusedDoc, fuse  # noqa: E402
 from prospecta.docs_store import (  # noqa: E402
-    DocumentNotFoundError,
-    RevisionConflictError,
     apply_reverse_delta,
     compute_reverse_delta,
-    doc_get,
-    doc_put,
     sha256_text,
 )
 from prospecta.dream import (  # noqa: E402
@@ -168,178 +162,6 @@ class _FakeConn:
 
     def cursor(self):
         return self._FakeCursor()
-
-
-class _FakeDocStoreConn:
-    """Minimal in-memory fake DB for `doc_put` / `doc_get` differential checks."""
-
-    class _Cursor:
-        def __init__(self, state: dict[str, Any]):
-            self._state = state
-            self._one = None
-            self._all: list[Any] = []
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def execute(self, sql, params=None):
-            s = " ".join(sql.split()).lower()
-            self._one = None
-            self._all = []
-
-            if "pg_advisory_xact_lock" in s:
-                return
-
-            if "from doc_heads h join documents d on d.id = h.document_id" in s:
-                key = (params["bank_id"], params["source"])
-                head = self._state["doc_heads"].get(key)
-                if head is None:
-                    self._one = None
-                    return
-                doc = self._state["documents"][head["document_id"]]
-                if "h.created_at, h.updated_at" in s:
-                    self._one = (
-                        head["document_id"],
-                        head["head_rev"],
-                        head["content_hash"],
-                        head["size_bytes"],
-                        head["metadata"],
-                        head["tags"],
-                        head["created_at"],
-                        head["updated_at"],
-                        doc["original_text"],
-                        doc["versioned"],
-                    )
-                else:
-                    self._one = (
-                        head["document_id"],
-                        head["head_rev"],
-                        head["content_hash"],
-                        head["metadata"],
-                        head["tags"],
-                        doc["original_text"],
-                    )
-                return
-
-            if s.startswith("insert into documents"):
-                doc_id = str(uuid.uuid4())
-                now = datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
-                self._state["documents"][doc_id] = {
-                    "id": doc_id,
-                    "bank_id": params["bank_id"],
-                    "source": params["source"],
-                    "original_text": params["original_text"],
-                    "content_hash": params["content_hash"],
-                    "tags": list(params["tags"]),
-                    "document_metadata": json.loads(params["metadata"]),
-                    "versioned": True,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-                self._one = (doc_id,)
-                return
-
-            if s.startswith("insert into doc_heads"):
-                now = datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
-                key = (params["bank_id"], params["source"])
-                self._state["doc_heads"][key] = {
-                    "bank_id": params["bank_id"],
-                    "source": params["source"],
-                    "document_id": params["doc_id"],
-                    "head_rev": 1,
-                    "content_hash": params["content_hash"],
-                    "size_bytes": params["size_bytes"],
-                    "metadata": json.loads(params["metadata"]),
-                    "tags": list(params["tags"]),
-                    "created_at": now,
-                    "updated_at": now,
-                }
-                return
-
-            if s.startswith("insert into document_revisions"):
-                rev = params.get("rev", 1)
-                now = datetime.datetime(2026, 4, 1, 12, 0, rev, tzinfo=datetime.timezone.utc)
-                key = (params["bank_id"], params["source"], rev)
-                self._state["document_revisions"][key] = {
-                    "bank_id": params["bank_id"],
-                    "source": params["source"],
-                    "rev": rev,
-                    "document_id": params["doc_id"],
-                    "content_sha256": params["content_sha256"],
-                    "size_bytes": params["size_bytes"],
-                    "reverse_delta": params.get("reverse_delta", ""),
-                    "author": params["author"],
-                    "message": params["message"],
-                    "metadata": json.loads(params["metadata"]),
-                    "created_at": now,
-                }
-                return
-
-            if s.startswith("update document_revisions set reverse_delta"):
-                key = (params["bank_id"], params["source"], params["prev_rev"])
-                self._state["document_revisions"][key]["reverse_delta"] = params["reverse_delta"]
-                return
-
-            if s.startswith("update documents set original_text"):
-                doc = self._state["documents"][params["doc_id"]]
-                doc["original_text"] = params["original_text"]
-                doc["content_hash"] = params["content_hash"]
-                doc["tags"] = list(params["tags"])
-                doc["document_metadata"] = json.loads(params["metadata"])
-                return
-
-            if s.startswith("update doc_heads set head_rev"):
-                key = (params["bank_id"], params["source"])
-                head = self._state["doc_heads"][key]
-                head["head_rev"] = params["head_rev"]
-                head["content_hash"] = params["content_hash"]
-                head["size_bytes"] = params["size_bytes"]
-                head["metadata"] = json.loads(params["metadata"])
-                head["tags"] = list(params["tags"])
-                return
-
-            if "from document_revisions" in s and "rev >= %(target_rev)s" in s:
-                rows = [
-                    r
-                    for r in self._state["document_revisions"].values()
-                    if r["bank_id"] == params["bank_id"]
-                    and r["source"] == params["source"]
-                    and params["target_rev"] <= r["rev"] < params["head_rev"]
-                ]
-                rows.sort(key=lambda r: r["rev"], reverse=True)
-                self._all = [
-                    (
-                        r["rev"],
-                        r["content_sha256"],
-                        r["size_bytes"],
-                        r["reverse_delta"],
-                        r["metadata"],
-                        r["created_at"],
-                    )
-                    for r in rows
-                ]
-                return
-
-            raise AssertionError(f"Unhandled SQL in fake cursor: {sql}")
-
-        def fetchone(self):
-            return self._one
-
-        def fetchall(self):
-            return self._all
-
-    def __init__(self):
-        self.state: dict[str, Any] = {
-            "documents": {},
-            "doc_heads": {},
-            "document_revisions": {},
-        }
-
-    def cursor(self):
-        return self._Cursor(self.state)
 
 
 class TestScorecutDifferential(unittest.TestCase):
@@ -793,108 +615,6 @@ class TestDocsStoreDifferential(unittest.TestCase):
 
             py_from_lean = apply_reverse_delta(new_text, json.dumps(lean_resp["delta"]))
             self.assertEqual(py_from_lean, old_text)
-
-    def test_doc_put_and_doc_get_cas_conformance(self) -> None:
-        conn = _FakeDocStoreConn()
-        lean_state: dict[str, Any] | None = None
-
-        def step_put(
-            content: str,
-            *,
-            expected_rev: int | None = None,
-            metadata: dict[str, Any] | None = None,
-            tags: list[str] | None = None,
-        ) -> None:
-            nonlocal lean_state
-            meta_dict = dict(metadata or {})
-            tags_list = list(tags or [])
-            payload = {
-                "content_hash": sha256_text(content),
-                "metadata_key": json.dumps(meta_dict, sort_keys=True),
-                "tags_key": tags_list,
-            }
-            py_err: int | None = None
-            py_res = None
-            try:
-                py_res = doc_put(
-                    conn,
-                    bank_id="ctx-spec",
-                    source="notes/guide.md",
-                    content=content,
-                    expected_rev=expected_rev,
-                    metadata=meta_dict,
-                    tags=tags_list,
-                )
-            except RevisionConflictError as exc:
-                py_err = exc.actual_rev
-
-            lean_resp = _run_lean(
-                {
-                    "op": "doc_put",
-                    "state": lean_state,
-                    "content": content,
-                    "payload": payload,
-                    "expected_rev": expected_rev,
-                    "valid_source": True,
-                }
-            )
-            if py_err is not None:
-                self.assertFalse(lean_resp["ok"])
-                self.assertEqual(lean_resp["error"]["kind"], "revision_conflict")
-                self.assertEqual(lean_resp["error"]["actual_rev"], py_err)
-            else:
-                assert py_res is not None
-                self.assertTrue(lean_resp["ok"])
-                self.assertEqual(lean_resp["rev"], py_res.rev)
-                self.assertEqual(lean_resp["put_status"], py_res.status)
-                lean_state = lean_resp["state"]
-
-        def step_get(rev: int | None = None) -> None:
-            py_not_found = False
-            py_rec = None
-            try:
-                py_rec = doc_get(conn, bank_id="ctx-spec", source="notes/guide.md", rev=rev)
-            except (DocumentNotFoundError, ValueError):
-                py_not_found = True
-
-            lean_resp = _run_lean(
-                {
-                    "op": "doc_get",
-                    "state": lean_state or {"head_rev": 0, "revisions": []},
-                    "rev": rev,
-                }
-            )
-            if py_not_found:
-                self.assertFalse(lean_resp["ok"])
-                self.assertEqual(lean_resp["error"]["kind"], "document_not_found")
-            else:
-                assert py_rec is not None
-                self.assertTrue(lean_resp["ok"])
-                self.assertEqual(lean_resp["rev"], py_rec.rev)
-                self.assertEqual(lean_resp["content"], py_rec.content)
-
-        # Absent doc: get fails, CAS expected_rev=1 fails, create with expected_rev=0 succeeds
-        step_get(None)
-        step_put("v1\nline 2\n", expected_rev=1)
-        step_put("v1\nline 2\n", expected_rev=0, metadata={"k": "1"}, tags=["t1"])
-
-        # Idempotent unchanged put
-        step_put("v1\nline 2\n", expected_rev=1, metadata={"k": "1"}, tags=["t1"])
-
-        # CAS mismatch on existing rev 1
-        step_put("v2\nline 2\n", expected_rev=0)
-
-        # Update to rev 2 and rev 3
-        step_put("v2\nline 2 edited\nline 3\n", expected_rev=1, metadata={"k": "2"}, tags=["t1", "t2"])
-        step_put("v3\nline 3\n", expected_rev=2, metadata={"k": "3"}, tags=["t2"])
-
-        # Historical reads & OOB rev checks
-        step_get(None)
-        step_get(3)
-        step_get(2)
-        step_get(1)
-        step_get(0)
-        step_get(4)
 
 
 class TestFusionDifferential(unittest.TestCase):

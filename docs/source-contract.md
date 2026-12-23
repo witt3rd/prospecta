@@ -385,20 +385,19 @@ body limit (the other routes keep 1 MiB), and it is stored whole, as chunks.
 `content` is its best-matching chunk. The task form already returned them (`kind` is the note's
 own kind, `record_id` null), and accepts `excluded_sources` as the questions form does.
 
-### Versioned Context Docs (`POST /docs/*`, `Memory.doc_*`)
+### Versioned Context Docs
 
-Versioned context documents (`doc_heads` and `document_revisions` from migration `0023`) are
-exposed over HTTP via `POST /docs/get`, `POST /docs/put`, `POST /docs/list`, and `POST /docs/history`,
-and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, and
-`flush_docs_reindex(timeout=None)`.
+Use `POST /docs/get`, `/docs/put`, `/docs/list` and `/docs/history` with `bank` and
+`source` (or `prefix` for listing). These replace the legacy Python `Memory.doc_*`
+methods. The compiled engine owns `doc_heads` and `document_revisions` (migration `0023`).
 
 - `POST /docs/get` (`{"bank"?, "source", "rev"?, "offset"?, "limit"?}`) performs an O(1) HEAD read
   (or SHA-256-verified reverse-delta reconstruction for `rev >= 1`) and optionally slices by
   1-indexed line `offset` (`>= 1`) and `limit` (`>= 1`), returning `content`, `total_lines`,
   `line_offset`, `lines_returned`, and `truncated`.
-- `POST /docs/put` supports optimistic concurrency control via `expected_rev` (raising
-  `RevisionConflictError` in Python and returning `{"status":"conflict","expected_rev","actual_rev",...}`
-  over HTTP). Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
+- `POST /docs/put` supports optimistic concurrency control via `expected_rev`. Check
+  `{"status":"conflict","expected_rev","actual_rev",...}` even on HTTP 200.
+  Missing documents return `{"status":"unavailable","reason":"scope",...}` and failed
   `content_sha256` checks return `{"status":"unavailable","reason":"provider",...}`.
 - On `docs.get` and `docs.put` the compiled engine also returns `outcome`. Keep checking the
   application result even on HTTP 200. Existing `status`, `reason`, `doc`, `result` and CAS
@@ -460,14 +459,11 @@ and in Python on `Memory` via `doc_put`, `doc_get`, `doc_list`, `doc_history`, a
   `docs.reindex` requires `source` and `expected_rev` and rebuilds the current revision without
   writing history. Neither is a remote route. Do not repair historical data without authorization,
   a verified backup and a rehearsal. The migration schedules no existing document.
-- In Python, chunk re-indexing for `doc_put` (`status` in `"created"` | `"updated"`) is controlled by
-  `PROSPECTA_DOCS_REINDEX_MODE` (default `"sync"`), `Memory(..., docs_reindex_mode=...)`, or
-  per-call `Memory.doc_put(..., reindex="sync"|"async"|"none")`:
-  - `"sync"`: chunks, embeds, and replaces `memory_items` inline in the same transaction (zero LLM calls).
-  - `"async"`: commits the revision first, then schedules chunk re-indexing on a bounded background
-    executor (`DocsReindexer`), coalescing superseded revisions; callers can await completion with
-    `Memory.flush_docs_reindex()`.
-  - `"none"`: writes only the versioned document and revision without touching `memory_items`.
+- When migrating from `Memory.flush_docs_reindex`, check `POST /docs/index-status`
+  for each source. Require `status: covered` **and** the intended `rev`; coverage of a
+  newer head is not confirmation of the earlier write. Indexing mode is service-owned,
+  not a constructor or per-call option. The durable worker cannot inherit outstanding
+  jobs from an old Python process.
 
 **Recall feedback and accounting.** `POST /feedback` appends one event for the requested
 `document_id` in `bank` (default `PROSPECTA_BANK`) and updates `note_accounting` in the same

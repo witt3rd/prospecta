@@ -12,7 +12,7 @@ Source review of [Prospecta 636a296](https://github.com/witt3rd/prospecta/tree/6
 
 ## Revision identity
 
-**3A · A15/A20.** [DocWrite.hashText](../spec/ProspectaSpec/FFI/DocWrite.lean) encodes UTF-8 and calls [Digest](../spec/ProspectaSpec/FFI/Digest.lean), which uses `VbmDocstore.sha256`. The [native exports](../native/prospecta_core_shim.c) are wrappers, not separate digest algorithms. [Legacy document code](../prospecta/docs_store.py) still computes `sha256_text` with hashlib. Before retiring that caller, compare empty and multibyte revisions and replay historical deltas against stored hashes, including refusal on mismatch. Do not replace the native digest again.
+**3A · A15/A20.** [DocWrite.hashText](../spec/ProspectaSpec/FFI/DocWrite.lean) encodes UTF-8 and calls [Digest](../spec/ProspectaSpec/FFI/Digest.lean), which uses `VbmDocstore.sha256`. The [native exports](../native/prospecta_core_shim.c) are wrappers, not separate digest algorithms. After the audit, the Python database writer and reader were retired. The [remaining helper](../prospecta/docs_store.py) uses hashlib for compatibility tests only. The [compiled boundary check](../tests/native_archive_dream.sh) covers an empty head, a multibyte historical revision compared with `sha256sum`, and refusal after digest damage.
 
 ## Search visibility
 

@@ -6,8 +6,6 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from prospecta.docs_store import RevisionIntegrityError, doc_put
-
 from tests import test_native_ep_lookup as http_fixture
 
 
@@ -120,8 +118,6 @@ def test_doc_index_transaction(native_store):
     db.execute("UPDATE documents SET original_text='damaged' WHERE versioned AND source='guide'")
     for text in ('', 'next'):
         assert put(text, 3) == 500
-        with pytest.raises(RevisionIntegrityError), db.transaction():
-            doc_put(db, bank_id='trial', source='guide', content=text, expected_rev=3)
         assert state() == [(3, 'damaged', None, 3)]
         assert db.execute("SELECT reverse_delta FROM document_revisions WHERE rev=3 AND source='guide'").fetchone() == ('',)
 

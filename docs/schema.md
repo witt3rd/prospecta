@@ -205,7 +205,7 @@ by default unless `include_superseded=True` is requested.
 
 ### doc_heads and document_revisions (0023)
 
-Versioned context document store (`prospecta/docs_store.py`) backed by reverse deltas:
+The [compiled document engine](../spec/ProspectaSpec/Engine/Documents.lean) stores reverse deltas:
 
 - **`doc_heads`**: O(1) HEAD pointer and metadata per `(bank_id, source)` (`PRIMARY KEY (bank_id, source)`,
   `bank_id` → `banks` cascade, `document_id` → `documents` cascade): `head_rev` (`integer >= 1`),
@@ -223,11 +223,10 @@ Versioned context document store (`prospecta/docs_store.py`) backed by reverse d
 
 HEAD reads (`rev is None` or `rev == head_rev`) are O(1) directly from `documents` + `doc_heads`.
 Historical reads (`rev < head_rev`) walk backwards from HEAD (`head_rev - 1` down to `rev`),
-applying line-level JSON reverse deltas (`compute_reverse_delta` / `apply_reverse_delta`) and
-verifying the reconstructed text against `content_sha256` (raising `RevisionIntegrityError` on
-mismatch). Writes (`doc_put`) serialize per `(bank_id, source)` via `pg_advisory_xact_lock`,
-enforce optimistic concurrency control via `expected_rev` CAS (raising `RevisionConflictError` on
-mismatch), update `documents` (`versioned = TRUE`) and `doc_heads`, and record the reverse delta
+applying line-level JSON reverse deltas and checking each reconstructed revision against its
+size and `content_sha256`. A mismatch withholds the text. Writes (`docs.put`) serialize per
+`(bank_id, source)` via `pg_advisory_xact_lock`, check `expected_rev` when supplied (returning
+`status: conflict` on mismatch), update `documents` (`versioned = TRUE`) and `doc_heads`, and record the reverse delta
 on `rev = head_rev - 1` plus the new HEAD row (`reverse_delta = ''`).
 
 ### Event tables

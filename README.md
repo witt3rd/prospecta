@@ -137,7 +137,7 @@ Other entry points:
 - **Bank profiles (migration `0021`):** `Memory.bank_profile`, `Memory.set_profile_config` (`task_domain`, `lived_experience`, `staging`). `staging` banks refuse recall by default (`recall_allowed: false`); `lived_experience` banks never auto-retire.
 - **Recall feedback & accounting (migration `0022`):** `Memory.record_feedback` and `Memory.recall_accounting` maintain an append-only signal ledger (`recall_feedback`) and per-note counters (`note_accounting`). Stage 1 excludes `superseded` notes by default unless `include_superseded=True`.
 - **Offline dreaming:** `Memory.dream` (`prospecta/dream.py`) clusters near-duplicates via pgvector cosine and `exact_tsv` Jaccard similarity and emits `merge`, `retire` (gated by `auto_retire`), and `promote_from_staging` proposals (`dry_run=True` by default).
-- **Versioned context docs (migration `0023`):** `Memory.doc_put`, `Memory.doc_get`, `Memory.doc_list`, `Memory.doc_history`, and `Memory.flush_docs_reindex` (`prospecta/docs_store.py`, O(1) HEAD reads, SHA-256 reverse-delta history, `expected_rev` CAS, and `PROSPECTA_DOCS_REINDEX_MODE=sync|async|none`).
+- **Versioned context docs:** the [compiled document API](docs/source-contract.md#versioned-context-docs) provides checked head reads, SHA-256 reverse-delta history, `expected_rev` CAS and durable asynchronous indexing (migrations `0023`, `0028`). Use `POST /docs/index-status` to check search coverage for the revision you saved.
 
 ## The CLI
 

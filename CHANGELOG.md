@@ -6,6 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (legacy Python library):** removed `Memory.doc_put`, `doc_get`, `doc_list`,
+  `doc_history`, `flush_docs_reindex`, the `docs_reindex_mode` constructor argument and
+  the underlying Python document database operations and worker. Before upgrading, finish
+  outstanding Python jobs and switch callers to the [compiled document API](docs/source-contract.md#versioned-context-docs).
+  No stored revision format or HTTP operation changed.
+
 - Removed the old C migration render, version and builder entry points, manual idle sweep
   and CLI URL accessor, plus the unused Python note-file parser and `column_expression` alias.
   Migrations and imports now use the engine's shared transaction receipt checks.

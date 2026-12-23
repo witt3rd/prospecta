@@ -42,7 +42,7 @@ Unless qualified, Lean names below are relative to [ProspectaSpec](../spec/Prosp
 
 ## Authored accounts
 
-**Trace and disposition.** **Keep** `/docs/{put,get,list,history,index-status}` and one-way `sync-docs` → `Documents`, `DocsStore.Read.replay`, `DocsStore.Write.decideWrite`, `DocIndex.work` → `documents`, `doc_heads`, `document_revisions` (0023), durable `doc_index_jobs` (0028). CAS is optional for general writes; require it for competing authors. History pages check ledger structure, not historical text; offsets are not stable across independent snapshots. Unchanged writes do not repair gaps. **Consolidate** Python `docs_store.py` and `docs_reindex.py`: an in-memory executor is not durable job recovery. **Keep** reflection with the agent, not the engine. Evidence: `tests/DocumentSettings.lean`, `scripts/audit_docs.sql`, [Decision 0002](decisions/0002-consolidation-and-reflection.md).
+**Trace and disposition.** **Keep** `/docs/{put,get,list,history,index-status}` and one-way `sync-docs` → `Documents`, `DocsStore.Read.replay`, `DocsStore.Write.decideWrite`, `DocIndex.work` → `documents`, `doc_heads`, `document_revisions` (0023), durable `doc_index_jobs` (0028). CAS is optional for general writes; require it for competing authors. History pages check ledger structure, not historical text; offsets are not stable across independent snapshots. Unchanged writes do not repair gaps. **Consolidated:** the Python database path and in-process executor are retired. Only verification helpers remain in `docs_store.py` and `docs_reindex.py`. **Keep** reflection with the agent, not the engine. Evidence: `tests/DocumentSettings.lean`, `scripts/audit_docs.sql`, [Decision 0002](decisions/0002-consolidation-and-reflection.md).
 
 ## Session archives
 
