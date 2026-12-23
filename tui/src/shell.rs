@@ -1,81 +1,69 @@
-//! Use the compiled engine CLI. Send queries and notes on stdin so that
-//! arbitrary text is neither a flag, a file reference nor part of argv.
-use std::process::Stdio;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+//! Transport only. The compiled CLI handles service configuration and requests.
+use serde::{de::DeserializeOwned, Deserialize};
+use std::{io, process::Stdio};
+use tokio::{io::AsyncWriteExt, process::Command};
 
-/// Inputs for a single retain shell-out.
-#[derive(Debug, Clone)]
-pub struct RetainArgs {
-    pub bank_id: String,
-    pub content: String,
-    pub source: Option<String>,
-    /// Comma-separated tag string (passed through to `--tags`).
-    pub tags: Option<String>,
-}
-
-/// Result of a retain shell-out — the honest outcome contract: we report what
-/// the child process actually returned, never a fabricated success.
-#[derive(Debug, Clone)]
-pub struct RetainOutcome {
-    pub ok: bool,
-    /// Parsed document UUID from stdout on success.
-    pub document_id: Option<String>,
-    pub stderr: String,
-    pub code: Option<i32>,
-}
-
-/// Resolve the CLI command prefix from `PROSPECTA_CLI` (whitespace-split),
-/// defaulting to a bare `prospecta-cli` on PATH.
-fn cli_prefix() -> Vec<String> {
-    std::env::var("PROSPECTA_CLI")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.split_whitespace().map(String::from).collect::<Vec<_>>())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| vec!["prospecta-cli".to_string()])
-}
-
-fn local(bank: &str, operation: &str, database_url: &str) -> Command {
-    let prefix = cli_prefix();
-    let (program, base) = prefix
-        .split_first()
-        .expect("cli_prefix never returns empty");
-
-    let mut cmd = Command::new(program);
-    cmd.args(base)
-        .args(["--bank", bank, operation, "--local", "--stdin", "--json"])
-        .stdin(Stdio::piped())
+async fn invoke<T: DeserializeOwned>(args: &[&str], text: Option<&str>) -> io::Result<T> {
+    let prefix = std::env::var("PROSPECTA_CLI").unwrap_or_default();
+    let mut words = prefix.split_whitespace();
+    let mut cmd = Command::new(words.next().unwrap_or("prospecta-cli"));
+    cmd.args(words)
+        .args(args)
+        .arg("--json")
+        .env_remove("DATABASE_URL")
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-
-    // Honor --database-url even if the parent has a different DATABASE_URL.
-    cmd.env("DATABASE_URL", database_url);
-
-    if let Ok(dir) = std::env::var("PROSPECTA_CLI_CWD") {
-        if !dir.trim().is_empty() {
-            cmd.current_dir(dir);
+    if let Some(dir) = std::env::var_os("PROSPECTA_CLI_CWD").filter(|v| !v.is_empty()) {
+        cmd.current_dir(dir);
+    }
+    let out = if let Some(text) = text {
+        let mut child = cmd.arg("--stdin").stdin(Stdio::piped()).spawn()?;
+        let mut input = child.stdin.take().expect("piped stdin");
+        let (sent, output) = tokio::join!(
+            async move { input.write_all(text.as_bytes()).await },
+            child.wait_with_output()
+        );
+        let out = output?;
+        if out.status.success() {
+            sent?;
         }
+        out
+    } else {
+        cmd.output().await?
+    };
+    if !out.status.success() {
+        return Err(io::Error::other(format!(
+            "{}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        )));
     }
-
-    cmd
+    Ok(serde_json::from_slice(&out.stdout)?)
 }
 
-async fn send(mut cmd: Command, text: &str) -> std::io::Result<std::process::Output> {
-    let mut child = cmd.spawn()?;
-    let mut input = child.stdin.take().expect("piped stdin");
-    let (sent, output) = tokio::join!(
-        async move { input.write_all(text.as_bytes()).await },
-        child.wait_with_output()
-    );
-    let out = output?;
-    if out.status.success() {
-        sent?;
-    }
-    Ok(out)
+#[derive(Deserialize)]
+pub struct Bank {
+    pub bank_id: String,
+    pub profile: String,
+    pub embedding_dim: u32,
+    pub mission: Option<String>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+pub async fn banks() -> io::Result<Vec<Bank>> {
+    #[derive(Deserialize)]
+    struct Catalog {
+        banks: Vec<Bank>,
+    }
+    Ok(invoke::<Catalog>(&["stats"], None).await?.banks)
+}
+
+pub async fn accounting(bank: &str) -> io::Result<String> {
+    let reply: serde_json::Value = invoke(&["--bank", bank, "stats", "--accounting"], None).await?;
+    Ok(serde_json::to_string_pretty(&reply)?)
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SearchHit {
     pub source: String,
     pub content: String,
@@ -83,12 +71,12 @@ pub struct SearchHit {
     pub match_kind: Option<String>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Group {
     pub results: Vec<SearchHit>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct SearchReply {
     pub outcome: String,
     pub degraded: bool,
@@ -110,42 +98,20 @@ impl SearchReply {
     }
 }
 
-pub async fn search(bank: &str, query: &str, database_url: &str) -> std::io::Result<SearchReply> {
-    let out = send(local(bank, "search", database_url), query).await?;
-    if !out.status.success() {
-        return Err(std::io::Error::other(format!(
-            "{}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        )));
-    }
-    Ok(serde_json::from_slice(&out.stdout)?)
+pub async fn search(bank: &str, query: &str) -> io::Result<SearchReply> {
+    invoke(&["--bank", bank, "search"], Some(query)).await
 }
 
-pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<RetainOutcome> {
-    let mut cmd = local(&args.bank_id, "retain", database_url);
-    for (flag, value) in [("--source", &args.source), ("--tags", &args.tags)] {
-        if let Some(s) = value.as_ref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg(flag).arg(s);
+pub async fn retain(bank: &str, content: &str, source: &str, tags: &str) -> io::Result<uuid::Uuid> {
+    #[derive(Deserialize)]
+    struct Receipt {
+        document_id: uuid::Uuid,
+    }
+    let mut args = vec!["--bank", bank, "retain"];
+    for (flag, value) in [("--source", source), ("--tags", tags)] {
+        if !value.trim().is_empty() {
+            args.extend([flag, value]);
         }
     }
-    let out = send(cmd, &args.content).await?;
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let document_id = if out.status.success() {
-        #[derive(serde::Deserialize)]
-        struct Receipt {
-            document_id: uuid::Uuid,
-        }
-        let receipt: Receipt = serde_json::from_slice(&out.stdout)?;
-        Some(receipt.document_id.to_string())
-    } else {
-        None
-    };
-
-    Ok(RetainOutcome {
-        ok: document_id.is_some(),
-        document_id,
-        stderr,
-        code: out.status.code(),
-    })
+    Ok(invoke::<Receipt>(&args, Some(content)).await?.document_id)
 }

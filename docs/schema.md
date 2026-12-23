@@ -147,7 +147,7 @@ What is searched. One row per chunk.
 | `original_chunk` | text | the chunk text again: what Stage 2 reads and what is cited |
 | `embedding` | vector (no fixed width) | the embedding of `content`; a trigger checks its width against `banks.embedding_dim` |
 | `ordinal`, `char_start`, `char_end` | integer (0004) | the chunk's position and its offsets in `documents.original_text` |
-| `content_tsv` | tsvector, generated | `to_tsvector('english', content)`: not read by the library (Stage 1 reads `body_tsv` and `exact_tsv`); the TUI's search tab reads it |
+| `content_tsv` | tsvector, generated | `to_tsvector('english', content)`: not read by the library (Stage 1 reads `body_tsv` and `exact_tsv`); the retired TUI lexical search read it |
 | `body_tsv` | tsvector, generated (0002) | `to_tsvector('english', COALESCE(original_chunk, ''))`: **the stemmed retriever of Stage 1** |
 | `exact_tsv` | tsvector, generated (0020) | the keyword word rule over `original_chunk` in the `simple` configuration (unstemmed; a path is also split at its slashes): **the exact / phrase retriever of Stage 1** |
 | `metadata` | jsonb | the document's metadata; `record_id`, `kind`, `revision`, `project`, `audience_key` for source-view records; filtered with `@>` |
@@ -255,7 +255,7 @@ as before.
 | `memory_links`, `memory_link_pairs`, `memory_link_state` | 0006, 0016 | typed links between items, the pair cache and the link state |
 | `banks.link_config` | 0019 | the linker's switches |
 | `formulate_events` | 0001, 0003 | one row per `formulate_queries` call |
-| `memory_items.kind = 'question'` rows (and `content_tsv`, which only the TUI's search tab reads) | 0001, 0004 | model-written or caller-written questions, and the vector over them |
+| `memory_items.kind = 'question'` rows (and legacy `content_tsv`) | 0001, 0004 | model-written or caller-written questions, and the vector over them |
 | `retain_events.index_text_generated` / `raw_llm_response` / `index_text_caller_supplied`, `recall_events.synthesis` / `hops` / `citations` | 0001, 0003, 0007, 0011 | columns of calls that were removed (the NOT NULL one is written `false`) |
 | `memory_items_keyword_gin` | 0018 | the keyword channel's index (no database builds it any more) |
 | the `pg_search` BM25 index and the SQL function `prospecta_doc_date` | 0012, 0006, 0013 | the BM25 channel and the linker's temporal links |

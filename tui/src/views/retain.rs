@@ -1,4 +1,4 @@
-//! Retain form — manual write path via shell-out to `prospecta-cli retain --local`.
+//! Manual write via the compiled service client.
 //!
 //! A modal overlay (opened from the search tab with `R`) with three text
 //! fields and a submit action. On submit the app shells out to the native
@@ -209,7 +209,7 @@ fn render_status(frame: &mut Frame, area: Rect, state: &RetainState) {
         ),
         RetainStatus::Running => (
             " result · running ",
-            "shelling out to `prospecta-cli retain --local`…".to_string(),
+            "submitting via `prospecta-cli retain`…".to_string(),
             theme::accent(),
         ),
         RetainStatus::Ok(id) => (

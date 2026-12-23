@@ -6,10 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
-- **Breaking (TUI):** search and `--dump-search` use the matching compiled CLI's
-  `search --local --stdin --json`, not a separate SQL ranking. Engine visibility,
-  defaults and configured providers now apply. Dump output includes full returned
-  passages instead of lexical channel labels and excerpts.
+- **Breaking (TUI):** use `PROSPECTA_SERVICE_URL` and the matching compiled CLI.
+  No direct PostgreSQL mode, `.env` loading, `--database-url`, SQL ranking, raw document,
+  event/thread or dashboard views and dumps. `--smoke` lists service banks;
+  `--dump-accounting BANK` displays engine accounting, not a historical event trace.
+  Search uses engine visibility and configured providers and dumps full passages.
+  `--dump-retain` now uses the CLI's default source rather than a shared test key.
 
 - **Breaking (legacy Python library):** removed `Memory.dream`, `prospecta.dream.run_dream`,
   database snapshot loading and the Python promotion callback. Use `POST /dream` or

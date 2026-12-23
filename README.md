@@ -205,7 +205,7 @@ On `main`, `POST /ghost-probe` (`ghost.probe`) searches the separate lexical arc
 
 Every load-bearing event is recorded in Postgres event tables, a durable audit trail rather than ephemeral stderr: `retain_events`, `recall_events` (the queries, the surfaced notes, the per-stage trace with the rerank's cuts and fallback reason, cost and tokens) with `recall_event_candidates`, `llm_calls` (every model call with its purpose, model, tokens, cost and, opt-out, the verbatim prompt and response), `sweep_passes` and `sweeper_state`. `docs/observability.md` is the inspection guide with the `psql` cheat sheet, the tracer, and the opt-outs.
 
-[`tui/`](tui/README.md) is a Rust + Ratatui terminal UI that makes the trace legible without SQL: bank and document browsing, a live event stream with end-to-end thread views, a per-bank health dashboard, and search and retain through the matching compiled `prospecta-cli`. Install with `cargo install --path tui`.
+[`tui/`](tui/README.md) is a thin terminal client for bank selection, accounting, search and retain. It invokes the matching compiled `prospecta-cli` against `PROSPECTA_SERVICE_URL`, without PostgreSQL access. Install with `cargo install --path tui`.
 
 ---
 

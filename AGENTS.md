@@ -6,7 +6,7 @@ returned as cited evidence. Pure policy, scoring, fusion, chunking, ACL, provena
 versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved in Lean (`spec/lean-toolchain`,
 currently `v4.37.0`, under `spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared
 per P23 with the sole HTTP server — bare-metal C23 `prospecta-serve` (`native/`) — and the legacy Python
-library (`prospecta/_core_ffi.py`), with a Rust TUI (`tui/`) over Postgres's durable event tables. The C23 host,
+library (`prospecta/_core_ffi.py`), with a thin Rust TUI (`tui/`) over the compiled service CLI. The C23 host,
 PostgreSQL/pgvector, external model providers, and legacy Python/TUI layers are outside the Lean proof boundary.
 
 `README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
@@ -23,7 +23,7 @@ Logo: docs/assets/prospecta-logo.png
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
 | `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |
-| `tui/` | Rust + Ratatui observability TUI (`cargo test --manifest-path tui/Cargo.toml`) |
+| `tui/` | Rust + Ratatui presentation only; no SQL or duplicate core logic (`cargo test --manifest-path tui/Cargo.toml`) |
 | `deploy/` | Regenerate the compatibility recipe with `cp Dockerfile deploy/Dockerfile.bare`. |
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_cli.sh`, `build_common_words.sh` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |

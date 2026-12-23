@@ -74,4 +74,30 @@ post expand '{"bank":"trial","prompt":"Which lantern?","gate":false,"excluded_so
     jq -e '.outcome=="incomplete" and .items==[] and .block=="" and .skipped==false'
 post expand '{"bank":"trial","prompt":""}' | jq -e '.outcome=="skipped" and .skipped_reason=="empty_prompt"'
 echo 'consumer contract: authentication, replay, scoped retrieval, citations and expansion passed'
+if [[ -n ${PROSPECTA_TEST_TUI:-} && -z $client ]]; then
+    # The terminal and its CLI have no PostgreSQL connection settings.
+    tui() {
+        env -i PATH="$PATH" PROSPECTA_CLI="$PWD/native/build/prospecta-cli" \
+            PROSPECTA_SERVICE_URL="$base" PROSPECTA_SERVICE_TOKEN="${token:-fixture}" "$PROSPECTA_TEST_TUI" "$@"
+    }
+    tui --smoke | grep -q '^trial task_domain$'
+    if token=wrong tui --smoke >"$work/denied" 2>&1; then exit 1; fi
+    tui --dump-accounting trial | jq -e '.accounting.notes_tracked==0'
+    post banks '{"bank_id":"terminal","embedding_dim":3}' >/dev/null
+    post banks '{"bank_id":"blocked","embedding_dim":3,"profile":"staging"}' >/dev/null
+    if tui --dump-search blocked:lantern >"$work/denied" 2>&1; then exit 1; fi
+    grep -q staging "$work/denied"
+    tui --dump-retain 'terminal:@unreadable.md' | grep -q 'ok=true'
+    [[ $(psql -XAt -d "$url" -c "SELECT original_text FROM documents WHERE bank_id='terminal'") == '@unreadable.md' ]]
+    tui --dump-retain 'terminal:Copper lantern' >/dev/null
+    tui --dump-search terminal:lantern > "$work/hits"
+    grep -q 'Copper lantern' "$work/hits"
+    post lookup '{"bank":"terminal","questions":["lantern"]}' | jq -r '.results[0].results[].source' > "$work/sources"
+    awk '/^score=/ {sub(/^score=[^ ]+ source=/, ""); print}' "$work/hits" | diff -u "$work/sources" -
+    psql -X -v ON_ERROR_STOP=1 -d "$url" -c "UPDATE documents SET standing='retracted' WHERE bank_id='terminal' AND original_text='Copper lantern'"
+    tui --dump-search terminal:lantern > "$work/hits"
+    if grep -q 'Copper lantern' "$work/hits"; then exit 1; fi
+    tui --dump-search 'terminal:...' | grep -q 'skipped'
+    echo 'TUI: service-only catalog, accounting, literal retain, order, denial and withdrawal passed'
+fi
 if [[ -z $client ]]; then source tests/fixtures/public-contract.sh; fi

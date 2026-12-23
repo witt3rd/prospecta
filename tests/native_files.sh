@@ -187,28 +187,6 @@ run dream --local --json --no-include-harmful --include-superseded --as-of-date 
 [[ $(sql 'SELECT count(*) FROM recall_feedback') == 7 ]]
 printf '@literal\n--help\n' | with_embed retain --local --stdin --source literal --json | jq -e '.status=="created"'
 [[ $(sql "SELECT original_text FROM documents WHERE source='literal'") == $'@literal\n--help' ]]
-if [[ -n ${PROSPECTA_TEST_TUI:-} ]]; then
-    env -i PATH="$PATH" PROSPECTA_CLI="$cli" DATABASE_URL=unused PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
-        PROSPECTA_EMBED_MODEL=fixture "$PROSPECTA_TEST_TUI" --database-url "$url" --dump-retain 'trial:@unreadable.md' > "$work/tui"
-    grep -q 'ok=true' "$work/tui"
-    tui_search() {
-        env -i PATH="$PATH" PROSPECTA_CLI="$cli" DATABASE_URL=unused \
-          PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
-          "$PROSPECTA_TEST_TUI" --database-url "$url" --dump-search "$1"
-    }
-    tui_search trial:lantern > "$work/hits"
-    grep -q 'Copper lantern' "$work/hits"
-    with_embed search --local lantern --json | jq -r '.results[0].results[].source' > "$work/sources"
-    awk '/^score=/ {sub(/^score=[^ ]+ source=/, ""); print}' "$work/hits" | diff -u "$work/sources" -
-    sql "UPDATE documents SET standing='retracted' WHERE bank_id='trial' AND source='lantern'"
-    tui_search trial:lantern > "$work/hits"
-    ! grep -q 'Copper lantern' "$work/hits" || exit 1
-    sql "UPDATE documents SET standing='active' WHERE bank_id='trial' AND source='lantern'"
-    tui_search 'trial:...' | grep -q 'skipped'
-    expect_exit 1 tui_search other:lantern
-    grep -q 'staging' "$work/out"
-    [[ $(sql "SELECT original_text FROM documents WHERE source='dump-retain-verifier'") == '@unreadable.md' ]]
-fi
 # Use only fresh databases inside this test's disposable container.
 for name in bootstrap restored rollback_target; do sql "CREATE DATABASE $name"; done
 admin() {

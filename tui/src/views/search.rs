@@ -41,7 +41,7 @@ impl SearchState {
         }
     }
 
-    fn clear_reply(&mut self) {
+    pub(crate) fn clear_reply(&mut self) {
         self.hits.clear();
         self.error = None;
         self.label = None;
