@@ -183,6 +183,30 @@ restriction is pending. For Prospecta-owned memory the missing result is recover
 an authorized origin's own prior account independently of current search eligibility.
 No new bulk endpoint, automatic deletion or SDK database adapter follows from this.
 
+## Automatic recall: host window not enforced
+
+**Cutover blocked at `af61369`.** Hermes `80303a5`, `prefetch_contract.py:_Run.recall`,
+requires the same relative window for every search. The host tells the agent
+“Only notes dated {date_from} to {date_to} were searched” (`contract/recall-contract-v1.md`).
+An isolated rehearsal used that method with a fixed `past_week` decision and clock,
+an injected SDK `expand` call, a compiled service, disposable PostgreSQL and loopback
+providers. It inspected the service reply before host formatting, not an agent turn.
+
+The host supplied February 1–8, 2025 inclusive. With an undated writer search,
+the ranker and cited block received only the February 4 control (2/2). With the
+same query and a writer-supplied January 2023 window, both received the January 12,
+2023 passage instead (2/2); the engine still reported `evidence`. All four calls
+passed prior-turn context to the writer, requested no second gate and kept the two
+excluded turn sources and the withdrawn control out of reranking. No legacy library
+or database driver was installed in the caller environment.
+
+`Engine/RecallMerge.lean:restrict` replaces both caller bounds if either writer
+bound is present. `child` and `Engine/Recall.lean:joined` consequently search and
+revalidate against the same wrong window. A complete result must respect the caller's
+bounds **before** candidate selection and provider disclosure. Filtering the final
+block in Python is too late. This failure does not establish that Animus uses this
+window or that any production data was disclosed.
+
 ## Remaining Hermes dependencies
 
 Paths below are relative to `hermes-prospecta`; methods are in `__init__.py` unless noted.
@@ -190,7 +214,7 @@ Paths below are relative to `hermes-prospecta`; methods are in `__init__.py` unl
 | Consumer locator | Required change or boundary |
 |---|---|
 | `_search_tool`, `_recall_tool`, `_cited_hit` | Use `search` and **`ask`**, respectively, not `recall` for the answer tool. Preserve date windows, depth and explicit sufficiency settings. Present actual citations and degraded outcomes. Remove `_trace` dependence; do not guess `reranked` from a score or manufacture a successful answer. |
-| `prefetch_contract.py:_Run.recall,text_of`, `_contract_deps` | Use `expand` under the existing host budget and single gate. Replace imported prompt constants and private model transports with host presentation or engine decisions. A writer-specified date range can replace the base range (`Engine/RecallMerge.lean:26–29`); test conflicting windows before promising a hard host window. Verify no-record and permitted disclosure independently; `record=False` is not a service guarantee. |
+| `prefetch_contract.py:_Run.recall,text_of`, `_contract_deps` | Use `expand` under the existing host budget and single gate. Replace imported prompt constants and private model transports with host presentation or engine decisions. The [host-window rehearsal](#automatic-recall-host-window-not-enforced) failed. Verify no-record and permitted disclosure independently; `record=False` is not a service guarantee. |
 | `_existing_note`, `_retain`, `sync_turn`, `_keep_exchange` | Replace hash prechecks and direct writes with guarded retain. Persist the original turn identity across uncertain delivery; generating a new timestamp on retry changes the source. Do not report an empty ID as success, ignore a metadata change or queue a second write on a conflict. Distinguish a queued turn from confirmed storage. |
 | `_read_turn_sources`, `_recover_last_answer`, `_echo_sources` | Hermes owns the last answer and session-to-source association. Recover the last two confirmed source IDs in order after restart and pass them as exclusions. Test same-prefix sessions and bank separation. No SDK method reconstructs this association. Check host session persistence before requesting an engine capability. |
 | `_start_shadow`, `_start_dual_write`, `_shadow_submit` | These are migration arrangements, not default SDK operations. For an explicitly required parallel run, prove origin correspondence, separate provider authorization, failure isolation and recovery after a lost receipt. Do not send material to a second destination by default. |

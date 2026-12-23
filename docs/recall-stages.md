@@ -232,6 +232,11 @@ Use `bank`, `allowed_projects`, `allowed_audience_keys`, `metadata_filter`, `exc
 ordering, not authorization. This command returns `searches`, `queries`, `items` and a numbered `block`;
 it never synthesizes an answer. `notes.lookup` retains its existing direct task-lookup semantics.
 
+**Date limitation:** if the writer supplies either date bound, its window replaces
+both caller bounds, including during revalidation. Do not rely on `/expand` for a
+mandatory caller date restriction. The [compiled counterexample](agent-consumers.md#automatic-recall-host-window-not-enforced)
+reached the ranker as well as the final block.
+
 Chat gating uses the opt-in `PROSPECTA_DECISION_URL`. Tasks bypass the gate. For query generation set
 `PROSPECTA_QUERY_WRITER_URL` (full chat-completions URL), `PROSPECTA_QUERY_WRITER_MODEL` and optionally
 `PROSPECTA_QUERY_WRITER_API_KEY`. Enabling these transports sends the prompt and, for chat, the previous
