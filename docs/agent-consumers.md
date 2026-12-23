@@ -82,11 +82,49 @@ Paths below are relative to Animus. `memory/` means `script/animus/animus/memory
 and `kind` in caller metadata (`FFI/Retain.lean:validateMeta`). It cannot carry the
 loader's `audience_key` or `also` history. Dropping an audience can turn restricted
 material into unlabelled material. Different sources with the same text conflict.
-The read exercise above did **not** establish a safe write path. Before commissioning
-new behavior, check whether the existing [host source contract](source-contract.md)
-can preserve the required audience, provenance and recovery semantics. Its view-backed
-references are not automatically a durable copy of the original experience. Do not
-assume a new bulk endpoint, silent destructive replacement or an SDK database adapter.
+The read exercise above did **not** establish a safe write path. The [host source
+contract](source-contract.md) is a current index, not an independent archive.
+
+### Two origins, one passage
+
+At `ef9893a`, the compiled service ran against disposable PostgreSQL 16 + pgvector
+with loopback embeddings and reranking. Two invented records A (red) and B (blue)
+held byte-identical testimony. This tested service operations, not a consumer switch.
+
+- **Ordinary notes:** both audience-bearing writes returned 400 without inserting a
+  row. In a separate unscoped control, A was accepted, B returned 409 `source_conflict`
+  and a guarded replacement of A left only the new text. Do not drop scope to make a
+  write succeed.
+- **Host view:** `/index` created two distinct anchors for the same passage. Red-only
+  and blue-only `/search` returned just their own record ID and revision, not a copy
+  of the original. An empty allow list returned nothing. Both records reached the
+  reranker for a joint reader but only one was returned; which one varied across
+  fresh banks. Joint `/expand` returned one source with no `collapsed_sources` in
+  the completed run. A ranked result is not an inventory of corroborating origins.
+- **Correction:** changing A from `r2` to `r1` made coverage stale. Before indexing,
+  red still saw `r2`. Afterwards `/expand` showed A's amendment to red and B's
+  original to blue; joint search returned both references. The missing writer was
+  reported as `writer_fallback`, so expansions were degraded, not clean successes.
+- **Removal:** after the host cleared A's text and set `deleted_at`, coverage showed
+  A as orphaned. Red search, expansion and the reranker still received the indexed
+  reference or passage **until `/index` confirmed removal**. Then red search was
+  empty, red expansion incomplete with no items, and blue retained B's original
+  passage and unchanged anchor. This was a host tombstone, not a recorded Prospecta
+  provenance withdrawal. No withdrawal ledger entry was created.
+- **Recovery:** the first restart check used a stale Docker port and failed to
+  connect. Repeating the exercise with the remapped port after restarting both
+  PostgreSQL and the service reproduced the post-removal results. One source binding
+  remained, its anchor had zero original bytes, and neither bank had document
+  revision history. B's identical text cannot establish A's prior attribution.
+
+`Engine/SourceSync.lean` replaces or removes derived anchors; `Lookup/Postgres.lean`
+checks indexed scope, not the live view. `Engine/Rerank.lean` and `Stages/Types.lean`
+allow near-copy suppression. These outcomes do not establish authority to choose a
+scope, nor do they test the separate versioned document store. A host relying on this
+index must retain the authoritative revisions and prevent stale disclosure while a
+restriction is pending. For Prospecta-owned memory the missing result is recovery of
+an authorized origin's own prior account independently of current search eligibility.
+No new bulk endpoint, automatic deletion or SDK database adapter follows from this.
 
 ## Remaining Hermes dependencies
 

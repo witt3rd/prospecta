@@ -70,6 +70,10 @@ the revision changes, `audience_key` (and `project`, `person`) are re-read from
 the view; a changed audience key retires the record's old items and re-derives
 them, and the new key takes effect for the next lookup after that reindex.
 Until then lookups use the old key (`/coverage` lists the record as `stale`).
+Likewise a host tombstone can be reported as `orphaned` while its indexed passage
+still reaches retrieval and providers. Coverage does not block disclosure. Do not
+rely on a host update alone for immediate revocation. Confirm removal or reindexing
+before resuming affected reads. See the [two-origin exercise](agent-consumers.md#two-origins-one-passage).
 
 The service refuses to start if a view is missing, lacks a column or is not readable.
 
