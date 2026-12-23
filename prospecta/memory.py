@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Callable
@@ -26,13 +25,10 @@ from prospecta.db.pool import ConnectionPool
 from prospecta.db.schema import check_schema_writable, resolve_schema, scoped_url
 from prospecta.db.queries import (
     INSERT_BANK,
-    RECALL_FEEDBACK_SIGNALS,
     SELECT_BANK,
     SELECT_BANK_STATS,
     ensure_kind_hnsw_indexes,
     ensure_kind_lexical_indexes,
-    recall_accounting_summary,
-    record_recall_feedback,
     validate_bank_id,
 )
 
@@ -305,48 +301,6 @@ class Memory:
                     raise ValueError(f"No such bank: {bank_id!r}")
             conn.commit()
 
-    def set_profile_config(
-        self,
-        config: dict,
-        bank_id: str | None = None,
-        *,
-        profile: str | None = None,
-    ) -> None:
-        """Validate and update a bank's `profile_config` (and optionally `profile`).
-
-        Reads the bank's current `profile` when `profile` is None so profile-level invariants
-        (e.g. `lived_experience` cannot enable `auto_retire`) are enforced against the effective
-        profile. Raises `ValueError` if the bank does not exist or validation fails.
-        """
-        bank_id = self._default_bank_id if bank_id is None else bank_id
-        validate_bank_id(bank_id)
-        if profile is not None:
-            validate_bank_profile(profile)
-        with self._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT profile FROM banks WHERE bank_id = %s",
-                    (bank_id,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    raise ValueError(f"No such bank: {bank_id!r}")
-                effective_profile = profile if profile is not None else row[0]
-                validated = validate_profile_config(config, profile=effective_profile)
-                if profile is not None:
-                    cur.execute(
-                        "UPDATE banks SET profile = %s, profile_config = %s::jsonb, "
-                        "updated_at = now() WHERE bank_id = %s",
-                        (profile, json.dumps(validated), bank_id),
-                    )
-                else:
-                    cur.execute(
-                        "UPDATE banks SET profile_config = %s::jsonb, "
-                        "updated_at = now() WHERE bank_id = %s",
-                        (json.dumps(validated), bank_id),
-                    )
-            conn.commit()
-
     def _create_hnsw_index(self, bank_id: str, embedding_dim: int) -> None:
         """Create the bank's partial HNSW index over its chunk items.
 
@@ -401,92 +355,6 @@ class Memory:
                 memory_items=row[2],
                 last_retain_at=row[3],
             )
-
-    def record_feedback(
-        self,
-        document_id: str,
-        signal: str,
-        *,
-        bank_id: str | None = None,
-        context: dict | None = None,
-    ) -> dict:
-        """Append one recall/verification feedback event and update `note_accounting`.
-
-        `signal` must be one of `RECALL_FEEDBACK_SIGNALS` (`considered`, `recalled`,
-        `used`, `harmful`, `verified`, `unverified`, `superseded`). `bank_id` defaults
-        to `default_bank_id`. Raises `ValueError` on invalid arguments or if the
-        document does not exist in the target bank.
-        """
-        target_bank_id = self._default_bank_id if bank_id is None else bank_id
-        validate_bank_id(target_bank_id)
-
-        if isinstance(document_id, uuid.UUID):
-            doc_uuid = str(document_id)
-        elif isinstance(document_id, str) and document_id.strip():
-            try:
-                doc_uuid = str(uuid.UUID(document_id.strip()))
-            except ValueError:
-                raise ValueError(f"invalid document_id: {document_id!r}") from None
-        else:
-            raise ValueError(f"invalid document_id: {document_id!r}")
-
-        if not isinstance(signal, str) or signal not in RECALL_FEEDBACK_SIGNALS:
-            raise ValueError(
-                f"invalid feedback signal {signal!r}; expected one of {RECALL_FEEDBACK_SIGNALS}"
-            )
-        if context is not None and not isinstance(context, dict):
-            raise ValueError("context must be a dict")
-
-        with self._pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT 1 FROM documents WHERE bank_id = %s AND id = %s::uuid",
-                    (target_bank_id, doc_uuid),
-                )
-                if cur.fetchone() is None:
-                    conn.rollback()
-                    raise ValueError(
-                        f"No such document {doc_uuid!r} in bank {target_bank_id!r}"
-                    )
-            accounting = record_recall_feedback(
-                conn,
-                bank_id=target_bank_id,
-                document_id=doc_uuid,
-                signal=signal,
-                context=context or {},
-            )
-            conn.commit()
-        return accounting
-
-    def recall_accounting(
-        self,
-        bank_id: str | None = None,
-        *,
-        review_limit: int = 50,
-        all_banks: bool = False,
-    ) -> dict:
-        """Return aggregate recall accounting totals and evidence-gated review candidates.
-
-        Defaults to `default_bank_id` unless `bank_id` is given or `all_banks=True`.
-        """
-        if isinstance(review_limit, bool) or not isinstance(review_limit, int) or not 1 <= review_limit <= 500:
-            raise ValueError("review_limit must be an integer 1..500")
-        if all_banks and bank_id is not None:
-            raise ValueError("cannot pass both bank_id and all_banks=True")
-
-        target_bank_id: str | None
-        if all_banks:
-            target_bank_id = None
-        else:
-            target_bank_id = self._default_bank_id if bank_id is None else bank_id
-            validate_bank_id(target_bank_id)
-
-        with self._pool.connection() as conn:
-            summary = recall_accounting_summary(
-                conn, bank_id=target_bank_id, review_limit=review_limit
-            )
-            conn.rollback()
-        return summary
 
     def close(self) -> None:
         self._pool.close()

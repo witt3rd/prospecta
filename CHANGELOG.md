@@ -6,6 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (legacy Python library):** removed `Memory.set_profile_config`,
+  `Memory.record_feedback`, `Memory.recall_accounting` and the separate Python
+  feedback SQL and report helpers. Use `POST /banks/profile`, `POST /feedback`
+  and `GET /accounting?bank=ID`. Supply the bank explicitly: an omitted accounting
+  selector requests all banks. Existing feedback and profile data are unchanged.
+
 - **Breaking (TUI):** use `PROSPECTA_SERVICE_URL` and the matching compiled CLI.
   No direct PostgreSQL mode, `.env` loading, `--database-url`, SQL ranking, raw document,
   event/thread or dashboard views and dumps. `--smoke` lists service banks;

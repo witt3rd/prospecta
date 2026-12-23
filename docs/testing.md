@@ -145,7 +145,12 @@ synthetic positive control. This is not a live apply or an authorization to perf
 faults into feedback continuations. It distinguishes a healthy zero from tracked notes without
 review candidates and rejects partial candidates or inconsistent totals. `tests/native_files.sh`
 uses PostgreSQL triggers in a disposable bank to suppress each insert separately and reject a
-deferred commit, checking both tables after each attempt. The signal proofs in `Dream/Feedback.lean`
+deferred commit, checking both tables after each attempt. It writes every migration 0022 signal
+through the compiled CLI. `tests/fixtures/search-contract.sh` checks review reasons across
+successive updates and the superseded default and opt-in for hybrid and date-only queries on
+PostgreSQL. These test the compiled engine, not the remaining legacy Python search SQL;
+`tests/test_stage1_superseded_filter.py` checks the latter's SQL shape and fake-cursor results.
+The signal proofs in `Dream/Feedback.lean`
 cover the deltas passed to SQL, not the full behavior of triggers, provider data or durable storage.
 
 `tests/RetainContract.lean` injects malformed lock, lookup, mutation, vector and commit receipts

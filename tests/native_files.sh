@@ -119,7 +119,8 @@ grep -q commit_unconfirmed "$work/out"
 sql 'DROP TRIGGER defer_event ON recall_feedback'
 for signal in considered recalled used verified unverified superseded harmful; do
     run feedback --local --document-id "$id" --signal "$signal" --context '{"reason":"fixture"}' --json |
-        jq -e --arg id "$id" --arg signal "$signal" '.status=="ok" and .outcome=="recorded" and .signal==$signal and .accounting.document_id==$id'
+        jq -e --arg id "$id" --arg signal "$signal" '.status=="ok" and .outcome=="recorded" and .signal==$signal and .accounting.document_id==$id and
+            .accounting.verification_status==(if (["considered","recalled","used"] | index($signal)) then "unverified" else $signal end)'
 done
 [[ $(sql "SELECT count(*) FROM recall_feedback WHERE context->>'reason'='fixture'") == 7 ]]
 run stats --local --json | jq -e '.counters.banks==2 and (.counters|length)==6 and (has("accounting")|not)'

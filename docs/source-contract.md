@@ -499,8 +499,9 @@ have no review candidates. `limit` (1..500, omitted or empty defaults to 50) app
 candidates. Always specify a valid nonempty `bank` for scoped accounting: an omitted or empty
 selector requests **all banks**. Invalid selectors or limits return 400; unknown banks return
 404. An unavailable or inconsistent report is not an empty success. In contrast, `/coverage`
-rejects a blank bank. The separate legacy Python APIs are `Memory.record_feedback` and
-`Memory.recall_accounting`; they are not the server's implementation.
+rejects a blank bank. The legacy Python feedback writer and accounting reader were removed.
+When migrating callers, pass the bank explicitly: the Python reader formerly defaulted to
+its own bank. Use `POST /feedback` with a stable `event_id` for retryable delivery.
 
 ### Offline dreaming (`POST /dream`)
 

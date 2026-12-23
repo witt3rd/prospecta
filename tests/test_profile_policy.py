@@ -4,7 +4,6 @@ Covers:
   - PROFILE_POLICY_DEFAULTS, PROFILE_CONFIG_KEYS, default_profile_config, effective_profile_config
   - validate_profile_config (allowed keys, types, lived_experience auto_retire=True guard)
   - Memory.create_bank validation of profile_config (without Postgres via mocked pool)
-  - Memory.set_profile_config validation, profile-invariant enforcement, and unknown bank error
 
 Uses unittest + invented examples only (also pytest-compatible).
 """
@@ -40,10 +39,6 @@ class _FakeCursor:
                 self._one = None
             else:
                 self._one = (key, b["embedding_dim"], None, None, None, None, None, b["profile"], b["profile_config"])
-        elif "select profile from banks where bank_id = %s" in s:
-            key = params[0]
-            b = self._banks.get(key)
-            self._one = (b["profile"],) if b is not None else None
         elif "insert into banks" in s:
             key = params["bank_id"]
             if key not in self._banks:
@@ -52,21 +47,6 @@ class _FakeCursor:
                     "profile": params["profile"],
                     "profile_config": json.loads(params["profile_config"]),
                 }
-                self.rowcount = 1
-            else:
-                self.rowcount = 0
-        elif "update banks set profile = %s, profile_config = %s::jsonb" in s:
-            profile, cfg_json, key = params
-            if key in self._banks:
-                self._banks[key]["profile"] = profile
-                self._banks[key]["profile_config"] = json.loads(cfg_json)
-                self.rowcount = 1
-            else:
-                self.rowcount = 0
-        elif "update banks set profile_config = %s::jsonb" in s:
-            cfg_json, key = params
-            if key in self._banks:
-                self._banks[key]["profile_config"] = json.loads(cfg_json)
                 self.rowcount = 1
             else:
                 self.rowcount = 0
@@ -223,35 +203,6 @@ class TestMemoryProfileConfigValidation(unittest.TestCase):
             )
         self.assertNotIn("bad-key", pool.banks)
         self.assertNotIn("diary-bad", pool.banks)
-
-    def test_set_profile_config_updates_and_validates(self):
-        mem, pool = _make_fake_memory({
-            "harbour-notes": {"embedding_dim": 32, "profile": "task_domain", "profile_config": {}},
-            "diary-bank": {"embedding_dim": 32, "profile": "lived_experience", "profile_config": {}},
-        })
-        mem.set_profile_config({"auto_retire": False, "window": 14}, bank_id="harbour-notes")
-        self.assertEqual(
-            pool.banks["harbour-notes"]["profile_config"],
-            {"auto_retire": False, "window": 14},
-        )
-        self.assertTrue(pool.last_conn is not None and pool.last_conn.committed)
-
-        # Stored profile is lived_experience -> auto_retire=True is rejected even without profile arg
-        with self.assertRaises(ValueError):
-            mem.set_profile_config({"auto_retire": True}, bank_id="diary-bank")
-
-        # Switching profile + setting config atomically
-        mem.set_profile_config(
-            {"promote_to": "harbour-notes"},
-            bank_id="harbour-notes",
-            profile="staging",
-        )
-        self.assertEqual(pool.banks["harbour-notes"]["profile"], "staging")
-        self.assertEqual(pool.banks["harbour-notes"]["profile_config"], {"promote_to": "harbour-notes"})
-
-        # Missing bank raises ValueError
-        with self.assertRaises(ValueError):
-            mem.set_profile_config({"window": 7}, bank_id="no-such-bank")
 
 
 if __name__ == "__main__":

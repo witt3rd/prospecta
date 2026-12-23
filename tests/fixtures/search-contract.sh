@@ -5,6 +5,32 @@ before_search=$(wc -l <"$work/routes")
 post ask '{"question":"orchid"}' 404 | jq -e '.outcome=="unknown_bank" and (has("answer")|not)' >/dev/null
 post search '{"query":"orchid"}' 404 | jq -e '.outcome=="unknown_bank" and (has("results")|not)' >/dev/null
 [[ $(wc -l <"$work/routes") == "$before_search" ]]
+# Feedback is a service operation. Check both hybrid and date-only retrieval
+# against actual stored statuses, not a second ledger in the test client.
+(
+    post banks '{"bank_id":"signals","embedding_dim":3}' >/dev/null
+    for source in active harmful superseded; do
+        key=$(post retain "{\"bank\":\"signals\",\"source\":\"$source\",\"content\":\"Harbour lamps $source\"}" | jq -er .document_id)
+        if [[ $source == active ]]; then active=$key; continue; fi
+        post feedback "{\"bank\":\"signals\",\"document_id\":\"$key\",\"signal\":\"$source\"}" >/dev/null
+    done
+    for include in false true; do
+        request='{"bank":"signals","questions":["harbour lamps","..."],"date_from":"2000-01-01"}'
+        if [[ $include == true ]]; then request=$(jq -c '.include_superseded=true' <<<"$request"); fi
+        post lookup "$request" |
+            jq -e --argjson include "$include" '
+                [.results[].mode]==["text","window"] and
+                all(.results[]; ([.results[].source]|sort)==
+                    (if $include then ["active","harmful","superseded"] else ["active","harmful"] end))' >/dev/null
+    done
+    # Cross the review threshold, then change status without erasing the counts.
+    for step in 'recalled:' 'recalled:' 'recalled:recalled_without_use' 'verified:' 'harmful:harmful_feedback' \
+                'unverified:harmful_feedback,recalled_without_use' 'used:harmful_feedback'; do
+        post feedback "{\"bank\":\"signals\",\"document_id\":\"$active\",\"signal\":\"${step%%:*}\"}" >/dev/null
+        get 'accounting?bank=signals' | jq -e --arg id "$active" --arg expected "${step#*:}" '
+            [.accounting.review_candidates[] | select(.document_id==$id) | .reasons[]]==($expected|split(","))' >/dev/null
+    done
+)
 post banks '{"bank_id":"questions","embedding_dim":3}' >/dev/null
 post retain '{"bank":"questions","source":"first","content":"Ivory orchid"}' >/dev/null
 post retain '{"bank":"questions","source":"second","content":"Azure glacier"}' >/dev/null

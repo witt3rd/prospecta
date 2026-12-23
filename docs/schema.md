@@ -100,7 +100,7 @@ keeps exactly what it stored (the library never rewrites a stored config); a ban
 anything but `create_bank` runs the same `hybrid_chunk` with its defaults, with no rerank stage.
 
 **Bank profiles and `profile_config` (`prospecta/bank_defaults.py`).** `effective_profile_config(profile, profile_config)`
-merges per-profile policy defaults with the stored `profile_config` (`Memory.set_profile_config`
+merges per-profile policy defaults with the stored `profile_config` (`POST /banks/profile`
 validates and updates them):
 - `task_domain`: `recall_allowed = true`, `auto_retire = true`
 - `lived_experience`: `recall_allowed = true`, `auto_retire = false` (`auto_retire` can never be enabled on `lived_experience`)
