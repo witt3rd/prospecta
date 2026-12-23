@@ -208,6 +208,29 @@ no items or block. The undated and narrower February 3–5 controls both kept Fe
 `tests/fixtures/search-contract.sh` checks effective bounds, ranking inputs and hits.
 This exercise covered the service reply, not a migrated host or a deployed server.
 
+### Automatic recall integrations
+
+[Animus `5697f6c`](https://github.com/witt3rd/animus-engine/commit/5697f6c62fa237de12e9c25e31c674523dd317a7)
+on `feat/sdk-explicit-search` removes the legacy Prospecta package from `script/animus`,
+not from the separate corpus loader. [Hermes `db26a33`](https://github.com/witt3rd/hermes-prospecta/commit/db26a339576a1aecd79018b1e4815841f2405136)
+on plugin `main` removes local expansion and ahead-of-turn evidence reuse. Every
+consulted turn requests fresh evidence. Hermes still uses legacy components for
+startup, its default decision transport, restart source lookup, answers and writes.
+Neither change was deployed. Require a service with `668b87a` or its equivalent;
+verify the target bank, provider settings, authorization and retention before switching.
+
+The edited Animus `recall_step` and Hermes `prefetch` ran against compiled `668b87a`,
+disposable PostgreSQL and loopback providers. The caller had the SDK but no legacy
+library or database driver. Hermes used a stand-in abstract base, an injected gate
+transport, fixed profile day and in-memory session context. Both passed the prior
+turn to the writer and disabled the service gate. After positive marker controls,
+all six observed rerank requests contained the eligible control and none contained
+the withdrawn, other-audience, excluded-turn or outside-window markers. A conflicting
+writer window yielded a clean scoped miss. Both hosts labelled writer fallback,
+abandoned slow calls and distinguished refusal from absence. The fixture ended with
+zero `recall_events` and `llm_calls`; that does not attest provider retention. This
+was not a live gateway restart, rollback or checkpoint exercise.
+
 ## Remaining Hermes dependencies
 
 Paths below are relative to `hermes-prospecta`; methods are in `__init__.py` unless noted.
