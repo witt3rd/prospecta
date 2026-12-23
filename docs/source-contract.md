@@ -389,6 +389,63 @@ body limit (the other routes keep 1 MiB), and it is stored whole, as chunks.
 `content` is its best-matching chunk. The task form already returned them (`kind` is the note's
 own kind, `record_id` null), and accepts `excluded_sources` as the questions form does.
 
+### Durable memory identity
+
+**Architectural decision, not current API behavior.** Use the existing versioned document
+store as the single authority for text entrusted to Prospecta, including authored notes.
+Keep `retain` as the capture operation, not as a second store. Do not redirect it to
+`/docs/put` today. This decision changes neither existing data nor the current P7
+cross-source conflict rule.
+
+The unit of history is **one independently identified account**, not a text hash,
+chunk, author or filename. Within a bank a stable source key names that account;
+its revisions identify particular states. Two independent observations need separate
+keys even when the bytes match. A correction to one advances only that account, with
+explicit authority. A quotation must remain traceable to its origin, revision and
+passage. A digest verifies bytes, not origin, authority or independent corroboration.
+A source label alone is not proof of authorship.
+
+| Responsibility | Disposition |
+|---|---|
+| Owned text and history | Reuse `documents` + `doc_heads` + `document_revisions` (0023), not another note log. `DocsStore.Write`, `Engine.Documents` and `FFI.DocWrite` keep a stable document ID, advance the head with conflict checks and save the predecessor delta. `FFI.DocRead` checks reconstruction. The versioned unique key is `(bank_id, source)`; distinct keys can share bytes. |
+| Capture and editing | Retain note-specific interpretation in Lean: keep the original bytes, note date, frontmatter/body offsets, tags, scope and guarded replay. Document edits can request a new revision even for equal text. Retire the unversioned note replacement and pruning path only when these obligations are met by one writer. No dual writes. |
+| Retrieval | Keep P20 chunks, lexical indexes, embeddings and 0028 jobs as replaceable projections. A failed index is not lost history. Ranking can show a passage once but must not erase its eligible origins or disclose restricted ones. Feedback is a judgment, not a change to the original testimony. |
+| External records and files | Where the host owns the originals, keep its authoritative history there. `source_refs` and `Engine.SourceSync` index the current view; a tombstone removes a projection, not a durable historical account. A file scan is not authority to rewrite a separately entrusted account. |
+| Session archives | Skeletal epochs and escape pointers are derived aids to recovering turns, not substitutes for original bytes. Do not transcribe them into a second authored history or presume the referenced wire data is stored here. |
+
+**Smallest missing capability:** bind an owned revision to its origin and effective
+access decision throughout capture, retrieval and historical recovery. Preserve the
+fact of correction or withdrawal without granting permission to reveal the old text.
+Check current authority and standing as well as the revision's restrictions; historical
+access must not be inferred from access to the latest head. An authorized history read
+and ordinary recall have different purposes. Neither a caller-supplied metadata field
+nor the ability to reconstruct bytes establishes permission.
+
+Why this is not a switch of endpoints (source inspection at `e9dcd05`):
+
+- `Engine.Documents.run`, `readSql`, `historySql` and `listSql` check bank and
+  document bindings, not the reader's right to each revision. Migration 0024 adds
+  standing and provenance to documents and items, not a historical decision per
+  revision. `FFI.DocRead.read` pairs revision metadata with **head** tags. A new
+  write can omit metadata; never treat that as consent to widen access.
+- `Engine.Notes` guards current-state equality before a stale mutation; document
+  CAS checks `expected_rev` first. Neither identifies who committed a lost reply.
+  `Engine.Documents.persistWith` indexes full text at offset zero rather than the
+  note body at its original offset. `FFI.Lookup.ranked` reports a null revision for
+  ordinary chunk hits. A stable document ID alone cannot cite an earlier head.
+- Existing note, file and versioned owners can share a source spelling. Never merge
+  them on that basis. Feedback is keyed by document, not revision (0022); a correction
+  must not inherit verification merely by keeping an ID. Preserve existing identities,
+  references and receipts. Do not invent history already lost to replacement.
+
+**Acceptance boundary:** repeat the [two-origin case](agent-consumers.md#two-origins-one-passage)
+with owned text. After correction, withdrawal and restart, an authorized reader can
+recover A's permitted earlier revision with its attribution, ordinary readers and
+providers receive no withdrawn evidence, and B survives independently. An uncertain
+retry must neither add a spurious revision nor overwrite a newer correction. Existing
+[document checks](testing.md) cover storage and index integrity, not this combined
+claim. No new schema, migration, client switch or grant is implied.
+
 ### Versioned Context Docs
 
 Use `POST /docs/get`, `/docs/put`, `/docs/list` and `/docs/history` with `bank` and

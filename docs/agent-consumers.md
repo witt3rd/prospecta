@@ -145,6 +145,9 @@ reproduce SQL inspection, model callbacks or a host session index. No indispensa
 new Hermes engine operation was established by inspection. The unresolved shared
 requirement is to store and recover independently attributable, audience-scoped
 observations without widening disclosure. The ordinary note writer alone is insufficient.
+The [durable memory identity decision](source-contract.md#durable-memory-identity)
+selects the existing revision store, not a client-side workaround or a switch to raw
+`/docs/*` calls.
 
 **Release boundary:** exercise Forge and Augur independently, including restart, an
 unavailable provider and one agent changing endpoints while the other continues.
