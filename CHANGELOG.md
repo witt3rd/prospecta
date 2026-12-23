@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Versioned documents: ordinary reads and metadata pages now withhold accounts with
+  recorded disputed or retracted standing, malformed provenance or a withdrawn link
+  on the document or any current chunk. Hidden heads cannot be overwritten or
+  reindexed through normal operations. Stored history remains intact.
+
 - **Breaking (legacy Python library):** removed `Memory.set_profile_config`,
   `Memory.record_feedback`, `Memory.recall_accounting` and the separate Python
   feedback SQL and report helpers. Use `POST /banks/profile`, `POST /feedback`

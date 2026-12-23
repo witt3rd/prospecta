@@ -50,6 +50,10 @@ if [[ $route == /checked/* ]]; then
     fi
     route=/$role
 fi
+if [[ $route == /answer && $payload == *RestrictedMarker* ]]; then
+    echo unexpected-evidence >>"${FIXTURE_ROUTES:?}"
+    exit 1
+fi
 case $route in
     /mixed/v1/embeddings)
         if [[ $payload == *glacier* ]]; then body='{"data":[]}'

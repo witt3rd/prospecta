@@ -452,7 +452,22 @@ Use `POST /docs/get`, `/docs/put`, `/docs/list` and `/docs/history` with `bank` 
 `source` (or `prefix` for listing). These replace the legacy Python `Memory.doc_*`
 methods. The compiled engine owns `doc_heads` and `document_revisions` (migration `0023`).
 
-- `POST /docs/get` (`{"bank"?, "source", "rev"?, "offset"?, "limit"?}`) performs an O(1) HEAD read
+**Recorded withdrawal.** Ordinary document reads require active standing and valid,
+unwithdrawn provenance on the current document and every current chunk. A disputed
+or retracted row, malformed link or bank-local withdrawn source hides the entire
+account, including earlier revisions. `get` and `history` return `not_found`, lists
+omit hidden heads before pagination, and index status returns 404. These results do
+not prove the account never existed. A put against a hidden head returns HTTP 403
+`withheld` rather than treating it as a new source. Sync and reindex cannot override
+this restriction; queued work skips hidden documents. No history is erased.
+
+The check applies at database statement snapshots, including the historical delta
+read and the indexing worker's pre-embedding and publication reads. It cannot recall
+a request already sent. This is not per-reader authorization, a privileged recovery
+path or a policy for independently restricting individual revisions. Ordinary search
+still checks each candidate chunk and its parent, not unrelated sibling passages.
+
+- `POST /docs/get` (`{"bank"?, "source", "rev"?, "offset"?, "limit"?}`) performs a HEAD read without replaying deltas
   (or SHA-256-verified reverse-delta reconstruction for `rev >= 1`) and optionally slices by
   1-indexed line `offset` (`>= 1`) and `limit` (`>= 1`), returning `content`, `total_lines`,
   `line_offset`, `lines_returned`, and `truncated`.
@@ -463,7 +478,7 @@ methods. The compiled engine owns `doc_heads` and `document_revisions` (migratio
 - On `docs.get` and `docs.put` the compiled engine also returns `outcome`. Keep checking the
   application result even on HTTP 200. Existing `status`, `reason`, `doc`, `result` and CAS
   fields retain their meanings. Request decoding errors can still return HTTP 400.
-  - `found` releases a verified document or slice. `not_found` means no matching head;
+  - `found` releases a verified document or slice. `not_found` means no visible matching head;
     `revision_not_found` means a requested revision above the head. `unknown_bank` and
     `invalid_source` are not document absence. A broken binding or damaged head can produce
     `corrupt`. An incomplete or invalid reconstruction within the recorded range returns

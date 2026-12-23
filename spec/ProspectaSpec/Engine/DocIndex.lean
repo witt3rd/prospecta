@@ -8,9 +8,10 @@ open LeanJson.Compat ChunkerRegistry
 -- A claim commits before the provider call. A dead process loses the lease;
 -- even a late live process must still own the unique ticket to publish.
 def claimSql := "WITH candidate AS (
- SELECT bank_id,source FROM doc_index_jobs
- WHERE ($1::text IS NULL OR bank_id=$1) AND provider_model=$2 AND available_at <= statement_timestamp()
- ORDER BY available_at,ticket LIMIT 1 FOR UPDATE SKIP LOCKED)
+ SELECT j.bank_id,j.source FROM doc_index_jobs j JOIN documents d ON d.id=j.document_id
+ WHERE ($1::text IS NULL OR j.bank_id=$1) AND j.provider_model=$2 AND j.available_at <= statement_timestamp()
+ AND " ++ Provenance.activeNoteSql ++ "
+ ORDER BY j.available_at,j.ticket LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
  UPDATE doc_index_jobs j SET ticket=gen_random_uuid(), available_at=clock_timestamp()+interval '5 minutes'
  FROM candidate c WHERE j.bank_id=c.bank_id AND j.source=c.source
  RETURNING j.bank_id,j.source,j.ticket::text,j.rev::text"
@@ -19,7 +20,7 @@ def snapshotSql := "SELECT d.id::text,h.head_rev,h.content_hash,d.original_text,
  b.embedding_dim,b.embedding_model_id,h.size_bytes
  FROM doc_heads h JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id AND d.source=h.source
  JOIN banks b ON b.bank_id=h.bank_id WHERE h.bank_id=$1 AND h.source=$2 AND d.versioned
- AND d.content_hash=h.content_hash"
+ AND d.content_hash=h.content_hash AND " ++ Provenance.activeNoteSql
 
 def ownedSql := " AND EXISTS (SELECT FROM doc_index_jobs j WHERE j.bank_id=h.bank_id AND j.source=h.source
  AND j.ticket=$3::uuid AND j.document_id=d.id AND j.rev=h.head_rev AND j.digest=h.content_hash
@@ -123,7 +124,7 @@ def status (bank source : String) : Program :=
   .sql ("SELECT h.head_rev," ++ Documents.checkedText ++ ",h.content_hash,h.size_bytes,
     (SELECT j.failures FROM doc_index_jobs j WHERE j.bank_id=h.bank_id AND j.source=h.source),
     (SELECT count(*) FROM memory_items m WHERE m.bank_id=h.bank_id AND m.document_id=h.document_id AND m.kind='chunk')"
-    ++ Documents.checkedHead) [bank,source] fun receipt => Id.run do
+    ++ Documents.visibleHead) [bank,source] fun receipt => Id.run do
       let some rows := selectRows receipt | return offline
       if rows.isEmpty then return .done (failure "missing head" 404)
       let #[#[some rev,body,some hash,some bytes,failures,some actual]] := rows | return offline

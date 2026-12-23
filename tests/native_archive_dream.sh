@@ -475,6 +475,61 @@ post docs/put '{"bank":"trial","source":"fixture.md","content":"Replacement"}' 5
 [[ $(sql "SELECT head_rev FROM doc_heads WHERE bank_id='trial' AND source='fixture.md'") == 3 ]]
 echo 'document outcomes: history gaps, invalid deltas and broken head bindings withheld'
 
+# A whole-document response must not restore a restricted passage via an
+# earlier revision, a page of metadata, or a replacement index.
+start "$current" PROSPECTA_BANK=visibility PROSPECTA_RERANK_URL="http://$endpoint/active-only" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_SYNTH_URL="http://$endpoint/answer" PROSPECTA_SYNTH_MODEL=fixture
+(
+    post banks '{"bank_id":"visibility","embedding_dim":3}' >/dev/null
+    for src in a b c d e f; do
+        for rev in 1 2; do
+            req=$(jq -cn --arg s "$src" --arg r "$rev" '{source:$s,content:("RestrictedMarker lantern "+$s+$r),metadata:{marker:"RestrictedMarker"},author:"RestrictedMarker"}')
+            post docs/put "$req" | jq -e --argjson r "$rev" '.result.rev==$r' >/dev/null
+        done
+    done
+    post docs/put '{"source":"z","content":"Copper lantern"}' >/dev/null
+    post docs/get '{"source":"a","rev":1}' | jq -e '.doc.content=="RestrictedMarker lantern a1"' >/dev/null
+    sql "UPDATE documents SET standing='retracted' WHERE bank_id='visibility' AND source='a';
+        UPDATE documents SET standing='disputed' WHERE bank_id='visibility' AND source='b';
+        UPDATE memory_items m SET standing='retracted' FROM documents d WHERE m.document_id=d.id AND d.bank_id='visibility' AND d.source='c';
+        UPDATE documents SET provenance_refs='[{\"source_key\":\"link\"}]' WHERE bank_id='visibility' AND source='d';
+        UPDATE memory_items m SET provenance_refs='[{\"source_key\":\"link\"}]' FROM documents d WHERE m.document_id=d.id AND d.bank_id='visibility' AND d.source='e';
+        UPDATE documents SET provenance_refs='[{}]' WHERE bank_id='visibility' AND source='f';
+        INSERT INTO retracted_sources(bank_id,source_key) VALUES ('trial','link')" >/dev/null
+    post docs/get '{"source":"d"}' | jq -e '.outcome=="found"' >/dev/null
+    sql "INSERT INTO retracted_sources(bank_id,source_key) VALUES ('visibility','link')" >/dev/null
+    fingerprint() {
+        sql "SELECT to_jsonb(t) FROM documents t WHERE bank_id='visibility';
+             SELECT to_jsonb(t) FROM document_revisions t WHERE bank_id='visibility';
+             SELECT to_jsonb(t) FROM doc_heads t WHERE bank_id='visibility';
+             SELECT to_jsonb(t) FROM memory_items t WHERE bank_id='visibility'" | sort | sha256sum
+    }
+    before=$(fingerprint)
+    calls=$(wc -l <"$work/routes")
+    for src in a b c d e f; do
+        req=$(jq -cn --arg s "$src" '{source:$s}')
+        for op in get history; do
+            post docs/$op "$req" | jq -e '.outcome=="not_found" and (has("doc") or has("history") or has("versions")|not)' >/dev/null
+        done
+        post docs/get "$(jq -c '.rev=1' <<<"$req")" | jq -e '.outcome=="not_found" and (has("doc")|not)' >/dev/null
+        post docs/index-status "$req" 404 | jq -e 'has("rev")|not' >/dev/null
+        post docs/put "$(jq -c '.content="replacement"|.expected_rev=2' <<<"$req")" 403 | jq -e '.outcome=="withheld"' >/dev/null
+    done
+    env -i ENGINE_FIXTURE_DB="$url" ENGINE_FIXTURE_EMBED_URL="http://$endpoint/v1" \
+        "$work/client" docs.reindex visibility '{"source":"c","expected_rev":2}' >"$work/refused"
+    [[ $(head -1 "$work/refused") == 503 ]]
+    [[ $(wc -l <"$work/routes") == "$calls" && $(fingerprint) == "$before" ]]
+    post docs/list '{"limit":1}' | jq -e '[.docs[].source]==["z"] and .has_more==false' >/dev/null
+    post docs/list '{"prefix":"a"}' | jq -e '.outcome=="empty" and .docs==[]' >/dev/null
+    post docs/get '{"source":"z"}' | jq -e '.doc.content=="Copper lantern"' >/dev/null
+    post docs/history '{"source":"z"}' | jq -e '[.history[].rev]==[1]' >/dev/null
+    post search '{"query":"lantern","include_superseded":true}' | jq -e '[.results[].results[].source]==["z"]' >/dev/null
+    post expand '{"prompt":"lantern","gate":false}' | jq -e '[.items[].source]==["z"]' >/dev/null
+    post ask '{"question":"lantern","sufficiency":false}' | jq -e '[.citations[].source]==["z"]' >/dev/null
+    if grep -Fxq unexpected-evidence "$work/routes"; then exit 1; fi
+    echo 'document visibility: head, revision, pages, status, write refusal, evidence and intact history passed'
+)
+
 # A keyed provider must not even reach the cleartext fixture.
 start "$current" PROSPECTA_SYNTH_URL="http://$endpoint/checked/answer" PROSPECTA_SYNTH_MODEL=label-answer PROSPECTA_SYNTH_API_KEY=key-answer
 post banks '{"bank_id":"routing","embedding_dim":3}' >/dev/null

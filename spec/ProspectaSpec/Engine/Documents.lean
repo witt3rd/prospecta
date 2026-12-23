@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Notes
+public import ProspectaSpec.Provenance.Types
 public import ProspectaSpec.Engine.Configuration
 public import VbmLlm.OpenAI.Request
 public import ProspectaSpec.FFI.DocRequest
@@ -32,7 +33,7 @@ structure Context extends Request where
 
 inductive Failure where
   | storage | connection | bank (detail : String) | source | missing | revision
-  | corrupt | reconstruction | writeIntegrity | indexing | unconfirmed | incomplete
+  | corrupt | reconstruction | writeIntegrity | indexing | unconfirmed | incomplete | withheld
 
 def Failure.fields : Failure → String × String × Cell × Nat
   | .storage => ("unavailable", "provider", none, 200)
@@ -40,6 +41,7 @@ def Failure.fields : Failure → String × String × Cell × Nat
   | .bank detail => ("unknown_bank", "scope", detail, 200)
   | .source => ("invalid_source", "malformed", "source must be a non-empty string", 200)
   | .missing => ("not_found", "scope", "document not found", 200)
+  | .withheld => ("withheld", "scope", none, 403)
   | .revision => ("revision_not_found", "scope", "revision not found", 200)
   | .corrupt => ("corrupt", "provider", "integrity check failed", 200)
   | .reconstruction => ("reconstruction_failed", "provider", "integrity check failed", 200)
@@ -58,6 +60,12 @@ def count (c : Context) (key : String) := (nat? (get c.fields key)).getD 0
 
 def stamp (column : String) := "to_char(" ++ column ++ r#" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')"#
 
+/-- An exact read can release any passage, including prior text. Require the
+    current document and all its chunks to be active. Filter *before* paging;
+    leave the separate binding checks intact for damaged heads. -/
+def eligibleHead := " EXISTS (SELECT FROM documents d WHERE d.id=h.document_id AND " ++
+  Provenance.activeNoteSql ++ ")"
+
 /-- 0023: positive revisions, unique per (bank,source,rev). A count equal to
     head_rev with no revision above it implies a full sequence. The aggregate
     and page share one statement snapshot. NULL document_id signals a failed
@@ -72,11 +80,11 @@ def historySql := "SELECT h.bank_id,h.source,p.rev,
     FROM document_revisions r WHERE r.bank_id=h.bank_id AND r.source=h.source) audit
   LEFT JOIN LATERAL (SELECT rev,content_sha256,size_bytes,author,message,metadata,created_at
     FROM document_revisions WHERE bank_id=$1 AND source=$2 ORDER BY rev DESC LIMIT $3::int OFFSET $4::bigint) p ON true
-  WHERE h.bank_id=$1 AND h.source=$2 ORDER BY p.rev DESC"
+  WHERE h.bank_id=$1 AND h.source=$2 AND" ++ eligibleHead ++ " ORDER BY p.rev DESC"
 
 def listSql := "SELECT h.bank_id,h.source,d.id::text,h.head_rev,h.content_hash,h.size_bytes,h.metadata::text,
     array_to_json(h.tags)::text," ++ stamp "h.created_at" ++ "," ++ stamp "h.updated_at" ++ "
-  FROM (SELECT * FROM doc_heads WHERE bank_id=$1 AND starts_with(source,$2)
+  FROM (SELECT * FROM doc_heads h WHERE bank_id=$1 AND starts_with(source,$2) AND" ++ eligibleHead ++ "
     ORDER BY source ASC LIMIT $3::int OFFSET $4::bigint) h
   LEFT JOIN documents d ON d.id=h.document_id AND d.bank_id=h.bank_id AND d.source=h.source
     AND d.versioned AND d.content_hash=h.content_hash ORDER BY h.source ASC"
@@ -86,14 +94,17 @@ def listSql := "SELECT h.bank_id,h.source,d.id::text,h.head_rev,h.content_hash,h
     produce a row with no text, never a clean miss or another bank's text. -/
 def checkedHead := " FROM doc_heads h JOIN documents d ON d.id=h.document_id WHERE h.bank_id=$1 AND h.source=$2"
 
+def visibleHead := checkedHead ++ " AND " ++ Provenance.activeNoteSql
+
 def checkedText := "CASE WHEN d.bank_id=h.bank_id AND d.source=h.source AND d.versioned
     AND d.content_hash=h.content_hash AND octet_length(d.original_text)=h.size_bytes THEN d.original_text END"
 
 def readSql := "SELECT h.document_id::text, h.head_rev, h.content_hash, h.size_bytes, COALESCE(h.metadata::text, '{}'), COALESCE(array_to_json(h.tags)::text, '[]'), " ++
-  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", " ++ checkedText ++ ", d.versioned" ++ checkedHead
+  stamp "h.created_at" ++ ", " ++ stamp "h.updated_at" ++ ", " ++ checkedText ++ ", d.versioned" ++ visibleHead
 
 def revisions := "SELECT rev, content_sha256, size_bytes, reverse_delta, COALESCE(metadata::text, '{}'), " ++ stamp "created_at" ++
-  " FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int AND rev < $4::int AND document_id=$5::uuid ORDER BY rev DESC"
+  " FROM document_revisions WHERE bank_id=$1 AND source=$2 AND rev >= $3::int AND rev < $4::int AND document_id=$5::uuid
+    AND EXISTS (SELECT 1" ++ visibleHead ++ " AND h.document_id=$5::uuid AND h.head_rev=$4::int) ORDER BY rev DESC"
 
 def strings (r : Row) := r.map (·.getD "")
 
@@ -280,6 +291,29 @@ def choose (c : Context) (width actual : Nat) (id hash text : String) : Program 
     let tagArray := match tags with | .arr xs => pgArray (xs.filterMap str?) | _ => "{}"
     persist ⟨c, content, if isNull md then "{}" else jsonText md, tagArray, width, actual, p, delta⟩ id
 
+def lockedHead (c : Context) (width : Nat) (result : Option Result) : Program :=
+  let failed := abort (unavailable c)
+  match selectRows result with
+  | some #[] => choose c width 0 "" "" ""
+  | some #[#[none, _, _, _]] => abort (unavailable c .withheld)
+  | some #[#[_, _, _, none]] => abort (unavailable c .writeIntegrity)
+  | some #[#[some id, some rev, some hash, some text]] =>
+    match rev.toNat? with
+    | some n => if n > 0 then choose c width n id hash text else failed
+    | none => failed
+  | _ => failed
+
+/-- MISSION.md: “Keep corrections and retractions in the record.” Given the
+    locked query's one-row hidden-head sentinel, the next effect is rollback,
+    not creation, re-embedding or replacement. SQL correspondence is tested
+    separately; this theorem assumes a truthful receipt. -/
+theorem hidden_head_rolls_back (c : Context) (width : Nat) (rev hash text : Cell)
+    (receipt : Option Result) (hidden : selectRows receipt = some #[#[none,rev,hash,text]]) :
+    lockedHead c width receipt = abort (unavailable c .withheld) := by
+  unfold lockedHead
+  rw [hidden]
+  rfl
+
 def put (c : Context) (width : Nat) : Program :=
   let key : List Cell := [c.bank, c.source]
   let failed := abort (unavailable c)
@@ -287,15 +321,9 @@ def put (c : Context) (width : Nat) : Program :=
     if !begun.any (·.tag == "BEGIN") then failed else
     .sql "SELECT pg_advisory_xact_lock(hashtextextended('doc_put:' || $1::text || ':' || $2::text, 0))" key fun lock =>
       if lock.isNone then failed else
-      .sql ("SELECT h.document_id::text, h.head_rev, h.content_hash, " ++ checkedText ++ checkedHead ++ " FOR UPDATE OF h,d") key fun result =>
-        match selectRows result with
-        | some #[] => choose c width 0 "" "" ""
-        | some #[#[_, _, _, none]] => abort (unavailable c .writeIntegrity)
-        | some #[#[some id, some rev, some hash, some text]] =>
-          match rev.toNat? with
-          | some n => if n > 0 then choose c width n id hash text else failed
-          | none => failed
-        | _ => failed
+      -- A hidden head is not absent: do not create over it or clear restricted chunks.
+      .sql ("SELECT CASE WHEN " ++ Provenance.activeNoteSql ++ " THEN h.document_id::text END,
+        h.head_rev, h.content_hash, " ++ checkedText ++ checkedHead ++ " FOR UPDATE OF h,d") key (lockedHead c width)
 
 def withSettings (service : Option Configuration.DocumentSettings) (fileSync : Bool)
     (next : Configuration.DocumentSettings → Program) : Program :=
@@ -346,9 +374,11 @@ def sync (req : Request) (preview : Bool) : Program :=
     | none => match req.fields with
       | .obj fields => run {req with fields := .obj (("expected_rev",num rev) :: fields)} none true
       | _ => .done (failure "invalid sync document" 400)
-  query ("SELECT h.head_rev,h.content_hash," ++ checkedText ++ ",h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ checkedHead)
+  query ("SELECT CASE WHEN " ++ Provenance.activeNoteSql ++ " THEN h.head_rev END,h.content_hash," ++
+    checkedText ++ ",h.metadata=$3::jsonb AND to_jsonb(h.tags)=$4::jsonb" ++ checkedHead)
     [req.bank,req.source,md,tags] "cannot read document head" fun r => match r.rows with
     | #[] => decide 0 false
+    | #[#[none,_,_,_]] => .done (failure "document withheld" 403)
     | #[#[some rev,some hash,some old,some equal]] => match rev.toNat? with
       | some n => if FFI.DocWrite.hashText old != hash then .done (failure "head integrity check failed")
         else decide n (hash == digest && equal == "t")
