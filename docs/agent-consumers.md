@@ -66,6 +66,45 @@ The service reported `writer_fallback`. These were deterministic fixtures, not t
 of the pinned packages, either running host, real provider quality or production data.
 Repeat this check at the actual host boundary, including outgoing provider inputs.
 
+### Explicit search rehearsal
+
+At Prospecta `bdac2dc`, the installed SDK wheel served both hosts' explicit search
+calls against a disposable compiled service and PostgreSQL 16. The consumer process
+had no database URL, driver or legacy `prospecta` package. Only the fixture operator
+seeded scope and standing in SQL. The rehearsal used the source revisions above,
+with isolated host logging, paths and Hermes base class. Request and result mapping
+changed **in memory**, not in the consumer repositories. This exercised the functions
+below, not gateway startup, the full Animus CLI or a deployed migration.
+
+- **Animus:** `search_hits` used `allowed_audience_keys` and returned the expected
+  Unicode passage, source, date, relevance and snippet. Empty scope returned nothing;
+  unlabelled-only excluded the group passage from ranking; adding its key admitted it.
+  The existing bounded call returned unavailable after 0.5 s for a 0.1 s budget
+  plus 0.4 s grace against a two-second delay. That is a caller wait bound, not
+  server cancellation. The list-only adapter refused degraded replies rather than
+  presenting them as clean misses. A richer UI can expose partial evidence explicitly.
+- **Hermes:** `ProspectaProvider.handle_tool_call` → `_search_tool` → `_cited_hit`
+  used `Client.search` with shadowing off, preserving result order, document ID,
+  source, date, Unicode text, match, snippet and score. Deep search, a single-day
+  window, empty, skipped, invalid depth and a socket timeout were exercised. Replace
+  the private-trace `reranked` flag with the engine's outcome, degradation and reason.
+  Reranker failure returned `partial` with `reranker_failed`, not a healthy result.
+- **Both:** a staging bank produced refusal. Neither the retracted document nor the
+  provenance-withdrawn passage appeared in returned hits or the loopback rerank
+  inputs. A separate control detected both markers before withdrawal. This checks
+  recorded restrictions, not the caller's authority to select an audience.
+
+**Related-note counterexample:** Animus `memory/notes.py:227` discarded a valid note
+because the returned evidence unit was `kind="chunk"`. Passing `kind="note"` and
+`allowed_audience_keys=[""]` to `search` **instead of** filtering the response fixed
+that case. The real candidate builder returned the one expected file, not a duplicate
+verdict. The other category and both withdrawn markers stayed out of the ranker.
+This requires an accurate `kind` in **item metadata** (`Lookup/Postgres.lean:scope`;
+Animus `loader/view.py:item_metadata`). It is not a fallback for unclassified rows,
+a reason to relabel chunks or evidence that the deployed corpus is fully labelled.
+Filtering before ranking also deliberately changes which candidates compete for slots.
+No new SDK or engine operation was needed for these cases.
+
 ## Animus dependencies
 
 Paths below are relative to Animus. `memory/` means `script/animus/animus/memory/`;
@@ -74,7 +113,7 @@ Paths below are relative to Animus. `memory/` means `script/animus/animus/memory
 | Consumer locator | Required change or boundary |
 |---|---|
 | `memory/prospecta_backend.py:148–180,306–376,410–435` | Animus derives the permitted audience. Pass **`allowed_audience_keys=keys`** to search and expand, not `metadata_filter={"_allow":...}` (search returned 400). `[]` permits nothing; `[""]` includes unlabelled records; omission is unrestricted. A failed scope lookup must not become omission. Map `content` and `relevance_score` to host display fields. Keep the host's bounded failure path. |
-| `memory/recall.py:58–60`, `memory/notes.py:215–231` | Expansion does not promise arbitrary legacy metadata. Explicit ordinary search returns `kind="chunk"`, not the host's `"note"` category (`FFI/Lookup.lean:ranked`). Do not silently lose all related-note suggestions or relabel every chunk. Verify an engine-side `kind` filter against actual note metadata, or revise the host feature. Similarity never authorizes merging. |
+| `memory/recall.py:58–60`, `memory/notes.py:215–231` | Expansion does not promise arbitrary legacy metadata. Explicit ordinary search returns `kind="chunk"`, not the host's `"note"` category (`FFI/Lookup.lean:ranked`). Do not silently lose all related-note suggestions or relabel every chunk. Request `kind="note"` before ranking as in the [explicit search rehearsal](#explicit-search-rehearsal); verify the target corpus carries that metadata. Similarity never authorizes merging. |
 | `loader/bank.py:ensure_bank`, `guards.py:LatencyProbe`, `chunking.py`, `load.py:_write` | Remove client migrations, index management, private chunker imports, embedding and SQL inserts. Operators verify the existing bank before any switch. Animus retains its spend, disk and stop controls. A service round trip is not a Stage 1 latency measurement; recalibrate or retain the existing operational guard until replaced. |
 | `script/memory/memory_daemon.py:delta_pass`, `corpus/run-delta.sh`, `loader/cli.py:438–512`, `load.py:Known,_groups,_merge`, `view.py:113–146`, `supersede.py:plan_rows` | Animus owns extraction, revisions, independent origin facts and the cursor. Confirm every intended key and authorized change before advancing. Rehearse interruption, lost acknowledgement, changed sources, shared text across audiences and rollback. Do not copy hash-only merging, direct deletion or inferred retirement into the SDK. |
 
