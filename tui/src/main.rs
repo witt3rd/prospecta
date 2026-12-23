@@ -60,7 +60,7 @@ struct Cli {
     #[arg(long, value_name = "BANK")]
     dump_dashboard: Option<String>,
 
-    /// Dump search hits for a "BANK:QUERY" pair across both lexical channels
+    /// Dump search hits for a "BANK:QUERY" pair through the compiled engine
     /// and exit. Example: --dump-search "default:bilateral synthesis".
     #[arg(long, value_name = "BANK:QUERY")]
     dump_search: Option<String>,
@@ -322,22 +322,14 @@ async fn main() -> Result<()> {
         let (bank, query) = spec
             .split_once(':')
             .ok_or_else(|| color_eyre::eyre::eyre!("--dump-search expects BANK:QUERY"))?;
-        let hits = prospecta_tui::db::search::search(&pool, bank, query, 50)
+        let reply = prospecta_tui::shell::search(bank, query, &cli.database_url)
             .await
             .wrap_err("running search")?;
-        println!(
-            "prospecta-tui dump_search: bank={} query={:?} hits={}",
-            bank,
-            query,
-            hits.len()
-        );
-        for h in &hits {
+        println!("bank={bank} {}", reply.label());
+        for hit in &reply.results[0].results {
             println!(
-                "  [{:<8}] rank={:.3}  {}  ({})",
-                h.channel_label(),
-                h.best_rank(),
-                truncate_dump(&h.content, 60),
-                h.source.as_deref().unwrap_or("—")
+                "score={} source={}\n{}",
+                hit.relevance_score, hit.source, hit.content
             );
         }
         return Ok(());
@@ -381,17 +373,6 @@ async fn main() -> Result<()> {
     // Always restore the terminal on the way out, even on error.
     let _ = restore_terminal();
     result
-}
-
-/// Flatten + tail a string for one-line --dump-search output.
-fn truncate_dump(s: &str, max: usize) -> String {
-    let flat: String = s.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
-    if flat.chars().count() <= max {
-        flat
-    } else {
-        let head: String = flat.chars().take(max.saturating_sub(1)).collect();
-        format!("{head}…")
-    }
 }
 
 async fn run_tui(pool: sqlx::PgPool, redacted_url: String, database_url: String) -> Result<()> {

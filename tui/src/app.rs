@@ -343,61 +343,23 @@ impl App {
         self.last_dashboard_refresh = Instant::now();
     }
 
-    /// Bind the search tab to a bank if it has none yet — falls through to the
-    /// bank selected on the banks tab. Mirrors how dashboard auto-binds.
     fn bind_search_bank(&mut self) {
-        if self.search_state.bank_id.is_none() {
-            let bank_id = self
-                .manage_state
-                .table
-                .selected()
-                .and_then(|i| self.banks.get(i))
-                .map(|b| b.bank.bank_id.clone());
-            self.search_state.bank_id = bank_id;
-        }
+        let bank = self
+            .manage_state
+            .table
+            .selected()
+            .and_then(|i| self.banks.get(i));
+        self.search_state.bind(bank.map(|b| b.bank.bank_id.clone()));
     }
 
-    const SEARCH_LIMIT: i64 = 100;
-
-    /// Run the current query against both lexical channels for the bound bank.
     async fn run_search(&mut self) {
-        self.bind_search_bank();
         let Some(bank_id) = self.search_state.bank_id.clone() else {
             self.search_state.error = Some("no bank to search — pick one on the banks tab".into());
             return;
         };
-        if self.search_state.query.trim().is_empty() {
-            self.search_state.hits.clear();
-            self.search_state.searched = false;
-            self.search_state.table.select(None);
-            self.status = "empty query".into();
-            return;
-        }
-        match db::search::search(
-            &self.pool,
-            &bank_id,
-            &self.search_state.query,
-            Self::SEARCH_LIMIT,
-        )
-        .await
-        {
-            Ok(hits) => {
-                self.search_state.searched = true;
-                self.search_state.error = None;
-                if hits.is_empty() {
-                    self.search_state.table.select(None);
-                } else {
-                    self.search_state.table.select(Some(0));
-                }
-                self.status = format!("{} hits for \"{}\"", hits.len(), self.search_state.query);
-                self.search_state.hits = hits;
-            }
-            Err(e) => {
-                self.search_state.error = Some(format!("{e}"));
-                self.search_state.hits.clear();
-                self.search_state.table.select(None);
-            }
-        }
+        let reply =
+            crate::shell::search(&bank_id, &self.search_state.query, &self.database_url).await;
+        self.search_state.display(reply);
     }
 
     /// Open the retain modal, binding it to the search tab's (or banks tab's)
@@ -1120,6 +1082,9 @@ litellm: could not pre-load bedrock-runtime response stream shape";
             stderr_tail("Batches: 50%\n", Some(3)),
             "prospecta-cli retain exited with code 3"
         );
-        assert_eq!(stderr_tail("", None), "prospecta-cli retain failed (no output)");
+        assert_eq!(
+            stderr_tail("", None),
+            "prospecta-cli retain failed (no output)"
+        );
     }
 }

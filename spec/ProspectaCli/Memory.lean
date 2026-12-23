@@ -115,8 +115,14 @@ def run (invoke : Invoke) (bank cmd : String) (args : List String) (connected : 
     | "dream" => pure .dream
     | _ => IO.eprintln "unknown memory command"; return 2
   try
-    let body ← if cmd == "retain" then retain bank fields else
-      pure (if cmd == "search" then search bank fields else dream bank fields)
+    let body ← if cmd == "retain" then retain bank fields else if cmd == "search" then do
+      if args.contains "--stdin" then
+        if fields.any (·.1 == "input") then pure (.error "supply either QUERY or --stdin")
+        else
+          let query ← (← IO.getStdin).readToEnd
+          pure (search bank (("input",.str query) :: fields.filter (·.1 != "stdin")))
+      else pure (search bank fields)
+    else pure (dream bank fields)
     match body with
     | .error msg => IO.eprintln msg; return 4
     | .ok payload =>

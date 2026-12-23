@@ -20,7 +20,7 @@ def usage (cmd : String) : String :=
     | "create-bank" => "--id ID --embedding-dim N [--embedding-model-id ID] [--mission TEXT] [--retain-mission TEXT] [--profile NAME] [--profile-config JSON]"
     | "set-profile" => "[--profile NAME] [--profile-config JSON]"
     | "retain" => "(CONTENT|@FILE|--stdin) [--source ID] [--path FILE] [--tags a,b] [--create]"
-    | "search" => "QUERY [--limit N] [--depth standard|deep] [--include-superseded]"
+    | "search" => "(QUERY|--stdin) [--limit N] [--depth standard|deep] [--include-superseded]"
     | "dream" => "[--apply] [--target-bank ID] [--as-of-date DATE] [--limit N] [--promote-used-min N] [--cosine-threshold N] [--jaccard-threshold N] [--include-superseded] [--no-include-harmful]"
     | "feedback" => "--document-id UUID --signal SIGNAL [--context JSON]"
     | _ => "[--bank-only] [--accounting]"
@@ -39,7 +39,7 @@ def options (cmd : String) (args : List String) : Except String (List (String ×
   let flags := if cmd == "migrate-bank" then ["confirm-backup","verify-only","json"] else ["local","json"] ++ match cmd with
     | "stats" => ["bank-only","accounting"]
     | "retain" => ["create","stdin"]
-    | "search" => ["include-superseded"]
+    | "search" => ["include-superseded","stdin"]
     | "dream" => ["apply","include-superseded","include-harmful","no-include-harmful"]
     | _ => []
   let mut result : List (String × Value) := []

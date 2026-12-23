@@ -8,15 +8,13 @@ native hybrid retrieval, a cross-encoder rerank, cited evidence: see the
 [architecture](../docs/postgres-hybrid.md)); everything load-bearing is recorded
 in event tables in Postgres. This TUI is the inspection surface for that durable
 trace (principle P19), *and* the operator surface for substrate management —
-bank browsing, document drill-down, manual retain, and lexical search.
+bank browsing, document drill-down, manual retain, and engine search.
 
 ## Status
 
-**v0.1.** Five tabs, all four feature axes live (manage · use · search ·
-observability). Read paths go direct via `sqlx` (compile-time-checked against
-the schema); the retain write path shells out to the compiled `prospecta-cli` so
-the write path stays library-owned. The schema is the
-contract; the TUI never mutates it.
+The TUI is a thin client. The compiled `prospecta-cli` owns search and retain.
+Bank, document, dashboard and event inspection still read PostgreSQL directly;
+these operator diagnostics are not governed by the search visibility checks.
 
 ## Build & run
 
@@ -68,7 +66,7 @@ what `cargo build` needs; builds offline via the committed `.sqlx/` cache.
 | 2 | **docs** | Documents in a bank → `Enter` descends into a document's `memory_items` (its chunks; an older bank may also hold question items) |
 | 3 | **events** | Live tail across the five event tables (retain, recall, formulate, llm_calls, sweep passes); `Enter` on a recall/retain row opens the full **thread** (the preceding formulate event — then recall, synthesis and the llm_calls of the ±10 s window; or retain → document → items → the `index_text` call: both only in rows written before those calls were removed) |
 | 4 | **dashboard** | Per-bank 24h health: substrate counts, retain/recall rates, latency, the `parse_fallback` signal of the removed formulate path (empty on a new database), per-purpose llm_calls, and the **sweep status** panel (latest pass per corpus, ok/error/running + age) |
-| 5 | **search** | Free-text over the two stemmed lexical columns — `content_tsv` (the item's `content`: the chunk text, or the question of an older bank's question item) and `body_tsv` (the source chunk). Each hit is labelled `both` / `question` / `body`; for a chunk item the two are the same text, so it is `both`. This is **not** Stage 1: no embedding, no exact retriever, no rerank. Use `prospecta-cli search --local` for the production path. `R` opens the **retain** form |
+| 5 | **search** | `prospecta-cli --bank ID search --local --stdin --json`. Displays the engine's outcome, degradation, ordered passages, scores and sources. No SQL fallback. `R` opens the **retain** form |
 
 ## Keybindings
 
@@ -114,18 +112,17 @@ prospecta-tui --smoke                              # connect + count banks
 prospecta-tui --dump-events                        # recent events, all tables
 prospecta-tui --dump-docs default                  # documents in a bank
 prospecta-tui --dump-dashboard default             # 24h health signals
-prospecta-tui --dump-search "default:harbour"      # lexical search
+prospecta-tui --dump-search "default:harbour"      # engine search
 prospecta-tui --dump-retain "default:some content" # retain shell-out
 ```
 
 ## Architecture
 
-Read paths via `sqlx` direct against Postgres, checked against the live schema
-at compile time (`docs/schema.md`). Write paths (retain) shell out to the compiled
-`prospecta-cli` — keeps the write path owned by the library. The schema is the
-contract; the TUI does not introduce schema changes. If a query needs schema it
-doesn't have, that's a coordination issue against the library, not a TUI-side
-migration.
+Use a matching CLI build with `search --stdin`. Interactive queries and notes go
+on stdin. Both operations inherit the CLI's provider configuration: unlike the
+retired lexical diagnostic, search may send queries and passages to configured
+providers. Use only approved endpoints. `--dump-search` takes its input on the
+TUI command line and prints full returned passages.
 
 ## License
 

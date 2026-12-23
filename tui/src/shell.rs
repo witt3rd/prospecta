@@ -1,4 +1,4 @@
-//! Retain through the compiled engine CLI. Send the note on stdin so that
+//! Use the compiled engine CLI. Send queries and notes on stdin so that
 //! arbitrary text is neither a flag, a file reference nor part of argv.
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
@@ -36,9 +36,7 @@ fn cli_prefix() -> Vec<String> {
         .unwrap_or_else(|| vec!["prospecta-cli".to_string()])
 }
 
-/// Shell out to `prospecta-cli retain --local`. Returns the real child outcome — caller
-/// renders success (document_id) or the verbatim stderr on failure.
-pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<RetainOutcome> {
+fn local(bank: &str, operation: &str, database_url: &str) -> Command {
     let prefix = cli_prefix();
     let (program, base) = prefix
         .split_first()
@@ -46,22 +44,10 @@ pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<Re
 
     let mut cmd = Command::new(program);
     cmd.args(base)
-        .args(["--bank", &args.bank_id])
-        .args(["retain", "--local", "--stdin", "--json"])
+        .args(["--bank", bank, operation, "--local", "--stdin", "--json"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-
-    if let Some(s) = &args.source {
-        if !s.trim().is_empty() {
-            cmd.arg("--source").arg(s);
-        }
-    }
-    if let Some(t) = &args.tags {
-        if !t.trim().is_empty() {
-            cmd.arg("--tags").arg(t);
-        }
-    }
 
     // Honor --database-url even if the parent has a different DATABASE_URL.
     cmd.env("DATABASE_URL", database_url);
@@ -72,16 +58,78 @@ pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<Re
         }
     }
 
+    cmd
+}
+
+async fn send(mut cmd: Command, text: &str) -> std::io::Result<std::process::Output> {
     let mut child = cmd.spawn()?;
     let mut input = child.stdin.take().expect("piped stdin");
     let (sent, output) = tokio::join!(
-        async move { input.write_all(args.content.as_bytes()).await },
+        async move { input.write_all(text.as_bytes()).await },
         child.wait_with_output()
     );
     let out = output?;
     if out.status.success() {
         sent?;
     }
+    Ok(out)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SearchHit {
+    pub source: String,
+    pub content: String,
+    pub relevance_score: f64,
+    pub match_kind: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct Group {
+    pub results: Vec<SearchHit>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SearchReply {
+    pub outcome: String,
+    pub degraded: bool,
+    pub reason: Option<String>,
+    pub results: [Group; 1],
+}
+
+impl SearchReply {
+    pub fn label(&self) -> String {
+        let mut label = self.outcome.clone();
+        if self.degraded {
+            label.push_str(" · degraded");
+        }
+        if let Some(reason) = &self.reason {
+            label.push_str(": ");
+            label.push_str(reason);
+        }
+        label
+    }
+}
+
+pub async fn search(bank: &str, query: &str, database_url: &str) -> std::io::Result<SearchReply> {
+    let out = send(local(bank, "search", database_url), query).await?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "{}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+pub async fn retain(args: &RetainArgs, database_url: &str) -> std::io::Result<RetainOutcome> {
+    let mut cmd = local(&args.bank_id, "retain", database_url);
+    for (flag, value) in [("--source", &args.source), ("--tags", &args.tags)] {
+        if let Some(s) = value.as_ref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg(flag).arg(s);
+        }
+    }
+    let out = send(cmd, &args.content).await?;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let document_id = if out.status.success() {
         #[derive(serde::Deserialize)]

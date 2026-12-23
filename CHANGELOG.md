@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (TUI):** search and `--dump-search` use the matching compiled CLI's
+  `search --local --stdin --json`, not a separate SQL ranking. Engine visibility,
+  defaults and configured providers now apply. Dump output includes full returned
+  passages instead of lexical channel labels and excerpts.
+
 - **Breaking (legacy Python library):** removed `Memory.dream`, `prospecta.dream.run_dream`,
   database snapshot loading and the Python promotion callback. Use `POST /dream` or
   `prospecta-cli dream --local --json` for read-only previews. The compiled engine denies

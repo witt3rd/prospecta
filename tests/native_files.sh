@@ -151,6 +151,8 @@ with_embed retain --local 'Copper lantern' --source lantern --path "$work/copy" 
 cmp "$work/note" "$work/copy"
 with_embed search --local lantern --depth deep --json | jq -e '.results[0].results | any(.source=="lantern" and .content=="Copper lantern")'
 expect_exit 3 with_embed --bank other search --local lantern
+expect_exit 4 with_embed search --local lantern --stdin </dev/null
+printf '%s' '--help' | with_embed search --local --stdin --json | jq -e '.results[0].question=="--help"'
 # Score a real paired retrieval. A lexical match ranks intro first; the
 # cross-encoder fixture deliberately chooses the other source.
 printf '## Q1 | example\nIntro\ngold: lantern.md\ngold2: files/intro.md\nanswer: Copper\n' > "$work/questions"
@@ -189,6 +191,22 @@ if [[ -n ${PROSPECTA_TEST_TUI:-} ]]; then
     env -i PATH="$PATH" PROSPECTA_CLI="$cli" DATABASE_URL=unused PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
         PROSPECTA_EMBED_MODEL=fixture "$PROSPECTA_TEST_TUI" --database-url "$url" --dump-retain 'trial:@unreadable.md' > "$work/tui"
     grep -q 'ok=true' "$work/tui"
+    tui_search() {
+        env -i PATH="$PATH" PROSPECTA_CLI="$cli" DATABASE_URL=unused \
+          PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
+          "$PROSPECTA_TEST_TUI" --database-url "$url" --dump-search "$1"
+    }
+    tui_search trial:lantern > "$work/hits"
+    grep -q 'Copper lantern' "$work/hits"
+    with_embed search --local lantern --json | jq -r '.results[0].results[].source' > "$work/sources"
+    awk '/^score=/ {sub(/^score=[^ ]+ source=/, ""); print}' "$work/hits" | diff -u "$work/sources" -
+    sql "UPDATE documents SET standing='retracted' WHERE bank_id='trial' AND source='lantern'"
+    tui_search trial:lantern > "$work/hits"
+    ! grep -q 'Copper lantern' "$work/hits" || exit 1
+    sql "UPDATE documents SET standing='active' WHERE bank_id='trial' AND source='lantern'"
+    tui_search 'trial:...' | grep -q 'skipped'
+    expect_exit 1 tui_search other:lantern
+    grep -q 'staging' "$work/out"
     [[ $(sql "SELECT original_text FROM documents WHERE source='dump-retain-verifier'") == '@unreadable.md' ]]
 fi
 # Use only fresh databases inside this test's disposable container.
