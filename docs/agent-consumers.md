@@ -1,57 +1,116 @@
 # Agent consumer cutover
 
-The service is the contract. A consumer supplies an explicit bank and receives JSON, not a
-connection, SQL fragments, model callbacks or an in-process `Memory`. A service token is not
-a per-bank ACL. Use a trusted deployment boundary. No consumer should fall back to another
-bank or a local database when the service is unavailable.
+**Target:** Animus and Hermes use the optional [Python SDK](../sdk/python/README.md)
+(`prospecta-client`, import `prospecta_client.Client`) against the compiled service.
+**Decision:** no new SDK methods are needed for the common read paths. Neither host is
+ready for an unconditional switch. Do not install the SDK as a drop-in `Memory`, remove
+an operating feed, or route a failed request back to legacy retrieval.
 
 ## Cutover scope: Animus and Hermes
 
-Follow the [memory evolution plan of record](decisions/0002-consolidation-and-reflection.md).
-Keep current operations running. Replacing the service does not migrate direct library consumers.
-For Animus, test both the recall backend and the corpus delta loader against an isolated bank.
-Compare cursor recovery, duplicate provenance, source replacements, embedding compatibility and
-recall before switching. The agent's existing ingestion is not a Prospecta consolidation job.
-For Hermes, exercise the plugin paths below separately for Forge and Augur. Neither cutover
-implicitly opts a bank into maintenance or external inference.
+Source baseline: Prospecta `cf53d12`; Animus `718c718` (`script/animus/pyproject.toml`
+pins `647ba70`, `corpus/cookie_prospecta/pyproject.toml` pins `f8c64e7`);
+`hermes-prospecta` `0c4a44b` pins `647ba70`, while the inspected checkout `07853c4`
+pins `f8c64e7`. The two plugin revisions have the same runtime Python sources.
+These are repository dependencies, not a live installation inventory.
+
+- **Prospecta:** executable Lean owns storage, eligibility, chunking, ranking, provider
+  calls, evidence, write decisions and failure meanings. Fix missing shared semantics
+  there, not in a client. The SDK passes fields and replies over HTTP. It must not
+  open PostgreSQL, translate private callbacks, retry writes or reimplement `Memory`.
+- **Hosts:** select a trusted service and explicit bank, supply authorized scope and
+  stable source identities, manage session state and deadlines, and render the actual
+  reply. A service bearer is not individual or per-bank authorization. A filter is
+  not proof of entitlement. Do not share a bearer across untrusted principals.
+- **Operators:** provision compatible banks and providers, migrations, backups and
+  health checks outside agent startup. Verify embedding model and space, not just
+  dimension. No implicit model activation, maintenance grant or schedule change.
 
 ## Exercised at the HTTP boundary
 
-`tests/native_consumer.sh` uses a fresh service, a disposable pgvector database and invented
-notes. Its default client is curl. The optional `sdk/python/check.sh` runs the same assertions
-through a wheel installed in a separate environment. Neither test imports the legacy application.
+`tests/native_consumer.sh` exercises the compiled service with disposable PostgreSQL
+and loopback providers. `sdk/python/check.sh` exercises the same six operations through
+an independently installed wheel. Neither requires the legacy Python application.
 
-| Caller need | POST | Evidence checked |
-|---|---|---|
-| Provision | `/banks` | Reject incorrect bearer; return requested `bank_id` and dimension |
-| Save conversation | `/retain` | Same `document_id` on replay; same text with a different source conflicts; only one embedding request |
-| Explicit search | `/search` | `results[0].results` contains source evidence, Unicode text, snippet and rerank score; date filter excludes it |
-| Recall isolation | `/recall` | Another bank returns no hits for the same query |
-| Answer | `/ask` | Synthesis with numbered reference, verbatim passage, source and matching document ID |
-| Automatic recall | `/expand` | A missing query writer is reported, fallback still produces cited evidence, `excluded_sources` removes it |
+| Existing SDK call (always supply the bank) | Consumer contract |
+|---|---|
+| `create_bank(bank_id=..., embedding_dim=...)` | Provisioning only. Check the returned bank and model; an existing bank is not reconfigured. |
+| `retain(bank=..., source=..., content=..., tags=...)` | Use a stable, nonempty source. For new notes use `expected_state="absent"`; for an intended change use the previous `source_state`. Repeat the same guarded payload after uncertainty. `unchanged` confirms current equality, not authorship. Reconcile HTTP 409 `source_conflict` or `state_conflict`; neither is an outage or a successful merge. Verify server support before relying on the guard. |
+| `search(bank=..., query=...)` | Read `results[0].results` in order, including `content`, source, document ID, date, score, match and snippet where present. Use `limit`, `depth`, ISO dates and exclusions as needed. Do not recompute a rank or use an empty list alone as a verdict. |
+| `recall(bank=..., query=...)` | Explicit retrieval, not automatic context or a generated answer. The fixture checks a separate bank returns no evidence. |
+| `ask(bank=..., question=..., sufficiency=...)` | Use `answer_outcome`, `rendered`, `citations`, `results[0].results`, `sufficient`, `gate` and `retried`. Keep the warning: matching a quote does not establish support. Abstention, no evidence and unavailability differ. |
+| `expand(bank=..., prompt=..., gate=False, ...)` | When the host already gated, do not gate twice. Pass `agent_last`, `excluded_sources`, remaining `deadline` in seconds and `max_tokens` as applicable. Use `block`, `items`, `queries`, `outcome`, `fallbacks`, `failed`, `late` and `deadline_hit`, not legacy run objects. |
 
-Rank and synthesis fixtures check protocol and evidence binding, not relevance or entailment.
-For automatic recall, use the [outcome contract](recall-stages.md#standalone-engine-automatic-recall)
-to distinguish a clean miss from incomplete, late or withheld results. Do not infer a clean
-miss from an empty block. An HTTP success can still carry unavailable or degraded results. A transport failure is not
-an empty successful search. Never log the raw response as a diagnostic.
+Use the [retrieval outcomes](recall-stages.md#standalone-engine-automatic-recall) and
+[service contract](source-contract.md). A socket timeout is not the engine deadline.
+Catch `ResponseError` and transport/decoding errors at the host boundary. Respect denial
+and withholding; never retry with wider scope. Surface degraded evidence as such. Do
+not log raw error bodies, claims, queries or passages. Absent telemetry is unknown,
+not zero cost, proof of ranking or proof that nothing was recorded.
+
+### Why legacy parity is not acceptance
+
+At `cf53d12` a separate differential exercise used seven invented notes in one
+throwaway bank, the installed SDK and that revision's legacy `Memory` methods. SQL
+seeded audience metadata and later withdrew one document, one chunk and one linked
+provenance source. Before withdrawal, explicit results agreed across scoped/unscoped
+reads with supersession opt-in on/off. Afterwards, legacy search returned all three
+withdrawn records in all four cases; the SDK returned none of them and kept the
+correction and independent contrary observation. Supersession opt-in restored only
+the superseded control among excluded records on the scoped service path.
+
+The withdrawn marker reached 12/12 legacy rerank calls and 4/4 synthesis calls;
+it reached **zero** service provider requests after withdrawal. Both expansion blocks
+selected only the active correction; inspecting final text alone missed the disclosure.
+The service reported `writer_fallback`. These were deterministic fixtures, not tests
+of the pinned packages, either running host, real provider quality or production data.
+Repeat this check at the actual host boundary, including outgoing provider inputs.
+
+## Animus dependencies
+
+Paths below are relative to Animus. `memory/` means `script/animus/animus/memory/`;
+`loader/` means `corpus/cookie_prospecta/cookie_prospecta/`.
+
+| Consumer locator | Required change or boundary |
+|---|---|
+| `memory/prospecta_backend.py:148–180,306–376,410–435` | Animus derives the permitted audience. Pass **`allowed_audience_keys=keys`** to search and expand, not `metadata_filter={"_allow":...}` (search returned 400). `[]` permits nothing; `[""]` includes unlabelled records; omission is unrestricted. A failed scope lookup must not become omission. Map `content` and `relevance_score` to host display fields. Keep the host's bounded failure path. |
+| `memory/recall.py:58–60`, `memory/notes.py:215–231` | Expansion does not promise arbitrary legacy metadata. Explicit ordinary search returns `kind="chunk"`, not the host's `"note"` category (`FFI/Lookup.lean:ranked`). Do not silently lose all related-note suggestions or relabel every chunk. Verify an engine-side `kind` filter against actual note metadata, or revise the host feature. Similarity never authorizes merging. |
+| `loader/bank.py:ensure_bank`, `guards.py:LatencyProbe`, `chunking.py`, `load.py:_write` | Remove client migrations, index management, private chunker imports, embedding and SQL inserts. Operators verify the existing bank before any switch. Animus retains its spend, disk and stop controls. A service round trip is not a Stage 1 latency measurement; recalibrate or retain the existing operational guard until replaced. |
+| `script/memory/memory_daemon.py:delta_pass`, `corpus/run-delta.sh`, `loader/cli.py:438–512`, `load.py:Known,_groups,_merge`, `view.py:113–146`, `supersede.py:plan_rows` | Animus owns extraction, revisions, independent origin facts and the cursor. Confirm every intended key and authorized change before advancing. Rehearse interruption, lost acknowledgement, changed sources, shared text across audiences and rollback. Do not copy hash-only merging, direct deletion or inferred retirement into the SDK. |
+
+**Ingestion blocker:** ordinary `retain` accepts only `created_on`, `project`, `person`
+and `kind` in caller metadata (`FFI/Retain.lean:validateMeta`). It cannot carry the
+loader's `audience_key` or `also` history. Dropping an audience can turn restricted
+material into unlabelled material. Different sources with the same text conflict.
+The read exercise above did **not** establish a safe write path. Before commissioning
+new behavior, check whether the existing [host source contract](source-contract.md)
+can preserve the required audience, provenance and recovery semantics. Its view-backed
+references are not automatically a durable copy of the original experience. Do not
+assume a new bulk endpoint, silent destructive replacement or an SDK database adapter.
 
 ## Remaining Hermes dependencies
 
-Source inspection: `hermes-prospecta` at `0c4a44b` (pins Prospecta v1.1.0). The separately
-checked-out `07853c4` pins v1.0.0. Neither checkout was upgraded. Do not switch either by
-substituting a package name. The following are acceptance requirements, not claims of parity.
+Paths below are relative to `hermes-prospecta`; methods are in `__init__.py` unless noted.
 
-| Consumer locator | Requirement before removing its old dependency |
+| Consumer locator | Required change or boundary |
 |---|---|
-| `__init__.py` `_existing_note`, `_retain`, `sync_turn` | Use idempotent retain instead of a SQL precheck. Preserve the plugin's duplicate/no-dual-write behavior and distinguish a conflict from an outage. Check changed metadata and missing sources separately. |
-| `_read_turn_sources`, `_recover_last_answer`, `_echo_sources` | After restart recover the last two sources for that session, including ordering. Test same-prefix session IDs and bank isolation. Passing a known exclusion list is not recovery. |
-| `_search_tool`, `_recall_tool`, `_cited_hit` | Preserve tool JSON, deep search, date windows, stage fallback and explicit sufficiency on/off; map actual result envelopes without implementing ranking. |
-| `prefetch_contract.py` `_Run.recall`, `text_of` | Preserve one gate, timezone-relative windows, deadline, exclusions, no-record behavior, fallback notices and distinctions between skipped, empty and unavailable. Legacy per-run status, costs and timings are not established by an `/expand` success. |
-| `__init__.py` `_start_shadow`, `_start_dual_write`, `_shadow_submit` | Preserve separately configured banks and providers, origin comparisons and failure isolation. Do not replace background shadowing with blocking requests or transmit private content to another provider implicitly. |
-| `initialize`, `_check_recall_stages`, `_start_connection_watch`, `health.py` | Move migrations and provider setup to service operations. Verify existing embedding spaces including local providers, health reporting, lifecycle and observed stage configuration. |
-| `cli.py` `_cmd_stats`, `_cmd_sweep_once`, `_cmd_import`, `importer.py` | Use native operational commands with explicit scope. Require a configured corpus for sweep. The plugin's foreign dump format is not equivalent to importing a live Hindsight database. |
+| `_search_tool`, `_recall_tool`, `_cited_hit` | Use `search` and **`ask`**, respectively, not `recall` for the answer tool. Preserve date windows, depth and explicit sufficiency settings. Present actual citations and degraded outcomes. Remove `_trace` dependence; do not guess `reranked` from a score or manufacture a successful answer. |
+| `prefetch_contract.py:_Run.recall,text_of`, `_contract_deps` | Use `expand` under the existing host budget and single gate. Replace imported prompt constants and private model transports with host presentation or engine decisions. A writer-specified date range can replace the base range (`Engine/RecallMerge.lean:26–29`); test conflicting windows before promising a hard host window. Verify no-record and permitted disclosure independently; `record=False` is not a service guarantee. |
+| `_existing_note`, `_retain`, `sync_turn`, `_keep_exchange` | Replace hash prechecks and direct writes with guarded retain. Persist the original turn identity across uncertain delivery; generating a new timestamp on retry changes the source. Do not report an empty ID as success, ignore a metadata change or queue a second write on a conflict. Distinguish a queued turn from confirmed storage. |
+| `_read_turn_sources`, `_recover_last_answer`, `_echo_sources` | Hermes owns the last answer and session-to-source association. Recover the last two confirmed source IDs in order after restart and pass them as exclusions. Test same-prefix sessions and bank separation. No SDK method reconstructs this association. Check host session persistence before requesting an engine capability. |
+| `_start_shadow`, `_start_dual_write`, `_shadow_submit` | These are migration arrangements, not default SDK operations. For an explicitly required parallel run, prove origin correspondence, separate provider authorization, failure isolation and recovery after a lost receipt. Do not send material to a second destination by default. |
+| `initialize`, `_check_recall_stages`, `_start_connection_watch`, `health.py`, `cli.py`, `importer.py:161–232` | Retire plugin-owned database pools, migrations and provider setup. Use service operations for health and scoped statistics. Keep backup, restore, sweep and import in operator tooling. A foreign dump with aliases and historical timestamps is not a live Hindsight database; no equivalent import is established. |
 
-Before cutover run the actual plugin against an isolated service and compare tool results,
-restart behavior, deadlines and failure paths. Keep the previous deployment available until
-consumer acceptance and a rehearsed rollback. Do not use production notes in these fixtures.
+**Minimum change:** replace runtime imports and call sites in both hosts; configure a
+compatible service per trust and embedding boundary. Do not add an SDK endpoint to
+reproduce SQL inspection, model callbacks or a host session index. No indispensable
+new Hermes engine operation was established by inspection. The unresolved shared
+requirement is to store and recover independently attributable, audience-scoped
+observations without widening disclosure. The ordinary note writer alone is insufficient.
+
+**Release boundary:** exercise Forge and Augur independently, including restart, an
+unavailable provider and one agent changing endpoints while the other continues.
+Check that new writes survive rollback and that old contexts cannot reintroduce
+withdrawn evidence. Rollback is not permission to resume unsafe reads. The
+[consumer acceptance record](../USER_STORIES.md) remains unverified for both hosts.
+No rollout, grant, timer change, new SDK surface or engine feature is authorized here.
