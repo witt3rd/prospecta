@@ -20,51 +20,9 @@ Invented examples only.
 from __future__ import annotations
 
 import datetime
-import sys
-import types
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
-
-
-def _ensure_memory_importable():
-    """Allow importing prospecta.memory in minimal environments without psycopg/pgvector."""
-    try:
-        import prospecta.memory  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-
-    if "psycopg" not in sys.modules:
-        psycopg_stub = types.ModuleType("psycopg")
-        psycopg_stub.connect = lambda *a, **kw: None
-        psycopg_stub.Connection = object
-        psycopg_stub.Cursor = object
-        sys.modules["psycopg"] = psycopg_stub
-    if "psycopg_pool" not in sys.modules:
-        pool_stub = types.ModuleType("psycopg_pool")
-        pool_stub.ConnectionPool = object
-        sys.modules["psycopg_pool"] = pool_stub
-    if "pgvector" not in sys.modules:
-        pgv_stub = types.ModuleType("pgvector")
-        pgv_psycopg = types.ModuleType("pgvector.psycopg")
-        pgv_psycopg.register_vector = lambda *a, **kw: None
-        pgv_stub.psycopg = pgv_psycopg
-        sys.modules["pgvector"] = pgv_stub
-        sys.modules["pgvector.psycopg"] = pgv_psycopg
-    if "yaml" not in sys.modules:
-        yaml_stub = types.ModuleType("yaml")
-        yaml_stub.safe_load = lambda s: {}
-        sys.modules["yaml"] = yaml_stub
-    if "jinja2" not in sys.modules:
-        jinja2_stub = types.ModuleType("jinja2")
-        jinja2_stub.Environment = lambda *a, **kw: types.SimpleNamespace(get_template=lambda name: None)
-        jinja2_stub.FileSystemLoader = lambda *a, **kw: None
-        jinja2_stub.StrictUndefined = object
-        sys.modules["jinja2"] = jinja2_stub
-
-
-_ensure_memory_importable()
 
 import prospecta._expand_run  # noqa: E402
 from prospecta._types import ExpandedRecall  # noqa: E402

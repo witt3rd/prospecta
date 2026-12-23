@@ -231,31 +231,6 @@ def get_core_library_path() -> Path | None:
     return _CACHED_PATH
 
 
-def ping() -> int:
-    """Call `prospecta_core_ping()` through the initialized Lean 4.35 FFI runtime."""
-    lib = load_core_library()
-    return int(lib.prospecta_core_ping())
-
-
-def core_version() -> str:
-    """Return the `prospecta_core_version()` string."""
-    lib = load_core_library()
-    raw = lib.prospecta_core_version()
-    return raw.decode("utf-8") if raw is not None else ""
-
-
-def abi_version() -> int:
-    """Return `prospecta_core_abi_version()`."""
-    lib = load_core_library()
-    return int(lib.prospecta_core_abi_version())
-
-
-def is_initialized() -> bool:
-    """Return True if the Lean 4.35 runtime in `libprospecta_core` is initialized."""
-    lib = load_core_library()
-    return bool(lib.prospecta_core_is_initialized())
-
-
 def reset_cache_for_tests() -> None:
     """Clear the cached CDLL handle and symbol bindings (for unit tests only)."""
     global _CACHED_LIB, _CACHED_PATH

@@ -6,8 +6,37 @@ while IFS= read -r line && [[ $line != $'\r' ]]; do
   if [[ $line == Content-Length:* ]]; then len=${line#*: }; fi
   if [[ $line == Authorization:* ]]; then auth=${line%$'\r'}; ((auth_count+=1)); fi
 done
-LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1
+if [[ $method == POST ]]; then LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1; fi
 if [[ -n ${FIXTURE_ROUTES:-} ]]; then printf '%s\n' "$route" >> "$FIXTURE_ROUTES"; fi
+# CLI wire checks use the same loopback fixture, including non-2xx bodies.
+if [[ $route == /cli/* ]]; then
+    code=200
+    case "$auth_count:$auth:$method:$route" in
+        '1:Authorization: Bearer fixture:POST:/cli/banks')
+            jq -e '.bank_id=="alpha-1" and .embedding_dim==384 and .profile=="staging" and .profile_config.recall_allowed' <<<"$payload" >/dev/null || exit 1
+            body='{"bank_id":"alpha-1","embedding_dim":384,"profile":"staging"}' ;;
+        '1:Authorization: Bearer fixture:POST:/cli/banks/profile')
+            jq -e '.bank_id=="alpha-1" and .profile=="lived_experience"' <<<"$payload" >/dev/null || exit 1
+            body='{"profile":"lived_experience"}' ;;
+        '1:Authorization: Bearer fixture:POST:/cli/retain')
+            jq -e '.bank=="alpha-1" and .content=="hello from file" and .tags==["tag1","tag2"] and .create==true' <<<"$payload" >/dev/null || exit 1
+            body='{"document_id":"doc-42"}' ;;
+        '1:Authorization: Bearer fixture:POST:/cli/lookup')
+            jq -e '.bank=="alpha-1" and .questions==["alpha query"] and .limit==5 and .depth=="deep" and .include_superseded==true' <<<"$payload" >/dev/null || exit 1
+            body='{"results":[{"results":[{"relevance_score":0.9123,"source":"notes/a.md","content":"alpha result"}]}]}' ;;
+        '1:Authorization: Bearer fixture:POST:/cli/dream')
+            jq -e '.dry_run==true and .include_harmful==false' <<<"$payload" >/dev/null || exit 1
+            body='{"dry_run":true,"proposals":[{"kind":"merge_near_duplicate"}]}' ;;
+        '1:Authorization: Bearer fixture:GET:/cli/banks') body='{"banks":[{"bank_id":"prospecta"}]}' ;;
+        '1:Authorization: Bearer fixture:GET:/cli/accounting?bank=prospecta') body='{"accounting":{"notes_tracked":5}}' ;;
+        '0::GET:/cli/banks') code=403; body='{"error":"forbidden bank"}' ;;
+        '0::POST:/cli/lookup') code=400; body='{"detail":"bad lookup"}' ;;
+        '0::POST:/cli/dream') code=500; body='{"error":"internal failure"}' ;;
+        *) exit 1 ;;
+    esac
+    printf 'HTTP/1.1 %d Fixture\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "$code" "${#body}" "$body"
+    exit 0
+fi
 # For the checked routes admit only the role's synthetic label and key.
 # Never record headers, payloads or model values, even on failure.
 if [[ $route == /checked/* ]]; then

@@ -24,8 +24,10 @@ from the shim's root. A disconnected root, a missing prototype and a duplicate p
 all fail. These checks run under `tests/native_service.sh`. They check the pinned compiler's
 output format, not arbitrary C syntax or semantic compatibility of ownership conventions.
 
-On a build host, `bash tests/native_service.sh` builds the service and checks linkage,
-startup guards and the image recipe without a database. To exercise the actual image:
+On a build host, `bash tests/native_service.sh` builds the service and CLI and checks linkage,
+startup guards and the image recipe without a database. It uses curl, jq and socat. The CLI
+checks exercise the built binary against the loopback fixture, including request fields,
+redaction and error exits, without the Python application. To exercise the actual image:
 
 ```sh
 docker build -t prospecta-local:check .

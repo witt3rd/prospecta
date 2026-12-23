@@ -202,11 +202,6 @@ class DocsReindexer:
             "failed": 0,
         }
 
-    @property
-    def pending_count(self) -> int:
-        with self._lock:
-            return len(self._pending)
-
     def stats(self) -> dict[str, int]:
         with self._lock:
             return {**self._stats, "pending": len(self._pending)}

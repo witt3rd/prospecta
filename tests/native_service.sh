@@ -63,7 +63,8 @@ nm -u "$server" > "$work/imports"
 if grep -F 'prospecta_' "$work/imports"; then exit 1; fi
 
 cli=$work/prospecta-cli
-PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli"
+PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli" 2>&1 | tee "$work/cli-build"
+if grep -qi 'warning:' "$work/cli-build"; then exit 1; fi
 (
     cd spec
     export PATH="$(bash ../scripts/lean_bin.sh):$PATH"
@@ -75,6 +76,58 @@ PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}"
     grep -q 'unexpected CLI preparation ABI' "$work/out"
 )
 if grep -Eq 'getenv\(|parse_global_opt|strcmp\(argv' native/{prospecta_cli_main,cli_http}.c; then exit 1; fi
+# Exercise the CLI already built above, without a second build or Python HTTP server.
+[[ -s $cli && $(stat -c %s "$cli") -lt $((16*1024*1024)) ]]
+ldd "$cli" >"$work/cli-links"
+if grep -Ei 'python|libleanshared|libprospecta_core' "$work/cli-links"; then exit 1; fi
+for lib in libcurl.so libpq.so; do grep -Fq "$lib" "$work/cli-links"; done
+[[ $(env -i "$cli" --version) == *abi=1*lean_ping=42* ]]
+[[ $(env -i "$cli" --check-core) == *'ok abi=1'*'ping=42'* ]]
+cli_error() {
+    local expected=$1 message=$2 rc=0; shift 2
+    env -i "$cli" "$@" >"$work/out" 2>&1 || rc=$?
+    [[ $rc == "$expected" ]] && grep -Fq "$message" "$work/out" || { echo "expected $expected: $message, got $rc" >&2; exit 1; }
+}
+[[ $(env -i "$cli" --help) == *prospecta-cli* ]]
+cli_error 2 'Usage: prospecta-cli'
+cli_error 2 'unknown option' --not-an-option
+cli_error 2 'unknown command' not-a-command
+cli_error 2 DATABASE_URL migrate
+cli_error 2 'invalid schema' --database-url unused --schema 'bad;schema' migrate
+cli_error 1 'PROSPECTA DOWN:' health
+cli_error 1 'database_ok' health --json
+jq -e '.ok==false and .database_ok==false and .embedder_ok==false' "$work/out" >/dev/null
+cli_error 4 'invalid bank id' --bank ../bad retain hello
+cli_error 4 '1..4096' create-bank --id good-bank --embedding-dim 99999
+cli_error 4 'invalid --profile' create-bank --id good-bank --embedding-dim 384 --profile bogus
+cli_error 4 'JSON object' set-profile --profile-config '[]'
+report=$(env -i "$cli" config)
+[[ $report == *'database_url:  (unset)'*'service_token: (unset)'* ]]
+report=$(env -i DATABASE_URL=postgresql://unit:private-marker@db.example:5432/prospecta PROSPECTA_SERVICE_TOKEN=private-marker "$cli" config)
+[[ $report == *'postgresql://unit:****@db.example:5432/prospecta'*'service_token: ****'* && $report != *private-marker* ]]
+(
+    install -m755 tests/fixtures/provider.sh "$work/provider"
+    FIXTURE_ROUTES="$work/cli-routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/provider" 2>"$work/listen" & mock=$!
+    trap 'kill "$mock" 2>/dev/null || :' EXIT
+    for i in {1..100}; do grep -q 'listening on' "$work/listen" && break; sleep .05; done
+    endpoint=$(awk '/listening on/ {print $NF;exit}' "$work/listen"); [[ $endpoint == 127.0.0.1:* ]]
+    remote=(--service-url "http://$endpoint/cli")
+    call() { env -i "$cli" "${remote[@]}" --token fixture "$@"; }
+    call create-bank --id alpha-1 --embedding-dim 384 --profile staging --mission verify --profile-config '{"recall_allowed":true}' | grep -F "Bank 'alpha-1' ready" >/dev/null
+    call --bank alpha-1 set-profile --profile lived_experience | grep -F '"lived_experience"'
+    printf 'hello from file' >"$work/note"
+    [[ $(call --bank alpha-1 retain "@$work/note" --tags 'tag1, tag2' --create) == doc-42 ]]
+    hit=$(call --bank alpha-1 search 'alpha query' --limit 5 --depth deep --include-superseded)
+    [[ $hit == *score=0.9123* && $hit == *notes/a.md* ]]
+    preview=$(call --bank alpha-1 dream --no-include-harmful)
+    [[ $preview == *'dream [dry-run] bank=alpha-1'*merge_near_duplicate* ]]
+    call stats | grep -F prospecta
+    call stats --accounting | grep -F 'notes_tracked     5'
+    [[ $(grep -cx /cli/retain "$work/cli-routes") == 1 && $(grep -cx /cli/lookup "$work/cli-routes") == 1 ]]
+    cli_error 3 'forbidden bank' "${remote[@]}" stats
+    cli_error 4 'bad lookup' "${remote[@]}" search hello
+    cli_error 2 'internal failure' "${remote[@]}" dream
+)
 report=$(env -i PROSPECTA_BANK=env PROSPECTA_SCHEMA=env PROSPECTA_SERVICE_URL=http://env.invalid \
     PROSPECTA_SERVICE_TOKEN=private-marker DATABASE_URL=private-marker "$cli" --bank=first --bank last \
     --schema=example --service-url=https://api.invalid/private-marker --token=private-marker -- config)
@@ -135,6 +188,9 @@ invalid() {
 invalid search text --depth shallow
 invalid search text --mode semantic
 invalid search text --limit 0
+invalid search text --limit 500
+invalid set-profile
+invalid dream --cosine-threshold 1.5
 invalid dream --promote-used-min 0
 invalid dream --as-of-date 2026-02-29
 invalid dream --target-bank prospecta

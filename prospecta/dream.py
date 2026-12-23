@@ -163,14 +163,6 @@ class NoteSnapshot:
     created_on: datetime.date | str | None = None
     created_at: datetime.datetime | datetime.date | str | None = None
 
-    @property
-    def is_superseded(self) -> bool:
-        return self.verification_status == "superseded"
-
-    @property
-    def is_harmful(self) -> bool:
-        return self.harmful >= REVIEW_HARMFUL_MIN or self.verification_status == "harmful"
-
 
 @dataclass
 class DreamCluster:

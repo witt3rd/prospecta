@@ -16,43 +16,7 @@ Uses unittest + invented examples only (also pytest-compatible).
 from __future__ import annotations
 
 import datetime
-import sys
-import types
 import unittest
-
-
-def _ensure_dream_importable():
-    """Allow importing prospecta.dream in minimal environments without psycopg."""
-    try:
-        import prospecta.dream  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
-
-    if "psycopg" not in sys.modules:
-        psycopg_stub = types.ModuleType("psycopg")
-        psycopg_stub.connect = lambda *a, **kw: None
-        psycopg_stub.Connection = object
-        psycopg_stub.Cursor = object
-        sys.modules["psycopg"] = psycopg_stub
-    if "psycopg_pool" not in sys.modules:
-        pool_stub = types.ModuleType("psycopg_pool")
-        pool_stub.ConnectionPool = object
-        sys.modules["psycopg_pool"] = pool_stub
-    if "pgvector" not in sys.modules:
-        pgv_stub = types.ModuleType("pgvector")
-        pgv_psycopg = types.ModuleType("pgvector.psycopg")
-        pgv_psycopg.register_vector = lambda *a, **kw: None
-        pgv_stub.psycopg = pgv_psycopg
-        sys.modules["pgvector"] = pgv_stub
-        sys.modules["pgvector.psycopg"] = pgv_psycopg
-    if "yaml" not in sys.modules:
-        yaml_stub = types.ModuleType("yaml")
-        yaml_stub.safe_load = lambda s: {}
-        sys.modules["yaml"] = yaml_stub
-
-
-_ensure_dream_importable()
 
 from prospecta.dream import NoteSnapshot, plan_dream, run_dream  # noqa: E402
 
