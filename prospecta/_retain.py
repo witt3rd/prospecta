@@ -160,28 +160,6 @@ def _lock_note(cur, bank, source, digest):
     cur.execute(sql, {'bank': bank, 'source': source, 'digest': digest})
 
 
-def promote(memory, conn, note, target, events) -> str:
-    """Retain a fresh target on the caller's dream transaction, never commit here."""
-    start = time.monotonic()
-    digest = hashlib.sha256(note.content.encode('utf-8')).hexdigest()
-    with conn.cursor() as cur:
-        _lock_note(cur, target, note.source, digest)
-        sql = call_lean_str(load_core_library(), 'prospecta_lean_dream_promotion_sql', 'psycopg')
-        cur.execute(sql, {'bank': target, 'origin': note.bank_id, 'id': note.document_id,
-                          'source': note.source, 'content': note.content, 'digest': digest,
-                          'used': note.used, 'harmful': note.harmful, 'status': note.verification_status})
-        row = cur.fetchone()
-        if row is None:
-            raise RuntimeError('promotion target unavailable or staging evidence changed')
-        metadata, tags, dim = row
-    document_id = _insert_document(conn, bank_id=target, source=note.source, original_text=note.content,
-                                   content_hash=digest, tags=tags, metadata=metadata)
-    count = _write_chunks(memory, conn, target, document_id, note.content, tags, metadata,
-                          'append', expected_dim=dim)
-    events.append((target, document_id, note.source, count, int((time.monotonic() - start) * 1000)))
-    return document_id
-
-
 def _write_chunks(memory, conn, bank_id, document_id, content, tags_list, extra_metadata,
                   update_mode, *, expected_dim=None):
     body, body_off = _body_and_offset(content)

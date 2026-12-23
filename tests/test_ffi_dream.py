@@ -21,36 +21,9 @@ from prospecta.dream import (  # noqa: E402
     REVIEW_HARMFUL_MIN,
     REVIEW_RECALLED_WITHOUT_USE_MIN,
     NoteSnapshot,
-    run_dream,
     cluster_near_duplicates,
     plan_dream,
 )
-
-
-class _FakeConn:
-    """Minimal stub connection for `run_dream` parity checks."""
-
-    class _FakeCursor:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def __init__(self):
-            self._calls = 0
-
-        def execute(self, sql, params=None):
-            self._calls += 1
-            return None
-
-        def fetchone(self):
-            if self._calls == 1:
-                return (1, datetime.datetime(2026, 4, 15, tzinfo=datetime.timezone.utc))
-            return ("bank", "doc", 0, 0, 0, 0, "superseded", None)
-
-    def cursor(self):
-        return self._FakeCursor()
 
 
 def _load_core_ffi_module():
@@ -283,62 +256,6 @@ class TestFFIDreamParity(unittest.TestCase):
                     self.assertEqual(lp["retire_reason"], pp.reason)
                 elif pp.kind == "promote_from_staging":
                     self.assertEqual(lp["promote_reason"], pp.reason)
-
-    def test_apply_proposals_ctypes_parity(self) -> None:
-        note = NoteSnapshot(
-            bank_id="diary-bank",
-            document_id="doc-forged",
-            source="s-diary",
-            content="Synthetic note",
-            harmful=2,
-            verification_status="harmful",
-        )
-        scenarios = [
-            ("lived_experience", {"auto_retire": True}, False),
-            ("task_domain", {"auto_retire": False}, False),
-            ("task_domain", {}, False),
-            ("task_domain", {}, True),
-        ]
-        calls = [
-            {
-                "fn": "prospecta_lean_dream_apply_proposals_json",
-                "payload": {
-                    "dry_run": dry_run,
-                    "profile": profile,
-                    "stored": stored,
-                    "proposals": [
-                        {
-                            "kind": "retire",
-                            "bank_id": "diary-bank",
-                            "target_bank_id": None,
-                            "dry_run": dry_run,
-                            "applied": False,
-                            "auto_apply_allowed": True,
-                            "blocked_reason": None,
-                            "retire_reason": "harmful_feedback",
-                            "promote_reason": None,
-                        }
-                    ],
-                },
-            }
-            for profile, stored, dry_run in scenarios
-        ]
-        resp = self._run_calls(calls)
-
-        for (profile, stored, dry_run), lean_resp in zip(scenarios, resp["results"]):
-            self.assertEqual(lean_resp["status"], "ok", msg=lean_resp)
-            # Compare the forged input to the compiled application policy against
-            # the real production path, which now accepts only source notes.
-            from unittest.mock import patch
-            with patch('prospecta.dream.fetch_dream_notes', return_value=(profile, stored, [note])):
-                report = run_dream(_FakeConn(), bank_id='diary-bank', dry_run=dry_run)
-            py_prop, = report.proposals
-
-            lp = lean_resp["proposals"][0]
-            self.assertEqual(lp["applied"], py_prop.applied)
-            self.assertEqual(lp["auto_apply_allowed"], py_prop.auto_apply_allowed)
-            self.assertEqual(lp["blocked_reason"], py_prop.blocked_reason)
-            self.assertEqual(lean_resp["applied_count"], 1 if py_prop.applied else 0)
 
     def test_cluster_near_duplicates_ctypes_parity(self) -> None:
         def mk_note(

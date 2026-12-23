@@ -277,16 +277,12 @@ def test_dream_promotion_is_atomic(native_store):
 
 
 def test_dream_note_boundary_and_apply(native_store):
-    from prospecta.dream import fetch_dream_notes
-
     db, _, port = native_store
     post = http_fixture.TestNativeEpLookup._http_post
     assert post(port, '/docs/put', {'source': 'ledger', 'content': 'Amber', 'expected_rev': 0})[0] == 200
     note = post(port, '/retain', {'source': 'lamp', 'content': 'Copper lantern'})[1]
     key = note['document_id']
     assert post(port, '/feedback', {'document_id': key, 'signal': 'harmful'})[0] == 200
-    _, _, notes = fetch_dream_notes(db, bank_id='trial', limit=1)
-    assert [n.document_id for n in notes] == [key]
 
     def dream(dry):
         code, report = post(port, '/dream', {'dry_run': dry, 'limit': 1})

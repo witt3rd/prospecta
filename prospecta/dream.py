@@ -1,29 +1,3 @@
-"""Offline dreaming and consolidation engine for prospecta (PROSPECTA-P0 Slice 3).
-
-Clusters near-duplicate notes via pgvector (cosine similarity on stored embeddings)
-and exact_tsv (lexical Jaccard over stored unstemmed word vectors), then emits typed
-consolidation proposals driven by Slice 2 recall accounting (`note_accounting`):
-
-  - `merge`: collapse a near-duplicate cluster onto the best-accounted canonical note
-  - `retire`: mark harmful or recalled-without-use notes as superseded (evidence-gated,
-    never calendar-based)
-  - `promote_from_staging`: promote verified or used notes from a `staging` bank into
-    a target bank
-
-Near-duplicate clustering, windowing, proposal planning, and policy-gated proposal
-application are implemented in Lean 4.35 (`ProspectaSpec.FFI.Dream`) and invoked via
-`libprospecta_core` FFI (`prospecta._core_ffi`).
-
-Invariants:
-  - `dry_run=True` is the default everywhere (library, CLI, HTTP).
-  - Provenance is always preserved (`source_document_ids`, `sources`, origin bank/source).
-  - Auto-retirement is gated by `effective_profile_config(profile, profile_config)["auto_retire"]`;
-    `lived_experience` banks are NEVER auto-retired, even when `dry_run=False`.
-  - When `effective_profile_config(profile, profile_config)["window"]` is configured (a positive
-    int number of days), dreaming scopes clustering and proposals to notes dated within the
-    trailing `window` days (`0 <= (as_of - note_date).days <= window`); undated notes are
-    excluded from the windowed pass.
-"""
 from __future__ import annotations
 
 import ctypes
@@ -40,8 +14,6 @@ from prospecta.bank_defaults import effective_profile_config
 from prospecta.db.queries import (
     REVIEW_HARMFUL_MIN,
     REVIEW_RECALLED_WITHOUT_USE_MIN,
-    record_recall_feedback,
-    validate_bank_id,
 )
 
 
@@ -71,12 +43,9 @@ def _load_default_promote_used_min() -> int:
     return int(fn())
 
 
-PROPOSAL_TYPES: tuple[str, ...] = ("merge", "retire", "promote_from_staging")
-
 DEFAULT_COSINE_THRESHOLD: float = 0.90
 DEFAULT_JACCARD_THRESHOLD: float = 0.85
 DEFAULT_PROMOTE_USED_MIN: int = _load_default_promote_used_min()
-DEFAULT_SCAN_LIMIT: int = 500
 
 _TSV_TOKEN_RE = re.compile(r"'((?:[^']|'')*)'(?::[0-9A-Za-z,]+)?")
 _FALLBACK_WORD_RE = re.compile(r"[a-z0-9_./-]+")
@@ -89,38 +58,6 @@ def _call_dream_json(sym_name: str, payload: dict[str, Any]) -> dict[str, Any]:
     if resp.get("status") != "ok":
         raise ValueError(resp.get("error") or f"{sym_name} FFI error")
     return resp
-
-
-def _parse_vector(val: Any) -> list[float] | None:
-    """Parse a stored pgvector value (list, tuple, ndarray, or '[...]' string)."""
-    if val is None:
-        return None
-    if isinstance(val, str):
-        s = val.strip()
-        if not (s.startswith("[") and s.endswith("]")):
-            return None
-        inner = s[1:-1].strip()
-        if not inner:
-            return None
-        try:
-            vec = [float(x) for x in inner.split(",")]
-        except ValueError:
-            return None
-    elif isinstance(val, (list, tuple)):
-        try:
-            vec = [float(x) for x in val]
-        except (TypeError, ValueError):
-            return None
-    elif hasattr(val, "tolist"):
-        try:
-            vec = [float(x) for x in val.tolist()]
-        except (TypeError, ValueError):
-            return None
-    else:
-        return None
-    if not vec or not all(math.isfinite(x) for x in vec):
-        return None
-    return vec
 
 
 def parse_exact_tsv(val: Any, *, fallback_text: str | None = None) -> frozenset[str]:
@@ -138,9 +75,6 @@ def parse_exact_tsv(val: Any, *, fallback_text: str | None = None) -> frozenset[
     if fallback_text:
         return frozenset(_FALLBACK_WORD_RE.findall(fallback_text.lower()))
     return frozenset()
-
-
-_NOTE_COUNTS = ('notes_active', 'notes_superseded', 'notes_harmful', 'superseded_excluded', 'harmful_excluded')
 
 
 @dataclass(frozen=True)
@@ -192,65 +126,6 @@ class DreamProposal:
     blocked_reason: str | None
     evidence: dict[str, Any]
     provenance: dict[str, Any]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "proposal_id": self.proposal_id,
-            "kind": self.kind,
-            "bank_id": self.bank_id,
-            "target_bank_id": self.target_bank_id,
-            "action": self.action,
-            "reason": self.reason,
-            "dry_run": self.dry_run,
-            "applied": self.applied,
-            "auto_apply_allowed": self.auto_apply_allowed,
-            "blocked_reason": self.blocked_reason,
-            "evidence": self.evidence,
-            "provenance": self.provenance,
-        }
-
-
-@dataclass
-class DreamReport:
-    """Complete result of a dreaming pass."""
-
-    bank_id: str
-    profile: str
-    target_bank_id: str | None
-    dry_run: bool
-    notes_scanned: int
-    clusters_found: int
-    proposals: list[DreamProposal]
-    include_superseded: bool = False
-    include_harmful: bool = True
-    notes_active: int = 0
-    notes_superseded: int = 0
-    notes_harmful: int = 0
-    superseded_excluded: int = 0
-    harmful_excluded: int = 0
-
-    def summary(self) -> dict[str, int]:
-        lib = load_core_library(auto_build=True, verify_abi=True)
-        counts = _call_lean_json(lib, 'prospecta_lean_dream_counts', [p.to_dict() for p in self.proposals])
-        if 'error' in counts:
-            raise ValueError(counts['error'])
-        return {'notes_scanned': self.notes_scanned, 'clusters_found': self.clusters_found,
-                **{k: getattr(self, k) for k in _NOTE_COUNTS}, **counts}
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "bank_id": self.bank_id,
-            "profile": self.profile,
-            "target_bank_id": self.target_bank_id,
-            "dry_run": self.dry_run,
-            "include_superseded": self.include_superseded,
-            "include_harmful": self.include_harmful,
-            "notes_scanned": self.notes_scanned,
-            "clusters_found": self.clusters_found,
-            "summary": self.summary(),
-            "proposals": [p.to_dict() for p in self.proposals],
-        }
 
 
 def _note_date(note: NoteSnapshot) -> datetime.date | None:
@@ -368,136 +243,3 @@ def _compile(notes, bank, profile, stored, target, dry_run, cosine, jaccard, pro
         'as_of': (as_of or _today_in_tz()).toordinal(),
         'notes': [_lean_note_payload(n, include_cluster_fields=True) for n in notes],
     })
-
-
-def fetch_dream_notes(conn, *, bank_id: str, limit: int = DEFAULT_SCAN_LIMIT) -> tuple[str, dict[str, Any], list[NoteSnapshot]]:
-    """Load bank profile + active documents with pgvector embedding, exact_tsv, and Slice 2 accounting."""
-    validate_bank_id(bank_id)
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT bank_id, profile, profile_config FROM banks WHERE bank_id = %s",
-            (bank_id,),
-        )
-        bank_row = cur.fetchone()
-        if bank_row is None:
-            raise ValueError(f"no such bank: {bank_id}")
-        profile = bank_row[1] or "task_domain"
-        profile_config = bank_row[2] if isinstance(bank_row[2], dict) else {}
-
-        lib = load_core_library(auto_build=True, verify_abi=True)
-        cur.execute(
-            _call_lean_str(lib, "prospecta_lean_dream_snapshot_sql", "psycopg"),
-            {"bank_id": bank_id, "limit": int(limit)},
-        )
-        rows = cur.fetchall()
-
-    notes: list[NoteSnapshot] = []
-    for r in rows:
-        if len(r) >= 14:
-            doc_id, source, text, meta, tags, emb, tsv_text, cons, rec, used, harm, status, created_on, created_at = r[:14]
-        else:
-            doc_id, source, text, meta, tags, emb, tsv_text, cons, rec, used, harm, status = r
-            created_on, created_at = None, None
-        text_str = text if isinstance(text, str) else str(text or "")
-        notes.append(
-            NoteSnapshot(
-                bank_id=bank_id,
-                document_id=str(doc_id),
-                source=source or str(doc_id),
-                content=text_str,
-                embedding=_parse_vector(emb),
-                exact_tokens=parse_exact_tsv(tsv_text, fallback_text=text_str),
-                considered=int(cons or 0),
-                recalled=int(rec or 0),
-                used=int(used or 0),
-                harmful=int(harm or 0),
-                verification_status=status or "unverified",
-                metadata=dict(meta) if isinstance(meta, dict) else {},
-                tags=list(tags) if isinstance(tags, (list, tuple)) else [],
-                created_on=created_on,
-                created_at=created_at,
-            )
-        )
-    return profile, profile_config, notes
-
-
-def _execute(conn, bank_id, notes, plan, promote_fn) -> DreamReport:
-    """Interpret only the compiled plan. Caller owns transaction and rollback."""
-    lib = load_core_library(auto_build=True, verify_abi=True)
-    by_id = {n.document_id: n for n in notes}
-    receipts = []
-    pending = None
-    for step in plan['steps']:
-        op, key = step['op'], step['document_id']
-        if pending is not None and (op != 'feedback' or key != pending):
-            raise RuntimeError('promotion feedback out of order')
-        if op == 'annotate':
-            with conn.cursor() as cur:
-                cur.execute(step['sql'], (step['metadata'], bank_id, key))
-                if cur.rowcount != 1:
-                    raise RuntimeError('merge target unavailable')
-        elif op == 'promote':
-            receipt = promote_fn(by_id[key], step['target']) if promote_fn else None
-            if not isinstance(receipt, str) or not receipt:
-                raise RuntimeError('promotion returned no document')
-            receipts.append(receipt)
-            pending = key
-        elif op == 'feedback':
-            context = step['context']
-            if pending is not None:
-                context = _call_lean_str(lib, 'prospecta_lean_dream_context', context, receipts[-1])
-                pending = None
-            record_recall_feedback(conn, bank_id=bank_id, document_id=key,
-                                   signal=step['signal'], context=json.loads(context))
-        else:
-            raise RuntimeError('unknown dream effect')
-    if pending is not None:
-        raise RuntimeError('missing promotion feedback')
-    data = json.loads(_call_lean_str(lib, 'prospecta_lean_dream_finish', plan['report'], json.dumps(receipts)))
-    data.pop('status')
-    summary = data.pop('summary')
-    data['proposals'] = [DreamProposal(**p) for p in data['proposals']]
-    return DreamReport(**data, **{key: summary[key] for key in _NOTE_COUNTS})
-
-
-def run_dream(
-    conn,
-    *,
-    bank_id: str,
-    target_bank_id: str | None = None,
-    dry_run: bool = True,
-    cosine_threshold: float = DEFAULT_COSINE_THRESHOLD,
-    jaccard_threshold: float = DEFAULT_JACCARD_THRESHOLD,
-    promote_used_min: int = DEFAULT_PROMOTE_USED_MIN,
-    limit: int = DEFAULT_SCAN_LIMIT,
-    include_superseded: bool = False,
-    include_harmful: bool = True,
-    promote_fn: Callable[[NoteSnapshot, str], str] | None = None,
-    as_of_date: datetime.date | None = None,
-) -> DreamReport:
-    """Run one offline dreaming pass on `bank_id` (dry-run by default)."""
-    validate_bank_id(bank_id)
-    if target_bank_id is not None:
-        validate_bank_id(target_bank_id)
-        if target_bank_id == bank_id:
-            raise ValueError("target_bank_id must differ from bank_id")
-
-    profile, profile_config, notes = fetch_dream_notes(conn, bank_id=bank_id, limit=limit)
-    eff_cfg = effective_profile_config(profile, profile_config)
-    effective_target = target_bank_id or eff_cfg.get("promote_to")
-    if effective_target is not None:
-        validate_bank_id(effective_target)
-
-    if effective_target is not None:
-        with conn.cursor() as cur:
-            cur.execute("SELECT bank_id, profile FROM banks WHERE bank_id = %s", (effective_target,))
-            trow = cur.fetchone()
-            if trow is None:
-                raise ValueError(f"no such target bank: {effective_target}")
-            if trow[1] == "staging":
-                raise ValueError(f"target bank cannot be staging: {effective_target}")
-
-    plan = _compile(notes, bank_id, profile, profile_config, effective_target, dry_run,
-                    cosine_threshold, jaccard_threshold, promote_used_min, include_superseded,
-                    include_harmful, as_of_date, preview=False)
-    return _execute(conn, bank_id, notes, plan, promote_fn)

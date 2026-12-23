@@ -104,7 +104,7 @@ merges per-profile policy defaults with the stored `profile_config` (`Memory.set
 validates and updates them):
 - `task_domain`: `recall_allowed = true`, `auto_retire = true`
 - `lived_experience`: `recall_allowed = true`, `auto_retire = false` (`auto_retire` can never be enabled on `lived_experience`)
-- `staging`: `recall_allowed = false`, `auto_retire = true` (staging banks are excluded from recall unless overridden, and feed `promote_from_staging` in `prospecta/dream.py`)
+- `staging`: `recall_allowed = false`, `auto_retire = true` (staging banks are excluded from recall unless overridden, and feed `promote_from_staging` in the compiled planner)
 
 ### documents
 
@@ -185,7 +185,7 @@ The ledger of records indexed **in place** from host-provided views
 ### recall_feedback and note_accounting (0022, 0029)
 
 Evidence-gated recall accounting for documents, used by `POST /feedback`, `GET /accounting`, and offline dreaming
-(`prospecta/dream.py`):
+([compiled engine](../spec/ProspectaSpec/Engine/Dreaming.lean)):
 
 - **`recall_feedback`**: append-only ledger (`id` bigserial PK, `bank_id` → `banks` cascade,
   `document_id` → `documents` cascade, `signal` text, `context` jsonb `'{}'`, `created_at`

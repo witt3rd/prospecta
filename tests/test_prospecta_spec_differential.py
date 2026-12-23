@@ -4,7 +4,6 @@ Builds `prospecta-check` via `lake build prospecta-check` in `spec/` when `lake`
 and compares Lean specification outputs against the Python reference implementations:
   1. `prospecta._scorecut`: `rel_cut`, `split_batches`, `pool_min_rel`
   2. `prospecta.bank_defaults`: `validate_profile_config`, `effective_profile_config`
-  3. `prospecta.dream`: `plan_dream` (windowing + per-note retire/promote proposals) and `run_dream`
   4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
@@ -65,7 +64,6 @@ from prospecta.docs_store import (  # noqa: E402
 from prospecta.dream import (  # noqa: E402
     DEFAULT_PROMOTE_USED_MIN,
     NoteSnapshot,
-    run_dream,
     cluster_near_duplicates,
     plan_dream,
 )
@@ -135,33 +133,6 @@ def _run_lean(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _rat(num: int, den: int = 1) -> dict[str, int]:
     return {"num": num, "den": den}
-
-
-class _FakeConn:
-    """Minimal stub connection for `run_dream` differential checks."""
-
-    class _FakeCursor:
-        def __init__(self):
-            self._one = None
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def execute(self, sql, params=None):
-            s = " ".join(sql.split()).lower()
-            if "insert into recall_feedback" in s:
-                self._one = (1, datetime.datetime(2026, 4, 1, tzinfo=datetime.timezone.utc))
-            else:
-                self._one = ("doc", 1, 1, 1, 0, 0, "superseded", None)
-
-        def fetchone(self):
-            return self._one
-
-    def cursor(self):
-        return self._FakeCursor()
 
 
 class TestScorecutDifferential(unittest.TestCase):
@@ -392,54 +363,6 @@ class TestDreamDifferential(unittest.TestCase):
                     self.assertEqual(lp["retire_reason"], pp.reason)
                 elif pp.kind == "promote_from_staging":
                     self.assertEqual(lp["promote_reason"], pp.reason)
-
-    def test_apply_proposals_belt_and_suspenders_conformance(self) -> None:
-        note = NoteSnapshot(
-            bank_id="diary-bank",
-            document_id="doc-forged",
-            source="s-diary",
-            content="Synthetic note",
-            harmful=2,
-            verification_status="harmful",
-        )
-        for profile, stored, dry_run in [
-            ("lived_experience", {"auto_retire": True}, False),
-            ("task_domain", {"auto_retire": False}, False),
-            ("task_domain", {}, False),
-            ("task_domain", {}, True),
-        ]:
-            # Compare the forged input to the compiled application policy against
-            # the real production path, which now accepts only source notes.
-            from unittest.mock import patch
-            with patch('prospecta.dream.fetch_dream_notes', return_value=(profile, stored, [note])):
-                report = run_dream(_FakeConn(), bank_id='diary-bank', dry_run=dry_run)
-            py_prop, = report.proposals
-
-            lean_resp = _run_lean(
-                {
-                    "op": "apply_proposals",
-                    "dry_run": dry_run,
-                    "profile": profile,
-                    "stored": stored,
-                    "proposals": [
-                        {
-                            "kind": "retire",
-                            "bank_id": "diary-bank",
-                            "target_bank_id": None,
-                            "dry_run": dry_run,
-                            "applied": False,
-                            "auto_apply_allowed": True,
-                            "blocked_reason": None,
-                            "retire_reason": "harmful_feedback",
-                            "promote_reason": None,
-                        }
-                    ],
-                }
-            )
-            lp = lean_resp["proposals"][0]
-            self.assertEqual(lp["applied"], py_prop.applied)
-            self.assertEqual(lp["auto_apply_allowed"], py_prop.auto_apply_allowed)
-            self.assertEqual(lp["blocked_reason"], py_prop.blocked_reason)
 
 
 class TestDreamClusterDifferential(unittest.TestCase):

@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (legacy Python library):** removed `Memory.dream`, `prospecta.dream.run_dream`,
+  database snapshot loading and the Python promotion callback. Use `POST /dream` or
+  `prospecta-cli dream --local --json` for read-only previews. The compiled engine denies
+  application by default. Do not substitute a grant for an old caller's `dry_run=False`.
+
 - **Breaking (legacy Python library):** removed `Memory.doc_put`, `doc_get`, `doc_list`,
   `doc_history`, `flush_docs_reindex`, the `docs_reindex_mode` constructor argument and
   the underlying Python document database operations and worker. Before upgrading, finish

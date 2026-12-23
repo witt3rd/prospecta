@@ -582,22 +582,20 @@ operations. These are example tuples for synthetic banks, not a production recom
 Even when `dry_run` is `false`, auto-retirement is gated by
 `effective_profile_config(profile, profile_config)['auto_retire']`, so `lived_experience` banks
 never auto-retire. When `effective_profile_config(profile, profile_config)['window']` is set (a
-positive integer number of days), `plan_dream` / `run_dream` restrict clustering, retirement, and
+positive integer number of days), the planner restricts clustering, retirement, and
 staging promotion to notes dated within `[as_of - window, as_of]` (notes without a date or outside
-the window are skipped). `as_of_date` (optional ISO `YYYY-MM-DD` string, or `datetime.date` in Python)
-pins `as_of` for deterministic windowed and `retention_days` dreaming passes (defaulting to today in
-the bank's timezone; invalid strings return `400` on `POST /dream` or `ValueError` in `Memory.dream`).
+the window are skipped). `as_of_date` (optional ISO `YYYY-MM-DD` string) pins `as_of`
+for deterministic window and `retention_days` decisions. The compiled engine defaults to
+its UTC date. Invalid strings return `400` on `POST /dream`.
 `promote_used_min` (integer `>= 1`, default `1`) sets the minimum `used` count required to propose
-`promote_from_staging` for unverified staging notes (`400` / `ValueError` otherwise). By default
+`promote_from_staging` for unverified staging notes (`400` otherwise). By default
 `include_superseded` is `false` and `include_harmful` is `true`; `limit` accepts `1..5000` (default
 `500`).
 
-The transitional Python application still has a separate database path:
-`Memory.dream(bank_id=None, *, target_bank_id=None, dry_run=True, cosine_threshold=0.90, jaccard_threshold=0.85, promote_used_min=1, limit=500, include_superseded=False, include_harmful=True, as_of_date=None)`
-returns a `DreamReport` (`dry_run=True` rolls back the transaction; `dry_run=False` commits and
-promotes qualified staging notes via `Memory.retain` using `self`'s `embed` callable, raising
-`RuntimeError` if promotion is needed without an embedder). `POST /dream` does **not** call
-`Memory.dream`. The legacy Python adapter does not enforce the compiled engine's grant check.
+The legacy Python database executor is retired. For a preview, send `bank` and
+`dry_run:true` to `POST /dream` or run `prospecta-cli --bank ID dream --local --json`.
+Both use `dream.run`. The remaining Python comparison helpers operate on supplied
+snapshots only; they cannot authorize or execute changes.
 
 ### Reconcile
 

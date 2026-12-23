@@ -48,6 +48,46 @@ def runChecks : Except String Unit := do
   let projection : Row := #["trial","id","0","0","0","1","superseded","stamp","1","stamp"]
   checkClose (feedback (some ⟨"SELECT 1",#[projection]⟩)) false "applied"
 
+-- Exercise the compiled planner's row and policy boundary without a Python
+-- database simulator. A qualifying proposal is not a grant to execute it.
+def policyChecks : Except String Unit := do
+  let some today := ProspectaSpec.Dream.Input.day "2026-04-15" | throw "invalid fixture date"
+  let req : ProspectaSpec.Dream.Run.Request := {
+    bank := "trial", profile := .taskDomain, stored := {window := some 5, retentionDays := some 5},
+    target := none, dry := true, promoteMin := 1, asOf := today, superseded := false,
+    harmful := true, cosine := ProspectaSpec.DreamCluster.defaultCosineThreshold,
+    jaccard := ProspectaSpec.DreamCluster.defaultJaccardThreshold }
+  let row := fun (id : String) (date : Cell) =>
+    (#[id,id,id,"{}","[]",none,none,"0","0","0","0","unverified",date,none] : Row)
+  let edge := (row "edge" none).set! 13 "2026-04-10"
+  let rows := #[row "today" "2026-04-15", edge, row "old" "2026-04-09",
+    row "future" "2026-04-16", row "undated" none]
+  let windowed ← Dreaming.snapshot req 5 rows
+  unless windowed.scan.eligible == 2 && windowed.items.map (·.note.documentId) == ["edge"] &&
+      windowed.items.all (·.decision.retireReason? == some .retentionExpired) do throw "date boundary"
+  let all ← Dreaming.snapshot {req with stored := {}} 5 rows
+  unless all.scan.eligible == 5 && all.items.isEmpty do throw "unexpected date policy"
+  let diary ← Dreaming.snapshot {req with profile := .livedExperience} 5 rows
+  unless diary.items.isEmpty do throw "diary age retirement"
+  let active := row "active" "2026-04-15"
+  let old := ((row "prior" "2026-04-15").set! 11 "superseded").set! 2 "active"
+  let harm := fun id => ((row id "2026-04-15").set! 10 "1").set! 2 "duplicate"
+  for (sup, harmful, expected, clusters) in [(false,true,3,1),(true,true,4,2),(false,false,1,0)] do
+    let s ← Dreaming.snapshot {req with superseded := sup, harmful := harmful} 4 #[active,old,harm "a",harm "b"]
+    let summary := s.report.getObjValD "summary"
+    unless s.scan.eligible == expected && summary.getObjValD "clusters_found" == .num clusters &&
+        summary.getObjValD "superseded_excluded" == .num (if sup then 0 else 1) &&
+        summary.getObjValD "harmful_excluded" == .num (if harmful then 0 else 2) do throw "guardrail counts"
+  -- The public FFI accepts a proposal value, but its claimed authority cannot
+  -- override the bank policy. Independent expected outcomes, not adapter parity.
+  for (profile, allowed, dry, count) in [("lived_experience",true,false,0),
+      ("task_domain",false,false,0),("task_domain",true,true,0),("task_domain",true,false,1)] do
+    let forged ← Json.parse r#"{"kind":"retire","bank_id":"trial","dry_run":false,"applied":false,"auto_apply_allowed":true,"retire_reason":"harmful_feedback"}"#
+    let input := Json.mkObj [("profile",.str profile),("dry_run",.bool dry),
+      ("stored",Json.mkObj [("auto_retire",.bool allowed)]),("proposals",.arr #[forged])]
+    let result ← Json.parse (ProspectaSpec.FFI.Dream.leanDreamApplyProposalsJson input.compress)
+    unless result.getObjValD "applied_count" == .num count do throw "forged retirement"
+
 def main : IO Unit := do
-  if let .error e := runChecks then throw (IO.userError e)
+  if let .error e := runChecks *> policyChecks then throw (IO.userError e)
   IO.println "dream receipts: scan boundary, read-only preview, commit and rollback controls passed"

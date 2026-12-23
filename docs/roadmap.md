@@ -71,7 +71,7 @@ The rows below record acceptance criteria, not sequential gates. Take ready remo
 | A17 | Rehearse Animus recall and ingestion, cursor recovery, provenance, replacements and rollback. Follow the [consumer checklist](agent-consumers.md); switch only with separate approval. |
 | A18 | Exercise actual Hermes paths for Forge and Augur separately: restart exclusions, deadlines, search, ask, tracing, shadow reads, dual writes and operations. Preserve new writes during rollback. |
 | A19 | Remove TUI database queries and duplicate ranking. Exercise canonical search and explicit diagnostics without database credentials. Rust owns presentation only. |
-| A20 | After confirmed adoption by all consumers, delete the legacy Python application, including direct dream execution. No compatibility application in the SDK. |
+| A20 | After confirmed adoption by all consumers, delete the remaining legacy Python application. No compatibility application in the SDK. |
 | A21 | Retire transitional Python tests and resolve vendor/landing dependencies upstream. Without Python or `sdk/python/`, build, verify, test, package, deploy and operate from a clean checkout. |
 | A22 | Remove obsolete exports, adapters and compatibility layers. Reconcile the A02 inventory against linked artifacts and actual callers. |
 
@@ -103,7 +103,7 @@ The rows below record acceptance criteria, not sequential gates. Take ready remo
 
 - `9339b08`: Roger deployment at schema 28, verified restore and in-place upgrade. This did not migrate direct database clients. `45f874e`: six HTTP bindings passed isolated SDK and curl checks, not full consumer parity.
 - Former **P01** → **M01**: “ordinary operation and previews do not initiate consolidation.” `1e9259f` added PostgreSQL read-only previews; `c185f58` and `2143f1a` added [scoped authority](../spec/ProspectaSpec/Dream/Authority.lean). The [native tests](testing.md) exercise actionable previews, injected writes and mixed-plan refusal. A process-wide ceiling is not individual approval. These changes are not deployed on Roger.
-- `POST /dream`, local CLI and the standalone client reach `dream.run`. Legacy `Memory.dream` and `prospecta.dream.run_dream` still use a separate adapter. `beings/systemd/being-dream@.service` asks for apply without a grant and would receive 403 after upgrade. **Do not deploy over that caller or change it implicitly.** Existing corpus and turn ingestion are not consolidation jobs.
+- `POST /dream`, local CLI and the standalone client reach `dream.run`. The independent Python executor has been removed. This does not migrate a scheduled HTTP caller. `beings/systemd/being-dream@.service` asks for apply without a grant and would receive 403 after upgrade. **Do not deploy over that caller or change it implicitly.** Existing corpus and turn ingestion are not consolidation jobs.
 - Historical IDs: P02–P04 → M02–M04; P05 → A06–A07/A16; P06–P08 → A17–A19; P09–P10 → A04/A20–A21; P11–P12 → A05–A15/A22; P13–P14 → M05–M06; P15 → A23–A27/M07.
 
 ## Tracking
