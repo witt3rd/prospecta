@@ -23,16 +23,18 @@ def pack (p : Plan) (rows : Array Row) (hits : List Hit) (semantic : Bool) (fail
     ("fallbacks", .arr (reasons.map fun issue => .str issue.code))])⟩
 
 def restrict (p : Plan) (spec : SearchSpec) : Search.Request :=
-  let ownWindow := spec.dateFrom.isSome || spec.dateTo.isSome
+  -- LookupRequest.normalize and cleanWindow supply fixed-width ISO dates.
+  -- Keep crossed bounds: an empty intersection must never become unbounded.
   {p.base with automatic := true, exact := Terms.exact spec.terms
-               lo := if ownWindow then spec.dateFrom else p.base.lo
-               hi := if ownWindow then spec.dateTo else p.base.hi}
+               lo := Option.merge max p.base.lo spec.dateFrom
+               hi := Option.merge min p.base.hi spec.dateTo}
 
 def child (p : Plan) (spec : SearchSpec) : Program :=
   let r := restrict p spec
   query "BEGIN" [] "search unavailable" fun _ =>
     .sql Search.bankSql [r.bank] fun policy =>
       if policy.map (·.rows) != some r.authorization then Search.finish (failure "bank policy changed" 503) else
+      if r.lo.any (fun lo => r.hi.any (fun hi => decide (hi < lo))) then pack p #[] [] false none else
       Search.askOne r p.dim spec.query fun _ rows failed => Id.run do
         let some hits := FFI.Lookup.hits rows | return Search.finish (failure "invalid retrieval result")
         return Rerank.run (Search.guarded r rows) r.config r.model r.depth spec.query (distinctFrom [] hits)
@@ -100,6 +102,10 @@ def describe (r : Run) :=
   header (s!"({r.index}) {r.spec.query}" ++ terms ++ date)
 
 def render (p : Plan) (runs : List Run) (issues : List Issue) (late : List Nat) (merged : List MergedAcc) : Reply := Id.run do
+  -- Both the cited block and the structured receipt describe the actual search.
+  let runs := runs.map fun run =>
+    let r := restrict p run.spec
+    {run with spec := {run.spec with dateFrom := r.lo, dateTo := r.hi}}
   let all := runs.flatMap (fun r => r.items.map Prod.fst)
   let winners := merged.filterMap fun m => do
     let h ← all.find? (fun hit => candidate hit == m.item)

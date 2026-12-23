@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Automatic recall now intersects each generated search's date window with the
+  caller's inclusive bounds before retrieval and revalidation. Search receipts show
+  effective dates. Disjoint windows return no evidence for that search.
+
 - Versioned documents: ordinary reads and metadata pages now withhold accounts with
   recorded disputed or retracted standing, malformed provenance or a withdrawn link
   on the document or any current chunk. Hidden heads cannot be overwritten or

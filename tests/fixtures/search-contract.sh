@@ -1,5 +1,39 @@
 # Only the disposable archive rehearsal and its loopback providers.
 [[ ${BASH_SOURCE[0]} != "$0" && $url == postgresql://postgres@127.0.0.1:*/rehearsal ]] || exit 2
+# Explicit caller dates bound the writer, including before provider disclosure.
+start "$current" PROSPECTA_BANK=period PROSPECTA_RERANK_URL="http://$endpoint/window-rank" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_QUERY_WRITER_URL="http://$endpoint/window-writer" PROSPECTA_QUERY_WRITER_MODEL=fixture
+(
+    post banks '{"bank_id":"period","embedding_dim":3}' >/dev/null
+    for date in 2023-01-12 2025-02-01 2025-02-04 2025-02-08 2025-03-01; do
+        post retain "$(jq -nc --arg d "$date" '{source:$d,content:("lantern day-"+($d|gsub("-";""))),metadata:{created_on:$d}}')" >/dev/null
+    done
+    window_case() {
+        local lo=$1 hi=$2 writer_lo=$3 writer_hi=$4 effective_lo=$5 effective_hi=$6 days=$7
+        jq -nc --arg l "$writer_lo" --arg h "$writer_hi" '{searches:[{query:"lantern",date_from:$l,date_to:$h}]}' >"$work/routes.writer"
+        : >"$work/routes.days"
+        post expand "$(jq -nc --arg l "$lo" --arg h "$hi" '{prompt:"lantern",gate:false,date_from:$l,date_to:$h}|with_entries(select(.value!=""))')" >"$work/window"
+        jq -e --arg l "$effective_lo" --arg h "$effective_hi" --argjson days "$days" '
+            (.searches|length)==1 and (.searches[0].date_from//"")==$l and (.searches[0].date_to//"")==$h and
+            (if $days==[] then .outcome=="empty" and .items==[] and .block==""
+             else .outcome=="evidence" and (.items|length)>0 and
+               all(.items[]; (.created_on|gsub("-";"")) as $d | ($days|index($d))!=null) end)' "$work/window" >/dev/null
+        if [[ $days == '[]' ]]; then [[ ! -s $work/routes.days ]]; else [[ $(<"$work/routes.days") == "$days" ]]; fi
+    }
+    a=2025-02-01 b=2025-02-08 mid=2025-02-04 early=2023-01-01 late=2025-03-01
+    week='["20250201","20250204","20250208"]'
+    window_case "$a" "$b" '' '' "$a" "$b" "$week"
+    window_case "$a" "$b" "$early" "$late" "$a" "$b" "$week"
+    window_case "$a" "$b" 2025-02-03 2025-02-05 2025-02-03 2025-02-05 '["20250204"]'
+    window_case "$a" "$b" "$early" "$mid" "$a" "$mid" '["20250201","20250204"]'
+    window_case "$a" '' '' "$a" "$a" "$a" '["20250201"]'
+    window_case '' "$b" "$mid" '' "$mid" "$b" '["20250204","20250208"]'
+    window_case "$a" "$b" "$early" 2023-01-31 "$a" 2023-01-31 '[]'
+    window_case "$a" "$b" "$late" '' "$late" "$b" '[]'
+    window_case '' '' "$early" 2023-01-31 "$early" 2023-01-31 '["20230112"]'
+    window_case '' '' '' '' '' '' '["20230112","20250201","20250204","20250208","20250301"]'
+    echo 'expansion: effective date intersection, provider inputs and disjoint windows passed'
+)
 start "$current" PROSPECTA_BANK=missing_default
 before_search=$(wc -l <"$work/routes")
 post ask '{"question":"orchid"}' 404 | jq -e '.outcome=="unknown_bank" and (has("answer")|not)' >/dev/null

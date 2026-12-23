@@ -168,6 +168,21 @@ theorem child_scope (p : Expansion.Plan) (s : Expand.SearchSpec) :
     r.superseded = p.base.superseded ∧ r.authorization = p.base.authorization := by
   simp [Expansion.restrict]
 
+/-- docs/postgres-hybrid.md, Mode 1 point 4: “with the same filters in each:
+    scope, date window, and the anti-echo exclusion”. A cleaned writer window
+    may narrow the caller's. Compare canonical YYYY-MM-DD strings as produced by
+    LookupRequest.normalize and cleanWindow. This proves the exact bounds of
+    the executed request, not PostgreSQL's interpretation of its parameters. -/
+def inWindow (lo hi : Cell) (day : String) : Prop :=
+  (∀ d, lo = some d → d ≤ day) ∧ (∀ d, hi = some d → day ≤ d)
+
+theorem child_window (p : Expansion.Plan) (s : Expand.SearchSpec) (day : String) :
+    let r := Expansion.restrict p s
+    inWindow r.lo r.hi day ↔ inWindow p.base.lo p.base.hi day ∧ inWindow s.dateFrom s.dateTo day := by
+  simp only [Expansion.restrict, inWindow]
+  cases p.base.lo <;> cases p.base.hi <;> cases s.dateFrom <;> cases s.dateTo <;>
+    simp [Option.merge, Std.max_le_iff, Std.le_min_iff, and_assoc, and_left_comm, and_comm]
+
 -- A failed or malformed join must not become an authoritative empty result.
 theorem missing_results_degrade (p : Expansion.Plan) (specs : List Expand.SearchSpec)
     (issues : List Expansion.Issue) (rows : Array Row) (h : rows.size ≠ specs.length) :

@@ -53,7 +53,9 @@ paragraph says which side owns the rule.
 A search gets a date window **only when the line asks about what happened, was said or was done within a
 period**, so that notes from before it would be worthless. A relative period that only modifies the
 request (this week's theme, today's plan, tonight, next week, a deadline) is **no window**. **When in
-doubt, no window.**
+doubt, no window.** This guides the writer, not the caller's restrictions. In compiled
+`/expand`, a writer may narrow an explicit caller window, never widen or erase it. A disjoint
+search has no eligible dates; do not retry it without the caller's bounds.
 
 A window with no searchable words is a date listing: newest first, never reranked (no call, no cost).
 

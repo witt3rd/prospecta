@@ -232,10 +232,13 @@ Use `bank`, `allowed_projects`, `allowed_audience_keys`, `metadata_filter`, `exc
 ordering, not authorization. This command returns `searches`, `queries`, `items` and a numbered `block`;
 it never synthesizes an answer. `notes.lookup` retains its existing direct task-lookup semantics.
 
-**Date limitation:** if the writer supplies either date bound, its window replaces
-both caller bounds, including during revalidation. Do not rely on `/expand` for a
-mandatory caller date restriction. The [compiled counterexample](agent-consumers.md#automatic-recall-host-window-not-enforced)
-reached the ranker as well as the final block.
+Each search intersects the caller's inclusive date bounds with the writer's cleaned
+window before retrieval and revalidation. An omitted bound adds no restriction.
+`searches` and the cited block report the effective bounds. A lower bound later than
+the upper bound denotes an empty intersection: that slot contributes no items and
+makes no embedding or reranking call. Other slots can still return evidence. Verify
+[server support](agent-consumers.md#automatic-recall-host-window) before relying on
+this behavior; older servers allowed writer dates to replace caller bounds.
 
 Chat gating uses the opt-in `PROSPECTA_DECISION_URL`. Tasks bypass the gate. For query generation set
 `PROSPECTA_QUERY_WRITER_URL` (full chat-completions URL), `PROSPECTA_QUERY_WRITER_MODEL` and optionally

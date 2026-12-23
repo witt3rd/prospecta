@@ -68,6 +68,12 @@ case $route in
     /probe) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({unlisted_clue:"NONE",answers:[{question_id:"q1",chosen_option:"yes",confidence_pct:100,needs_analysis_pct:0,entropy_pct:0,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /no-clue) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({mentioned:false}|tojson)}}]}') ;;
     /witness) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({summary:"Recorded lantern",quote:"Copper lantern"}|tojson)}}]}') ;;
+    /window-writer)
+        body=$(jq -c '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:tojson}}]}' "${FIXTURE_ROUTES:?}.writer") ;;
+    /window-rank)
+        # Only synthetic fixture day codes, not request bodies.
+        jq -ec '[.documents[] | capture("day-(?<id>[0-9]+)").id] | sort' <<<"$payload" >>"${FIXTURE_ROUTES:?}.days"
+        ;&
     /retract|/active-only|/withdraw)
         if [[ $route == /retract && $payload == *RestrictedMarker* ]]; then
             [[ ${FIXTURE_DB:?} == postgresql://postgres@127.0.0.1:*/rehearsal ]] || exit 2
