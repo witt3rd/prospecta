@@ -74,8 +74,8 @@ fi
 VBM_JSON_IR_DIR="${ROOT_DIR}/vendor/vbm-json/.lake/build/ir"
 VBM_LLM_IR_DIR="${ROOT_DIR}/vendor/vbm-llm/.lake/build/ir"
 # Only the transitive production imports of the embedding codec, never proofs.
-C_FILES=("${ROOT_DIR}/vendor/vbm-memory/.lake/build/ir/VbmMemory/Scope.c"
-         "${ROOT_DIR}/vendor/vbm-docstore/.lake/build/ir/VbmDocstore/"{Types,Delta}.c
+C_FILES=("${ROOT_DIR}/vendor/vbm-memory/.lake/build/ir/VbmMemory/"{Scope,Authority}.c
+         "${ROOT_DIR}/vendor/vbm-docstore/.lake/build/ir/VbmDocstore/"{Types,Delta,Store,Access}.c
          "${VBM_JSON_IR_DIR}/LeanJson/"{Policy,Value,Print,Grammar,Reference,Parse,Tape,PrintBytes}.c
          "${VBM_LLM_IR_DIR}/VbmLlm/"{Fault,Wire,OpenAI/Response,OpenAI/Request,OpenAI/Embeddings}.c)
 if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then

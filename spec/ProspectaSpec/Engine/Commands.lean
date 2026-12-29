@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Banks
+public import ProspectaSpec.Engine.ServiceSettings
 public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Sweep
 public import ProspectaSpec.Engine.Migrations
@@ -293,10 +294,54 @@ theorem idle_tick (env : Banks.Environment) (doc : Configuration.DocumentSetting
 example : (Configuration.DocumentSettings.mk (.ok .sync) false).mode ≠ .ok .async := by
   intro h; cases h
 
+/-- Mediate decoded addresses, never client-supplied attribution. A readable
+archive receipt is itself a read. No exact grant opens a bulk or indirect path. -/
+def permits (b : Authority.Binding) : Command → Bool
+  | .docs r => match r.op with
+    | .list => b.permits r.bank .collection .read
+    | .get | .history => b.permits r.bank (.document r.source) .read
+    | .put => b.permits r.bank (.document r.source) .write
+  | .archive k _ writing =>
+    let target := Authority.Target.epoch k.agent k.session k.seq
+    b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
+  | .lookup r => b.permits r.bank .collection .read
+  | .expand r => b.permits r.base.bank .collection .read
+  | .probe r => b.permits r.bank .collection .read
+  -- Internal host operations, not representable by public routes.
+  | .docTick | .sources ⟨_, _, .check⟩ => true
+  | _ => false
+
+theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
+    permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl
+
+def denied : Program := .structured 403 "{\"outcome\":\"denied\",\"error\":\"access denied\"}"
+
+def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
+    (actor : Authority.Binding) (cmd : Command) : Program :=
+  if permits actor cmd then execute env cfg cmd else denied
+
+theorem denied_before_effect (env : Banks.Environment) (cfg : Configuration.Inputs)
+    (actor : Authority.Binding) (cmd : Command) (h : permits actor cmd = false) :
+    mediated env cfg actor cmd = denied := by simp [mediated, h]
+
+example : permits ⟨.plugin 1, ⟨fun _ => some (.agent 1), []⟩⟩
+    (.docs ⟨.put,"b","d",.null⟩) = false := by decide
+
+/-- The native HTTP host checks the credential chosen at startup. Process
+settings are immutable for the life of that host. Local callers own their DB. -/
 def launch (env : Banks.Environment) (host : Host) (request : Except String Command) : BaseIO Program :=
   match request with
   | .error msg => pure (.done (failure msg 400))
-  | .ok cmd => do return execute env (← settingsFor host cmd) cmd
+  | .ok cmd => do
+    let cfg ← settingsFor host cmd
+    if let .service := host then
+      let binding := Authority.resolve (ServiceSettings.token.decode (← IO.getEnv ServiceSettings.token.name))
+        (← IO.getEnv Authority.credentialName) (← IO.getEnv Authority.policyName)
+      match binding with
+      | .error _ => return denied
+      | .ok (_, some b) => return mediated env cfg b cmd
+      | .ok (_, none) => pure ()
+    return execute env cfg cmd
 
 def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)
     (host : Host) : BaseIO Program := launch env host (decode op bank bytes)

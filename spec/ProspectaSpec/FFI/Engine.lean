@@ -37,6 +37,10 @@ public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) 
     match Routes.resolve op bank payload with
     | .error message => pure (.done (failure message 400))
     | .ok call => launch ⟨dim.toNat, embed⟩ .service (decodePublic call.route call.bank call.body)
+  -- The migration runner is the database operator, not the HTTP actor.
+  -- These bootstrap calls have no public route or service-only settings.
+  else if op == "schema.discover" || op == "schema.migrate" then
+    start ⟨dim.toNat, embed⟩ op bank payload .process
   else start ⟨dim.toNat, embed⟩ op bank payload .service
 
 /-- After a successful HTTP translation the service runs exactly the public

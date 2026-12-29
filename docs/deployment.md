@@ -5,6 +5,20 @@ Everything else (the embedder, the models, the service) is configuration. This p
 what every deployment shares, then the four ways to get the database: Docker, a local
 Postgres, Neon and Azure Database for PostgreSQL.
 
+## Binding a service credential to an actor
+
+One HTTP listener authenticates **one** bearer. To restrict that credential, provide a unique secret `PROSPECTA_ACTOR_TOKEN` and trusted `PROSPECTA_AUTHORITY` together, without `PROSPECTA_SERVICE_TOKEN`. Incomplete, malformed or mixed bindings refuse startup. Use an authenticated transport. Never give the owner credential to a delegate. The deployment, not a request field, supplies ownership and owner-approved grants. Holders of the same credential are indistinguishable.
+
+The setting is JSON `[bank, actor, owner, grants]`. Principals are `[kind, naturalNumber]`, with kind `user`, `agent` or `plugin`. Use the same actor and owner for owner access. Example delegate:
+
+```json
+["vault", ["plugin",7], ["agent",7], [["write",["account"]], ["read",["unit","turns",0]]]]
+```
+
+Each grant is `[operation, address]` where the operation is `read` or `write` and the address is `[documentSource]` or `[agentId, sessionId, epochSequence]`. Document reads include history. An epoch write also needs read authority because it returns a verified readback. Archive visibility and retractions still apply independently. Only the bound bank owner may list documents, search, expand or probe. Other public operations are refused on this listener. `author` is claimed attribution, not the actor. To revoke, remove the grant and restart the listener; this does not withdraw prior disclosures or stop other processes.
+
+This restriction is scoped to that listener. The original service bearer remains an administrative trust boundary, not a restricted client. With neither token, loopback retains unauthenticated operator access. Do not expose another privileged path to the same data to restricted callers. Native clients with direct database access, startup migrations and internal indexing jobs act under database authority, not an HTTP grant.
+
 ## What every deployment needs
 
 - **Postgres with pgvector 0.8 or newer.** Stage 1 (`hybrid_chunk`) sets `hnsw.iterative_scan`,

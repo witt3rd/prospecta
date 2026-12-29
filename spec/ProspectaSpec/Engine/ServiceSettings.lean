@@ -1,6 +1,7 @@
 module
 public import ProspectaSpec.Engine.Configuration
 public import ProspectaSpec.Engine.Schema
+public import ProspectaSpec.Engine.Authority
 
 namespace ProspectaSpec.Engine.ServiceSettings
 open Configuration
@@ -46,7 +47,9 @@ def timeout := number "PROSPECTA_REQUEST_TIMEOUT" "Pool acquire and HTTP read ti
 def dimension := number "PROSPECTA_EMBEDDING_DIM" "Embedding width override; 0 means discover" 0 0 65536
 
 def help := [database.help, schema.help, bank.help, directory.help, skip.help, host.help,
-  port.help, token.help, poolMax.help, idle.help, timeout.help, dimension.help]
+  port.help, token.help, poolMax.help, idle.help, timeout.help, dimension.help,
+  (Authority.credentialName, "Bearer for a single actor (exclusive with service token)"),
+  (Authority.policyName, "Actor binding: [bank,actor,owner,grants]")]
 
 -- Keep the same loopback spellings as the transport's independent bind guard.
 def loopback (h : String) := h == "127.0.0.1" || h.toLower == "localhost" || h == "::1" || h == "[::1]"
@@ -68,7 +71,8 @@ structure Options where
 def resolve (env : String → Option String) : Except String Options := do
   let some db := database.decode (env database.name) | throw "DATABASE_URL is required"
   let bindHost := host.decode (env host.name)
-  let auth := token.decode (env token.name)
+  let (auth, _) ← Authority.resolve (token.decode (env token.name))
+    (env Authority.credentialName) (env Authority.policyName)
   unless loopback bindHost || auth.isSome do
     throw "refusing to listen on a non-loopback address without PROSPECTA_SERVICE_TOKEN"
   let some p := port.decode (env port.name) | throw "invalid PROSPECTA_SERVICE_PORT"

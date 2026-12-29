@@ -244,6 +244,11 @@ refuses() {
 }
 refuses DATABASE_URL
 refuses PROSPECTA_SERVICE_TOKEN DATABASE_URL=unused PROSPECTA_SERVICE_HOST=0.0.0.0
+refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker
+refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_AUTHORITY='[]'
+refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker PROSPECTA_AUTHORITY='[]' PROSPECTA_SERVICE_TOKEN=private-marker
+refuses 'invalid service authority' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker PROSPECTA_AUTHORITY='["bank",["agent",1],["agent",1],[["unknown",["x"]]]]'
+if grep -q private-marker "$work/out"; then exit 1; fi
 refuses PROSPECTA_EMBEDDING_DIM DATABASE_URL=unused PROSPECTA_EMBEDDING_DIM=invalid
 refuses PROSPECTA_SERVICE_PORT DATABASE_URL=unused PROSPECTA_SERVICE_PORT=65536
 refuses PROSPECTA_BANK DATABASE_URL=private-marker PROSPECTA_BANK=private-marker:invalid

@@ -1,0 +1,82 @@
+module
+public import VbmDocstore.Access
+public import LeanJson.Compat
+public import ProspectaSpec.SourceContract.Types
+
+/-! One authenticated service credential denotes one actor. The deployment
+owns this snapshot. Neither the actor nor grants come from command JSON. -/
+namespace ProspectaSpec.Engine.Authority
+open VbmAuthority
+open LeanJson.Compat (Json)
+@[expose] public section
+
+inductive Target where
+  | document (source : String)
+  | epoch (agent session : String) (seq : Nat)
+  | collection
+  deriving DecidableEq
+
+abbrev Operation := VbmDocstore.Access.Operation
+
+abbrev Resource := String × Target
+structure Binding where
+  actor : Principal
+  rules : Policy Resource Operation
+
+def Binding.permits (b : Binding) (bank : String) (target : Target) (op : Operation) :=
+  b.rules.allows b.actor (bank, target) op
+
+def principal (j : Json) : Option Principal := do
+  let .arr #[.str kind, id] := j | none
+  let n ← id.getNat?.toOption
+  match kind with
+  | "agent" => some (.agent n)
+  | "user" => some (.user n)
+  | "plugin" => some (.plugin n)
+  | _ => none
+
+/-- An exact grant never names a collection. Only the bank owner can request
+bulk reads. Tuple encoding rejects extra, duplicate and missing fields. -/
+def permission (j : Json) : Option (Target × Operation) := do
+  let .arr #[.str verb, address] := j | none
+  let op ← match verb with
+    | "read" => some VbmDocstore.Access.Operation.read
+    | "write" => some VbmDocstore.Access.Operation.write
+    | _ => none
+  match address with
+  | .arr #[.str source] => some (.document source, op)
+  | .arr #[.str a, .str s, n] => return (.epoch a s (← n.getNat?.toOption), op)
+  | _ => none
+
+def decode (raw : String) : Option Binding := do
+  let .arr #[.str bank, who, holder, .arr grants] ← (Json.parse raw).toOption | none
+  guard (SourceContract.isValidBankId bank)
+  let actor ← principal who
+  let owner ← principal holder
+  let mut rules : Policy Resource Operation := ⟨fun k => if k.1 == bank then some owner else none, []⟩
+  for row in grants do
+    let (target, op) ← permission row
+    rules ← rules.issue owner actor (bank, target) op
+  return ⟨actor, rules⟩
+
+def policyName := "PROSPECTA_AUTHORITY"
+def credentialName := "PROSPECTA_ACTOR_TOKEN"
+
+/-- Missing half of a binding can never promote its credential to unrestricted
+service access. The old service credential is not a second path into this listener. -/
+def resolve (service token policy : Option String) : Except String (Option String × Option Binding) :=
+  match service, token, policy with
+  | _, none, none => .ok (service, none)
+  | none, some t, some raw =>
+    match decode raw with
+    | some b => if !t.trimAscii.isEmpty then .ok (some t, some b) else .error "empty actor credential"
+    | none => .error "invalid service authority"
+  | _, _, _ => .error "expected exclusive actor credential and authority"
+
+theorem missing_policy (s : Option String) (t : String) :
+    (resolve s (some t) none).isOk = false := by cases s <;> rfl
+
+example : (resolve none (some "fixture") none).isOk = false := rfl
+
+end
+end ProspectaSpec.Engine.Authority

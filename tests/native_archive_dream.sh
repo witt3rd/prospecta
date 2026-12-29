@@ -373,6 +373,51 @@ withdrawn=$(post epochs/get "$(jq -c '.retracted_sources=["growth"]' <<<"$coordi
 jq -e '.outcome=="not_found"' <<<"$missing" >/dev/null
 echo 'epoch contract: created, replayed, appended, conflicting, corrupt and inaccessible projections passed'
 
+# Same database; deployment credentials are distinct, never taken from JSON.
+post banks '{"bank_id":"vault","embedding_dim":3}' >/dev/null
+as_actor() {
+    local code
+    code=$(curl -q --noproxy '*' -sS --max-time 20 -H "Authorization: Bearer $1" --json "$3" "http://$addr/$2" -o "$work/result" -w '%{http_code}')
+    [[ $code == "$4" ]] || { head "$work/result" >&2; return 1; }
+}
+owner='["vault",["agent",7],["agent",7],[]]'
+worker='["vault",["plugin",7],["agent",7],[]]'
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$owner"
+address='{"bank":"vault","source":"account"}'
+as_actor owner-fixture docs/put '{"bank":"vault","source":"account","author":"someone else","content":"first"}' 200
+as_actor owner-fixture docs/get "$address" 200
+jq -e '.doc.version==1 and .doc.content=="first"' "$work/result" >/dev/null
+as_actor owner-fixture docs/get '{"bank":"trial","source":"fixture.md"}' 403
+start "$current" PROSPECTA_ACTOR_TOKEN=worker-fixture PROSPECTA_AUTHORITY="$worker"
+update='{"bank":"vault","source":"account","content":"second","expected_rev":1,"author":"agent:7","actor":["agent",7]}'
+as_actor owner-fixture docs/get "$address" 401
+as_actor worker-fixture docs/get "$address" 403
+as_actor worker-fixture docs/put "$update" 403
+as_actor worker-fixture docs/put "$(jq -c '.author="another"|.expected_rev=0' <<<"$update")" 403
+jq -e '.outcome=="denied" and (has("actual_rev")|not)' "$work/result" >/dev/null
+[[ $(sql "SELECT head_rev FROM doc_heads WHERE bank_id='vault' AND source='account'") == 1 ]]
+granted='["vault",["plugin",7],["agent",7],[["write",["account"]],["read",["unit","turns",0]],["write",["unit","turns",0]]]]'
+start "$current" PROSPECTA_ACTOR_TOKEN=worker-fixture PROSPECTA_AUTHORITY="$granted"
+as_actor worker-fixture docs/put "$update" 200
+as_actor worker-fixture docs/get "$address" 403
+as_actor worker-fixture docs/history "$address" 403
+as_actor worker-fixture docs/put "$(jq -c '.source="another"' <<<"$update")" 403
+as_actor worker-fixture lookup '{"bank":"vault","questions":["second"]}' 403
+epoch='{"bank":"vault","agent_id":"unit","session_id":"turns","epoch_seq":0,"turns":[{"turn_index":0,"role":"user","content":"first"}]}'
+as_actor worker-fixture epochs/put "$epoch" 200
+jq -e '.readback and .outcome=="created"' "$work/result" >/dev/null
+as_actor worker-fixture epochs/get "$epoch" 200
+jq -e '.epoch.skeletal_text=="[user#0] first"' "$work/result" >/dev/null
+as_actor worker-fixture epochs/get "$(jq -c '.epoch_seq=1' <<<"$epoch")" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=worker-fixture PROSPECTA_AUTHORITY="$worker"
+as_actor worker-fixture epochs/get "$epoch" 403
+as_actor worker-fixture docs/put "$(jq -c '.expected_rev=2|.content="third"' <<<"$update")" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$owner"
+as_actor owner-fixture docs/get "$address" 200
+jq -e '.doc.version==2 and .doc.content=="second"' "$work/result" >/dev/null
+echo 'actor: credential binding, ownership, attribution independence, exact grants and restart revocation passed'
+start "$current"
+
 # Service deployment attestation is not a request field or an ambient grant
 # to other engine clients. Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'
