@@ -4,6 +4,10 @@
 
 Scope: pure data and total functions over `Init` and `VbmMemory` (`Scope`). No filesystem I/O, no network, no allocator across an ABI, no floating-point math.
 
+## Actor boundary
+
+The actor-facing store uses `VbmAuthority` over the exact `(Scope, DocId)` and operation (`read` or `write`). The caller supplies a trusted policy and an authenticated principal separately from the claimed author. Denial returns no revision, contents or conflict details and leaves the store unchanged. Authorized operations use the existing CAS and historical-read algebra. A successful write reads back exactly the submitted bytes under unchanged read authority. Writing does not confer read authority. Attribution on a successful write distinguishes the actor from the claimed author; it does not modify policy. The raw store algebra below is not an authenticated service.
+
 ## 1. Domain & Types
 
 - **`DocId`**: opaque document identifier (`String`).

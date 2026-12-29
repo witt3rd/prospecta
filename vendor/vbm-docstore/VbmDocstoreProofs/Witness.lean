@@ -78,6 +78,7 @@ example :
     let sc := VbmMemory.Scope.domain "proj"
     let c := ByteArray.mk #[1, 2]
     ∃ s1 r1, put s sc "doc1" 0 c = .ok (s1, r1) ∧
+      getRev s1 sc "doc1" r1 = .ok c ∧
       0 = currentRev s sc "doc1" ∧
       r1 = 1 ∧
       currentRev s1 sc "doc1" = 1 ∧
@@ -94,7 +95,7 @@ example :
   have ⟨e', hf', hhist⟩ := put_history_monotonic Store.empty s1 sc "doc1" 0 1 c hput
   have hnone : findEntry Store.empty.entries sc "doc1" = none := rfl
   simp only [hnone] at hhist
-  exact ⟨s1, 1, hput, hcur, hnr, hcur', e', hf', hhist⟩
+  exact ⟨s1, 1, hput, put_getRev_roundtrip _ _ _ _ _ _ _ hput, hcur, hnr, hcur', e', hf', hhist⟩
 
 /-- Witness: `put_cas_succeeds_advances`, `put_history_monotonic` (non-empty history),
 and `put_non_interference` across distinct document IDs. -/
@@ -107,6 +108,7 @@ example :
     let s1 : Store := Store.mk [e1, eOther]
     (sc, "doc2") ≠ (sc, "doc1") ∧
     ∃ s2 r2, put s1 sc "doc1" 1 c2 = .ok (s2, r2) ∧
+      getRev s2 sc "doc1" r2 = .ok c2 ∧
       1 = currentRev s1 sc "doc1" ∧
       r2 = 2 ∧
       currentRev s2 sc "doc1" = 2 ∧
@@ -141,7 +143,7 @@ example :
   have ⟨e2', hf2', hhist⟩ := put_history_monotonic s1 s2 sc "doc1" 1 2 c2 hput
   rw [hf1] at hhist
   have hni := put_non_interference s1 s2 sc sc "doc1" "doc2" 1 2 c2 hne hput
-  exact ⟨hne, s2, 2, hput, hcur, hnr, hcur', ⟨e2', hf2', hhist⟩, hni⟩
+  exact ⟨hne, s2, 2, hput, put_getRev_roundtrip _ _ _ _ _ _ _ hput, hcur, hnr, hcur', ⟨e2', hf2', hhist⟩, hni⟩
 
 end
 

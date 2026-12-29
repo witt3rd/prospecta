@@ -172,10 +172,10 @@ theorem put_cas_succeeds_advances (s s' : Store) (scope : VbmMemory.Scope) (id :
 /-- History monotonicity: a successful `put` on `(scope, id)` never drops prior history.
 If `(scope, id)` already had entry `e`, the new entry `e'` satisfies `∃ v, e'.history = v :: e.history`.
 If `(scope, id)` was absent, `e'.history = []`. -/
-theorem put_history_monotonic (s s' : Store) (scope : VbmMemory.Scope) (id : DocId)
+private theorem put_entry (s s' : Store) (scope : VbmMemory.Scope) (id : DocId)
     (expectedRev newRev : Rev) (content : Content)
     (hput : put s scope id expectedRev content = .ok (s', newRev)) :
-    ∃ e', findEntry s'.entries scope id = some e' ∧
+    ∃ e', findEntry s'.entries scope id = some e' ∧ e'.headContent = content ∧
       (match findEntry s.entries scope id with
        | none => e'.history = []
        | some e => ∃ v, e'.history = v :: e.history) := by
@@ -191,7 +191,7 @@ theorem put_history_monotonic (s s' : Store) (scope : VbmMemory.Scope) (id : Doc
     let newEntry : DocEntry := ⟨id, scope, 1, content, sha256 content, []⟩
     have hs' : s' = Store.mk (replaceEntry s.entries scope id newEntry) :=
       congrArg Prod.fst hPair.symm
-    refine ⟨newEntry, ?_, rfl⟩
+    refine ⟨newEntry, ?_, rfl, rfl⟩
     rw [hs']
     exact findEntry_replaceEntry_same s.entries scope id newEntry rfl rfl
   | some e =>
@@ -211,9 +211,31 @@ theorem put_history_monotonic (s s' : Store) (scope : VbmMemory.Scope) (id : Doc
       let newEntry : DocEntry := ⟨id, scope, e.headRev + 1, content, sha256 content, ver :: e.history⟩
       have hs' : s' = Store.mk (replaceEntry s.entries scope id newEntry) :=
         congrArg Prod.fst hPair.symm
-      refine ⟨newEntry, ?_, ⟨ver, rfl⟩⟩
+      refine ⟨newEntry, ?_, rfl, ⟨ver, rfl⟩⟩
       rw [hs']
       exact findEntry_replaceEntry_same s.entries scope id newEntry rfl rfl
+
+/-- A successful write preserves the history behind the new head. -/
+theorem put_history_monotonic (s s' : Store) (scope : VbmMemory.Scope) (id : DocId)
+    (expectedRev newRev : Rev) (content : Content)
+    (hput : put s scope id expectedRev content = .ok (s', newRev)) :
+    ∃ e', findEntry s'.entries scope id = some e' ∧
+      (match findEntry s.entries scope id with
+       | none => e'.history = []
+       | some e => ∃ v, e'.history = v :: e.history) := by
+  obtain ⟨e, found, _, history⟩ := put_entry s s' scope id expectedRev newRev content hput
+  exact ⟨e, found, history⟩
+
+/-- Store.put and Store.getRev: every successful create or update returns a
+revision that reads back exactly the supplied bytes in the same scope. -/
+theorem put_getRev_roundtrip (s s' : Store) (scope : VbmMemory.Scope) (id : DocId)
+    (expectedRev newRev : Rev) (content : Content)
+    (hput : put s scope id expectedRev content = .ok (s', newRev)) :
+    getRev s' scope id newRev = .ok content := by
+  obtain ⟨e, found, bytes, _⟩ := put_entry s s' scope id expectedRev newRev content hput
+  obtain ⟨_, rev, head⟩ := put_cas_succeeds_advances s s' scope id expectedRev newRev content hput
+  simp only [currentRev, found] at head
+  simp [getRev, found, rev, head, bytes]
 
 /-- Non-interference: `put` on `(scope, id)` leaves every other `(scope', id') ≠ (scope, id)` untouched. -/
 theorem put_non_interference (s s' : Store) (scope scope' : VbmMemory.Scope) (id id' : DocId)

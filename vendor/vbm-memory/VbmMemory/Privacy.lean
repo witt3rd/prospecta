@@ -1,5 +1,7 @@
 module
 
+public import VbmMemory.Authority
+
 /-!
 # `VbmMemory.Privacy`: Grant-Scoped Privacy & Non-Interference
 
@@ -16,12 +18,12 @@ namespace VbmMemory.Privacy
 
 @[expose] public section
 
-/-- One principal per actor: a human user, an agent, or a plugin. -/
-inductive Principal where
-  | user (id : Nat)
-  | agent (id : Nat)
-  | plugin (id : Nat)
-  deriving DecidableEq, Repr
+/-- The same principals participate in ownership and visibility. -/
+abbrev Principal := VbmAuthority.Principal
+
+namespace Principal
+export VbmAuthority.Principal (user agent plugin)
+end Principal
 
 /-- Visibility scope of a memory item.
 - `confined ps`: private to the exact participant list `ps`.

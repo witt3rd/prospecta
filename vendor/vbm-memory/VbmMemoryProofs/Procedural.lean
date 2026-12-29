@@ -39,7 +39,63 @@ theorem lawPromoteEnforcesFourGates : LawPromoteEnforcesFourGates := by
     cases h
   · cases hprom
 
+/-! ## Resolution: exact release conditions, independent of bank ordering. -/
+
+open Privacy
+
+theorem no_snapshot (p id) : resolveProcedure p id none = .unavailable := rfl
+
+theorem inherited_iff (p id) (s : ProcedureSnapshot) (b : BaseTemplate) :
+    resolveProcedure p id (some s) = .inherited b ↔
+    let read := canRead s.hasFact s.members s.grants p
+    read (.project id) = true ∧ read s.baseScope = true ∧ s.head = none ∧ s.base = b := by
+  rcases h : s.head with _ | ⟨parent, d⟩ <;> simp [resolveProcedure, h] <;> grind
+
+theorem refined_iff (p id) (s : ProcedureSnapshot) (d : ProceduralDelta) :
+    resolveProcedure p id (some s) = .refined d ↔
+    let read := canRead s.hasFact s.members s.grants p
+    read (.project id) = true ∧ read s.baseScope = true ∧ s.head = some (s.base, d) ∧
+    d.projectId = id ∧ (∀ sc ∈ d.sourceScopes, read sc = true) ∧ d.kind = s.base.kind := by
+  rcases h : s.head with _ | ⟨parent, actual⟩ <;> simp [resolveProcedure, h] <;> grind
+
+/-- A conflict itself reveals the presence of a revision, so it requires access. -/
+theorem conflict_iff (p id) (s : ProcedureSnapshot) (parent : BaseTemplate) (d : ProceduralDelta) :
+    resolveProcedure p id (some {s with head := some (parent, d)}) = .conflict ↔
+    let read := canRead s.hasFact s.members s.grants p
+    read (.project id) = true ∧ read s.baseScope = true ∧ d.projectId = id ∧
+    (∀ sc ∈ d.sourceScopes, read sc = true) ∧ ¬(parent = s.base ∧ d.kind = s.base.kind) := by
+  simp [resolveProcedure]
+  grind
+
+theorem sibling_denied (p id) (s : ProcedureSnapshot) (parent : BaseTemplate)
+    (d : ProceduralDelta) (h : d.projectId ≠ id) :
+    resolveProcedure p id (some {s with head := some (parent, d)}) = .denied := by
+  simp [resolveProcedure, h]
+
+/-- Revoking the only grant cannot remove independent membership. For a
+nonmember with no other grants it blocks both base and local release. -/
+theorem revoked_only_grant (p id) (s : ProcedureSnapshot) (g : Grant)
+    (h : directReadAllowed s.members p (.project id) = false) :
+    resolveProcedure p id (some {s with grants := [{g with revoked := true}]}) = .denied := by
+  simp [resolveProcedure, canRead, h, hasGrantFor, Grant.isActive]
+
 /-! ## Non-vacuity witness -/
+
+example :
+    let b : BaseTemplate := ⟨1, .skill, 12, 42⟩
+    let d : ProceduralDelta := ⟨3, 5, .skill, [.project 5], 43⟩
+    let g : Grant := ⟨.project 5, .tenant, .agent 7, 9, false⟩
+    let s : ProcedureSnapshot := ⟨b, .tenant, some (b, d), (· == 9), fun _ => [], [g]⟩
+    let run := fun t => resolveProcedure (.agent 7) 5 (some t)
+    run s = .refined d ∧ run {s with head := none} = .inherited b ∧
+    run {s with base := {b with version := 13}} = .conflict ∧
+    run {s with base := {b with contentHash := 44}} = .conflict ∧
+    run {s with head := some (b, {d with projectId := 6})} = .denied ∧
+    run {s with head := some (b, {d with sourceScopes := [.project 6]})} = .denied ∧
+    run {s with baseScope := .project 6} = .denied ∧
+    run {s with grants := [{g with revoked := true}]} = .denied ∧
+    run {s with hasFact := fun _ => false} = .denied ∧
+    resolveProcedure (.agent 7) 5 = .unavailable := by decide
 
 example :
     let delta : ProceduralDelta := {

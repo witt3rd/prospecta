@@ -1,5 +1,6 @@
 module
 
+public import VbmMemoryProofs.Authority
 public import VbmMemoryProofs.Note
 public import VbmMemoryProofs.Bank
 public import VbmMemoryProofs.Attach

@@ -69,6 +69,45 @@ def learnLocal (st : CoWState) (projectId : Nat) (d : ProceduralDelta) : CoWStat
     overlays := fun pid =>
       if pid == projectId then st.overlays pid ++ [d] else st.overlays pid }
 
+/-- One verified read snapshot for a single template identity. The caller binds
+that identity, current authority and complete source scopes to the same read.
+`head = none` certifies absence; missing evidence or ambiguous heads must instead
+be passed as no snapshot. A head identifies one materialized local revision,
+not a list of edits to concatenate. Its recorded parent is not the current base. -/
+structure ProcedureSnapshot where
+  base : BaseTemplate
+  baseScope : Privacy.VisibilityScope
+  head : Option (BaseTemplate × ProceduralDelta)
+  hasFact : Privacy.FactKey → Bool
+  members : Nat → List Privacy.Principal
+  grants : List Privacy.Grant
+
+inductive Resolution where
+  | inherited (base : BaseTemplate)
+  | refined (revision : ProceduralDelta)
+  | conflict
+  | denied
+  | unavailable
+  deriving DecidableEq, Repr
+
+/-- Local inheritance only, never promotion. Require access to the project and
+base even to distinguish absence. Check source access before reporting a stale
+parent. Equality includes role, kind, version and content identity. -/
+def resolveProcedure (reader : Privacy.Principal) (projectId : Nat)
+    (snapshot : Option ProcedureSnapshot := none) : Resolution :=
+  match snapshot with
+  | none => .unavailable
+  | some s =>
+    let read := Privacy.canRead s.hasFact s.members s.grants reader
+    if read (.project projectId) && read s.baseScope then
+      match s.head with
+      | none => .inherited s.base
+      | some (parent, d) =>
+        if d.projectId == projectId && d.sourceScopes.all read then
+          if parent = s.base ∧ d.kind = s.base.kind then .refined d else .conflict
+        else .denied
+    else .denied
+
 /-- Monotonic impact floor levels for Gate 2. -/
 inductive ImpactLevel where
   | low
