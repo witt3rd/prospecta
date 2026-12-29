@@ -6,13 +6,17 @@ The archive is separate from note retrieval. `epochs.put` (`POST /epochs/put`) s
 
 ## Epoch receipts
 
-`outcome` distinguishes the following results. Successful writes keep the projection fields at the top level; a successful read keeps them inside `epoch`. Validation errors remain HTTP 400.
+For read-after-write, send the same `acl` and coordinates on PUT and GET. The engine resolves both against the same trusted bank ceiling. A requested reader outside the stored scope is refused before mutation. The server returns `created`, `appended` or `replayed` only after an actual GET-equivalent database read for that reader verifies the projection. The top-level fields and `readback:true` come from that read, not an echo of the request. `Archive.read_after_write` proves this correspondence for the observed rows, not the SQL implementation or future availability. Authentication still identifies the service credential, not a person named in JSON. No model is called.
+
+An ingestion client without `acl` requests the shared view. It can deposit evidence not visible to it (for example retracted history), but gets only `stored_only`, never a readable receipt or contents. This is not a write authorization mechanism. Callers must inspect `outcome`; HTTP 200 alone is insufficient. A successful GET keeps projection fields inside `epoch`. Validation errors remain HTTP 400.
 
 | Command | HTTP | `outcome` | Meaning |
 |---|---|---|---|
 | `epochs.put` | 200 | `created` | Inserted a new key. |
 | `epochs.put` | 200 | `appended` | Extended an active projection at a complete turn boundary. |
 | `epochs.put` | 200 | `replayed` | Matched the stored projection without replacing its row version. |
+| `epochs.put` | 200 | `stored_only` | Deposit without read authority. Not a round-trip success. |
+| `epochs.put` | 403 | `denied` | Explicit reader ineligible before storage. |
 | `epochs.put` | 409 | `conflict` | Neither an allowed extension nor an exact replay. Do not overwrite. |
 | `epochs.get` | 200 | `found` | Authorized projection returned with a matching text digest. |
 | `epochs.get` | 404 | `not_found` | Missing, withdrawn or outside the reader's access. These look identical. |

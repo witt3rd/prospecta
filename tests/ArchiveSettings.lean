@@ -47,7 +47,7 @@ def epoch : Except String Unit := do
   let bad ← Json.parse (project r#"{"agent_id":"unit","session_id":"test","turns":[{"role":"bogus","content":"x","turn_index":0}]}"#)
   unless bad.compress.contains "invalid turn role" do throw "invalid role accepted"
   let body := r#"{"agent_id":"agent-1","session_id":"sess-9","epoch_seq":1,"raw_wire_uri":"fixture://wire",
-    "max_tool_chars":16,"visibility_scope":"confined","acl_principals":["agent-1"],
+    "max_tool_chars":16,"visibility_scope":"confined","acl_principals":["agent-1"],"acl":{"principal":"agent-1"},
     "provenance_refs":[{"source_key":"src-a","content_hash":"h1"}],"turns":[
     {"role":"compaction_summary","turn_index":0,"content":"drop me"},
     {"role":"user","turn_index":1,"content":"check hypothesis"},
@@ -60,9 +60,21 @@ def epoch : Except String Unit := do
       tool.getObjValD "escape_pointer" == ptr && projected.getObjValD "escape_pointers" == .arr #[ptr] do
     throw "invalid epoch projection"
   let put ← decode "epochs.put" "trial" body.toUTF8
-  let .connect connect := execute ⟨3,false⟩ {} put | throw "missing storage"
+  let grants := some r#"{"trial":{"principal":"agent-1"}}"#
+  let cfg : Configuration.Inputs := {ceiling := (Configuration.archiveAcl "trial").decode grants}
+  let _ ← reply (execute ⟨3,false⟩ {ceiling := .ok Configuration.sharedOnly} put) 403
+  let .connect connect := execute ⟨3,false⟩ cfg put | throw "missing storage"
   let .sql _ params finish := connect true | throw "missing insert"
-  let saved ← reply (finish (some ⟨"INSERT 0 1", #[]⟩)) 200
+  let row := (params.toArray.set! 10 (some "[\"agent-1\"]")).push (some "1")
+  let check := fun (p : Program) => match p with
+    | .sql _ _ k => k (some ⟨"SELECT 1", #[row]⟩)
+    | _ => p
+  let inserted := finish (some ⟨"INSERT 0 1", #[]⟩)
+  let .sql _ _ confirm := inserted | throw "missing readback"
+  let _ ← reply (confirm (some ⟨"SELECT 0", #[]⟩)) 503
+  let _ ← reply (confirm (some ⟨"SELECT 1", #[row.set! 4 (some "bad")]⟩)) 503
+  let saved ← reply (check inserted) 200
+  unless saved.getObjValD "readback" == .bool true do throw "unreadable receipt"
   unless saved.getObjValD "outcome" == .str "created" do throw "not created"
   let .sql _ _ append := finish (some ⟨"INSERT 0 0", #[]⟩) | throw "missing extension check"
   let .sql _ _ replay := append (some ⟨"UPDATE 0", #[]⟩) | throw "missing replay check"
@@ -71,7 +83,7 @@ def epoch : Except String Unit := do
       (replay (some ⟨"SELECT 0", #[]⟩),409,"conflict"), (finish none,503,"unavailable"),
       (append (some ⟨"INSERT 0 1", #[]⟩),503,"unavailable"), (replay none,503,"unavailable"),
       (replay (some ⟨"SELECT 1", #[#["0"]]⟩),503,"unavailable")] do
-    let r ← reply program code
+    let r ← reply (check program) code
     unless r.getObjValD "outcome" == .str outcome && (code == 200 || !r.compress.contains "hypothesis") do
       throw "incorrect write receipt"
   -- sha256sum of the expected UTF-8 projection, not the engine's digest helper.
@@ -80,13 +92,10 @@ def epoch : Except String Unit := do
   let .arr pointers := saved.getObjValD "escape_pointers" | throw "missing pointers"
   unless saved.getObjValD "skeletal_text" == .str text && saved.getObjValD "content_sha256" == digest && pointers.size == 1 do
     throw "wrong projection"
-  let row := (params.toArray.set! 10 (some "[\"agent-1\"]")).push (some "1")
-  let grants := some r#"{"trial":{"principal":"agent-1"}}"#
   for (who, gone, status) in [("agent-1", [], 200), ("agent-2", [], 404), ("agent-1", ["src-a"], 404)] do
     let request := Json.mkObj [("agent_id",.str "agent-1"),("session_id",.str "sess-9"),("epoch_seq",.num 1),
       ("acl",Json.mkObj [("principal",.str who)]),("retracted_sources",.arr (gone.map Json.str).toArray)]
     let get ← decode "epochs.get" "trial" request.compress.toUTF8
-    let cfg : Configuration.Inputs := {ceiling := (Configuration.archiveAcl "trial").decode grants}
     let .connect openRead := execute ⟨3,false⟩ cfg get | throw "missing connection"
     let offline ← reply (openRead false) 503
     unless offline.getObjValD "outcome" == .str "unavailable" do throw "storage outage"

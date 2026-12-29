@@ -183,18 +183,22 @@ theorem replay_requires_match (projection : Json) (receipt : Option Result) (cha
     simp_all
   · split at h <;> contradiction
 
-def write (args : List Cell) (limits : String) (projection : Json) : Program :=
+def write (args : List Cell) (limits : String) (finish : Change → Program) : Program :=
   .connect fun ready => if !ready then respond .unavailable else
   .sql insertSql args fun inserted => match inserted with
-  | some ⟨"INSERT 0 1", #[]⟩ => respond (.saved .created projection)
+  | some ⟨"INSERT 0 1", #[]⟩ => finish .created
   | some ⟨"INSERT 0 0", #[]⟩ =>
     .sql appendSql (args ++ [some limits]) fun appended => match appended with
-    | some ⟨"UPDATE 1", #[]⟩ => respond (.saved .appended projection)
-    | some ⟨"UPDATE 0", #[]⟩ => .sql replaySql args fun replay => respond (replayReceipt projection replay)
+    | some ⟨"UPDATE 1", #[]⟩ => finish .appended
+    | some ⟨"UPDATE 0", #[]⟩ => .sql replaySql args fun replay =>
+      match replayReceipt .null replay with
+      | .saved change _ => finish change
+      | other => respond other
     | _ => respond .unavailable
   | _ => respond .unavailable
 
-def put (key : Key) (obj : Json) : Except String Program := do
+def preparePut (r : Reader) (key : Key) (obj : Json)
+    (finish : String → Change → Program) : Except String Program := do
   let turns ← (← (obj.getObjValD "turns").getArr?).toList.mapM FFI.EpochSkeletal.decodeRawTurn
   let maxTool ← FFI.EpochSkeletal.decodeNatField obj "max_tool_chars" 2000
   let uri := (← decodeOptStr obj "raw_wire_uri").filter (!·.isEmpty)
@@ -214,10 +218,13 @@ def put (key : Key) (obj : Json) : Except String Program := do
   let refs := field obj "provenance_refs" (.arr #[])
   let args := key.params ++ [some body,some (toString tokens),some pointers.compress,uri,some digest,
     some vis,some (pgArray principals),sid,some standing,some refs.compress]
-  let projection := Json.mkObj (key.fields ++ [("skeletal_text", .str body),("token_estimate", .num tokens),
-    ("escape_pointers", pointers),("raw_wire_uri", optStrJson uri),("content_sha256", .str digest),
-    ("visibility_scope", .str vis),("standing", .str standing)])
-  return write args (boundaries epoch.turns) projection
+  -- A caller requesting readback must be eligible *before* any mutation.
+  -- Depositing evidence on behalf of others is not a read entitlement.
+  if !allowed r acl then
+    if (obj.getObjVal? "acl").isOk then return refusal 403 "denied" "archive access denied"
+    return write args (boundaries epoch.turns) fun _ =>
+      .done (ok (Json.mkObj [("outcome",.str "stored_only")]))
+  return write args (boundaries epoch.turns) (finish body)
 
 def selectSql := "SELECT bank_id,agent_id,session_id,epoch_seq,skeletal_text,token_estimate,escape_pointers::text,raw_wire_uri,content_sha256,visibility_scope,to_json(acl_principals)::text,scope_id,standing,provenance_refs::text,e.xmin::text
  FROM skeletal_epochs e WHERE e.bank_id=$1 AND standing='active'
@@ -267,6 +274,31 @@ theorem found_requires_integrity (r : Reader) (ep released : Entry) (a : EpochAc
   unfold inspectEntry at h
   split at h <;> simp_all
   split at h <;> simp_all
+
+/-- docs/queryable-memory.md, Epoch receipts: a readable write must have
+passed the same key, standing, provenance, ACL and integrity checks as GET.
+The observation is at readback, not a promise against later changes. -/
+def checkedWrite (r : Reader) (key : Key) (body : String) (change : Change)
+    (rows : Option Result) : Outcome :=
+  match readReceipt r key rows with
+  | .found ep => if ep.body = body then .saved change (ep.wire.setObjVal! "readback" (.bool true)) else .unavailable
+  | _ => .unavailable
+
+theorem read_after_write (r : Reader) (key : Key) (body : String) (change : Change)
+    (rows : Option Result)
+    (receipt : Json) (h : checkedWrite r key body change rows = .saved change receipt) :
+    ∃ ep, readReceipt r key rows = .found ep ∧ ep.body = body ∧
+      receipt = ep.wire.setObjVal! "readback" (.bool true) := by
+  unfold checkedWrite at h
+  cases he : readReceipt r key rows <;> simp [he] at h
+  split at h
+  · exact ⟨_,rfl,by assumption,(Outcome.saved.inj h).2.symm⟩
+  · contradiction
+
+def put (key : Key) (obj : Json) (ceiling : Configuration.Ceiling) : Except String Program := do
+  let r ← reader key.bank obj ceiling
+  preparePut r key obj fun body change => .sql byKey key.params fun rows =>
+    respond (checkedWrite r key body change rows)
 
 def read (key : Key) (obj : Json) (ceiling : Configuration.Ceiling) : Program :=
   match reader key.bank obj ceiling with

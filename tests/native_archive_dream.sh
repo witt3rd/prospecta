@@ -294,7 +294,11 @@ echo 'dream guard: isolated previews, scoped grants, mixed-batch refusal and app
 
 # The host controls opt-in and the ACL for the resolved bank. Even an allowed
 # principal cannot opt in, cross banks, or bypass a malformed configuration.
-post epochs/put '{"bank":"trial","agent_id":"unit","session_id":"private","epoch_seq":0,"visibility_scope":"confined","acl_principals":["reader"],"turns":[{"turn_index":0,"role":"user","content":"Copper lantern"}]}' >/dev/null
+deposit='{"bank":"trial","agent_id":"unit","session_id":"private","epoch_seq":0,"visibility_scope":"confined","acl_principals":["reader"],"turns":[{"turn_index":0,"role":"user","content":"Copper lantern"}]}'
+owned=$(jq -c '.+{acl:{principal:"reader",allow_shared:false,authorized_scopes:[]},epoch_seq:1}' <<<"$deposit")
+post epochs/put "$owned" 403 | jq -e '.outcome=="denied" and (has("skeletal_text")|not)' >/dev/null
+[[ $(sql "SELECT count(*) FROM skeletal_epochs WHERE session_id='private'") == 0 ]]
+post epochs/put "$deposit" | jq -e '.outcome=="stored_only" and (has("readback")|not)' >/dev/null
 restricted='{"bank":"trial","agent_id":"unit","session_id":"private","epoch_seq":0,"acl":{"principal":"reader"}}'
 ask='{"bank":"trial","query":"lantern","session_id":"private","ambient_ghost":{"enabled":true},"acl":{"principal":"reader"}}'
 calls=$(wc -l <"$work/routes")
@@ -316,7 +320,12 @@ post epochs/get "$ref" 404 >/dev/null
 post epochs/get "$restricted" | jq -e '.epoch.session_id=="private"' >/dev/null
 post ghost-probe "$ask" | jq -e '.visible_epoch_count==1 and .citations[0].session_id=="private"' >/dev/null
 [[ $(wc -l <"$work/routes") == $((calls+1)) ]]
-echo 'archive configuration: default denial, bad config, bank and principal scope passed'
+post epochs/put "$(jq -c '.acl.principal="other" | .author="reader"' <<<"$owned")" 403 >/dev/null
+post epochs/put "$owned" | jq -e '.readback and .outcome=="created" and .skeletal_text=="[user#0] Copper lantern"' >/dev/null
+post epochs/put "$owned" | jq -e '.readback and .outcome=="replayed"' >/dev/null
+post epochs/get "$owned" | jq -e '.outcome=="found" and .epoch.skeletal_text=="[user#0] Copper lantern"' >/dev/null
+post epochs/get "$(jq -c '.acl.principal="other"' <<<"$owned")" 404 >/dev/null
+echo 'archive configuration: default denial, bad config, bank and principal scope, same-reader round trip passed'
 
 # A growing projection is not a rewrite. Check stored versions independently
 # of response labels and keep fault injection confined to the rehearsal DB.

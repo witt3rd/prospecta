@@ -40,7 +40,7 @@ inductive Command where
 
 def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command → Program
   | .archive key body false => Archive.read key body cfg.ceiling
-  | .archive key body true => match Archive.put key body with
+  | .archive key body true => match Archive.put key body cfg.ceiling with
     | .ok p => p
     | .error e => .done (failure e 400)
   | .probe r => Probe.run r cfg
@@ -270,7 +270,7 @@ def settingsFor (host : Host) : Command → BaseIO Configuration.Inputs
   | .dream _ body => do
     if Dreaming.previewOnly body then return {}
     return { grants := ← Configuration.dream.read }
-  | .archive key _ false => do return { ceiling := ← (Configuration.archiveAcl key.bank).read }
+  | .archive key _ _ => do return { ceiling := ← (Configuration.archiveAcl key.bank).read }
   | .probe r => do
     unless ← Configuration.queryable.read do return {}
     return { probes := true, ceiling := ← (Configuration.archiveAcl r.bank).read }
