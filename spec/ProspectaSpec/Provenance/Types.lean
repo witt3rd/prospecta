@@ -1,5 +1,7 @@
 module
 
+public import ProspectaSpec.AclPolicy.Types
+
 @[expose] public section
 
 namespace ProspectaSpec.Provenance
@@ -56,13 +58,38 @@ def isSourceRetracted (retracted : List String) (item : DerivedItem) : Bool :=
 def isVisible (retracted : List String) (item : DerivedItem) : Bool :=
   (item.standing == .active) && !isSourceRetracted retracted item
 
-/-- PostgreSQL projection of `isVisible` for migration 0024. The database owns
+/-- USER_STORIES.md, KR 4A `withhold-unentitled-evidence`: “A restricted
+observation must not become available simply because its standing is active.”
+Migration 0024 stores these non-null tags independently on parent and chunk.
+No resolved principal or scopes on this path: only the shared tag is eligible.
+An absent identity is not an empty-string principal. -/
+def scopeTag : AclPolicy.VisibilityScope → String
+  | .shared => "shared"
+  | .confined _ => "confined"
+  | .scoped _ => "scoped"
+
+def ordinaryTag := scopeTag .shared
+
+/-- The two tag equalities emitted by `activeSql`, assuming 0024 encoding
+and SQL text equality. Standing and provenance can still deny both shared.
+SQL placement and provider effects are checked by the compiled fixture. -/
+theorem ordinary_pair (parent chunk : AclPolicy.VisibilityScope) :
+    (scopeTag parent = ordinaryTag ∧ scopeTag chunk = ordinaryTag) ↔
+      parent = .shared ∧ chunk = .shared := by
+  cases parent <;> cases chunk <;> simp [ordinaryTag, scopeTag]
+
+example : scopeTag .shared = ordinaryTag := rfl
+example : scopeTag (.confined [""]) ≠ ordinaryTag := by decide
+example : scopeTag (.scoped "team") ≠ ordinaryTag := by decide
+
+/-- Ordinary read projection: scope AND `isVisible`. The database owns
     bank-local string keys. Malformed links cannot establish active standing.
     Only internal table aliases are supplied here. -/
 def activeSql (document : Bool) : String :=
   let row := if document then "d" else "m"
   let refs := row ++ ".provenance_refs"
-  "(" ++ row ++ ".standing='" ++ Standing.active.toString ++ "' AND CASE
+  "(" ++ row ++ ".visibility_scope='" ++ ordinaryTag ++ "' AND " ++
+    row ++ ".standing='" ++ Standing.active.toString ++ "' AND CASE
     WHEN " ++ refs ++ "='[]'::jsonb THEN true
     WHEN jsonb_typeof(" ++ refs ++ ")='array' THEN NOT EXISTS (
       SELECT FROM jsonb_array_elements(" ++ refs ++ ") AS link(ref)

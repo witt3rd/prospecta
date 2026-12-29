@@ -50,6 +50,10 @@ if [[ $route == /checked/* ]]; then
     fi
     route=/$role
 fi
+# Count only the four invented scope sentinels at provider boundaries.
+for mark in ScopeParentOne ScopeParentTwo ScopeChunkOne ScopeChunkTwo; do
+    if [[ $payload == *"$mark"* ]]; then printf '%s %s\n' "$route" "$mark" >>"${FIXTURE_ROUTES:?}.scope"; fi
+done
 if [[ $route == /answer && $payload == *RestrictedMarker* ]]; then
     echo unexpected-evidence >>"${FIXTURE_ROUTES:?}"
     exit 1
@@ -86,6 +90,7 @@ case $route in
             psql -Xq -v ON_ERROR_STOP=1 -d "$FIXTURE_DB" -c "INSERT INTO note_accounting(bank_id,document_id,verification_status) SELECT bank_id,id,'superseded' FROM documents WHERE bank_id='questions' AND source='first'" >&2
         fi
         ;&
+    /scope-rank) body=$(jq -c '{results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Scope")) then 1 else 0.95 end)}]}' <<< "$payload") ;;
     /rank) body=$(jq -c '{usage:{cost:0.002},results:[.documents|to_entries[]|{index:.key,relevance_score:(if (.value|contains("Copper lantern")) then 0.99 else 0.6 end)}]}' <<< "$payload") ;;
     /answer) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({claims:[{text:"Copper",n:1,quote:"Copper lantern"}]}|tojson)}}]}') ;;
     /malformed) body=$(jq -cn '{choices:[{index:0,finish_reason:"stop",message:{role:"assistant",content:({correct:"false"}|tojson)}}]}') ;;

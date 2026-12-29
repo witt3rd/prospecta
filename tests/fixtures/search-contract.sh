@@ -139,3 +139,75 @@ post ask '{"bank":"standing","question":"lantern"}' | jq -e '[.citations[].sourc
 post dream '{"bank":"standing","dry_run":true}' | jq -e '.notes_scanned==1 and .summary.applied_total==0 and [.proposals[].provenance.sources[]]==["control"]' >/dev/null
 if grep -Fxq unexpected-evidence "$work/routes"; then exit 1; fi
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='standing'") == 6 ]]
+
+# KR 4A: restrict the parent or the chunk without changing standing. Keep a
+# positive result in each restricted bank so a broken provider cannot pass.
+scope_start() {
+    start "$current" PROSPECTA_RERANK_URL="http://$endpoint/scope-rank" PROSPECTA_RERANKER_MODEL=fixture \
+        PROSPECTA_SYNTH_URL="http://$endpoint/answer" PROSPECTA_SYNTH_MODEL=fixture \
+        PROSPECTA_QUERY_WRITER_URL="http://$endpoint/writer" PROSPECTA_QUERY_WRITER_MODEL=fixture
+}
+scope_state() {
+    for table in documents memory_items doc_heads document_revisions; do
+        sql "SELECT to_jsonb(t) FROM $table t WHERE bank_id LIKE 'scope-%'" | sort
+    done | sha256sum
+}
+scope_read() {
+    local bank=$1 src=$2 sentinel=$3 req channel
+    req=$(jq -nc --arg b "$bank" '{bank:$b}')
+    post search "$(jq -c '.query="lantern"' <<<"$req")" >"$work/scope.search"
+    post expand "$(jq -c '.prompt="lantern"|.gate=false' <<<"$req")" >"$work/scope.expand"
+    post ask "$(jq -c '.question="lantern"|.sufficiency=false' <<<"$req")" >"$work/scope.ask"
+    post docs/get "$(jq -c --arg s "$src" '.source=$s' <<<"$req")" >"$work/scope.get"
+    if [[ $src == control ]]; then
+        post docs/get "{\"bank\":\"$bank\",\"source\":\"subject\"}" >"$work/scope.subject"
+        for channel in search expand ask subject; do
+            if jq -e --arg m "$sentinel" 'any(.. | objects; .source=="subject") or (tostring|contains($m))' "$work/scope.$channel" >/dev/null; then
+                printf '%s\n' "$channel" >>"$work/disclosed"
+            fi
+        done
+    fi
+    jq -e --arg s "$src" '.outcome=="evidence" and [.results[].results[].source]==[$s]' "$work/scope.search" >/dev/null || return 1
+    jq -e --arg s "$src" '.outcome=="evidence" and [.items[].source]==[$s]' "$work/scope.expand" >/dev/null || return 1
+    jq -e --arg s "$src" '.answer_outcome=="cited_unverified" and [.citations[].source]==[$s]' "$work/scope.ask" >/dev/null || return 1
+    jq -e --arg s "$src" --arg m "$sentinel" '.outcome=="found" and .doc.source==$s and
+        .doc.content==(if $s=="subject" then "Copper lantern "+$m else "Copper lantern" end)' "$work/scope.get" >/dev/null
+}
+marks=(ScopeParentOne ScopeParentTwo ScopeChunkOne ScopeChunkTwo)
+scope_start
+: >"$work/routes.scope"
+for mark in "${marks[@]}"; do
+    bank="scope-${mark,,}"
+    post banks "{\"bank_id\":\"$bank\",\"embedding_dim\":3}" >/dev/null
+    post docs/put "{\"bank\":\"$bank\",\"source\":\"subject\",\"content\":\"Copper lantern $mark\"}" >/dev/null
+    scope_read "$bank" subject "$mark"
+    grep -Fxq "/scope-rank $mark" "$work/routes.scope"
+    grep -Fxq "/answer $mark" "$work/routes.scope"
+done
+echo 'ordinary scope: four shared markers visible to readers and synthesis'
+for i in "${!marks[@]}"; do
+    bank="scope-${marks[i],,}"
+    table=documents; if ((i >= 2)); then table=memory_items; fi
+    scope="visibility_scope='confined',acl_principals=ARRAY['private-reader']"
+    if ((i % 2)); then scope="visibility_scope='scoped',scope_id='restricted-group'"; fi
+    [[ $(sql "WITH changed AS (UPDATE $table SET $scope WHERE bank_id='$bank' RETURNING 1) SELECT count(*) FROM changed") == 1 ]]
+    post docs/put "{\"bank\":\"$bank\",\"source\":\"control\",\"content\":\"Copper lantern\"}" >/dev/null
+done
+before=$(scope_state)
+scope_failed=0
+for pass in first restart; do
+    : >"$work/disclosed"
+    if [[ $pass == restart ]]; then scope_start; fi
+    : >"$work/routes.scope"
+    for mark in "${marks[@]}"; do
+        bank="scope-${mark,,}"
+        scope_read "$bank" control "$mark" || scope_failed=1
+        jq -e '.outcome=="not_found" and (has("doc")|not)' "$work/scope.subject" >/dev/null || scope_failed=1
+    done
+    echo "ordinary scope $pass: disclosure counts by endpoint and provider"
+    sort "$work/disclosed" | uniq -c
+    sort -u "$work/routes.scope" | cut -d' ' -f1 | uniq -c
+    [[ ! -s $work/disclosed && ! -s $work/routes.scope && $(scope_state) == "$before" ]] || scope_failed=1
+done
+[[ $scope_failed == 0 ]]
+echo 'ordinary scope: shared controls 4/4; restricted markers 0/4, stored records unchanged'
