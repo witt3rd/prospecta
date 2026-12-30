@@ -640,6 +640,10 @@ public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_docume
   guard (s == digits || s == canonical)
   return canonical
 
+public theorem uuid_sample :
+    uuid "00000000-0000-0000-0000-000000000001" =
+      some "00000000-0000-0000-0000-000000000001" := by decide +kernel
+
 /-- Anchor lookup for validating an active, same-bank keyset cursor before scanning. -/
 public def anchorSql : String :=
   "SELECT d.id::text FROM documents d WHERE NOT d.versioned

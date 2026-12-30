@@ -293,8 +293,7 @@ example : ∃ next, openSnapshot
     (.obj [("after_document_id", .str "00000000-0000-0000-0000-000000000001")])
     (.obj []) "trial" 1 [] =
     .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next := by
-  have hu : FFI.Dream.uuid "00000000-0000-0000-0000-000000000001" =
-      some "00000000-0000-0000-0000-000000000001" := by decide +kernel
+  have hu := FFI.Dream.uuid_sample
   refine preview_opens_read_only _ _ _ _ _ (by intro h; cases h) ⟨some "00000000-0000-0000-0000-000000000001", ?_⟩
   simp [parseCursor, VbmLlm.get, VbmLlm.lookup, VbmLlm.go, VbmLlm.isNull, VbmLlm.str?, hu]
 
