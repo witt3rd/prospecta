@@ -642,7 +642,7 @@ public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_docume
 
 public theorem uuid_sample :
     uuid "00000000-0000-0000-0000-000000000001" =
-      some "00000000-0000-0000-0000-000000000001" := by decide +kernel
+      some "00000000-0000-0000-0000-000000000001" := by rfl
 
 /-- Anchor lookup for validating an active, same-bank keyset cursor before scanning. -/
 public def anchorSql : String :=
