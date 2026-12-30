@@ -632,17 +632,17 @@ public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_docume
 
 /-- Canonical lowercase hyphenated UUID parser for keyset cursor `after_document_id`. -/
 @[expose] public def uuid (raw : String) : Option String := do
-  let s := FiltersIgnore.asciiLower (FiltersIgnore.stripWS raw)
-  let digits := s.replace "-" ""
-  guard (digits.length == 32 && digits.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
-  let canonical := String.intercalate "-" ([(0,8), (8,12), (12,16), (16,20), (20,32)].map
-    fun (i,j) => FiltersIgnore.sliceChars digits i j)
-  guard (s == digits || s == canonical)
-  return canonical
+  let cs := (FiltersIgnore.asciiLower (FiltersIgnore.stripWS raw)).toList
+  let digits := cs.filter (· != '-')
+  guard (digits.length == 32 && digits.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
+  let seg := fun (i j : Nat) => (digits.drop i).take (j - i)
+  let canonical := seg 0 8 ++ ['-'] ++ seg 8 12 ++ ['-'] ++ seg 12 16 ++ ['-'] ++ seg 16 20 ++ ['-'] ++ seg 20 32
+  guard (cs == digits || cs == canonical)
+  return String.ofList canonical
 
 public theorem uuid_sample :
     uuid "00000000-0000-0000-0000-000000000001" =
-      some "00000000-0000-0000-0000-000000000001" := by rfl
+      some "00000000-0000-0000-0000-000000000001" := by decide
 
 /-- Anchor lookup for validating an active, same-bank keyset cursor before scanning. -/
 public def anchorSql : String :=
