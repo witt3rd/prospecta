@@ -26,10 +26,10 @@
 |---|---:|---:|---:|---:|---:|---:|
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
 | Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
-| Continuity | 4 | 0 | 0 | 3 | 0 | 7 |
+| Continuity | 5 | 0 | 0 | 2 | 0 | 7 |
 | Integrity and agency | 1 | 8 | 1 | 1 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **14** | **18** | **2** | **9** | **0** | **43** |
+| **Total** | **15** | **18** | **2** | **8** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern scoped relationship delivery and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
@@ -120,6 +120,14 @@ The [legacy helper](prospecta/extensions.py#L135) commits a bank/key withdrawal 
 **Lost receipt:** starting at `used=1`, a second use committed but the caller discarded the reply. After restart a separate legitimate use brought the total to 3. `/accounting` exposed totals, not whether the specific request committed. Repeating its identical `/feedback` body, including the same context marker, returned `recorded` with a new event ID. Both events and `used=4` survived restart. This was a deliberate replay, not evidence of a live caller retrying.
 
 **Satisfied for keyed compiled feedback.** With the correction against `f0bb2c1` and migration 0029, replay after restart returned the original event ID and current count of 3 without changing either table. Replaying an earlier harmful signal preserved a later verified status. The [concurrency control](tests/native_archive_dream.sh) gave one recording and seven replays of a distinct event. Conflicting target, signal or context failed. The caller must keep the same `event_id` for retries. Unkeyed calls remain additive; no consumer cutover or historical repair is implied.
+
+### Eclipse exercise
+
+**3A/3B, [decision 0002 §5](docs/decisions/0002-consolidation-and-reflection.md).** Native Prospecta `e227aff`, disposable PG16, local fixture embeddings, Lung `9fdf9fee` with Python disabled and a live Gemini 4 Hydrogen agent. A synthetic observer had two version-1 documents: a south terrace eclipse reservation (E1) and an open Friday telescope return (E2). The operator supplied a reported cancellation (E3) and an alternative conditional on an unanswered request (E4), asking the agent to reconsider each document without requiring an edit.
+
+The observer chose to revise both `stories/active/eclipse.md` and `stories/now_threads.md`, citing E3/E4, withdrawing the original expectation without claiming a confirmed alternative, and keeping E2 open. The signed tool requests specified expected version 1. Both version-2 contents matched the requests. Competing writes against version 1 returned `outcome: conflict` for both paths. After restarting the service, the client recovered all four texts exactly. A fresh read-only agent session received both heads, fetched version 1 of each via `doc_read` and accurately compared the old expectation with the unresolved venue. Neither head changed. Both journals verified (30 and 24 records).
+
+Two earlier fixture checks stopped after the writes: the observer script tried to decode a text reply as a tool call, then checked the wrong conflict field. A corrected run verified restart; the full run above additionally exercised the fresh agent. No personal bank or production deployment was involved.
 
 ### Historical testimony · 3B, 4A
 
@@ -382,7 +390,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | As an agent I can resume from versioned context without a required local copy. | On a clean client, list and read the intended head, a Unicode line range and an older revision. A missing intermediate row is distinguished from a nonexistent revision; a concurrent edit wins over stale input. | **Satisfied — document recovery, standalone client.** `test_engine.py:test_standalone_documents` reads a historical Unicode slice and races writers. `native_archive_dream.sh` distinguishes a missing intermediate row from a future revision. This does not certify every downstream adapter. |
 | As an author I can tell whether a saved revision can already be found by search. | A failed synchronous write preserves the old head and chunks. An interrupted asynchronous job resumes; an obsolete ticket cannot publish. Verify an actual retrieval, not only equal chunk counts. Deliberately unindexed text remains retrievable as a document. | **Satisfied — searchability, compiled service.** [Isolated rehearsal at `e2c328c`](#author-visible-search-recovery): the newer passage survived a late job and a failed replacement. A pending job recovered across restart and its passage ranked first. Unindexed text was readable but absent from search. |
-| **Authoring agent** — As an agent I can reconsider what an experience meant without erasing my earlier account. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. | **Unverified — reflection.** [Decision 0002](docs/decisions/0002-consolidation-and-reflection.md) specifies the Lumen/Continuum exercise. No agent-authored decision and recovered before/after account are evidenced here. |
+| **Authoring agent** — As an agent I can reconsider what an experience meant without erasing my earlier account. | In a synthetic Lumen/Continuum exercise the agent cites evidence, decides whether to revise an active story and current threads, uses expected revisions, and recovers both accounts. An explicit decision not to revise is valid. | **Satisfied — synthetic authored revision.** [Eclipse exercise](#eclipse-exercise) with two agent decisions, stale writes rejected, both versions recovered after restart. No claim about unsupervised reflection or a living participant. |
 
 **Not required:** Rewriting stories, flattening narratives into notes, background reflection, historical backfill or prescribing an agent’s beliefs. [Trace](docs/product-reconciliation.md#authored-accounts)
 
