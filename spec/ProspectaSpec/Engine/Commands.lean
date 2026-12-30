@@ -341,6 +341,9 @@ def launch (env : Banks.Environment) (host : Host) (request : Except String Comm
       | .error _ => return denied
       | .ok (_, some b) => return mediated env cfg b cmd
       | .ok (_, none) => pure ()
+    -- Direct archive quotation requires the bound collection reader above.
+    if let .probe r := cmd then
+      if r.engine == "B" then return denied
     return execute env cfg cmd
 
 def start (env : Banks.Environment) (op bank : String) (bytes : ByteArray)

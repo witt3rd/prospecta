@@ -97,8 +97,16 @@ def witnesses (s : Run) (entries : List Entry) (out : Output) (ms : Nat) : Progr
       let found := clues.filterMap id
       return trace s (.ok {out with clues := found.map Prod.fst, citations := out.citations ++ found.map Prod.snd}) ms elapsed
 
+/-- Direct retrieval: only the already checked projection, no external URI,
+provider or inference. Preserve the same version and withdrawal recheck. -/
+def direct (s : Run) : Program :=
+  let citations := s.entries.map fun ep =>
+    Json.mkObj (ep.key.fields ++ [("content_sha256",.str ep.digest),("quote",.str ep.body)])
+  trace s (.ok { citations }) 0 0
+
 def infer (s : Run) : Program :=
   let r := s.request
+  if r.engine == "B" then direct s else
   if r.engine == "A" then witnesses s s.entries {} 0 else
   pass s .probe s.entries fun received elapsed => Id.run do
     match received with
@@ -110,6 +118,9 @@ def infer (s : Run) : Program :=
       let targets := s.entries.filter fun ep => es.any (fun e => e.1 == ep.key.label)
       let out : Output := {answers := answers.map (·.2.1), escalated := es, citations := answers.flatMap (·.2.2)}
       return witnesses s targets out elapsed
+
+theorem direct_no_provider (s : Run) (h : s.request.engine = "B") : infer s = direct s := by
+  simp [infer, h]
 
 def discover (r : Request) (caller : Reader) : Program := .connect fun connected =>
   let failed := degraded r .storage
@@ -138,7 +149,11 @@ def run (r : Request) (cfg : Configuration.Inputs) : Program := Id.run do
   unless safe r.query || !r.compiled.questions.isEmpty do return .done (failure "query or questions required" 400)
   match reader r.bank r.body cfg.ceiling with
   | .error _ => return .done (failure "invalid archive access" 400)
-  | .ok caller => return discover r caller
+  | .ok caller =>
+    if r.engine == "B" && (r.agent.isNone || !safe caller.acl.principal ||
+        caller.acl.allowShared || !caller.acl.authorizedScopes.isEmpty) then
+      return .structured 403 (result r (.failed .denied none)).body
+    return discover r caller
 
 end
 end ProspectaSpec.Engine.Probe

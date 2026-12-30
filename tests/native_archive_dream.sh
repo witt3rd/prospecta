@@ -412,7 +412,17 @@ as_actor worker-fixture epochs/get "$(jq -c '.epoch_seq=1' <<<"$epoch")" 403
 start "$current" PROSPECTA_ACTOR_TOKEN=worker-fixture PROSPECTA_AUTHORITY="$worker"
 as_actor worker-fixture epochs/get "$epoch" 403
 as_actor worker-fixture docs/put "$(jq -c '.expected_rev=2|.content="third"' <<<"$update")" 403
-start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$owner"
+direct='{"bank":"vault","agent_id":"unit","query":"lighthouse","engine":"B","acl":{"principal":"keeper","allow_shared":false}}'
+as_actor worker-fixture ghost-probe "$direct" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$owner" PROSPECTA_ARCHIVE_ACL='{"vault":{"principal":"keeper","allow_shared":false}}' PROSPECTA_WITNESS_URL="http://$endpoint/witness" PROSPECTA_WITNESS_MODEL=fixture
+as_actor owner-fixture epochs/put '{"bank":"vault","agent_id":"unit","session_id":"first","epoch_seq":0,"visibility_scope":"confined","acl_principals":["keeper"],"acl":{"principal":"keeper"},"turns":[{"turn_index":0,"role":"user","content":"lighthouse"}]}' 200
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture ghost-probe "$direct" 200
+jq -e '.outcome=="quoted" and .citations[0].quote=="[user#0] lighthouse" and .citations[0].session_id=="first" and (.citations[0]|has("raw_wire_uri")|not)' "$work/result" >/dev/null
+as_actor owner-fixture ghost-probe "$(jq -c '.acl.principal="other"' <<<"$direct")" 403
+as_actor owner-fixture ghost-probe "$(jq -c '.agent_id="other"' <<<"$direct")" 200
+jq -e '.outcome=="empty" and .citations==[]' "$work/result" >/dev/null
+[[ $(wc -l <"$work/routes") == "$calls" ]]
 as_actor owner-fixture docs/get "$address" 200
 jq -e '.doc.version==2 and .doc.content=="second"' "$work/result" >/dev/null
 echo 'actor: credential binding, ownership, attribution independence, exact grants and restart revocation passed'

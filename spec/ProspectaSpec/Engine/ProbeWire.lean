@@ -34,6 +34,7 @@ def decode (body : Json) (fallback : String) : Except String Request := do
   let engine ← match (← decodeOptStr body "engine").getD "auto" with
     | "auto" => pure (if qs.isEmpty then "A" else "C")
     | "A" => pure "A"
+    | "B" => if qs.isEmpty then pure "B" else throw "direct retrieval takes a query only"
     | "C" => if qs.isEmpty then throw "engine C requires questions" else pure "C"
     | _ => throw "invalid probe engine"
   let deadline := (← decodeOptNat body "deadline_ms").getD 2000
@@ -63,7 +64,10 @@ def result (r : Request) (outcome : Outcome) : Reply :=
       ("count_source",.str "unknown")]
     | .failed why verified => ("reason", .str why.reason) ::
       (verified.elim [("count_source",.str "unknown")] (counted "archive"))
-  ok (Json.mkObj ([("engine",.str r.engine),("outcome",.str outcome.code),
+  let code := match outcome with
+    | .complete (_+1) _ => if r.engine == "B" then "quoted" else outcome.code
+    | _ => outcome.code
+  ok (Json.mkObj ([("engine",.str r.engine),("outcome",.str code),
     ("answers",.arr out.answers.toArray),("clues",.arr out.clues.toArray),
     ("citations",.arr out.citations.toArray),("escalated",escalations out.escalated),
     ("degraded",.bool (outcome matches .failed ..))] ++ extra))
