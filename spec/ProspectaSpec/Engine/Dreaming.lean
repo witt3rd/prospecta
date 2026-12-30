@@ -55,6 +55,7 @@ structure Snapshot where
   items : List Item
   report : Json
   scan : Scan
+  lastScannedId : Option String
 
 def snapshot (r : Request) (limit : Nat) (rows : Array Row) : Except String Snapshot := do
   unless limit > 0 && rows.size ≤ limit + 1 do throw "invalid snapshot count"
@@ -72,8 +73,9 @@ def snapshot (r : Request) (limit : Nat) (rows : Array Row) : Except String Snap
   let (eligibleCount, items) := prepare r notes.toList
   unless items.all (fun i => i.decision.applied == !(effects r.dry i).isEmpty) do
     throw "inconsistent application plan"
+  let lastId := notes.back?.map (·.documentId)
   return ⟨r, content, items, FFI.Dream.report r notes.toList dates items,
-    ⟨limit,notes.size,eligibleCount,decide (limit < rows.size)⟩⟩
+    ⟨limit,notes.size,eligibleCount,decide (limit < rows.size)⟩, lastId⟩
 
 def abort (msg : String) (code := 500) : Program := closeTransaction (failure msg code)
 
@@ -131,13 +133,27 @@ def applyItem (s : Snapshot) (i : Item) (next : Continue) (ids : List String) : 
 def refusal (code : Nat) (outcome msg : String) : Program :=
   .structured code (Json.mkObj [("error",.str msg),("outcome",.str outcome)]).compress
 
+def nextAfterDocumentId (s : Snapshot) : Option String :=
+  if s.request.dry && s.scan.more then s.lastScannedId else none
+
+theorem next_after_only_incomplete_preview (s : Snapshot) (id : String)
+    (h : nextAfterDocumentId s = some id) :
+    s.request.dry = true ∧ s.scan.more = true ∧ s.lastScannedId = some id := by
+  unfold nextAfterDocumentId at h
+  split at h
+  · simp_all
+  · cases h
+
 def publish (s : Snapshot) (report : Json) (receipt : Option Result) : Program :=
   let dry := s.request.dry
   if (if dry then rollbackConfirmed receipt else commitConfirmed receipt) then
-    let fields := Json.mkObj [("outcome",.str (classify s.scan dry s.items).code),
+    let nextField := match nextAfterDocumentId s with
+      | some id => [("next_after_document_id", .str id)]
+      | none => []
+    let fields := Json.mkObj ([("outcome",.str (classify s.scan dry s.items).code),
       ("transaction",.str (if dry then "rolled_back" else "committed")),
       ("scan_complete",.bool (!s.scan.more)), ("scan_limit",.num s.scan.limit),
-      ("notes_eligible",.num s.scan.eligible)]
+      ("notes_eligible",.num s.scan.eligible)] ++ nextField)
     .done (ok (report.mergeObj fields))
   else if dry then refusal 500 "rollback_unconfirmed" "failed to finish dream transaction"
   else refusal 500 "commit_unconfirmed" "failed to commit transaction"
@@ -192,14 +208,33 @@ example : previewOnly (.obj [("dry_run", .bool false)]) = false := by rfl
 def profileSql (dry : Bool) := "SELECT profile, profile_config::text FROM banks WHERE bank_id = $1" ++
   if dry then "" else " FOR SHARE"
 
-def load (r : Request) (limit : Nat) (g : Authority.Grants) : Program :=
-  query (FFI.Dream.snapshotSql "libpq") [r.bank, toString (limit+1)] "failed to load notes for dreaming" (fun result => Id.run do
-    let some rows := selectRows (some result) | return abort "invalid dream snapshot"
-    return match snapshot r limit rows with
-    | .error _ => abort "invalid dream snapshot"
-    | .ok s => execute s g) closeTransaction
+def parseCursor (body : Value) (dry : Bool) : Except String (Option String) :=
+  let field := VbmLlm.get body "after_document_id"
+  if VbmLlm.isNull field then .ok none
+  else if !dry then .error "after_document_id is only allowed on dry_run previews"
+  else match VbmLlm.str? field with
+    | none => .error "after_document_id must be a UUID string"
+    | some raw => match FFI.Dream.uuid raw with
+      | some id => .ok (some id)
+      | none => .error "invalid after_document_id"
 
-def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) (g : Authority.Grants) : Program :=
+def load (r : Request) (limit : Nat) (cursor : Option String) (g : Authority.Grants) : Program :=
+  let runScan := fun () =>
+    query (FFI.Dream.snapshotSql "libpq") [some r.bank, some (toString (limit+1)), cursor]
+      "failed to load notes for dreaming" (fun result => Id.run do
+        let some rows := selectRows (some result) | return abort "invalid dream snapshot"
+        return match snapshot r limit rows with
+        | .error _ => abort "invalid dream snapshot"
+        | .ok s => execute s g) closeTransaction
+  match cursor with
+  | none => runScan ()
+  | some id =>
+    query FFI.Dream.anchorSql [some r.bank, some id] "failed to validate after_document_id" (fun result => Id.run do
+      let some rows := selectRows (some result) | return abort "invalid dream anchor"
+      if rows.isEmpty then return abort "after_document_id not found in bank" 400
+      return runScan ()) closeTransaction
+
+def resolve (v : Value) (bank : String) (limit : Nat) (cursor : Option String) (dry : Bool) (g : Authority.Grants) : Program :=
   query (profileSql dry) [bank] "failed to load bank profile" (fun result => Id.run do
     let some rows := selectRows (some result) | return abort "invalid bank receipt"
     if rows.isEmpty then return abort ("no such bank: " ++ bank) 404
@@ -208,26 +243,30 @@ def resolve (v : Value) (bank : String) (limit : Nat) (dry : Bool) (g : Authorit
     let .ok bound := FFI.Dream.bindConfig raw profile cfg | return abort "invalid bank profile config"
     let .ok r := FFI.Dream.decodeRun bound | return abort "invalid dream policy"
     unless r.bank == bank && r.dry == dry do return abort "dream request binding changed"
-    let some target := r.target | return load r limit g
+    let some target := r.target | return load r limit cursor g
     if !dry && (bank, Authority.Action.promote target) ∉ g then return rollbackDenied
     return query (profileSql dry) [target] "failed to load target profile" (fun row => Id.run do
       let some targets := selectRows (some row) | return abort "invalid target receipt"
       if targets.isEmpty then return abort ("no such target bank: " ++ target) 404
       let #[#[some name, _]] := targets | return abort "invalid target profile"
       unless FFI.Dream.targetAllowed name do return abort ("target bank cannot be staging: " ++ target) 400
-      return load r limit g) closeTransaction) closeTransaction
+      return load r limit cursor g) closeTransaction) closeTransaction
 
 def openSnapshot (body v : Value) (bank : String) (limit : Nat) (grants : Authority.Grants) : Program :=
-  if previewOnly body then beginChecked true fun _ => resolve v bank limit true []
-  else if grants.any (·.1 == bank) then beginChecked false fun _ => resolve v bank limit false grants
-  else denied
+  match parseCursor body (previewOnly body) with
+  | .error e => .done (failure e 400)
+  | .ok cursor =>
+    if previewOnly body then beginChecked true fun _ => resolve v bank limit cursor true []
+    else if grants.any (·.1 == bank) then beginChecked false fun _ => resolve v bank limit none false grants
+    else denied
 
 /-- Roadmap A05: “without weakening default denial”. With no deployment grants,
     even a literal apply request cannot emit BEGIN or any provider effect here. -/
 theorem ungranted_apply (body v : Value) (bank : String) (limit : Nat)
-    (h : VbmLlm.get body "dry_run" = .bool false) :
+    (h : VbmLlm.get body "dry_run" = .bool false)
+    (hc : VbmLlm.isNull (VbmLlm.get body "after_document_id") = true) :
     openSnapshot body v bank limit [] = denied := by
-  simp [openSnapshot, previewOnly, h]
+  simp [openSnapshot, previewOnly, parseCursor, h, hc]
 
 example : VbmLlm.get (.obj [("dry_run", .bool false)]) "dry_run" = .bool false := rfl
 
@@ -236,16 +275,33 @@ example : VbmLlm.get (.obj [("dry_run", .bool false)]) "dry_run" = .bool false :
     even if normalized fields differ. This proves the emitted SQL, assuming an
     idle session and faithful execution/receipts from PostgreSQL, not its enforcement. -/
 theorem preview_opens_read_only (body v : Value) (bank : String) (limit : Nat) (g : Authority.Grants)
-    (h : VbmLlm.get body "dry_run" ≠ .bool false) :
+    (h : VbmLlm.get body "dry_run" ≠ .bool false)
+    (hc : ∃ c, parseCursor body true = .ok c) :
     ∃ next, openSnapshot body v bank limit g =
       .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next := by
   have dry : previewOnly body = true := by
     cases he : previewOnly body with
     | false => exact False.elim (h (writable_requires_explicit_apply body he))
     | true => rfl
+  obtain ⟨c, hcur⟩ := hc
   unfold openSnapshot
-  simp only [dry, ite_true]
+  simp only [dry, hcur, ite_true]
   exact ⟨_, rfl⟩
+
+/-- Witness: a valid preview request with an after_document_id cursor opens a read-only snapshot. -/
+example : ∃ next, openSnapshot
+    (.obj [("after_document_id", .str "00000000-0000-0000-0000-000000000001")])
+    (.obj []) "trial" 1 [] =
+    .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next :=
+  preview_opens_read_only _ _ _ _ _ (by intro h; cases h) ⟨some "00000000-0000-0000-0000-000000000001", by decide⟩
+
+/-- Cursor outside preview is rejected before opening any transaction. -/
+theorem cursor_rejected_outside_preview (body v : Value) (bank : String) (limit : Nat) (g : Authority.Grants)
+    (h : VbmLlm.get body "dry_run" = .bool false)
+    (hc : VbmLlm.isNull (VbmLlm.get body "after_document_id") = false) :
+    openSnapshot body v bank limit g = .done (failure "after_document_id is only allowed on dry_run previews" 400) := by
+  have dry : previewOnly body = false := by simp [previewOnly, h]
+  simp [openSnapshot, dry, parseCursor, hc]
 
 example : VbmLlm.get (.obj []) "dry_run" ≠ .bool false := by
   change Value.null ≠ Value.bool false

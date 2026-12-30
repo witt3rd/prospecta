@@ -202,7 +202,29 @@ get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
 before=$(state)
 calls=$(wc -l <"$work/routes")
 post dream '{"bank":"target"}' | jq -e '.outcome=="empty" and .scan_complete and .notes_scanned==0' >/dev/null
-post dream '{"bank":"trial","limit":1}' | jq -e '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .scan_limit==1 and .proposals==[]' >/dev/null
+page1=$(post dream '{"bank":"trial","limit":1}')
+jq -e '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .scan_limit==1 and .proposals==[] and (.next_after_document_id|type=="string" and length>0)' <<<"$page1" >/dev/null
+cur1=$(jq -er .next_after_document_id <<<"$page1")
+page2=$(post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur1\"}")
+jq -e --arg c "$cur1" '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .next_after_document_id!=$c' <<<"$page2" >/dev/null
+cur2=$(jq -er .next_after_document_id <<<"$page2")
+# Replay of page 2 yields the same page and continuation cursor.
+post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur1\"}" | jq -e --arg c2 "$cur2" '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .next_after_document_id==$c2' >/dev/null
+# Page 3 is the final note (scan_complete==true, no next_after_document_id).
+post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur2\"}" | jq -e '.outcome=="no_proposals" and .scan_complete==true and .notes_scanned==1 and (has("next_after_document_id")|not)' >/dev/null
+# Boundary cases: invalid cursor, foreign-bank cursor, and cursor outside preview (dry_run=false).
+post dream '{"bank":"trial","limit":1,"after_document_id":"not-a-uuid"}' 400 >/dev/null
+post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$key\"}" 400 >/dev/null
+post dream "{\"bank\":\"trial\",\"limit\":1,\"dry_run\":false,\"after_document_id\":\"$cur1\"}" 400 >/dev/null
+# Equal-timestamp traversal beyond page one without omission or repetition.
+sql "UPDATE documents SET created_at='2026-01-01T00:00:00Z' WHERE bank_id='trial'" >/dev/null
+eq1=$(post dream '{"bank":"trial","limit":1}')
+eq_c1=$(jq -er .next_after_document_id <<<"$eq1")
+eq2=$(post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$eq_c1\"}")
+eq_c2=$(jq -er .next_after_document_id <<<"$eq2")
+eq3=$(post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$eq_c2\"}")
+jq -e '.scan_complete==true and .notes_scanned==1 and (has("next_after_document_id")|not)' <<<"$eq3" >/dev/null
+[[ $eq_c1 != "$eq_c2" ]]
 post dream '{"bank":"trial","limit":2}' | jq -e '.outcome=="preview" and .scan_complete==false and .summary.merge==1 and .summary.retire==0' >/dev/null
 post dream '{"bank":"trial","limit":3}' | jq -e '.scan_complete and .notes_scanned==3 and .summary.retire==1' >/dev/null
 env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial dream --local --limit 1 >"$work/page" 2>"$work/warning"

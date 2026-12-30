@@ -7,6 +7,7 @@ public import ProspectaSpec.Dream.Types
 public import ProspectaSpec.Dream.Run
 public import ProspectaSpec.Dream.Snapshot
 import ProspectaSpec.Provenance.Types
+import ProspectaSpec.FiltersIgnore.Types
 import ProspectaSpec.FFI.ProfilePolicy
 public import ProspectaSpec.DreamCluster.Types
 import ProspectaSpec.FFI.Codec
@@ -75,6 +76,15 @@ public def snapshotSql (driver : String) : String :=
   let lexemes := if python then "mi.exact_tsv::text" else "array_to_json(tsvector_to_array(mi.exact_tsv))::text"
   let bank := if python then "%(bank_id)s" else "$1"
   let count := if python then "%(limit)s" else "$2::int"
+  let anchorJoin := if python then "" else "
+  LEFT JOIN LATERAL (
+    SELECT a.created_at, a.id FROM documents a
+    WHERE NOT a.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=a.id)
+      AND a.bank_id = $1 AND a.id = $3::uuid
+      AND " ++ (Provenance.activeNoteSql.replace "d." "a.") ++ "
+  ) anchor ON $3::text IS NOT NULL"
+  let anchorWhere := if python then "" else "
+    AND ($3::text IS NULL OR (anchor.id IS NOT NULL AND (d.created_at, d.id) > (anchor.created_at, anchor.id)))"
   "SELECT " ++ columns ++ ", " ++ lexemes ++ ", COALESCE(na.considered, 0),
     COALESCE(na.recalled, 0), COALESCE(na.used, 0), COALESCE(na.harmful, 0),
     COALESCE(na.verification_status, 'unverified'), " ++ dates ++ "
@@ -84,9 +94,9 @@ public def snapshotSql (driver : String) : String :=
     WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk'
     ORDER BY m.ordinal ASC NULLS LAST, m.id ASC LIMIT 1
   ) mi ON true
-  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
+  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id" ++ anchorJoin ++ "
   WHERE NOT d.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id) AND d.bank_id = " ++ bank ++ "
-    AND " ++ Provenance.activeNoteSql ++ "
+    AND " ++ Provenance.activeNoteSql ++ anchorWhere ++ "
   ORDER BY d.created_at ASC, d.id ASC LIMIT " ++ count
 
 /-! ## JSON decoding helpers -/
@@ -619,6 +629,23 @@ public def runJson (raw : String) : String :=
   | .error e => errJson e
 
 public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_document_id" (.str id)
+
+/-- Canonical lowercase hyphenated UUID parser for keyset cursor `after_document_id`. -/
+public def uuid (raw : String) : Option String := do
+  let s := FiltersIgnore.asciiLower (FiltersIgnore.stripWS raw)
+  let digits := s.replace "-" ""
+  guard (digits.length == 32 && digits.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
+  let canonical := String.intercalate "-" ([(0,8), (8,12), (12,16), (16,20), (20,32)].map
+    fun (i,j) => FiltersIgnore.sliceChars digits i j)
+  guard (s == digits || s == canonical)
+  return canonical
+
+/-- Anchor lookup for validating an active, same-bank keyset cursor before scanning. -/
+public def anchorSql : String :=
+  "SELECT d.id::text FROM documents d WHERE NOT d.versioned
+    AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id)
+    AND d.bank_id = $1 AND d.id = $2::uuid
+    AND " ++ Provenance.activeNoteSql
 
 @[export prospecta_lean_dream_context]
 public def contextJson (raw id : String) : String :=
