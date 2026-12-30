@@ -293,7 +293,7 @@ example : ∃ next, openSnapshot
     (.obj [("after_document_id", .str "00000000-0000-0000-0000-000000000001")])
     (.obj []) "trial" 1 [] =
     .sql "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" [] next :=
-  preview_opens_read_only _ _ _ _ _ (by intro h; cases h) ⟨some "00000000-0000-0000-0000-000000000001", by decide⟩
+  preview_opens_read_only _ _ _ _ _ (by intro h; cases h) ⟨some "00000000-0000-0000-0000-000000000001", rfl⟩
 
 /-- Cursor outside preview is rejected before opening any transaction. -/
 theorem cursor_rejected_outside_preview (body v : Value) (bank : String) (limit : Nat) (g : Authority.Grants)
