@@ -27,11 +27,11 @@
 | Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
 | Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
 | Continuity | 4 | 0 | 0 | 3 | 0 | 7 |
-| Integrity and agency | 1 | 7 | 2 | 1 | 0 | 11 |
+| Integrity and agency | 1 | 8 | 1 | 1 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **14** | **17** | **3** | **9** | **0** | **43** |
+| **Total** | **14** | **18** | **2** | **9** | **0** | **43** |
 
-These are not equally sized units or a percentage of the product built. The three **Missing** judgments concern scoped relationship delivery, resuming review beyond the oldest batch and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
+These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern scoped relationship delivery and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
 ## Current delivery brief
 
@@ -94,7 +94,7 @@ Use Lung's [planning hierarchy](https://github.com/witt3rd/lung/blob/109fe19a937
 
 Five compiled `/dream` previews (initial, repeat, after service restart and two concurrent callers) each correctly reported `scan_complete:false`. All five returned the **same first 500 IDs**: 2,500 reported visits, 500 distinct notes (10.0% rounded), 4,502 unseen. Neither the merge nor the final proposal appeared. Raising the limit to 501 returned the first 501, not the next batch. A request for 5,001 was refused. Every preview rolled back, no fixture provider was called, and bank, document, chunk, feedback, accounting and withdrawal rows were unchanged.
 
-**First missing guarantee:** [the ordered snapshot](spec/ProspectaSpec/FFI/Dream.lean#L68) has a stable tie-breaker, but [the loader](spec/ProspectaSpec/Engine/Dreaming.lean#L195) takes only the bank and a limit with lookahead. A proposal-only pass must resume the same finite population after the last accounted `(created_at, id)` without treating a retry as new coverage. A cursor alone does not establish cross-batch matching. Concurrent data and policy changes remain untested; ordinary previews must stay read-only ([Decision 0002](docs/decisions/0002-consolidation-and-reflection.md)).
+**Partial at `bec1abb`.** On an unchanged disposable PG16 bank, a caller used `next_after_document_id` as `after_document_id` on native HTTP previews. Ten pages of 500 and one of two accounted for all 5,002 IDs against the ordered manifest, with equal timestamps and reverse insertion. Restarting the service and replaying page two gave an identical response. Each preview reported rollback, no applications and unchanged document and accounting rows across the pass. The final retirement appeared. **The merge still did not:** notes at positions 1 and 5,001 had identical chunk text and vectors. Moving those two and the final note together into a three-note page produced the merge at the same thresholds. Reaching every page does not give the planner cross-page evidence. Concurrent data and policy changes remain untested; ordinary previews must stay read-only ([Decision 0002](docs/decisions/0002-consolidation-and-reflection.md)).
 
 ### Ordinary withdrawal · 4A
 
@@ -409,7 +409,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | 4A. Unauthorized releases or sends / denied and revoked cases, by channel | Archive controls and bank policies exist. P24 coverage on ordinary paths is not established. No production disclosure was observed in this audit. | Zero unauthorized results or post-revocation sends on each applicable path, paired with successful authorized controls. A missing path is unverified, not a pass. |
 | 4B. Unapproved mutations / attempted mutations; approved changes with recoverable provenance / applied changes | Read-only previews and process grants exist. The Python executor is retired; per-proposal approval and undo remain open. | Zero unapproved mutations or promotion calls. Every accepted change maps to the approved proposal and can be undone without overwriting later work. |
-| 4C. Review coverage: distinct members accounted for / fixed pass population | Oldest-first prefix only. Decision 0002’s historical default scan could reach at most 0.30%, 0.62% and 4.17% of three example banks. | For a proposal-only pass beyond 5,000 notes, every member is examined or excluded with a reason; no pending rechecks at completion, no double effects, and both a cross-batch duplicate and qualifying final row detected. |
+| 4C. Review coverage: distinct members accounted for / fixed pass population | 5,002/5,002 on an unchanged bank with caller-driven continuation, but no cross-page match. | For a proposal-only pass beyond 5,000 notes, every member is examined or excluded with a reason; no pending rechecks at completion, no double effects, and both a cross-batch duplicate and qualifying final row detected. |
 
 ### Epic: Share knowledge without exposing restricted or withdrawn evidence · 4A
 
@@ -446,7 +446,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Beneficiary story | Done when | Acceptance and evidence |
 |---|---|---|
 | As an agent I can distinguish a useful memory from one I merely saw, without changing its text. | After restart the ledger distinguishes considered, recalled, used, harmful and verification changes. Wrong-bank and obsolete IDs fail. A rejected commit leaves event and projection unchanged. A lost reply is reconciled, not blindly replayed. | **Satisfied — keyed `/feedback`.** [Lost-receipt and race controls](#feedback-replay--4b) verified one effect per bank-scoped event, distinct legitimate uses, status preservation and unchanged note text. |
-| As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. | **Missing — whole-corpus review.** [Five previews at `f920108`](#whole-corpus-review--4c) covered only 500 distinct notes out of 5,002. Neither restart nor concurrent callers advanced the scan. |
+| As an owner I can inspect the whole eligible corpus without authorizing edits. | The 4C exercise survives interruption, equal timestamps, competing workers, additions, deletions and policy changes. A preview makes no mutation or promotion call. Repeated oldest-first scans do not count as cumulative coverage. | **Partial — whole-corpus review.** [Native continuation](#whole-corpus-review--4c) covered all 5,002 including restart/replay; cross-page duplicates, concurrent changes and policy transitions remain open. |
 | As a reviewer I can refuse a merge, retirement or promotion and know exactly what an approved action changed. | Reject uncovered batches before effects. Bind approval to reviewed evidence and destination, recheck identity and standing, preserve contrary sources and demonstrate reversal. Failed closure reports no applied changes as successful. | **Partial — authorized change.** Retired the Python apply path against `be12e86`. `DreamContract.lean` and `native_archive_dream.sh` exercise the compiled path’s policy, refusal and rollback. Neither individual approval of a reviewed proposal nor undo is established. |
 
 **Not required:** Running maintenance, granting a scheduler permission, changing an agent profile, or implementing new reflection or decay features in this retrospective. [Trace](docs/product-reconciliation.md#controlled-review)
