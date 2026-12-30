@@ -76,15 +76,6 @@ public def snapshotSql (driver : String) : String :=
   let lexemes := if python then "mi.exact_tsv::text" else "array_to_json(tsvector_to_array(mi.exact_tsv))::text"
   let bank := if python then "%(bank_id)s" else "$1"
   let count := if python then "%(limit)s" else "$2::int"
-  let anchorJoin := if python then "" else "
-  LEFT JOIN LATERAL (
-    SELECT a.created_at, a.id FROM documents a
-    WHERE NOT a.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=a.id)
-      AND a.bank_id = $1 AND a.id = $3::uuid
-      AND " ++ (Provenance.activeNoteSql.replace "d." "a.") ++ "
-  ) anchor ON $3::text IS NOT NULL"
-  let anchorWhere := if python then "" else "
-    AND ($3::text IS NULL OR (anchor.id IS NOT NULL AND (d.created_at, d.id) > (anchor.created_at, anchor.id)))"
   "SELECT " ++ columns ++ ", " ++ lexemes ++ ", COALESCE(na.considered, 0),
     COALESCE(na.recalled, 0), COALESCE(na.used, 0), COALESCE(na.harmful, 0),
     COALESCE(na.verification_status, 'unverified'), " ++ dates ++ "
@@ -94,10 +85,35 @@ public def snapshotSql (driver : String) : String :=
     WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk'
     ORDER BY m.ordinal ASC NULLS LAST, m.id ASC LIMIT 1
   ) mi ON true
-  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id" ++ anchorJoin ++ "
+  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
   WHERE NOT d.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id) AND d.bank_id = " ++ bank ++ "
-    AND " ++ Provenance.activeNoteSql ++ anchorWhere ++ "
+    AND " ++ Provenance.activeNoteSql ++ "
   ORDER BY d.created_at ASC, d.id ASC LIMIT " ++ count
+
+/-- Keyset continuation snapshot query for native previews after an active, same-bank anchor. -/
+public def snapshotAfterSql : String :=
+  let columns := "d.id::text, d.source, d.original_text, " ++ promotedMetadata ++
+    "::text, COALESCE(array_to_json(d.tags)::text, '[]'), mi.embedding::text"
+  let dates := "to_char(d.created_on, 'YYYY-MM-DD'), to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+  let lexemes := "array_to_json(tsvector_to_array(mi.exact_tsv))::text"
+  "SELECT " ++ columns ++ ", " ++ lexemes ++ ", COALESCE(na.considered, 0),
+    COALESCE(na.recalled, 0), COALESCE(na.used, 0), COALESCE(na.harmful, 0),
+    COALESCE(na.verification_status, 'unverified'), " ++ dates ++ "
+  FROM documents d
+  LEFT JOIN LATERAL (
+    SELECT embedding, exact_tsv FROM memory_items m
+    WHERE m.bank_id = d.bank_id AND m.document_id = d.id AND m.kind = 'chunk'
+    ORDER BY m.ordinal ASC NULLS LAST, m.id ASC LIMIT 1
+  ) mi ON true
+  LEFT JOIN note_accounting na ON na.bank_id = d.bank_id AND na.document_id = d.id
+  JOIN documents anchor ON NOT anchor.versioned
+    AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=anchor.id)
+    AND anchor.bank_id = $1 AND anchor.id = $3::uuid
+    AND " ++ (Provenance.activeNoteSql.replace "d." "anchor.") ++ "
+  WHERE NOT d.versioned AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=d.id) AND d.bank_id = $1
+    AND " ++ Provenance.activeNoteSql ++ "
+    AND (d.created_at, d.id) > (anchor.created_at, anchor.id)
+  ORDER BY d.created_at ASC, d.id ASC LIMIT $2::int"
 
 /-! ## JSON decoding helpers -/
 

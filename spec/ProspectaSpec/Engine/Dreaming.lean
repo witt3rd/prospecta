@@ -219,20 +219,21 @@ def parseCursor (body : Value) (dry : Bool) : Except String (Option String) :=
       | none => .error "invalid after_document_id"
 
 def load (r : Request) (limit : Nat) (cursor : Option String) (g : Authority.Grants) : Program :=
-  let runScan := fun () =>
-    query (FFI.Dream.snapshotSql "libpq") [some r.bank, some (toString (limit+1)), cursor]
-      "failed to load notes for dreaming" (fun result => Id.run do
-        let some rows := selectRows (some result) | return abort "invalid dream snapshot"
-        return match snapshot r limit rows with
-        | .error _ => abort "invalid dream snapshot"
-        | .ok s => execute s g) closeTransaction
+  let finishSnapshot := fun (result : Result) => Id.run do
+    let some rows := selectRows (some result) | return abort "invalid dream snapshot"
+    return match snapshot r limit rows with
+    | .error _ => abort "invalid dream snapshot"
+    | .ok s => execute s g
   match cursor with
-  | none => runScan ()
+  | none =>
+    query (FFI.Dream.snapshotSql "libpq") [some r.bank, some (toString (limit+1))]
+      "failed to load notes for dreaming" finishSnapshot closeTransaction
   | some id =>
     query FFI.Dream.anchorSql [some r.bank, some id] "failed to validate after_document_id" (fun result => Id.run do
       let some rows := selectRows (some result) | return abort "invalid dream anchor"
       if rows.isEmpty then return abort "after_document_id not found in bank" 400
-      return runScan ()) closeTransaction
+      return query FFI.Dream.snapshotAfterSql [some r.bank, some (toString (limit+1)), some id]
+        "failed to load notes for dreaming" finishSnapshot closeTransaction) closeTransaction
 
 def resolve (v : Value) (bank : String) (limit : Nat) (cursor : Option String) (dry : Bool) (g : Authority.Grants) : Program :=
   query (profileSql dry) [bank] "failed to load bank profile" (fun result => Id.run do
