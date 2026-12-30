@@ -314,16 +314,19 @@ theorem hidden_head_rolls_back (c : Context) (width : Nat) (rev hash text : Cell
   rw [hidden]
   rfl
 
-def put (c : Context) (width : Nat) : Program :=
+def withWriteLock (c : Context) (next : List Cell → Program) : Program :=
   let key : List Cell := [c.bank, c.source]
   let failed := abort (unavailable c)
   .sql "BEGIN" [] fun begun =>
     if !begun.any (·.tag == "BEGIN") then failed else
     .sql "SELECT pg_advisory_xact_lock(hashtextextended('doc_put:' || $1::text || ':' || $2::text, 0))" key fun lock =>
-      if lock.isNone then failed else
-      -- A hidden head is not absent: do not create over it or clear restricted chunks.
-      .sql ("SELECT CASE WHEN " ++ Provenance.activeNoteSql ++ " THEN h.document_id::text END,
-        h.head_rev, h.content_hash, " ++ checkedText ++ checkedHead ++ " FOR UPDATE OF h,d") key (lockedHead c width)
+      if lock.isNone then failed else next key
+
+def put (c : Context) (width : Nat) : Program :=
+  withWriteLock c fun key =>
+    -- A hidden head is not absent: do not create over it or clear restricted chunks.
+    .sql ("SELECT CASE WHEN " ++ Provenance.activeNoteSql ++ " THEN h.document_id::text END,
+      h.head_rev, h.content_hash, " ++ checkedText ++ checkedHead ++ " FOR UPDATE OF h,d") key (lockedHead c width)
 
 def withSettings (service : Option Configuration.DocumentSettings) (fileSync : Bool)
     (next : Configuration.DocumentSettings → Program) : Program :=

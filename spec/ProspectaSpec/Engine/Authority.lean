@@ -19,9 +19,18 @@ inductive Target where
 abbrev Operation := VbmDocstore.Access.Operation
 
 abbrev Resource := String × Target
+/-- A trusted assignment to one procedure. The base grant is read-only,
+only via resolution, never a second attached collection. -/
+structure Skill where
+  base : String
+  path : String
+  project : Nat
+  role : Nat
+
 structure Binding where
   actor : Principal
   rules : Policy Resource Operation
+  skill : Option Skill := none
 
 def Binding.permits (b : Binding) (bank : String) (target : Target) (op : Operation) :=
   b.rules.allows b.actor (bank, target) op
@@ -49,7 +58,14 @@ def permission (j : Json) : Option (Target × Operation) := do
   | _ => none
 
 def decode (raw : String) : Option Binding := do
-  let .arr #[.str bank, who, holder, .arr grants] ← (Json.parse raw).toOption | none
+  let .arr fields ← (Json.parse raw).toOption | none
+  let .str bank :: who :: holder :: .arr grants :: tail := fields.toList | none
+  let skill ← match tail with
+    | [] => some none
+    | [.arr #[.str base, .str path, project, role]] => do
+      guard (SourceContract.isValidBankId base && base != bank && !path.trimAscii.isEmpty && !path.contains '\x00')
+      pure (some (Skill.mk base path (← project.getNat?.toOption) (← role.getNat?.toOption)))
+    | _ => none
   guard (SourceContract.isValidBankId bank)
   let actor ← principal who
   let owner ← principal holder
@@ -57,7 +73,7 @@ def decode (raw : String) : Option Binding := do
   for row in grants do
     let (target, op) ← permission row
     rules ← rules.issue owner actor (bank, target) op
-  return ⟨actor, rules⟩
+  return ⟨actor, rules, skill⟩
 
 def policyName := "PROSPECTA_AUTHORITY"
 def credentialName := "PROSPECTA_ACTOR_TOKEN"

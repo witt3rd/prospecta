@@ -1,6 +1,7 @@
 module
 public import ProspectaSpec.Engine.Banks
 public import ProspectaSpec.Engine.ServiceSettings
+public import ProspectaSpec.Engine.Procedure
 public import ProspectaSpec.Engine.Sources
 public import ProspectaSpec.Engine.Sweep
 public import ProspectaSpec.Engine.Migrations
@@ -318,13 +319,18 @@ def denied : Program := .structured 403 "{\"outcome\":\"denied\",\"error\":\"acc
 
 def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
     (actor : Authority.Binding) (cmd : Command) : Program :=
-  if permits actor cmd then execute env cfg cmd else denied
+  if permits actor cmd then
+    match actor.skill, cmd with
+    | some s, .docs r => Procedure.run actor s r cfg.documents
+    | some _, .sources ⟨_, _, .check⟩ | some _, .docTick | none, _ => execute env cfg cmd
+    | some _, _ => denied
+  else denied
 
 theorem denied_before_effect (env : Banks.Environment) (cfg : Configuration.Inputs)
     (actor : Authority.Binding) (cmd : Command) (h : permits actor cmd = false) :
     mediated env cfg actor cmd = denied := by simp [mediated, h]
 
-example : permits ⟨.plugin 1, ⟨fun _ => some (.agent 1), []⟩⟩
+example : permits ⟨.plugin 1, ⟨fun _ => some (.agent 1), []⟩,none⟩
     (.docs ⟨.put,"b","d",.null⟩) = false := by decide
 
 /-- The native HTTP host checks the credential chosen at startup. Process

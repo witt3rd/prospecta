@@ -19,6 +19,18 @@ Each grant is `[operation, address]` where the operation is `read` or `write` an
 
 This restriction is scoped to that listener. The original service bearer remains an administrative trust boundary, not a restricted client. With neither token, loopback retains unauthenticated operator access. Do not expose another privileged path to the same data to restricted callers. Native clients with direct database access, startup migrations and internal indexing jobs act under database authority, not an HTTP grant.
 
+### One project-local procedure
+
+The host may bind a specialist credential to a single approved procedure by appending `[baseBank,path,projectId,roleId]` to the authority tuple. This is the host's current assignment and explicit permission to inherit that exact base, not an assertion supplied in a request. Use a dedicated credential, a project-specific bank, and a read grant on the local path. Example for an authorized editor:
+
+```json
+["team-a",["agent",7],["user",1],[["read",["skills/estimate/SKILL.md"]],["write",["skills/estimate/SKILL.md"]]],["template","skills/estimate/SKILL.md",1,8]]
+```
+
+Only full `/docs/get` and conditional `/docs/put` for this path are available to the specialist. GET returns the effective document in the assignment's bank and a `procedure` receipt. `procedure.parent` binds base bank, path, project, role, parent revision and digest. A local revision of zero means inheritance, not a saved copy. Use `procedure.local_rev` as `expected_rev` and echo `procedure.parent` as `metadata.parent` with the complete approved replacement. The service records the authenticated actor in revision metadata separately from `author`. Other metadata and tags are not part of this operation. After an uncertain reply, reread and compare the local revision, lineage and exact content; never bump an expected revision blindly.
+
+Only trusted, reviewed content derived from the base and this project belongs here. No promotion, arbitrary source-scope inference, chained overlays, cross-team sharing or live membership lookup. Reads use one database snapshot; writes hold the document lock and check the parent under row lock. Hidden, malformed or stale heads do not authorize inheritance. A separate trusted administrator can inspect local history. Stop the old listener when revoking a credential; no request argument refreshes deployment authority.
+
 ## What every deployment needs
 
 - **Postgres with pgvector 0.8 or newer.** Stage 1 (`hybrid_chunk`) sets `hnsw.iterative_scan`,

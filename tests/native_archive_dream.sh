@@ -428,6 +428,47 @@ jq -e '.doc.version==2 and .doc.content=="second"' "$work/result" >/dev/null
 echo 'actor: credential binding, ownership, attribution independence, exact grants and restart revocation passed'
 start "$current"
 
+# An actor-bound assignment inherits one parent. Never concatenate versions,
+# silently rebase a stale child, or interpret a hidden child as absent.
+for b in template team-a team-b; do post banks "{\"bank_id\":\"$b\",\"embedding_dim\":3}" >/dev/null; done
+skill=skills/estimate/SKILL.md
+for n in {1..12}; do
+    post docs/put "$(jq -cn --arg p "$skill" --arg v "base-$n" '{bank:"template",source:$p,content:$v}')" >/dev/null
+done
+team() {
+    local rule
+    rule=$(jq -cn --arg p "$skill" --arg b "$1" --argjson id "$2" --argjson enabled "$3" \
+        '[$b,["agent",7],["user",1],(if $enabled then [["read",[$p]],["write",[$p]]] else [] end),["template",$p,$id,8]]')
+    start "$current" PROSPECTA_ACTOR_TOKEN=skill-fixture PROSPECTA_AUTHORITY="$rule"
+    ref=$(jq -cn --arg p "$skill" --arg b "$1" '{bank:$b,source:$p}')
+}
+team team-a 1 true
+as_actor skill-fixture docs/get "$ref" 200
+jq -e '.procedure.local_rev==0 and .doc.content=="base-12" and .procedure.parent[4]==12' "$work/result" >/dev/null
+save=$(jq -c --argjson r "$ref" '$r+{metadata:{parent:.procedure.parent},expected_rev:0,content:"check units A",author:"contributor"}' "$work/result")
+as_actor skill-fixture docs/put "$save" 200
+jq -e '.outcome=="created"' "$work/result" >/dev/null
+as_actor skill-fixture docs/put "$save" 200
+jq -e '.outcome=="conflict" and .actual_rev==1' "$work/result" >/dev/null
+as_actor skill-fixture docs/get "$ref" 200
+jq -e '.procedure.local_rev==1 and .doc.content=="check units A"' "$work/result" >/dev/null
+team team-b 2 true
+as_actor skill-fixture docs/get "$ref" 200
+jq -e '.procedure.local_rev==0 and .doc.content=="base-12"' "$work/result" >/dev/null
+as_actor skill-fixture docs/put "$save" 403
+team team-a 1 false
+as_actor skill-fixture docs/get "$ref" 403
+start "$current"
+post docs/put "$(jq -cn --arg p "$skill" '{bank:"template",source:$p,content:"base-13",expected_rev:12}')" >/dev/null
+team team-a 1 true
+as_actor skill-fixture docs/get "$ref" 409
+as_actor skill-fixture docs/put "$(jq -c '.expected_rev=1' <<<"$save")" 409
+[[ $(sql "select count(*) from document_revisions where bank_id='team-a' and rev=1 and author='contributor' and metadata->'actor'='[\"agent\",7]'::jsonb") == 1 ]]
+sql "update documents set standing='retracted' where bank_id='team-a'" >/dev/null
+as_actor skill-fixture docs/get "$ref" 503
+echo 'procedure: scoped inheritance, local CAS, sibling, revocation, stale parent and hidden child passed'
+start "$current"
+
 # Service deployment attestation is not a request field or an ambient grant
 # to other engine clients. Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'
