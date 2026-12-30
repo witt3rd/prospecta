@@ -199,6 +199,16 @@ post feedback "{\"bank\":\"inbox\",\"document_id\":\"$late\",\"signal\":\"harmfu
 get 'accounting?bank=inbox&limit=1' | jq -e '.outcome=="tracked" and .accounting.notes_tracked==2 and (.accounting.review_candidates|length)==1' >/dev/null
 get 'accounting?bank=target' | jq -e '.outcome=="empty" and .accounting.notes_tracked==0' >/dev/null
 get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
+# Keep the ordinary fixture's chronology intact. Make each tied row observable
+# as a singleton retirement proposal, including the final page without a cursor.
+post banks '{"bank_id":"ties","embedding_dim":3}' >/dev/null
+for n in a b c; do
+    id=$(post retain "{\"bank\":\"ties\",\"source\":\"$n\",\"content\":\"Note $n\"}" | jq -er .document_id)
+    post feedback "{\"bank\":\"ties\",\"document_id\":\"$id\",\"signal\":\"harmful\"}" >/dev/null
+done
+sql "UPDATE documents SET created_at='2026-01-01T00:00:00Z' WHERE bank_id='ties'" >/dev/null
+mapfile -t ordered < <(sql "SELECT id FROM documents WHERE bank_id='ties' ORDER BY id")
+[[ ${#ordered[@]} == 3 ]]
 before=$(state)
 calls=$(wc -l <"$work/routes")
 post dream '{"bank":"target"}' | jq -e '.outcome=="empty" and .scan_complete and .notes_scanned==0' >/dev/null
@@ -211,20 +221,24 @@ cur2=$(jq -er .next_after_document_id <<<"$page2")
 # Replay of page 2 yields the same page and continuation cursor.
 post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur1\"}" | jq -e --arg c2 "$cur2" '.outcome=="incomplete" and .scan_complete==false and .notes_scanned==1 and .next_after_document_id==$c2' >/dev/null
 # Page 3 is the final note (scan_complete==true, no next_after_document_id).
-post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur2\"}" | jq -e '.outcome=="no_proposals" and .scan_complete==true and .notes_scanned==1 and (has("next_after_document_id")|not)' >/dev/null
+post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$cur2\"}" | jq -e --arg id "$bad" '.outcome=="preview" and .summary.retire==1 and .proposals[0].provenance.source_document_ids==[$id] and .scan_complete==true and .notes_scanned==1 and (has("next_after_document_id")|not)' >/dev/null
 # Boundary cases: invalid cursor, foreign-bank cursor, and cursor outside preview (dry_run=false).
 post dream '{"bank":"trial","limit":1,"after_document_id":"not-a-uuid"}' 400 >/dev/null
 post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$key\"}" 400 >/dev/null
 post dream "{\"bank\":\"trial\",\"limit\":1,\"dry_run\":false,\"after_document_id\":\"$cur1\"}" 400 >/dev/null
 # Equal-timestamp traversal beyond page one without omission or repetition.
-sql "UPDATE documents SET created_at='2026-01-01T00:00:00Z' WHERE bank_id='trial'" >/dev/null
-eq1=$(post dream '{"bank":"trial","limit":1}')
-eq_c1=$(jq -er .next_after_document_id <<<"$eq1")
-eq2=$(post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$eq_c1\"}")
-eq_c2=$(jq -er .next_after_document_id <<<"$eq2")
-eq3=$(post dream "{\"bank\":\"trial\",\"limit\":1,\"after_document_id\":\"$eq_c2\"}")
-jq -e '.scan_complete==true and .notes_scanned==1 and (has("next_after_document_id")|not)' <<<"$eq3" >/dev/null
-[[ $eq_c1 != "$eq_c2" ]]
+request='{"bank":"ties","limit":1}'
+for i in 0 1 2; do
+    page=$(post dream "$request")
+    jq -e --arg id "${ordered[i]}" '.notes_scanned==1 and .transaction=="rolled_back" and
+        [.proposals[].provenance.source_document_ids[]]==[$id]' <<<"$page" >/dev/null
+    if ((i < 2)); then
+        jq -e --arg id "${ordered[i]}" '.scan_complete==false and .next_after_document_id==$id' <<<"$page" >/dev/null
+        request=$(jq -c '{bank:"ties",limit:1,after_document_id:.next_after_document_id}' <<<"$page")
+    else
+        jq -e '.scan_complete==true and (has("next_after_document_id")|not)' <<<"$page" >/dev/null
+    fi
+done
 post dream '{"bank":"trial","limit":2}' | jq -e '.outcome=="preview" and .scan_complete==false and .summary.merge==1 and .summary.retire==0' >/dev/null
 post dream '{"bank":"trial","limit":3}' | jq -e '.scan_complete and .notes_scanned==3 and .summary.retire==1' >/dev/null
 env -i PATH="$PATH" DATABASE_URL="$url" "$cli" --bank trial dream --local --limit 1 >"$work/page" 2>"$work/warning"
