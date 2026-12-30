@@ -680,6 +680,19 @@ if grep -Fxq /checked/answer "$work/routes"; then exit 1; fi
 source tests/fixtures/answer-contract.sh
 source tests/fixtures/search-contract.sh
 
+# Explain max_tokens omissions with typed drop_reason while keeping no-cut clean.
+start "$current" PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_QUERY_WRITER_URL="http://$endpoint/writer" PROSPECTA_QUERY_WRITER_MODEL=fixture
+post banks '{"bank_id":"tokcut","embedding_dim":3}' >/dev/null
+for i in 1 2 3; do
+    body=$(jq -cn --arg s "note-$i" --arg c "Copper lantern record $i $(printf 'w%sx ' $(seq 1 40))" '{bank:"tokcut",source:$s,content:$c}')
+    post retain "$body" >/dev/null
+done
+post expand '{"bank":"tokcut","prompt":"lantern","gate":false,"near_copy_cosine":1.0}' |
+    jq -e '(.items|length)==3 and .dropped==0 and .drop_reason==null and (.block|contains("omitted")|not)' >/dev/null
+post expand '{"bank":"tokcut","prompt":"lantern","gate":false,"near_copy_cosine":1.0,"max_tokens":1}' |
+    jq -e '(.items|length)==1 and .dropped==2 and .drop_reason=="max_tokens" and (.block|contains("2 more records omitted due to max_tokens budget.")) and (.block|contains("matched less well")|not)' >/dev/null
+
 # Lose A's reply, not its commit. Only the independent observer sees A's ID.
 start "$current"
 post banks '{"bank_id":"receipts","embedding_dim":3}' >/dev/null
