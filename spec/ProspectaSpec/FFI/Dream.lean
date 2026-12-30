@@ -631,7 +631,7 @@ public def runJson (raw : String) : String :=
 public def withReceipt (j : Json) (id : String) := j.setObjVal! "promoted_document_id" (.str id)
 
 /-- Canonical lowercase hyphenated UUID parser for keyset cursor `after_document_id`. -/
-public def uuid (raw : String) : Option String := do
+@[expose] public def uuid (raw : String) : Option String := do
   let s := FiltersIgnore.asciiLower (FiltersIgnore.stripWS raw)
   let digits := s.replace "-" ""
   guard (digits.length == 32 && digits.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
