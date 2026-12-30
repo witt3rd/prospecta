@@ -24,12 +24,12 @@
 
 | Objective | Satisfied | Partial | Missing | Unverified | Deferred | Stories |
 |---|---:|---:|---:|---:|---:|---:|
-| Faithful capture | 5 | 0 | 0 | 1 | 0 | 6 |
+| Faithful capture | 6 | 0 | 0 | 0 | 0 | 6 |
 | Useful recall | 3 | 1 | 0 | 2 | 0 | 6 |
 | Continuity | 6 | 0 | 0 | 1 | 0 | 7 |
 | Integrity and agency | 1 | 8 | 1 | 1 | 0 | 11 |
 | Independent operation | 1 | 9 | 1 | 2 | 0 | 13 |
-| **Total** | **16** | **18** | **2** | **7** | **0** | **43** |
+| **Total** | **17** | **18** | **2** | **6** | **0** | **43** |
 
 These are not equally sized units or a percentage of the product built. The two **Missing** judgments concern scoped relationship delivery and reconstructing an ordinary retrieval decision after restart. A **Partial** story can still lack a critical protection. In particular, do not infer that ordinary-channel withdrawal is safe or that an active consumer can be switched. An **Unverified** story calls for evidence before code. Proposed deferrals of mechanisms are not owner deferrals of stories.
 
@@ -128,6 +128,12 @@ The [legacy helper](prospecta/extensions.py#L135) commits a bank/key withdrawal 
 The observer chose to revise both `stories/active/eclipse.md` and `stories/now_threads.md`, citing E3/E4, withdrawing the original expectation without claiming a confirmed alternative, and keeping E2 open. The signed tool requests specified expected version 1. Both version-2 contents matched the requests. Competing writes against version 1 returned `outcome: conflict` for both paths. After restarting the service, the client recovered all four texts exactly. A fresh read-only agent session received both heads, fetched version 1 of each via `doc_read` and accurately compared the old expectation with the unresolved venue. Neither head changed. Both journals verified (30 and 24 records).
 
 Two earlier fixture checks stopped after the writes: the observer script tried to decode a text reply as a tool call, then checked the wrong conflict field. A corrected run verified restart; the full run above additionally exercised the fresh agent. No personal bank or production deployment was involved.
+
+### Interrupted delta replay
+
+**1B.** Animus `718c718`, `cookie_corpus.delta.run_cycle` → `cookie_prospecta.cli.cmd_delta_load` including real group writes and supersession. A synthetic corpus, disposable PostgreSQL 16 with Prospecta schema 29, fixture embeddings and no external credit or family-latency probes. No live files or banks. Start with 29 document identities at cursor `b1`. Replace one diary entry and add three independent paths containing identical text. The four changed keys came from source paths and text digests, not from the loader's success report. A separate full rebuild treated two same-unit files as copies, so its 31-key view was not an adequate oracle for this delta.
+
+Fresh processes exited before loading, after one committed group, then after successful storage but before cursor commit. At each interruption the ledger still said `b1`; the database held 29, 30, then 32 source identities. All four new keys were still unacknowledged after that last exit. Retry found all four, inserted no chunks, merged no further origins and deleted nothing. Only then did the cursor advance. The next pass was quiet. The final 30 document rows and 30 chunk identities covered 32 distinct key/source pairs including the two additional `also` origins; original document IDs, text and metadata and chunk IDs were stable across replay. The ledger held the four new keys and correct file digests. This does not establish full-build equivalence, cross-audience isolation or retirement of one origin from an already shared row.
 
 ### Qualified decision
 
@@ -306,7 +312,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 | Key result and KPI | Baseline | Proposed target and measurement |
 |---|---|---|
 | 1A. Faithful capture: source journeys with correct bytes, date, identity and intended revision / journeys attempted | Compiled note transactions exist; Python and native replacement semantics differ. Consumer parity unknown. | Every accepted fixture round-trips with the intended identity and provenance. Zero unintended overwrites, rebinding or duplicate effects after replay. Compare stored rows and subsequent citations, not just write status. |
-| 1B. Recoverable ingestion: input identities accounted for after interruption / input identities in the agreed snapshot | File and source receipts exist; end-to-end corpus cursor recovery is unverified. | Every identity is current, explicitly excluded, or reported pending with a recoverable reason. Zero unexplained losses. On a healthy rerun no eligible record remains pending and no duplicate is introduced. |
+| 1B. Recoverable ingestion: input identities accounted for after interruption / input identities in the agreed snapshot | [Interrupted delta replay](#interrupted-delta-replay) accounted for 32 current source identities; no live cutover claim. | Every identity is current, explicitly excluded, or reported pending with a recoverable reason. Zero unexplained losses. On a healthy rerun no eligible record remains pending and no duplicate is introduced. |
 
 ### Epic: Record an observation once and correct it safely · 1A
 
@@ -332,7 +338,7 @@ A specific safety, privacy, recovery, compatibility or verification obligation c
 |---|---|---|
 | As a file owner I can index a directory and detect drift without turning a scan error into deletion. | Replay, rename, ignored file, symlink, unreadable directory and interrupted watch fixtures preserve ownership; the sweep reports failures and unseen files separately and never prunes on its own. | **Satisfied — directory drift, compiled CLI.** [Isolated watch rehearsal](#directory-drift--1a-1b) at `a690f0f` distinguished an ownership conflict from a failed scan. Restart recovered the edit without rebinding or pruning the original. |
 | As a host application I can change a record’s text or audience without publishing an obsolete projection. | A move to a different opaque revision, even one that sorts earlier, rebinds correctly. A change during embedding rolls back. Wrong binding, mixed audiences or an unreadable view cannot authorize removal. A confirmed tombstone removes only the intended projection. | **Satisfied — confirmed host projection only.** `fixtures/source-contract.sh` and `test_engine_source.py` cover backwards-looking revisions, audience changes, mid-embedding changes, conflicting bindings, mixed audiences, unavailable views and tombstones in disposable PostgreSQL. [Two-origin exercise](docs/agent-consumers.md#two-origins-one-passage): before reconciliation, stale and orphaned projections still reached retrieval and reranking. After confirmed removal the other origin survived restart, but the removed projection supplied no revision history. |
-| **Animus** — As a corpus operator I can restart an interrupted feed without losing an observation or its independent sources. | Interrupt Cookie’s actual delta loader across a checkpoint in isolation. Compare its cursor to Prospecta’s committed identities and provenance after replaying duplicates and replacements. No source is skipped or acknowledged ahead of storage. | **Unverified — feed checkpoint.** The [Animus requirements](docs/agent-consumers.md) describe the test, not a comparison of the actual loader’s cursor with committed records after interruption. |
+| **Animus** — As a corpus operator I can restart an interrupted feed without losing an observation or its independent sources. | Interrupt Cookie’s actual delta loader across a checkpoint in isolation. Compare its cursor to Prospecta’s committed identities and provenance after replaying duplicates and replacements. No source is skipped or acknowledged ahead of storage. | **Satisfied — [feed checkpoint](#interrupted-delta-replay).** The actual delta path resumed from committed storage without skipping the replacement or duplicating the three equal-text origins. |
 
 **Not required:** A new plugin framework, a new corpus ledger, a live switch, or pausing ingestion. [Trace](docs/product-reconciliation.md#corpus-synchronization)
 
