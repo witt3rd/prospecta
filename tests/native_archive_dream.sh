@@ -684,14 +684,16 @@ source tests/fixtures/search-contract.sh
 start "$current" PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_RERANKER_MODEL=fixture \
     PROSPECTA_QUERY_WRITER_URL="http://$endpoint/writer" PROSPECTA_QUERY_WRITER_MODEL=fixture
 post banks '{"bank_id":"tokcut","embedding_dim":3}' >/dev/null
-for i in 1 2 3; do
-    body=$(jq -cn --arg s "note-$i" --arg c "Copper lantern record $i $(printf 'w%sx ' $(seq 1 40))" '{bank:"tokcut",source:$s,content:$c}')
-    post retain "$body" >/dev/null
+# Identical fixture embeddings would collapse these before the token cut.
+for note in 'Copper lantern assembly diagram' 'Lantern holiday transport arrangements' 'Glass lamp: lantern wiring notes'; do
+    post retain "$(jq -cn --arg n "$note" '{bank:"tokcut",source:$n,content:$n}')" >/dev/null
 done
-post expand '{"bank":"tokcut","prompt":"lantern","gate":false,"near_copy_cosine":1.0}' |
-    jq -e '(.items|length)==3 and .dropped==0 and .drop_reason==null and (.block|contains("omitted")|not)' >/dev/null
-post expand '{"bank":"tokcut","prompt":"lantern","gate":false,"near_copy_cosine":1.0,"max_tokens":1}' |
-    jq -e '(.items|length)==1 and .dropped==2 and .drop_reason=="max_tokens" and (.block|contains("2 more records omitted due to max_tokens budget.")) and (.block|contains("matched less well")|not)' >/dev/null
+sql "UPDATE memory_items SET embedding=CASE WHEN content LIKE 'Lantern%' THEN '[0.8,0.6,0]'::vector
+    WHEN content LIKE 'Glass%' THEN '[0.8,0,0.6]'::vector ELSE '[1,0,0]'::vector END WHERE bank_id='tokcut'" >/dev/null
+full=$(post expand '{"bank":"tokcut","prompt":"lantern","gate":false}')
+jq -e '(.items|length)==3 and .dropped==0 and .drop_reason==null and (.block|contains("omitted")|not)' <<<"$full" >/dev/null
+post expand '{"bank":"tokcut","prompt":"lantern","gate":false,"max_tokens":1}' |
+    jq -e --argjson full "$full" '.items==$full.items[:1] and .dropped==2 and .drop_reason=="max_tokens" and (.block|contains("2 more records omitted due to max_tokens budget.")) and (.block|contains("matched less well")|not)' >/dev/null
 
 # Lose A's reply, not its commit. Only the independent observer sees A's ID.
 start "$current"
