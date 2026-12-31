@@ -210,12 +210,32 @@ This exercise covered the service reply, not a migrated host or a deployed serve
 
 ### Automatic recall integrations
 
-**Cutover check at Animus `ee21180`.** The default branch still pins the legacy
-library at `647ba70`. `script/animus/animus/memory/prospecta_backend.py:362,422`
-still calls `Memory.expand_and_recall` and `Memory.search`; the SDK branch below
-is not merged. Hermes `db26a33` still calls `Memory.ask` at `__init__.py:1941`.
-Neither consumer uses the retired Python host-view indexer. Do not infer a live
-switch from the SDK rehearsal or confuse that indexer with Animus corpus ingestion.
+**Animus read migration — ready for review, not activation.** [Candidate `7563caa`](https://github.com/witt3rd/animus-engine/commit/7563caaf831de052dab9387723bdc8543fd6714d)
+on `feat/sdk-explicit-search` includes `master` at `ee21180`. The tested merge tree
+`6b92183b2f7069a92ec75192b37320ff02fc03cb` leaves the corpus loader, daemon and
+service units unchanged. The SDK tree at its `a007ec1` pin matches Prospecta `5fda5ef`.
+The lock check and 39 focused caller, backend and engagement-state tests passed.
+
+The source tree and independently installed Animus wheel both exercised `search_hits`,
+related-note selection, CLI reference output and `recall_step` against compiled
+Prospecta `5fda5ef` (server SHA-256 `1407ec8040d4884394ed802a154cc2e63e3b9dd2510c995b72e99638da8192ec`),
+disposable PostgreSQL 16.16 / pgvector 1.0.0 and loopback providers. The isolated
+Python 3.13 client had the SDK, not `prospecta`, `pgvector`, `psycopg` or a database URL.
+Explicit search preserved Unicode and date, an empty audience returned nothing, and
+a classifier skip made no provider calls. The writer received the prior turn. Before
+and after service restart the authorized marker reached the reranker; the other group
+and withdrawn markers did not. A separate allowed lookup recovered the group record.
+A malformed ranker response surfaced partial automatic evidence and refused explicit
+search. Staging denial, invalid credentials and an offline service surfaced unavailability.
+
+**Remaining adoption conditions.** This was a focused dependency install, not the full
+GPU application suite, live bank or gateway. Confirm the trusted service origin, bank,
+credentials, embedding space and approved processing routes before rollout. This exercise
+does not establish strict ZDR on `/search` or `/expand`. Preserve capture and corpus
+updates and rehearse switch-back before retiring the old path. At `ee21180`, Animus
+still pins the legacy library at `647ba70` and calls `Memory.expand_and_recall` and
+`Memory.search` (`prospecta_backend.py:362,422`). The candidate is not merged.
+Hermes `db26a33` still calls `Memory.ask` at `__init__.py:1941`.
 
 [Animus `5697f6c`](https://github.com/witt3rd/animus-engine/commit/5697f6c62fa237de12e9c25e31c674523dd317a7)
 on `feat/sdk-explicit-search` removes the legacy Prospecta package from `script/animus`,
