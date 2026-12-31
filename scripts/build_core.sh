@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Build libprospecta_core.so from pinned Lean ProspectaSpec.FFI.* modules + native C23 shim.
-# Usage: bash scripts/build_core.sh [output_path]
-# Default output: native/build/libprospecta_core.so
+# Usage: bash scripts/build_core.sh [--native] [output_path]
+# Both modes build the hosted and service objects. Only the compatibility
+# build (default) also links the stepped libprospecta_core.so.
 set -euo pipefail
 export LC_ALL=C
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SPEC_DIR="${ROOT_DIR}/spec"
 NATIVE_DIR="${ROOT_DIR}/native"
+native_only=false
+if [[ ${1:-} == --native ]]; then native_only=true; shift; fi
 OUT_SO="${1:-${NATIVE_DIR}/build/libprospecta_core.so}"
 OUT_DIR="$(dirname "${OUT_SO}")"
 
@@ -46,9 +48,11 @@ if [ -z "${CC_BIN}" ]; then
   fi
 fi
 
-EXTRA_C_FLAGS=()
+# Let the final executable link discard unused generated functions and data,
+# including the compatibility forwarders compiled with the host bindings.
+CORE_FLAGS=(-std=c23 -fPIC -O2 -ffunction-sections -fdata-sections)
 if [ -d "${LEAN_INC}/clang" ] && [[ "${CC_BIN}" == "${LEAN_PREFIX}/"* ]]; then
-  EXTRA_C_FLAGS+=(-isystem "${LEAN_INC}/clang")
+  CORE_FLAGS+=(-isystem "${LEAN_INC}/clang")
 fi
 
 # Build all ProspectaSpec.FFI.* modules currently present under spec/ProspectaSpec/FFI/.
@@ -127,7 +131,7 @@ for c_file in "${C_FILES[@]}"; do
   obj="${OBJ_DIR}/${obj_name%.c}.o"
   OBJS+=("${obj}")
   if [ ! -f "${obj}" ] || [ "${c_file}" -nt "${obj}" ] || [ "${0}" -nt "${obj}" ]; then
-    "${CC_BIN}" -c -fPIC -O2 "${EXTRA_C_FLAGS[@]}" -isystem "${LEAN_INC}" -o "${obj}" "${c_file}" &
+    "${CC_BIN}" -c "${CORE_FLAGS[@]}" -isystem "${LEAN_INC}" -o "${obj}" "${c_file}" &
     PIDS+=("$!")
     if [ "${#PIDS[@]}" -ge "${JOBS}" ]; then
       for pid in "${PIDS[@]}"; do
@@ -148,7 +152,7 @@ lean --run "$SPEC_DIR/ExportHeader.lean" --bindings "$OBJ_DIR/bindings.c" "$SPEC
 # against the declarations extracted above so mismatched signatures fail.
 compile_adapter() {
   local source=$1 output=$2; shift 2
-  "${CC_BIN}" -c -std=c23 -fPIC -O2 -Wall -Wextra -Werror -Wpedantic "${EXTRA_C_FLAGS[@]}" \
+  "${CC_BIN}" -c "${CORE_FLAGS[@]}" -Wall -Wextra -Werror -Wpedantic \
     -I"${NATIVE_DIR}" -isystem "${LEAN_INC}" -I"${OBJ_DIR}" "$@" -o "$OBJ_DIR/$output.o" "$source"
 }
 compile_adapter "$NATIVE_DIR/json_view.c" json_view -include lean/lean.h -include "$OBJ_DIR/engine_exports.h"
@@ -157,11 +161,12 @@ for binding in hosted service; do
   compile_adapter "$OBJ_DIR/bindings.c" "$binding" "-Dprospecta_lean_engine_start=prospecta_lean_engine_start_$binding" \
     -Dprospecta_lean_engine_advance=prospecta_lean_engine_advance_hosted
 done
-compile_adapter "$OBJ_DIR/bindings.c" stepped
 
 # Native executables bind the process host and avoid libleanshared (OpenSSL interposition).
 "${CC_BIN}" -r -o "${OUT_SO%.so}.o" "${OBJS[@]}" "$OBJ_DIR/hosted.o"
 "${CC_BIN}" -r -o "${OUT_SO%.so}.service.o" "${OBJS[@]}" "$OBJ_DIR/service.o"
+if $native_only; then exit 0; fi
+compile_adapter "$OBJ_DIR/bindings.c" stepped
 OBJS+=("$OBJ_DIR/stepped.o")
 
 # Python and standalone FFI consumers still need the shared library.

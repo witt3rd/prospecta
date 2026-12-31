@@ -5,7 +5,13 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 server=$work/prospecta-serve
-PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_serve.sh "$server"
+# Tier 1 separately checks the legacy shared ABI. Native builds no longer
+# produce this artifact as a side effect. Do not test an older library.
+core=${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}
+if [[ ! -f $core || ${core%.so}.service.o -nt $core ]]; then
+    bash scripts/build_core.sh "$core"
+fi
+PROSPECTA_CORE_SO="$core" bash scripts/build_serve.sh "$server"
 bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 bash tests/native_abi.sh
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/BankContract.lean)
@@ -64,7 +70,7 @@ nm -u "$server" > "$work/imports"
 if grep -F 'prospecta_' "$work/imports"; then exit 1; fi
 
 cli=$work/prospecta-cli
-PROSPECTA_CORE_SO="${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}" bash scripts/build_cli.sh "$cli" 2>&1 | tee "$work/cli-build"
+PROSPECTA_CORE_SO="$core" bash scripts/build_cli.sh "$cli" 2>&1 | tee "$work/cli-build"
 if grep -qi 'warning:' "$work/cli-build"; then exit 1; fi
 (
     cd spec
@@ -300,7 +306,7 @@ done
 # BuildKit reads -f separately from the context and cannot follow a symlink outside deploy/.
 cmp Dockerfile deploy/Dockerfile.bare
 if grep -Ev '^\s*#' Dockerfile | grep -Ei '\b(python3?|pip3?|uv)\b'; then exit 1; fi
-for part in 'AS builder' 'AS runtime' scripts/build_core.sh scripts/build_serve.sh scripts/build_cli.sh \
+for part in 'AS builder' 'AS runtime' 'scripts/build_core.sh --native' scripts/build_serve.sh scripts/build_cli.sh \
             'COPY db/migrations/' 'ENTRYPOINT ["/usr/local/bin/prospecta-serve"]' /healthz; do
     grep -Fq "$part" Dockerfile
 done

@@ -19,7 +19,7 @@ case ${2:-process} in
   *) echo 'unknown engine binding' >&2; exit 2 ;;
 esac
 if [ ! -f "$CORE_OBJ" ]; then
-  bash "${ROOT_DIR}/scripts/build_core.sh" "${CORE_SO}"
+  bash "${ROOT_DIR}/scripts/build_core.sh" --native "${CORE_SO}"
 fi
 
 CC_BIN="${CC:-}"
@@ -58,6 +58,7 @@ mkdir -p "${OUT_DIR}" "${OBJ_DIR}"
 
 CFLAGS=(
   -std=c23
+  -ffunction-sections -fdata-sections
   -O2
   -Wall
   -Wextra

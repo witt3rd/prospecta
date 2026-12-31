@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Native server, CLI and Docker builds no longer build the stepped FFI library.
+  Run `bash scripts/build_core.sh` explicitly for `libprospecta_core.so`, or use
+  `--native` for the executable objects only. Compile generated C in C23 mode and
+  let the executable linker discard unused functions and data.
+
 - `POST /retain` and `POST /lookup` accept `require_zdr:true`. An unattested listener
   refuses before writes or provider calls, including loopback. Upgrade all replicas
   first: older versions may ignore the field.

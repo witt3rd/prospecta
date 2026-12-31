@@ -18,7 +18,8 @@ COPY vendor vendor
 COPY spec spec
 COPY native native
 COPY scripts scripts
-RUN bash scripts/build_core.sh && bash scripts/build_serve.sh && bash scripts/build_cli.sh \
+RUN bash scripts/build_core.sh --native && bash scripts/build_serve.sh && bash scripts/build_cli.sh \
+    && test ! -e native/build/libprospecta_core.so && test ! -e native/build/.obj/stepped.o \
     && native/build/prospecta-serve --check-core && native/build/prospecta-cli --check-core
 
 FROM debian:trixie-slim AS runtime

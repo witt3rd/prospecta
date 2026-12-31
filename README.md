@@ -40,7 +40,7 @@ Build on Linux with the Lean version in `spec/lean-toolchain`, a C23 compiler, l
 libcurl development headers. The native commands do not require Python. From the repository root:
 
 ```bash
-bash scripts/build_core.sh
+bash scripts/build_core.sh --native
 bash scripts/build_cli.sh
 bash scripts/build_serve.sh
 export PATH="$PWD/native/build:$PATH"

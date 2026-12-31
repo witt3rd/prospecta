@@ -13,10 +13,11 @@ awk '/^LEAN_EXPORT lean_object\* (prospecta_cli_run\(.*\);|initialize_ProspectaS
        sub(/^LEAN_EXPORT /,"extern "); sub(/ \{$/,";"); print
      }
      /^lean_object\* prospecta_cli_invoke\(.*\);$/ {print}' "$client" > "$OBJ_DIR/cli_exports.h"
-"$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "$client" -o "$OBJ_DIR/client.o"
+client_flags=(-std=c23 -O2 -ffunction-sections -fdata-sections -I"$inc")
+"$CC_BIN" "${client_flags[@]}" -c "$client" -o "$OBJ_DIR/client.o"
 OBJS=("$OBJ_DIR/client.o")
 for unit in Globals Bank Memory Database Backup Sweep Evaluate Import; do
-  "$CC_BIN" -O2 -ffunction-sections -I"$inc" -c "${client%.c}/$unit.c" -o "$OBJ_DIR/$unit.o"
+  "$CC_BIN" "${client_flags[@]}" -c "${client%.c}/$unit.c" -o "$OBJ_DIR/$unit.o"
   OBJS+=("$OBJ_DIR/$unit.o")
 done
 bootstrap="$OBJ_DIR/prospecta_cli_main.c"

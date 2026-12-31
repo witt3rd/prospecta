@@ -28,7 +28,14 @@ revision reconstruction and migration retries in `tests/native_archive_dream.sh`
 `tests/native_reembed.sh`. The remaining `tests/test_prospecta_spec_differential.py`
 exercises the shared C ABI, including initialization, exports and receipts.
 
-After `bash scripts/build_core.sh`, `bash tests/native_abi.sh` compares the generated FFI header
+For a native-only build, run `bash scripts/build_core.sh --native` then
+`bash scripts/build_serve.sh && bash scripts/build_cli.sh`. In a clean output directory
+neither `libprospecta_core.so` nor `.obj/stepped.o` should exist. The Docker builder
+checks both absences before running the binaries. This mode does not delete existing
+compatibility artifacts.
+
+Tier 1 also checks the optional shared library. After `bash scripts/build_core.sh`,
+`bash tests/native_abi.sh` compares the generated FFI header
 with dynamic symbol names in the shared core and follows initializer calls in compiler output
 from the shim's root. A disconnected root, a missing prototype and a duplicate prototype must
 all fail. These checks run under `tests/native_service.sh`. They check the pinned compiler's
