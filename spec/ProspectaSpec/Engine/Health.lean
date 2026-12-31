@@ -15,19 +15,26 @@ theorem mismatch (n m : Nat) (h : n ≠ m) : compatible (some n) (some m) = fals
 example : compatible (some 3) (some 2) = false := rfl
 example : compatible (some 3) (some 3) = true := rfl
 
-def report (bank : String) (db : Bool) (width : Option Nat) (model : Cell) (actual : Option Nat) : Reply :=
+def reportFields (bank : String) (db : Bool) (width : Option Nat) (model : Cell) (actual : Option Nat) : List (String × Json) :=
   let number := fun (n : Option Nat) => n.elim Json.null fun k => .num ⟨k,0⟩
   let bankReady := db && width.isSome
   let matchesBank := compatible width actual
   let problems := (if db then [] else [Json.str "database unavailable"]) ++
     (if actual.isNone then [.str "embedder unavailable"] else if matchesBank then [] else [.str "embedding dimension mismatch"])
-  ok (.mkObj [("ok",.bool (db && matchesBank)),("database_ok",.bool db),("embedder_ok",.bool matchesBank),
+  [("ok",.bool (db && matchesBank)),("database_ok",.bool db),("embedder_ok",.bool matchesBank),
     ("bank_ready",.bool bankReady),("bank_id",.str bank),("bank_dim",number width),("embed_dim",number actual),
-    ("embed_model",model.elim .null Json.str),("problems",.arr problems.toArray)])
+    ("embed_model",model.elim .null Json.str),("problems",.arr problems.toArray)]
+
+def report (bank : String) (db : Bool) (width : Option Nat) (model : Cell) (actual : Option Nat) : Reply :=
+  ok (.mkObj (reportFields bank db width model actual))
 
 theorem missingBank_not_ready (bank : String) (model : Cell) (actual : Option Nat) :
-    (report bank true none model actual).body.contains "bank_ready" = true := by
-  simp [report]
+    ("bank_ready", .bool false) ∈ reportFields bank true none model actual := by
+  simp [reportFields]
+
+theorem provisionedBank_ready (bank : String) (n : Nat) (model : Cell) (actual : Option Nat) :
+    ("bank_ready", .bool true) ∈ reportFields bank true (some n) model actual := by
+  simp [reportFields]
 
 theorem mismatch_reports_actual_width (bank : String) (n m : Nat) (h : n ≠ m) (model : Cell) :
     compatible (some n) (some m) = false ∧
