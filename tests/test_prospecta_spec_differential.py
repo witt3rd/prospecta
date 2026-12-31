@@ -19,7 +19,6 @@ from prospecta import (  # noqa: E402
     _scorecut,
     bank_defaults,
     cited,
-    source,
     stages,
 )
 from prospecta._parser import parse_frontmatter  # noqa: E402
@@ -180,23 +179,8 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
     lib.prospecta_retire_block_code.restype = ctypes.c_uint32
 
     # SourceContract
-    lib.prospecta_source_clamp_concurrency.argtypes = [ctypes.c_int64]
-    lib.prospecta_source_clamp_concurrency.restype = ctypes.c_uint32
-    lib.prospecta_source_is_valid_ident.argtypes = c_str_out_1
-    lib.prospecta_source_is_valid_ident.restype = ctypes.c_int32
     lib.prospecta_source_is_valid_bank_id.argtypes = c_str_out_1
     lib.prospecta_source_is_valid_bank_id.restype = ctypes.c_int32
-    for sym in (
-        "prospecta_source_validate_config",
-        "prospecta_source_config_from_env",
-        "prospecta_source_ref_metadata",
-        "prospecta_source_tally_coverage",
-    ):
-        fn = getattr(lib, sym)
-        fn.argtypes = c_str_out_1
-        fn.restype = ctypes.c_void_p
-    lib.prospecta_source_document_record_id.argtypes = c_str_out_2
-    lib.prospecta_source_document_record_id.restype = ctypes.c_void_p
 
     # Stages
     for sym in (
@@ -260,17 +244,6 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
         self.assertEqual(int(self.lib.prospecta_core_ping()), 42)
         ver = self.lib.prospecta_core_version().decode("utf-8")
         self.lib.prospecta_core_free(None)
-
-    def test_all_header_c23_symbols_exported(self) -> None:
-        header_text = (REPO_ROOT / "native" / "prospecta_core.h").read_text(encoding="utf-8")
-        declared = re.findall(
-            r"^(?:int32_t|uint32_t|uint64_t|const char\s*\*|char\s*\*|void)\s*(prospecta_[a-z0-9_]+)\s*\(",
-            header_text,
-            re.M,
-        )
-        self.assertGreaterEqual(len(declared), 64)
-        missing = [sym for sym in declared if not hasattr(self.lib, sym)]
-        self.assertEqual(missing, [], f"Missing C23 ABI symbols in libprospecta_core.so: {missing}")
 
     def test_all_lean_ffi_module_exports_present(self) -> None:
         ffi_dir = SPEC_DIR / "ProspectaSpec" / "FFI"
@@ -760,83 +733,8 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         self.assertEqual(int(self.lib.prospecta_retire_block_code(b"task_domain", b"{}")), 0)
 
     def test_source_contract_c23_parity(self) -> None:
-        self.assertEqual(int(self.lib.prospecta_source_clamp_concurrency(0)), 1)
-        self.assertEqual(int(self.lib.prospecta_source_clamp_concurrency(100)), 32)
-        self.assertEqual(int(self.lib.prospecta_source_is_valid_ident(b"host_app")), 1)
-        self.assertEqual(int(self.lib.prospecta_source_is_valid_ident(b"1bad")), 0)
         self.assertEqual(int(self.lib.prospecta_source_is_valid_bank_id(b"bank-01")), 1)
         self.assertEqual(int(self.lib.prospecta_source_is_valid_bank_id(b"")), 0)
-
-        vc_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_source_validate_config,
-            {"schema": "host_app", "views": ["records"]},
-        )
-        self.assertTrue(vc_resp["ok"])
-
-        env_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_source_config_from_env,
-            {"schema": "  host_app  ", "views": [" records ", ""]},
-        )
-        self.assertTrue(env_resp["ok"])
-        self.assertEqual(env_resp["config"]["schema"], "host_app")
-        self.assertEqual(env_resp["config"]["views"], ["records"])
-
-        rid_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_source_document_record_id, "alpha", "Spec"))
-        self.assertEqual(rid_resp["record_id"], source.document_record_id("alpha", "Spec"))
-
-        meta_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_source_ref_metadata,
-            {
-                "kind": "note",
-                "record_id": "r-1",
-                "revision": "rev-1",
-                "person": "Alice",
-                "project": "",
-                "audience_key": "team",
-                "created_date": "2026-04-15",
-            },
-        )
-        self.assertTrue(meta_resp["ok"])
-        self.assertEqual(
-            meta_resp["metadata"],
-            source.ref_metadata(
-                {
-                    "kind": "note",
-                    "record_id": "r-1",
-                    "revision": "rev-1",
-                    "person": "Alice",
-                    "project": "",
-                    "audience_key": "team",
-                    "created_date": datetime.date(2026, 4, 15),
-                }
-            ),
-        )
-
-        cov_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_source_tally_coverage,
-            {
-                "kind": "note",
-                "project": "proj-a",
-                "host_entries": [
-                    {
-                        "kind": "note",
-                        "project": "proj-a",
-                        "record_id": "r1",
-                        "revision": "v1",
-                        "deleted": False,
-                        "have_rev": "v1",
-                    }
-                ],
-                "unmatched_derived": [],
-            },
-        )
-        self.assertTrue(cov_resp["ok"])
-        self.assertEqual(cov_resp["coverage"]["live"], 1)
-        self.assertEqual(cov_resp["coverage"]["indexed"], 1)
 
     def test_stages_c23_parity(self) -> None:
         cfg = {"depth": "deep", "rerank": {"enabled": True, "stage": "cross_encoder", "top_n": 10, "min_score": 0.15}}

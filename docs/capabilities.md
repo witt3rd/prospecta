@@ -18,7 +18,7 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 ### A05: source settings
 
-`Configuration.sourceInputs` is the common decoder. Native executables use the process binding; the stepped ABI preserves `prospecta/source.py:SourceIndexer._call` per-instance schema, views and concurrency via `prospecta/_engine.py:_drive`. The binding is selected at link time, not by JSON, an ambient switch, dimension or provider availability. The same command decoder checks the bank before either path. A missing instance receipt is not a request to consult the environment. See [binding selection](source-contract.md#source-host-bindings).
+`Configuration.sourceInputs` is the common decoder. Native executables use the process binding; the stepped ABI still accepts per-instance schema, views and concurrency through a `sources` receipt. The Python indexer and its parallel driver have been retired. The binding is selected at link time, not by JSON, an ambient switch, dimension or provider availability. The same command decoder checks the bank before either path. A missing instance receipt is not a request to consult the environment. See [binding selection](source-contract.md#source-host-bindings).
 
 ### A05: document settings
 

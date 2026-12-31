@@ -81,7 +81,7 @@ it takes 0.25 s. Adding it to an existing database rewrites the table: see the `
 source model before carrying vectors: equal widths alone do not establish compatibility.
 Only `--reembed` permits sending text to an embedding provider. Re-run the same snapshot
 to retry failures. *Evidence:* [`docs/import-hindsight.md`](../../docs/import-hindsight.md).
-`SourceIndexer` indexes a host's records in place from views and keeps no text beyond the chunks
+Use `POST /index` or `/reconcile` for host views. The engine keeps derived chunks, not a second original
 ([`docs/source-contract.md`](../../docs/source-contract.md)).
 
 ## Related

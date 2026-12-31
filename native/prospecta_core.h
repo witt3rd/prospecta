@@ -337,51 +337,11 @@ uint32_t prospecta_retire_block_code(const char *profile_str, const char *stored
  * ========================================================================= */
 
 /**
- * SourceContract: clamp requested indexing concurrency to `[1, 32]` (0 on init failure).
- */
-uint32_t prospecta_source_clamp_concurrency(int64_t n);
-
-/**
- * SourceContract: validate a SQL identifier (`1` = valid, `0` = invalid).
- */
-int32_t prospecta_source_is_valid_ident(const char *s);
-
-/**
  * SourceContract: validate a bank identifier (`1` = valid, `0` = invalid).
  */
 int32_t prospecta_source_is_valid_bank_id(const char *s);
 /* dim=0 returns the index name; positive dim returns CREATE INDEX. Free with prospecta_core_free. */
 char *prospecta_bank_index(const char *bank, const char *stem, const char *suffix, uint64_t dim);
-
-/**
- * SourceContract: JSON-in/JSON-out `validateSourceConfig`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_source_validate_config(const char *req_json);
-
-/**
- * SourceContract: JSON-in/JSON-out `sourceConfigFromEnv`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_source_config_from_env(const char *req_json);
-
-/**
- * SourceContract: compute `documentRecordId` for `(project, title)`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_source_document_record_id(const char *project, const char *title);
-
-/**
- * SourceContract: JSON-in/JSON-out `refMetadata`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_source_ref_metadata(const char *req_json);
-
-/**
- * SourceContract: JSON-in/JSON-out `tallyCoverage`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_source_tally_coverage(const char *req_json);
 
 /* =========================================================================
  * Stages (ProspectaSpec.FFI.Stages)

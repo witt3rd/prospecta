@@ -16,6 +16,12 @@ container; each test still gets its own fresh database. Stop the server when
 done (`get_server(..., cleanup_mode='stop').cleanup()`). Never point it at a
 live bank's database.
 
+**Legacy test caveat:** `tests/test_stage1_hybrid.py::test_the_scan_settings_are_set_for_the_query_transaction_only`
+expects `hnsw.iterative_scan` to return to `off`. On the disposable PostgreSQL 16.16 / pgvector
+1.0.0 fixture it started at `strict_order`, changed to `relaxed_order` inside the transaction
+and returned to `strict_order` on rollback. The fixed-default assertion fails there. The
+invariant is restoration of the original setting, not a particular cluster default.
+
 ## Native checks without Python
 
 On a build host, `cd spec && lake build` checks the executable definitions and proofs.
@@ -101,8 +107,10 @@ and per-instance settings. It checks catalog selectors, interleaving, malformed 
 bounds and fixed banks. `tests/native_source_settings.sh` uses curl and jq against the built
 service on loopback with an unavailable database. It replaces the Python-built mock parity
 server, checking invalid startup, unconfigured source routes, input validation, inline previews
-and storage failures. Run `tests/test_engine_source.py` and `tests/test_source_contract.py`
-for the remaining transitional PostgreSQL integration evidence on both hosts.
+and storage failures. `tests/fixtures/source-contract.sh` compares serial and parallel
+projections and checks allowed audiences, blank keys, empty lists and project intersections
+on the compiled service. Run `tests/test_engine_source.py` for concurrent binding,
+mid-embedding changes and the direct and HTTP source commands.
 
 `tests/EmbeddingSettings.lean` checks all 16 combinations of explicit base URL, model and
 key presence using invented values. It distinguishes the configured identity from the wire

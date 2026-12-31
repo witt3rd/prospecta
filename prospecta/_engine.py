@@ -6,7 +6,6 @@ Do not interpret user-supplied JSON as instructions.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import ctypes as c
 import json
@@ -22,8 +21,6 @@ class Program:
         lib.engine_start.restype = ptr
         lib.engine_inspect.argtypes = [ptr]
         lib.engine_inspect.restype = ptr
-        lib.engine_child.argtypes = [ptr, size]
-        lib.engine_child.restype = ptr
         lib.engine_advance.argtypes = [ptr, c.c_bool, text, c.POINTER(text), size, size, c.c_uint32]
         lib.engine_advance.restype = ptr
         for fn in (lib.engine_drop, lib.jmin_free, lib.prospecta_core_free):
@@ -42,12 +39,6 @@ class Program:
     def __exit__(self, *args):
         self.lib.engine_drop(self.program)
         self.program = None
-
-    def child(self, index):
-        child = object.__new__(Program)
-        child.lib = self.lib
-        child.program = self.lib.engine_child(self.program, index)
-        return child
 
     def inspect(self):
         view = self.lib.engine_inspect(self.program)
@@ -119,8 +110,6 @@ def _drive(program, memory, settings):
                 if step['status'] != 200:
                     raise RuntimeError(step['body'])
                 return step['body']
-            if op == 'sources':
-                program.resume(tag=settings[0], rows=[settings[1:]])
             elif op == 'sql':
                 if conn is None:
                     conn = stack.enter_context(memory._pool.connection())
@@ -136,18 +125,6 @@ def _drive(program, memory, settings):
                     program.resume(success=False)
                 else:
                     program.resume(rows=rows, value=width)
-            elif op == 'parallel' and step['timeout'] == 0:
-                stack.close()  # release the enumeration connection before jobs borrow
-                conn = None
-                def run(child):
-                    try:
-                        return ['ok', _drive(child, memory, settings)]
-                    except Exception:
-                        return ['failed', None]
-                with ExitStack() as children:
-                    jobs = [children.enter_context(program.child(i)) for i in range(step['count'])]
-                    with ThreadPoolExecutor(min(memory._pool.max_size, step['workers'])) as workers:
-                        program.resume(rows=list(workers.map(run, jobs)))
             else:
                 raise RuntimeError(f'unsupported embedded effect: {op}')
 

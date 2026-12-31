@@ -45,11 +45,10 @@ def stringBindings (exports : List String) : IO String := do
     "expand_clean_window", "expand_norm_term", "expand_guard_terms", "expand_normalize_decision",
     "expand_deduplicate_by_meaning", "expand_merge_records", "coerce_date", "filter_fields",
     "doc_metadata", "parse_ignore_patterns", "should_ignore", "fusion_fuse_json",
-    "default_profile_config", "source_validate_config", "source_config_from_env", "source_ref_metadata",
-    "source_tally_coverage", "stages_validate_recall_config", "stages_deduplicate_near_copies"]
+    "default_profile_config", "stages_validate_recall_config", "stages_deduplicate_near_copies"]
   let binary := ["cited_supporting_snippet", "doc_compute_reverse_delta", "doc_apply_reverse_delta",
     "retain_reply", "dream_context", "dream_finish", "retain_projection", "body_and_offset",
-    "validate_profile_config", "effective_profile_config", "source_document_record_id"]
+    "validate_profile_config", "effective_profile_config"]
   requireUnique (unary ++ binary) "duplicate string binding"
   -- This ABI returns static storage even before Lean runtime initialization.
   -- Restrict build inputs to literal-safe ASCII; never splice arbitrary file text into C.

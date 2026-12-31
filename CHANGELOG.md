@@ -6,6 +6,14 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking legacy Python and FFI change:** retired `prospecta.source` and its
+  parallel client driver. Use the [compiled source operations](docs/source-contract.md#indexing-interface).
+  Removed `prospecta_source_` and `prospecta_lean_source_` exports ending in
+  `clamp_concurrency`, `is_valid_ident`, `validate_config`, `config_from_env`,
+  `document_record_id`, `ref_metadata` and `tally_coverage`. Bank ID validation,
+  bank indexes and the stepped source receipt remain. The ABI integer is still 1;
+  check external dependencies before upgrading. No host data or migrations changed.
+
 - **Breaking legacy ABI change:** removed `prospecta.extensions` and 15 pairs of
   `prospecta_` / `prospecta_lean_` compatibility exports: `doc_put`, `doc_get`,
   `doc_slice_lines`, `resolve_reindex_mode`, `epoch_skeletonize_json`,

@@ -210,6 +210,13 @@ This exercise covered the service reply, not a migrated host or a deployed serve
 
 ### Automatic recall integrations
 
+**Cutover check at Animus `ee21180`.** The default branch still pins the legacy
+library at `647ba70`. `script/animus/animus/memory/prospecta_backend.py:362,422`
+still calls `Memory.expand_and_recall` and `Memory.search`; the SDK branch below
+is not merged. Hermes `db26a33` still calls `Memory.ask` at `__init__.py:1941`.
+Neither consumer uses the retired Python host-view indexer. Do not infer a live
+switch from the SDK rehearsal or confuse that indexer with Animus corpus ingestion.
+
 [Animus `5697f6c`](https://github.com/witt3rd/animus-engine/commit/5697f6c62fa237de12e9c25e31c674523dd317a7)
 on `feat/sdk-explicit-search` removes the legacy Prospecta package from `script/animus`,
 not from the separate corpus loader. [Hermes `db26a33`](https://github.com/witt3rd/hermes-prospecta/commit/db26a339576a1aecd79018b1e4815841f2405136)

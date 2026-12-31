@@ -23,6 +23,18 @@ awk '{split($3, parts, "\\("); print parts[1]}' "$work/header" | sort >"$work/de
 nm -D --defined-only "$lib" | awk '$3 ~ /^(prospecta_lean_|initialize_ProspectaSpec_ProspectaSpec_FFI_)/ {print $3}' |
     sort >"$work/linked"
 diff -u "$work/declared" "$work/linked"
+
+# Check the compatibility header against the actual library, not a minimum
+# count that treats intentional retirement as lost coverage.
+grep -oE '^[[:alpha:]][^(]*prospecta_[[:alnum:]_]+\(' native/prospecta_core.h |
+    grep -oE 'prospecta_[[:alnum:]_]+' | sort -u >"$work/public"
+nm -D --defined-only "$lib" | awk '{print $3}' | sort -u >"$work/exports"
+comm -23 "$work/public" "$work/exports" >"$work/missing-public"
+if [[ -s $work/missing-public ]]; then
+    echo 'missing public ABI symbols:' >&2
+    head "$work/missing-public" >&2
+    exit 1
+fi
 if grep -E '^extern .*(prospecta_lean_|initialize_ProspectaSpec_ProspectaSpec_FFI_)' native/*.[ch]; then exit 1; fi
 
 # An exported symbol need not be initialized. Follow the calls emitted by

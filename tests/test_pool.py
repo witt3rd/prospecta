@@ -14,10 +14,8 @@ import pytest
 from prospecta.db.migrate import run_migrations
 from prospecta.db.pool import ConnectionPool, PoolTimeout
 from prospecta.memory import Memory
-from prospecta.source import SourceConfig, SourceIndexer
 from tests._stub_embedder import EMBED_DIM, stub_embed
 from tests.test_shared_schema import bare_db  # noqa: F401  (fixture)
-from tests.test_source_contract import HOST_DDL, _note
 
 POOL_MAX = 5
 

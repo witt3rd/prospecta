@@ -316,21 +316,6 @@ uint32_t prospecta_retire_block_code(const char *profile_str, const char *stored
  * SourceContract
  * ========================================================================= */
 
-uint32_t prospecta_source_clamp_concurrency(int64_t n) {
-    if (prospecta_core_init() != 0) {
-        return 0u;
-    }
-    return prospecta_lean_source_clamp_concurrency((uint64_t)n);
-}
-
-int32_t prospecta_source_is_valid_ident(const char *s) {
-    if (s == NULL || prospecta_core_init() != 0) {
-        return 0;
-    }
-    lean_object *ls = lean_mk_string(s);
-    return (int32_t)prospecta_lean_source_is_valid_ident(ls);
-}
-
 char *prospecta_bank_index(const char *bank, const char *stem, const char *suffix, uint64_t dim) {
     if (!bank || !stem || !suffix || prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_bank_index(lean_mk_string(bank), lean_mk_string(stem),

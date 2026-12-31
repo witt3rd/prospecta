@@ -102,22 +102,20 @@ there is no restriction (unchanged behavior). In the library the same filter is
 `source.check`, `source.index`, `source.remove`, `source.reconcile` and `source.coverage` are standalone
 engine commands. The service checks configured views before listening. The server supplies schema,
 views and the destination bank; callers supply references, not schema names, SQL or document bodies.
-`prospecta.source.SourceIndexer` uses these same compiled commands with its caller's pool and embedding
-callback. The host view is read-only. The engine locks one reference, computes the derived items, then
+The legacy Python `SourceIndexer` is retired. The host view is read-only. The engine locks one reference, computes the derived items, then
 rereads the source before binding its revision. A read error or a change observed during embedding
 rolls the transaction back. The view can move after that last check: reconcile again on the next host
 change. A failed batch member does not roll back successful siblings.
 
 All idempotent; they take the record's reference, never its text.
 
-- `index_record(kind, record_id)`: new -> `indexed`; same revision -> `unchanged`;
+- `POST /index` with `kind` and `record_id`: new -> `indexed`; same revision -> `unchanged`;
   changed revision -> the old derived items are retired and rebuilt (`indexed`);
   deleted or gone from the view -> retired (`removed`, or `absent` if never indexed).
-- `reindex_kind(kind)`: runs the above for every record of the kind in the views and for every record Prospecta holds.
-- `remove_record(kind, record_id)`: retire now.
-- `reconcile(references)`: for each reference, re-read the views and apply the
-  rules of `index_record`; see "Reconcile" below.
-- `coverage(kind=None, project=None)`: one entry per (kind, project) with `live`,
+- `POST /index` with `kind` and `reindex:true`: apply the same rules to every record of that kind in the views or already indexed.
+- `POST /remove` with `kind` and `record_id`: retire the projection now.
+- `POST /reconcile` with `references`: re-read the views and apply the single-record rules for each reference.
+- `GET /coverage` with optional `kind` and `project`: one entry per (kind, project) with `live`,
   `indexed`, and lists of exact references: `missing` (live in the view, nothing
   derived), `stale` (derived revision differs from the view's), `orphaned`
   (derived, but deleted or gone in the view). The response envelope says `outcome:"empty"`

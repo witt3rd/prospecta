@@ -32,3 +32,30 @@ post index "$one" | jq -e '.status=="removed" and .revision=="r:00"' >/dev/null
 post remove "$one" | jq -e '.status=="absent"' >/dev/null
 post index '{"kind":"empty","reindex":true}' | jq -e '.outcome=="empty"' >/dev/null
 echo 'sources: partial batches, unreadable host, opaque revision, binding refusal and confirmed removal passed'
+
+# Real parallel fan-out must bind the same chunks as serial indexing. Keep a
+# same-term control for each audience and a separate project in the same bank.
+sql "INSERT INTO host_app.records(kind,record_id,revision,text,project,audience_key) VALUES
+    ('scope','r','1','Lantern orchard','garden','red'),
+    ('scope','b','1','Lantern river','garden','blue'),
+    ('scope','blank','1','Lantern field','garden',''),
+    ('scope','other','1','Lantern station','rail','red')" >/dev/null
+for n in 1 8; do
+    post banks "{\"bank_id\":\"source-$n\",\"embedding_dim\":3}" >/dev/null
+    start "$current" PROSPECTA_SCHEMA=isolated PROSPECTA_BANK="source-$n" PROSPECTA_SOURCE_SCHEMA=host_app PROSPECTA_SOURCE_VIEWS=records
+    post index "{\"kind\":\"scope\",\"reindex\":true,\"concurrency\":$n}" |
+        jq -e '.outcome=="complete" and .indexed==4' >/dev/null
+    sql "SELECT r.record_id,r.revision,r.audience_key,r.project,m.ordinal,m.original_chunk
+         FROM isolated.source_refs r JOIN isolated.memory_items m USING (document_id)
+         WHERE r.bank_id='source-$n' ORDER BY r.record_id,m.ordinal" >"$work/source-$n"
+done
+[[ $(wc -l <"$work/source-1") == 4 ]]
+cmp "$work/source-1" "$work/source-8"
+visible_ids() {
+    post lookup "$(jq -c '.questions=["lantern"]' <<<"$1")" | jq -ec '[.results[0].results[].record_id]|sort'
+}
+[[ $(visible_ids '{}') == '["b","blank","other","r"]' ]]
+[[ $(visible_ids '{"allowed_audience_keys":["red"],"allowed_projects":["garden"]}') == '["r"]' ]]
+[[ $(visible_ids '{"allowed_audience_keys":["red",""]}') == '["blank","other","r"]' ]]
+[[ $(visible_ids '{"allowed_audience_keys":[]}') == '[]' ]]
+echo 'sources: serial and parallel projections match; audience, blank key, empty list and project intersection passed'
