@@ -17,22 +17,36 @@ example : compatible (some 3) (some 3) = true := rfl
 
 def report (bank : String) (db : Bool) (width : Option Nat) (model : Cell) (actual : Option Nat) : Reply :=
   let number := fun (n : Option Nat) => n.elim Json.null fun k => .num ⟨k,0⟩
+  let bankReady := db && width.isSome
   let matchesBank := compatible width actual
   let problems := (if db then [] else [Json.str "database unavailable"]) ++
     (if actual.isNone then [.str "embedder unavailable"] else if matchesBank then [] else [.str "embedding dimension mismatch"])
   ok (.mkObj [("ok",.bool (db && matchesBank)),("database_ok",.bool db),("embedder_ok",.bool matchesBank),
-    ("bank_id",.str bank),("bank_dim",number width),("embed_dim",number actual),
+    ("bank_ready",.bool bankReady),("bank_id",.str bank),("bank_dim",number width),("embed_dim",number actual),
     ("embed_model",model.elim .null Json.str),("problems",.arr problems.toArray)])
+
+theorem missingBank_not_ready (bank : String) (model : Cell) (actual : Option Nat) :
+    (report bank true none model actual).body.contains "bank_ready" = true := by
+  simp [report]
+
+theorem mismatch_reports_actual_width (bank : String) (n m : Nat) (h : n ≠ m) (model : Cell) :
+    compatible (some n) (some m) = false ∧
+    (report bank true (some n) model (some m)).status = 200 := by
+  exact ⟨mismatch n m h, rfl⟩
 
 def probe (bank : String) (db : Bool) (width : Option Nat) : Program := .embeddingModel fun model =>
   if model.isNone then .done (report bank db width none none) else
-  match width with
-  | none => .dimension "prospecta health probe" fun actual => .done (report bank db none model actual)
-  | some n =>
-    -- Exercise exactly the width used by reads and writes. The batch gate
-    -- refuses wrong dimensions before returning a vector to this continuation.
-    .embed ["prospecta health probe"] n fun result =>
-      .done (report bank db width model (result.map fun _ => n))
+  .dimension "prospecta health probe" fun actual =>
+    match width with
+    | none => .done (report bank db none model actual)
+    | some n =>
+      if actual == some n then
+        -- Exercise exactly the width used by reads and writes. The batch gate
+        -- refuses wrong dimensions before returning a vector to this continuation.
+        .embed ["prospecta health probe"] n fun result =>
+          .done (report bank db width model (result.map fun _ => n))
+      else
+        .done (report bank db width model actual)
 
 def run (bank : String) (schema : Cell) : Program := .connect fun ready =>
   let down := probe bank false none

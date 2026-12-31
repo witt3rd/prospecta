@@ -136,14 +136,19 @@ grep -q 'files/intro.md' "$work/report"
 grep -q 'harmful_feedback' "$work/report"
 with_embed() { env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" \
     PROSPECTA_EMBED_MODEL=fixture "$cli" --bank trial "$@"; }
-with_embed health --json | jq -e '.ok and .bank_dim==3 and .embed_dim==3'
+with_embed health --json | jq -e '.ok and .bank_ready and .bank_dim==3 and .embed_dim==3'
+with_embed health | grep -Fq 'bank trial ready'
+with_embed --bank missing health --json | jq -e '.ok and .database_ok and .embedder_ok and (.bank_ready|not) and .bank_dim==null and .embed_dim==3'
+with_embed --bank missing health | grep -Fq 'bank missing unprovisioned'
 # The same bank, local database and embedder work, but a failed HTTP command
 # must never fall through to them. A closed loopback port is not a service.
 expect_exit 2 with_embed --service-url=http://127.0.0.1:1 -- retain 'Must not persist' --source no-fallback
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='trial' AND source='no-fallback'") == 0 ]]
 run create-bank --local --id mismatch --embedding-dim 4
 expect_exit 1 with_embed --bank mismatch health --json
-jq -e '.database_ok and (.embedder_ok|not) and .embed_dim==null and .bank_dim==4' "$work/out"
+jq -e '.database_ok and .bank_ready and (.embedder_ok|not) and .embed_dim==3 and .bank_dim==4 and (.problems|index("embedding dimension mismatch")!=null)' "$work/out"
+expect_exit 1 with_embed --bank mismatch search --local lantern --json
+jq -e '.outcome=="incomplete"' "$work/out"
 printf 'Amber lantern' > "$work/note"
 with_embed retain --local "@$work/note" --source lantern --path "$work/copy" --tags amber,light --json |
     jq -e '.status=="created"'

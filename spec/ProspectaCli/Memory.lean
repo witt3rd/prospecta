@@ -31,8 +31,11 @@ def health (invoke : Invoke) (bank schema : String) (json : Bool) : IO UInt32 :=
   let response := if code == 200 then raw else (Health.report bank false none none none).body
   let .ok v := parseFast response.toUTF8 | return 1
   let good := get v "ok" == .bool true
+  let ready := get v "bank_ready" == .bool true
   if json then IO.println response
-  else if good then IO.println s!"PROSPECTA OK: database reachable, embedder {jsonText (get v "embed_model")} dim={jsonText (get v "embed_dim")}"
+  else if good then
+    let bankNote := if ready then s!"bank {(str? (get v "bank_id")).getD bank} ready" else s!"bank {(str? (get v "bank_id")).getD bank} unprovisioned"
+    IO.println s!"PROSPECTA OK: database reachable, {bankNote}, embedder {jsonText (get v "embed_model")} dim={jsonText (get v "embed_dim")}"
   else IO.println s!"PROSPECTA DOWN: {jsonText (get v "problems")}"
   return if good then 0 else 1
 
