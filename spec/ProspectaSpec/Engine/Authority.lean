@@ -12,6 +12,7 @@ open LeanJson.Compat (Json)
 
 inductive Target where
   | document (source : String)
+  | withdrawal (documentId : String)
   | epoch (agent session : String) (seq : Nat)
   | collection
   deriving DecidableEq
@@ -48,6 +49,9 @@ def principal (j : Json) : Option Principal := do
 bulk reads. Tuple encoding rejects extra, duplicate and missing fields. -/
 def permission (j : Json) : Option (Target × Operation) := do
   let .arr #[.str verb, address] := j | none
+  if verb == "withdraw" then
+    let .arr #[.str id] := address | none
+    return (.withdrawal id, .write)
   let op ← match verb with
     | "read" => some VbmDocstore.Access.Operation.read
     | "write" => some VbmDocstore.Access.Operation.write

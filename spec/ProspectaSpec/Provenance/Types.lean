@@ -99,11 +99,13 @@ def activeSql (document : Bool) : String :=
          OR btrim(link.ref->>'source_key')='' OR withdrawn.source_key IS NOT NULL)
     ELSE false END)"
 
+def sharedScopeSql (aliasName : String) := aliasName ++ ".visibility_scope='" ++ ordinaryTag ++ "' AND " ++
+  aliasName ++ ".scope_id IS NULL AND cardinality(" ++ aliasName ++ ".acl_principals)=0"
+
 /-- An ordinary rewrite cannot carry forward ACLs or provenance links. Even a
     currently readable link must survive for future withdrawal. Internal aliases only. -/
 def unprotectedSql (aliasName : String) := aliasName ++ ".standing='" ++ Standing.active.toString ++ "' AND " ++
-  aliasName ++ ".visibility_scope='" ++ ordinaryTag ++ "' AND " ++ aliasName ++
-  ".scope_id IS NULL AND cardinality(" ++ aliasName ++ ".acl_principals)=0 AND " ++
+  sharedScopeSql aliasName ++ " AND " ++
   aliasName ++ ".provenance_refs='[]'::jsonb"
 
 def activeDocumentSql := activeSql true

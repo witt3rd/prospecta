@@ -373,8 +373,22 @@ metadata field blocks ordinary retain. The writer cannot preserve those bindings
 a rewrite. A protected or ambiguous match returns HTTP 409 `state_conflict` without
 identifying the existing source or embedding the request. Do not drop `expected_state`,
 change the source or retry unconditionally. A state token is not permission to rewrite.
-This protects existing rows; it is not a withdrawal operation, a tombstone after physical
-deletion, or an inference that unrelated content at a different source has the same origin.
+This protects existing rows, not physically deleted records or unrelated text at another source.
+
+**Withdraw an ordinary note.** Send `POST /retain` with `action:"withdraw"`, explicit
+`bank`, exact `source` and `document_id` from the retain receipt. Include `expected_state`
+from its `source_state` to reject an intervening refresh (409); without it the decision
+covers the current state of that ID. Do not include content or actor fields. Only the
+[bound bank owner or an exact withdrawal delegate](deployment.md) can act, and only on
+ordinary shared notes without narrower parent or item scope. Missing, mismatched and
+inaccessible targets return 403 after authentication. A generic service token is insufficient.
+
+HTTP 200 with `outcome:"withdrawn"` and the same `document_id` confirms retracted parent
+standing. Retry the exact request after a lost response or `commit_unconfirmed`; standing
+alone does not change the state token. Repetition confirms the state, not who changed it.
+Text, chunks, links and feedback remain stored. Subsequent ordinary retrieval and dream
+preview exclude the note. This does not recall previous disclosures, withdraw independent
+copies, or provide a graph operation.
 
 A single unprotected digest match at a different source returns `source_conflict` (409). A damaged locked
 candidate returns `corrupt` (500) without repair. Embedding refusal returns `embedding_failed`

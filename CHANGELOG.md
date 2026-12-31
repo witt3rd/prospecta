@@ -6,6 +6,8 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `POST /retain` accepts `action:"withdraw"` for an ordinary shared note from a bound bank owner or exact delegate. Retraction preserves the record and is safe to repeat.
+
 - **Breaking service policy:** `PROSPECTA_ZDR_ATTESTED` no longer grants attestation.
   `/retain` and `/lookup` include retention receipts. Unsupported external destinations
   block application operations. OpenRouter requests require ZDR routing; internal

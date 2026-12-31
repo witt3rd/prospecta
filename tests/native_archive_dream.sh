@@ -509,6 +509,59 @@ as_actor skill-fixture docs/get "$ref" 503
 echo 'procedure: scoped inheritance, local CAS, sibling, revocation, stale parent and hidden child passed'
 start "$current"
 
+# Spire P0-1: no client authority fields or separate deletion API.
+post banks '{"bank_id":"withdraw","embedding_dim":3}' >/dev/null
+original_note='{"bank":"withdraw","source":"target","content":"RestrictedMarker lantern","expected_state":"absent"}'
+saved_note=$(post retain "$original_note")
+withdraw=$(jq -c '{bank:"withdraw",action:"withdraw",source:"target",document_id,expected_state:.source_state}' <<<"$saved_note")
+key_id=$(jq -er .document_id <<<"$withdraw")
+control_id=$(post retain '{"bank":"withdraw","source":"control","content":"Copper lantern"}' | jq -er .document_id)
+post feedback "{\"bank\":\"withdraw\",\"document_id\":\"$key_id\",\"signal\":\"harmful\"}" >/dev/null
+post dream '{"bank":"withdraw"}' | jq -e '.notes_scanned==2' >/dev/null
+post lookup '{"bank":"withdraw","questions":["lantern"]}' | jq -e 'any(.results[].results[];.source=="target")' >/dev/null
+calls=$(wc -l <"$work/routes")
+post retain "$withdraw" 403 | jq -e '.outcome=="denied"' >/dev/null
+post retain "$(jq -c '.content="not an edit"' <<<"$withdraw")" 400 >/dev/null
+start "$current" PROSPECTA_ACTOR_TOKEN=fixture PROSPECTA_AUTHORITY='["withdraw",["plugin",1],["user",1],[["write",["target"]]]]'
+as_actor fixture retain "$withdraw" 403
+grant=$(jq -nc --arg id "$key_id" '["withdraw",["plugin",1],["user",1],[["withdraw",[$id]]]]')
+start "$current" PROSPECTA_ACTOR_TOKEN=fixture PROSPECTA_AUTHORITY="$grant"
+as_actor fixture retain "$(jq -c '.bank="trial"' <<<"$withdraw")" 403
+as_actor fixture retain "$(jq -c --arg id "$control_id" '.source="control"|.document_id=$id' <<<"$withdraw")" 403
+as_actor fixture retain "$(jq -c '.source="wrong"' <<<"$withdraw")" 403
+as_actor fixture retain "$(jq -c '.expected_state="absent"' <<<"$withdraw")" 409
+jq -e '.outcome=="state_conflict"' "$work/result" >/dev/null
+[[ $(sql "SELECT standing FROM documents WHERE id='$key_id'") == active ]]
+sql "UPDATE memory_items SET visibility_scope='confined' WHERE document_id='$key_id'" >/dev/null
+as_actor fixture retain "$withdraw" 403
+sql "UPDATE memory_items SET visibility_scope='shared' WHERE document_id='$key_id'" >/dev/null
+as_actor fixture retain "$withdraw" 200
+jq -e --arg id "$key_id" '.outcome=="withdrawn" and .document_id==$id' "$work/result" >/dev/null
+cp "$work/result" "$work/withdrawn"
+version=$(sql "SELECT xmin FROM documents WHERE id='$key_id'")
+start "$current" PROSPECTA_ACTOR_TOKEN=fixture PROSPECTA_AUTHORITY="$grant"
+as_actor fixture retain "$withdraw" 200
+cmp "$work/result" "$work/withdrawn"
+[[ $(sql "SELECT xmin FROM documents WHERE id='$key_id'") == "$version" ]]
+start "$current" PROSPECTA_ACTOR_TOKEN=fixture PROSPECTA_AUTHORITY='["withdraw",["plugin",1],["user",1],[]]'
+as_actor fixture retain "$withdraw" 403
+start "$current" PROSPECTA_BANK=withdraw PROSPECTA_RERANK_URL="http://$endpoint/active-only" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_SYNTH_URL="http://$endpoint/answer" PROSPECTA_SYNTH_MODEL=fixture
+post retain "$original_note" 409 >/dev/null
+post retain "$(jq -c '.content="amended"' <<<"$original_note")" 409 >/dev/null
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+post lookup '{"questions":["lantern"],"include_superseded":true}' | jq -e '[.results[].results[].source]==["control"]' >/dev/null
+for route in search recall; do
+    post "$route" '{"query":"lantern"}' | jq -e '[.results[].results[].source]==["control"]' >/dev/null
+done
+post expand '{"prompt":"lantern","gate":false}' | jq -e '[.items[].source]==["control"]' >/dev/null
+post ask '{"question":"lantern"}' | jq -e '[.citations[].source]==["control"]' >/dev/null
+post dream '{"bank":"withdraw"}' | jq -e '.notes_scanned==1 and .proposals==[]' >/dev/null
+if grep -Fxq unexpected-evidence "$work/routes"; then exit 1; fi
+[[ $(sql "SELECT count(*) FROM documents d JOIN memory_items m ON m.document_id=d.id JOIN recall_feedback f ON f.document_id=d.id WHERE d.id='$key_id' AND d.standing='retracted' AND m.original_chunk=d.original_text AND f.signal='harmful'") == 1 ]]
+echo 'withdrawal: exact authority, stale refusal, restart replay, grant removal, provider and history controls passed'
+start "$current"
+
 # Neither request fields nor the retired environment switch attest a local route.
 # Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'

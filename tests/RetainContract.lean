@@ -32,6 +32,19 @@ def confirmed (p : Program) (why : String) : Except String Unit := do
 def receipts : Except String Unit := do
   let .retain note ← decode "notes.retain" "trial"
     r#"{"source":"guide","content":"Blue lamp","explain":true}"#.toUTF8 | throw "missing note"
+  let w : Notes.Withdrawal := ⟨"trial","guide","id",some (Notes.stateToken "old")⟩
+  let .sql "BEGIN" _ start := Notes.withdraw w | throw "missing withdrawal transaction"
+  let .sql _ _ read := start (some ⟨"BEGIN",#[]⟩) | throw "missing withdrawal lock"
+  rolledBack (read (one #["id","old","active","f"])) 403 "denied"
+  rolledBack (read (one #["id","new","retracted","t"])) 409 "state_conflict"
+  let .sql _ _ mark := read (one #["id","old","active","t"]) | throw "missing update"
+  rolledBack (mark (some ⟨"UPDATE 0",#[]⟩)) 500 "unavailable"
+  rolledBack (mark (some ⟨"UPDATE 1",#[#["id","active"]]⟩)) 500 "unavailable"
+  let .sql "COMMIT" [] done := mark (some ⟨"UPDATE 1",#[#["id","retracted"]]⟩) | throw "no commit"
+  denied (done none) 500 "commit_unconfirmed"
+  let .sql "COMMIT" [] replay := read (one #["id","old","retracted","t"]) | throw "replay mutated"
+  let .done reply := replay (some ⟨"COMMIT",#[]⟩) | throw "no withdrawal receipt"
+  unless (← Json.parse reply.body).getObjValD "outcome" == .str "withdrawn" do throw "wrong receipt"
   let guarded := {note with expected := some (Notes.stateToken "old")}
   for d in [ProspectaSpec.Retain.Decision.create, .refresh "id", .replace] do
     let .sql sql _ check := Notes.applyDecision guarded 3 "2026-01-01" d | throw "missing guard"

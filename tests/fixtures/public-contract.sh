@@ -87,6 +87,7 @@ err='(.error|type)=="string" and (has("results") or has("accounting") or has("pr
 compare banks.create POST:banks '{"bank_id":"trial","embedding_dim":4}' '.outcome=="dimension_mismatch"' 409
 compare banks.profile 'GET:banks/profile?bank=missing' '{}' '.outcome=="not_found"' 404 missing
 compare banks.change POST:banks/profile '{"bank_id":"missing","profile":"staging"}' '.outcome=="not_found"' 404
+phase=withdrawal compare notes.retain POST:retain "$(jq -cn --arg id "$id" '{action:"withdraw",bank:"trial",source:"turn:demo:1",document_id:$id}')" '.outcome=="denied"' 403
 compare notes.retain POST:retain "${note/demo:1/demo:2}" '.outcome=="source_conflict"' 409
 compare notes.lookup POST:lookup '{"bank":"missing","questions":["lantern"]}' '.outcome=="unknown_bank"' 404
 compare notes.search POST:search '{"bank":"missing","query":"lantern"}' '.outcome=="unknown_bank"' 404

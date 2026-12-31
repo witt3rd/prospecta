@@ -30,6 +30,7 @@ inductive Command where
   | docs (request : Documents.Request)
   | docTick
   | retain (note : Notes.Note)
+  | withdraw (request : Notes.Withdrawal)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
   | builder (p : Program)
@@ -39,6 +40,8 @@ inductive Command where
   | sources (request : Sources.Request)
   | banks (operation : Banks.Command)
   | ledger (operation : Ledger.Command)
+
+def denied : Program := .structured 403 "{\"outcome\":\"denied\",\"error\":\"access denied\"}"
 
 def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command → Program
   | .archive key body false => Archive.read key body cfg.ceiling
@@ -53,6 +56,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | .ok .async => DocIndex.work none
     | _ => .done ⟨204,""⟩
   | .retain note => Notes.run env note
+  | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
   | .builder p => p
@@ -163,7 +167,15 @@ def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Ex
   | .createBank => return .banks (← create body)
   | .profile => return .banks (.profile (← validateBank bank))
   | .changeProfile => return .banks (← update body bank)
-  | .retain => return .retain (← Notes.decode body bank false)
+  | .retain =>
+    let .obj fields := body | throw "request body must be a JSON object"
+    if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
+    unless get body "action" == .str "withdraw" && fields.all (fun f =>
+        ["bank","action","source","document_id","expected_state"].contains f.1) do
+      throw "invalid withdrawal request"
+    let (b, source) ← documentAddress body ""
+    let some id := (str? (get body "document_id")).bind FFI.Dream.uuid | throw "invalid document_id"
+    return .withdraw ⟨b,source,id,← Notes.expectedState fields⟩
   | .lookup => return .lookup (← Search.decode body bank)
   | .search | .recall => return .lookup (← Search.decode (← Search.alias body false) bank)
   | .ask => return .lookup (← Search.decode (← Search.alias body true) bank true)
@@ -305,6 +317,7 @@ def permits (b : Authority.Binding) : Command → Bool
   | .archive k _ writing =>
     let target := Authority.Target.epoch k.agent k.session k.seq
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
+  | .withdraw w => b.permits w.bank (.withdrawal w.id) .write
   | .lookup r => b.permits r.bank .collection .read
   | .expand r => b.permits r.base.bank .collection .read
   | .probe r => b.permits r.bank .collection .read
@@ -315,16 +328,19 @@ def permits (b : Authority.Binding) : Command → Bool
 theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
     permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl
 
-def denied : Program := .structured 403 "{\"outcome\":\"denied\",\"error\":\"access denied\"}"
-
 def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
     (actor : Authority.Binding) (cmd : Command) : Program :=
   if permits actor cmd then
     match actor.skill, cmd with
+    | none, .withdraw w => Notes.withdraw w
     | some s, .docs r => Procedure.run actor s r cfg.documents
     | some _, .sources ⟨_, _, .check⟩ | some _, .docTick | none, _ => execute env cfg cmd
     | some _, _ => denied
   else denied
+
+/-- Spire v1 §3: no unbound caller, including a service bearer, can withdraw. -/
+theorem unbound_withdrawal_denied (env : Banks.Environment) (cfg : Configuration.Inputs)
+    (w : Notes.Withdrawal) : execute env cfg (.withdraw w) = denied := rfl
 
 theorem denied_before_effect (env : Banks.Environment) (cfg : Configuration.Inputs)
     (actor : Authority.Binding) (cmd : Command) (h : permits actor cmd = false) :

@@ -9,6 +9,10 @@ description: Writing notes into a Prospecta bank. Use when deciding what to reta
 reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics". The compiled engine is
 [`Engine/Notes.lean`](../../spec/ProspectaSpec/Engine/Notes.lean); `prospecta/_retain.py` is legacy.
 
+For explicit withdrawal, follow the [ordinary withdrawal contract](../../docs/source-contract.md):
+`POST /retain` with `action:"withdraw"`, bank, source, document ID and the last state token.
+Never substitute supersession, deletion or a blank replacement. Stop on denial or stale state.
+
 ## What a write is
 
 - **Chunks, no model.** The note is stored verbatim in `documents.original_text`, cut into chunks of at

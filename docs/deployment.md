@@ -15,7 +15,9 @@ The setting is JSON `[bank, actor, owner, grants]`. Principals are `[kind, natur
 ["vault", ["plugin",7], ["agent",7], [["write",["account"]], ["read",["unit","turns",0]]]]
 ```
 
-Each grant is `[operation, address]` where the operation is `read` or `write` and the address is `[documentSource]` or `[agentId, sessionId, epochSequence]`. Document reads include history. An epoch write also needs read authority because it returns a verified readback. Archive visibility and retractions still apply independently. Only the bound bank owner may list documents, search, expand or probe. Other public operations are refused on this listener. `author` is claimed attribution, not the actor. To revoke, remove the grant and restart the listener; this does not withdraw prior disclosures or stop other processes.
+For [ordinary withdrawal](source-contract.md), use `["withdraw",["<canonical-lowercase-document-uuid>"]]` on a non-procedure listener. This grants neither read nor retain. A document write grant does not authorize withdrawal.
+
+For documents and epochs each grant is `[operation, address]` where the operation is `read` or `write` and the address is `[documentSource]` or `[agentId, sessionId, epochSequence]`. Document reads include history. An epoch write also needs read authority because it returns a verified readback. Archive visibility and retractions still apply independently. Only the bound bank owner may list documents, search, expand or probe. Other public operations are refused on this listener. `author` is claimed attribution, not the actor. To revoke, remove the grant and restart the listener; this does not withdraw prior disclosures or stop other processes.
 
 This restriction is scoped to that listener. The original service bearer remains an administrative trust boundary, not a restricted client. With neither token, loopback retains unauthenticated operator access. Do not expose another privileged path to the same data to restricted callers. Native clients with direct database access, startup migrations and internal indexing jobs act under database authority, not an HTTP grant.
 

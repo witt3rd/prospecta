@@ -167,7 +167,7 @@ def index (s : Snapshot) : Program :=
 
 def remove (bank : String) (sources : List String) (onlyFiles : Bool) : Program :=
   let sql := "DELETE FROM documents d WHERE d.bank_id=$1 AND d.source=ANY($2::text[]) AND " ++
-    protectedSql ++ (if onlyFiles then " AND " ++ ownedSql else "")
+    protectedSql ++ " AND d.standing <> 'retracted'" ++ (if onlyFiles then " AND " ++ ownedSql else "")
   query sql [bank,pgArray sources] "removal failed" fun r =>
     match (r.tag.dropPrefix "DELETE ").toString.toNat? with
     | some n => .done (ok (.mkObj [("removed",.num n)]))

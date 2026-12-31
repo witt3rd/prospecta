@@ -37,6 +37,15 @@ structure Note where
   explain : Bool
   expected : Option String
 
+def expectedState (fields : List (String × Value)) : Except String Cell :=
+  match fields.lookup "expected_state" with
+  | none => pure none
+  | some (.str s) => do
+    unless s == "absent" || (s.length == 64 && s.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+      throw "expected_state must be absent or a source_state token"
+    pure (some s)
+  | some _ => throw "expected_state must be a string"
+
 def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String Note := do
   let v ← FFI.Retain.normalize raw fallback promotion
   let .str bank := get v "bank" | throw "invalid bank"
@@ -46,13 +55,7 @@ def decode (raw : Value) (fallback : String) (promotion : Bool) : Except String 
   let .bool create := get v "create" | throw "invalid create"
   let .obj fields := raw | throw "invalid request"
   let .bool explain := go fields "explain" (.bool false) | throw "explain must be true or false"
-  let expected ← match fields.lookup "expected_state" with
-    | none => pure none
-    | some (.str s) => do
-      unless s == "absent" || (s.length == 64 && s.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
-        throw "expected_state must be absent or a source_state token"
-      pure (some s)
-    | some _ => throw "expected_state must be a string"
+  let expected ← expectedState fields
   let metadata := jsonText (get v "metadata")
   let caller ← FFI.FiltersIgnore.decodeFilterSource (← Compat.Json.parse metadata)
   let digest := String.fromUTF8! (FFI.Digest.digestHex content.toUTF8)
@@ -63,8 +66,10 @@ def ordinary := " FROM documents WHERE bank_id=$1 AND NOT versioned AND retain_p
 
 /-- Fingerprint persisted state, not just content: refresh preserves ID.
     Two rows establish ambiguity, never select an arbitrary source owner. -/
-def stateSql := "SELECT id::text, jsonb_build_array(bank_id,source,id,content_hash,tags,document_metadata,
- created_on,person,source_kind,updated_at AT TIME ZONE 'UTC')::text" ++ ordinary ++
+def stateFields := "id::text, jsonb_build_array(bank_id,source,id,content_hash,tags,document_metadata,
+ created_on,person,source_kind,updated_at AT TIME ZONE 'UTC')::text"
+
+def stateSql := "SELECT " ++ stateFields ++ ordinary ++
  " AND source=$2 LIMIT 2 FOR UPDATE"
 
 def stateToken (raw : String) := String.fromUTF8! (FFI.Digest.digestHex raw.toUTF8)
@@ -158,7 +163,7 @@ def persist (n : Note) (dim : Nat) (today : String) (finish : Finish) (d : Decis
   return run initial
 
 inductive Refusal where
-  | conflict (source : String) | integrity | embedding | storage | unconfirmed | stale
+  | conflict (source : String) | integrity | embedding | storage | unconfirmed | stale | denied
 
 def refuse (why : Refusal) : Program :=
   let (status,outcome,detail) := match why with
@@ -167,6 +172,7 @@ def refuse (why : Refusal) : Program :=
     | .embedding => (503,"embedding_failed","embedding failed")
     | .storage => (500,"unavailable","note operation unavailable")
     | .unconfirmed => (500,"commit_unconfirmed","note commit not confirmed")
+    | .denied => (403,"denied","access denied")
     | .stale => (409,"state_conflict","note state changed; reconcile before retrying")
   .structured status (jsonText (.obj [("outcome",.str outcome),("error",.str detail)]))
 
@@ -275,6 +281,53 @@ def run (env : Banks.Environment) (n : Note) : Program :=
     match today with
     | none => .done (failure "clock unavailable")
     | some date => beginChecked false fun _ => locked n dim date
+
+structure Withdrawal where
+  bank : String
+  source : String
+  id : String
+  expected : Cell
+
+-- Lock the same ordinary parent as retain. No grant on a bank alone can
+-- authorize rewriting a separately confined parent or item.
+def withdrawSql := "WITH parent AS MATERIALIZED (SELECT *" ++ ordinary ++ "
+ AND source=$2 AND id=$3::uuid FOR UPDATE),
+ items AS MATERIALIZED (SELECT i.bank_id,i.visibility_scope,i.scope_id,i.acl_principals,i.metadata
+ FROM memory_items i JOIN parent d ON i.document_id=d.id
+ ORDER BY i.id FOR UPDATE OF i)
+ SELECT " ++ stateFields ++ ", standing, (" ++ Provenance.sharedScopeSql "d" ++ "
+ AND NOT (d.document_metadata ? 'audience_key') AND NOT EXISTS (SELECT FROM items i WHERE
+ i.bank_id<>d.bank_id OR NOT (" ++ Provenance.sharedScopeSql "i" ++ ") OR i.metadata ? 'audience_key')) FROM parent d"
+
+def confirmWithdrawal (w : Withdrawal) : Program :=
+  .sql "COMMIT" [] (publish (ok (.mkObj [("status",.str "withdrawn"),("outcome",.str "withdrawn"),
+    ("document_id",.str w.id)])))
+
+def markWithdrawn (w : Withdrawal) (current : Provenance.Standing) : Program :=
+  let target := Provenance.meetStanding current .retracted
+  if current == target then confirmWithdrawal w else
+  .sql "UPDATE documents SET standing=$4 WHERE bank_id=$1 AND source=$2 AND id=$3::uuid AND NOT versioned
+    RETURNING id::text,standing" [w.bank,w.source,w.id,target.toString] fun result =>
+    if result.any (fun r => r.tag == "UPDATE 1" && r.rows == #[#[some w.id,some "retracted"]]) then
+      confirmWithdrawal w
+    else abort .storage
+
+/-- Spire v1 §3: withdrawal is idempotent. After authorization and state
+    validation a retracted row goes straight to confirmation, never a write. -/
+theorem withdrawal_replay (w : Withdrawal) :
+    markWithdrawn w .retracted = confirmWithdrawal w := by rfl
+
+theorem withdrawal_target (current : Provenance.Standing) :
+    Provenance.meetStanding current .retracted = .retracted := by cases current <;> rfl
+
+def withdraw (w : Withdrawal) : Program := beginChecked false fun _ =>
+  .sql withdrawSql [w.bank,w.source,w.id] fun receipt => Id.run do
+    let some rows := selectRows receipt | return abort .storage
+    let #[#[some id,some state,some standing,some "t"]] := rows | return abort .denied
+    if id != w.id then return abort .denied
+    let some current := Provenance.Standing.ofString? standing | return abort .storage
+    if w.expected.any (· != stateToken state) then return abort .stale
+    return markWithdrawn w current
 
 end Notes
 end

@@ -20,7 +20,7 @@ commands do not belong in this table.
 | POST /banks | banks.create | Banks | existing bank | dimension mismatch |
 | GET /banks/profile | banks.profile | Banks | decoded bank selector | missing bank |
 | POST /banks/profile | banks.change | Banks | unchanged profile | missing bank |
-| POST /retain | notes.retain | Notes | explained replay | source conflict |
+| POST /retain | notes.retain | Notes | explained replay; actor-bound withdrawal (HTTP fixture) | source conflict; unbound withdrawal |
 | POST /lookup | notes.lookup | Search | correct document | unknown bank |
 | POST /search | notes.search | Search | correct document | unknown bank |
 | POST /recall | notes.recall | Search | correct document | unknown bank |
