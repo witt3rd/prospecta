@@ -19,16 +19,12 @@ FIXTURE_ROUTES="$work/routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC
 for i in {1..100}; do grep -q 'listening on' "$work/mock" && break; sleep .1; done
 endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/mock")
 [[ $endpoint == 127.0.0.1:* ]]
-# Give the direct/HTTP matrix the same disposable host view and bank. The
-# optional SDK check keeps the default deployment without these capabilities.
-host=()
-if [[ -z ${1:-} ]]; then
-    psql -Xq -v ON_ERROR_STOP=1 -d "$url" -c "CREATE SCHEMA host_app;
+# Give curl and the installed SDK the same disposable view and bank.
+psql -Xq -v ON_ERROR_STOP=1 -d "$url" -c "CREATE SCHEMA host_app;
       CREATE VIEW host_app.records AS SELECT 'note'::text kind,'1'::text record_id,'v1'::text revision,
       NULL::text title,'Synthetic prism'::text AS text,NULL::text person,'lab'::text project,
       DATE '2024-01-02' created_date,NULL::text audience_key,NULL::timestamptz deleted_at"
-    host=(PROSPECTA_BANK=trial PROSPECTA_SOURCE_SCHEMA=host_app PROSPECTA_SOURCE_VIEWS=records PROSPECTA_QUERYABLE_MEMORY=1)
-fi
+host=(PROSPECTA_BANK=trial PROSPECTA_SOURCE_SCHEMA=host_app PROSPECTA_SOURCE_VIEWS=records PROSPECTA_QUERYABLE_MEMORY=1)
 env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SERVICE_TOKEN=fixture PROSPECTA_SERVICE_PORT=0 "${host[@]}" \
     PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
     PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_SYNTH_URL="http://$endpoint/answer" \
@@ -40,7 +36,7 @@ base=http://$addr
 client=${1:-}
 post() {
     if [[ -n $client ]]; then
-        env -i PATH="$PATH" "$client" "$base" "${3:-fixture}" "$1" "$2"
+        env -i PATH="$PATH" "$client" "$base" "${3:-fixture}" "POST:$1" "$2"
     else
         curl --noproxy '*' -sS -H "Authorization: Bearer ${3:-fixture}" --json "$2" "$base/$1" -w '\n%{http_code}\n'
     fi >"$work/out"
@@ -56,6 +52,10 @@ note='{"bank":"trial","source":"turn:demo:1","content":"Copper lantern — 雪",
 id=$(post retain "$note" | jq -er .document_id)
 [[ $(post retain "$note" | jq -er .document_id) == "$id" ]]
 post retain "${note/demo:1/demo:2}" fixture 409 >/dev/null
+post retain '{"bank":"trial","source":"strict","content":"iris","require_zdr":true}' fixture 503 |
+    jq -e '.retention=="unattested" and .reason=="retention"'
+post lookup '{"bank":"trial","questions":["iris"],"require_zdr":true}' fixture 503 |
+    jq -e '.retention=="unattested" and .reason=="retention"'
 [[ $(wc -l < "$work/routes") == 1 ]] # Neither replay nor conflict may re-embed.
 post search '{"bank":"trial","query":"lantern","limit":1}' | jq -e --arg id "$id" '
     .outcome=="evidence" and .degraded==false and .results[0].outcome=="evidence" and .results[0].mode=="text" and
@@ -74,4 +74,4 @@ post expand '{"bank":"trial","prompt":"Which lantern?","gate":false,"excluded_so
     jq -e '.outcome=="incomplete" and .items==[] and .block=="" and .skipped==false'
 post expand '{"bank":"trial","prompt":""}' | jq -e '.outcome=="skipped" and .skipped_reason=="empty_prompt"'
 echo 'consumer contract: authentication, replay, scoped retrieval, citations and expansion passed'
-if [[ -z $client ]]; then source tests/fixtures/public-contract.sh; fi
+source tests/fixtures/public-contract.sh

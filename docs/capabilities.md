@@ -77,7 +77,7 @@ Only `http_server.c` and the generated host are added to the engine by the servi
 
 `Routes.Route` is a closed type, not a free-form command string. Each constructor maps to a descriptor. `complete`, `wire_round_trip` and `command_round_trip` check registration and both identifiers for every constructor. [Engine.Commands](../spec/ProspectaSpec/Engine/Commands.lean) matches the operation exhaustively in `decodePublic`. `shared_decoder` and `FFI.Engine.service_dispatch` relate the decoded direct name and a successfully translated wire call under the **same** host, bytes and bank. These do not equate different hosts' authority, model responses or database state.
 
-The CLI uses the lookup operation for both forms of `search`, because it builds a questions array. Local `banks.set` and `banks.stats` retain their different response contracts. The SDK selects six typed operations; its keyword arguments and response dictionaries are not yet field-typed. Keep the legacy document FFI export as a path adapter for ABI consumers, not as a second document validator.
+The CLI uses the lookup operation for both forms of `search`, because it builds a questions array. Local `banks.set` and `banks.stats` retain their different response contracts. The SDK generator iterates `Routes.table` for all HTTP operations, including GET selectors. Request keyword arguments and response dictionaries are not yet field-typed. The retired standalone JSON document helpers are not an alternate API.
 
 ### A08: compiler-derived FFI declarations
 

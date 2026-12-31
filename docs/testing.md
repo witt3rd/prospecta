@@ -251,7 +251,9 @@ have the same size. Both replies must pass the case predicate and agree on statu
 JSON after wrapping plain engine errors. The test separately checks volatile feedback IDs and
 timestamps and the document write timestamp. Configured source views, probes and a bank catalog
 fault use only the disposable database. These are representative cases, not all inputs or
-an independent ranking oracle. The optional installed SDK run exercises its six methods only.
+an independent ranking oracle. The installed SDK run repeats the same matrix through the
+wheel, including encoded GET selectors. Both transports must preserve strict `require_zdr`
+refusals on retain and lookup without adding any requests to the loopback provider.
 
 `bash scripts/build_cli.sh && bash tests/native_import.sh` checks the Hindsight adapter against
 synthetic pgvector databases and a loopback embedding fixture. It uses the same tools as

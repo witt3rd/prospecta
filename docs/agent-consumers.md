@@ -29,8 +29,9 @@ These are repository dependencies, not a live installation inventory.
 ## Exercised at the HTTP boundary
 
 `tests/native_consumer.sh` exercises the compiled service with disposable PostgreSQL
-and loopback providers. `sdk/python/check.sh` exercises the same six operations through
-an independently installed wheel. Neither requires the legacy Python application.
+and loopback providers. `sdk/python/check.sh` exercises all 25 public operations through
+an independently installed wheel against the direct engine. Neither requires the legacy
+Python application. The six calls below are the common consumer subset, not the full API.
 
 | Existing SDK call (always supply the bank) | Consumer contract |
 |---|---|

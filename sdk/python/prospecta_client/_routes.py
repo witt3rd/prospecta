@@ -2,36 +2,89 @@
 from abc import ABC, abstractmethod
 
 
+def _bank(value: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError('bank is required')
+    return value
+
+
 class Routes(ABC):
+    @abstractmethod
+    def _get(self, path: str, fields: dict) -> dict: ...
     @abstractmethod
     def _post(self, path: str, fields: dict) -> dict: ...
 
+    def banks(self) -> dict:
+        return self._get("/banks", {})
+
     def create_bank(self, *, bank_id: str, **fields) -> dict:
-        if not isinstance(bank_id, str) or not bank_id:
-            raise ValueError("bank_id is required")
-        return self._post("/banks", {"bank_id": bank_id, **fields})
+        return self._post("/banks", {"bank_id": _bank(bank_id), **fields})
+
+    def bank_profile(self, *, bank: str) -> dict:
+        return self._get("/banks/profile", {"bank": _bank(bank)})
+
+    def change_profile(self, *, bank_id: str, **fields) -> dict:
+        return self._post("/banks/profile", {"bank_id": _bank(bank_id), **fields})
 
     def retain(self, *, bank: str, **fields) -> dict:
-        if not isinstance(bank, str) or not bank:
-            raise ValueError("bank is required")
-        return self._post("/retain", {"bank": bank, **fields})
+        return self._post("/retain", {"bank": _bank(bank), **fields})
+
+    def lookup(self, *, bank: str, **fields) -> dict:
+        return self._post("/lookup", {"bank": _bank(bank), **fields})
+
+    def docs_get(self, *, bank: str, **fields) -> dict:
+        return self._post("/docs/get", {"bank": _bank(bank), **fields})
+
+    def docs_put(self, *, bank: str, **fields) -> dict:
+        return self._post("/docs/put", {"bank": _bank(bank), **fields})
+
+    def docs_list(self, *, bank: str, **fields) -> dict:
+        return self._post("/docs/list", {"bank": _bank(bank), **fields})
+
+    def docs_index_status(self, *, bank: str, **fields) -> dict:
+        return self._post("/docs/index-status", {"bank": _bank(bank), **fields})
+
+    def docs_history(self, *, bank: str, **fields) -> dict:
+        return self._post("/docs/history", {"bank": _bank(bank), **fields})
+
+    def feedback(self, *, bank: str, **fields) -> dict:
+        return self._post("/feedback", {"bank": _bank(bank), **fields})
+
+    def accounting(self, *, bank: str, limit=None) -> dict:
+        return self._get("/accounting", {"bank": _bank(bank), "limit": limit})
+
+    def dream(self, *, bank: str, **fields) -> dict:
+        return self._post("/dream", {"bank": _bank(bank), **fields})
+
+    def index(self, *, bank: str, **fields) -> dict:
+        return self._post("/index", {"bank": _bank(bank), **fields})
+
+    def remove(self, *, bank: str, **fields) -> dict:
+        return self._post("/remove", {"bank": _bank(bank), **fields})
+
+    def reconcile(self, *, bank: str, **fields) -> dict:
+        return self._post("/reconcile", {"bank": _bank(bank), **fields})
+
+    def coverage(self, *, bank: str, kind=None, project=None) -> dict:
+        return self._get("/coverage", {"bank": _bank(bank), "kind": kind, "project": project})
 
     def search(self, *, bank: str, **fields) -> dict:
-        if not isinstance(bank, str) or not bank:
-            raise ValueError("bank is required")
-        return self._post("/search", {"bank": bank, **fields})
+        return self._post("/search", {"bank": _bank(bank), **fields})
 
     def recall(self, *, bank: str, **fields) -> dict:
-        if not isinstance(bank, str) or not bank:
-            raise ValueError("bank is required")
-        return self._post("/recall", {"bank": bank, **fields})
+        return self._post("/recall", {"bank": _bank(bank), **fields})
 
     def ask(self, *, bank: str, **fields) -> dict:
-        if not isinstance(bank, str) or not bank:
-            raise ValueError("bank is required")
-        return self._post("/ask", {"bank": bank, **fields})
+        return self._post("/ask", {"bank": _bank(bank), **fields})
 
     def expand(self, *, bank: str, **fields) -> dict:
-        if not isinstance(bank, str) or not bank:
-            raise ValueError("bank is required")
-        return self._post("/expand", {"bank": bank, **fields})
+        return self._post("/expand", {"bank": _bank(bank), **fields})
+
+    def epochs_put(self, *, bank: str, **fields) -> dict:
+        return self._post("/epochs/put", {"bank": _bank(bank), **fields})
+
+    def epochs_get(self, *, bank: str, **fields) -> dict:
+        return self._post("/epochs/get", {"bank": _bank(bank), **fields})
+
+    def ghost_probe(self, *, bank: str, **fields) -> dict:
+        return self._post("/ghost-probe", {"bank": _bank(bank), **fields})

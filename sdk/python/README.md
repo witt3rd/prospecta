@@ -9,7 +9,7 @@ loopback origin or HTTPS. The bearer token grants service access, not a single-b
 import os
 from prospecta_client import Client
 
-client = Client(os.environ['PROSPECTA_URL'], token=os.environ['PROSPECTA_SERVICE_TOKEN'])
+client = Client(os.environ['PROSPECTA_SERVICE_URL'], token=os.environ['PROSPECTA_SERVICE_TOKEN'])
 # Use an existing bank. Creation is a separate administrative operation.
 result = client.search(bank='trial', query='lantern', limit=5)
 for question in result['results']:
@@ -17,9 +17,32 @@ for question in result['results']:
         print(hit['document_id'])
 ```
 
-`create_bank(bank_id=..., embedding_dim=...)`, `retain(bank=..., source=..., content=...)`,
-`search(bank=..., query=...)`, `recall(bank=..., query=...)`, `ask(bank=..., question=...)`
-and `expand(bank=..., prompt=...)` send JSON fields unchanged. Use strings for ISO dates.
+The methods come from the engine's public route table. `banks()` lists the catalog.
+`create_bank` and `change_profile` require `bank_id=...`; all other calls require
+`bank=...`. GET selectors are URL-encoded. POST fields pass through unchanged.
+Use strings for ISO dates. The SDK never supplies an identity or grants access.
+
+| Operation | Methods |
+|---|---|
+| Bank administration | `banks`, `create_bank`, `bank_profile`, `change_profile` |
+| Notes, evidence and answers | `retain`, `lookup`, `search`, `recall`, `ask`, `expand` |
+| Review | `feedback`, `accounting`, `dream` |
+| Host views | `index`, `remove`, `reconcile`, `coverage` |
+| Session archive | `epochs_put`, `epochs_get`, `ghost_probe` |
+| Versioned documents | `docs_put`, `docs_get`, `docs_list`, `docs_history`, `docs_index_status` |
+
+```python
+note = client.retain(bank='trial', source='demo', content='Copper lantern',
+                     expected_state='absent', require_zdr=True)
+result = client.lookup(bank='trial', questions=['lantern'], require_zdr=True)
+```
+
+Use `require_zdr=True` **on every strict retain or lookup** and only against upgraded
+replicas. Other operations do not support this requirement. Never retry without it.
+For authorized withdrawal use `retain(action='withdraw', bank=..., source=...,
+document_id=..., expected_state=...)`; `remove` is for a host projection, not withdrawal.
+For documents use `source`, `rev` and `expected_rev`, not legacy field aliases.
+
 Results are the service's JSON objects, not legacy `Memory` instances. Inspect status,
 degradation, fallback and citation fields before using evidence. HTTP errors raise
 `ResponseError` with `status` and raw `body` (potentially private). Transport and decoding

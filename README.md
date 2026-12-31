@@ -49,6 +49,11 @@ export PATH="$PWD/native/build:$PATH"
 Alternatively `docker build -t prospecta-service .` packages both executables and the SQL
 migrations. Use `--entrypoint prospecta-cli` to run the client instead of the service.
 
+Use the [public service API](docs/public-contract.md) for application integrations.
+Python clients install **`pip install ./sdk/python`** and import `prospecta_client.Client`.
+The [SDK](sdk/python/README.md) wraps all 25 Lean-declared operations. The root Python
+package is a legacy application, not the SDK. Do not use it for new integrations.
+
 ## Quickstart
 
 For a **new** local database, set `POSTGRES_PASSWORD` and the matching `DATABASE_URL`

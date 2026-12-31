@@ -15,6 +15,10 @@ fi
 PROSPECTA_CORE_SO="$core" bash scripts/build_serve.sh "$server"
 bash tests/native_ownership.sh "$work/libprospecta_service_engine.o"
 bash tests/native_abi.sh
+# Check route drift when the optional client is present. Never invoke Python.
+if [[ -d sdk/python ]]; then
+    bash sdk/python/generate.sh | cmp - sdk/python/prospecta_client/_routes.py
+fi
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/BankContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/RetainContract.lean)
 (cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/LedgerContract.lean)

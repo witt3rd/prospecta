@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- The optional Python SDK now exposes all 25 registered public operations, including
+  scoped GET requests, generated from Lean. The six existing method names remain.
+  No database access, provider calls or fallback implementation in the SDK.
+
 - **Breaking legacy Python and FFI change:** retired `prospecta.source` and its
   parallel client driver. Use the [compiled source operations](docs/source-contract.md#indexing-interface).
   Removed `prospecta_source_` and `prospecta_lean_source_` exports ending in

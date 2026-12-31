@@ -15,8 +15,14 @@ compare() {
     local op=$1 target=$2 body=$3 test=$4 status=${5:-200} code method=${2%%:*} path=${2#*:} filter=.
     local -a args=()
     if [[ $method == POST ]]; then args=(--json "$body"); fi
-    code=$(curl -q --noproxy '*' -sS --max-time 20 -H 'Authorization: Bearer fixture' "${args[@]}" \
-        "$base/$path" -w '%{http_code}' -o "$work/http")
+    if [[ -n $client ]]; then
+        env -i PATH="$PATH" "$client" "$base" fixture "$target" "$body" >"$work/sdk"
+        code=$(tail -1 "$work/sdk")
+        head -n-1 "$work/sdk" >"$work/http"
+    else
+        code=$(curl -q --noproxy '*' -sS --max-time 20 -H 'Authorization: Bearer fixture' "${args[@]}" \
+            "$base/$path" -w '%{http_code}' -o "$work/http")
+    fi
     env -i ENGINE_FIXTURE_DB="$url" ENGINE_FIXTURE_EMBED_URL="http://$endpoint/v1" "${models[@]}" "${host[@]}" \
         "$work/client" "$op" "${6:-trial}" "$body" >"$work/raw"
     if [[ $code != "$status" || $(head -1 "$work/raw") != "$status" ]]; then

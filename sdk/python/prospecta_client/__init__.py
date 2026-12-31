@@ -2,7 +2,7 @@
 
 from http.client import HTTPConnection, HTTPSConnection
 import json
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from ._routes import Routes
 
@@ -28,12 +28,19 @@ class Client(Routes):
         if token is not None:
             self._headers["Authorization"] = f"Bearer {token}"
 
+    def _get(self, path: str, fields: dict) -> dict:
+        query = urlencode([(k, v) for k, v in fields.items() if v is not None])
+        return self._request("GET", path + ("?" + query if query else ""), None)
+
     def _post(self, path: str, fields: dict) -> dict:
         data = json.dumps(fields, ensure_ascii=False, allow_nan=False).encode()
+        return self._request("POST", path, data)
+
+    def _request(self, method: str, path: str, data: bytes | None) -> dict:
         transport = HTTPSConnection if self._url.scheme == "https" else HTTPConnection
         conn = transport(self._url.hostname, self._url.port, timeout=self._timeout)
         try:
-            conn.request("POST", path, data, self._headers)
+            conn.request(method, path, data, self._headers)
             with conn.getresponse() as response:
                 body = response.read()
                 if not 200 <= response.status < 300:
