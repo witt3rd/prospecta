@@ -57,7 +57,7 @@
       "name": "tui",
       "paths": ["tui/*"],
       "steps": [
-        { "run": "cargo test --manifest-path tui/Cargo.toml" }
+        { "run": "files=$(git ls-files -- tui) && { test -z \"$files\" || cargo test --manifest-path tui/Cargo.toml; }" }
       ]
     }
   ]
