@@ -2,7 +2,6 @@ __pycache__
 .git
 tests
 docs
-tui
 .env
 **/.lake
 **/.venv

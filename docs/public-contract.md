@@ -80,10 +80,9 @@ commands do not belong in this table.
    hold a prebuilt program and several decoders retain raw JSON fields. Enumerate the remaining
    branches and move their decisions into the executed typed contract, not a parallel schema.
 3. **Adapters.** The [Lean CLI](../spec/ProspectaCli/Memory.lean) reads response fields and maps
-   exit codes, while [the TUI](../tui/src/shell.rs) decodes the CLI's JSON retain receipt
-   and uses the service CLI for all operations. The [optional SDK](../sdk/python/prospecta_client/__init__.py)
+   exit codes. The [optional SDK](../sdk/python/prospecta_client/__init__.py)
    exposes six generated route bindings but sends keyword dictionaries and returns JSON objects.
-   The matrix is not proof of generated field-level clients (A16), TUI convergence or external
+   The matrix is not proof of generated field-level clients (A16) or external
    consumer adoption. Explicit task lookup still needs the compatibility review in the roadmap.
 
 No conclusion here changes the [operating limits](source-contract.md) or authorizes deployment,

@@ -17,7 +17,7 @@
 
 The frozen surfaces are deletion-only: `native/`, project C/C++ sources and headers, Python outside `sdk/python/` (including tests and pinned tooling), and `tui/src/db/`. Vendored native dependencies are handled by pin review. A replacement counts as an addition, even in a shrinking file. Generated C belongs in build output. There is no bypass trailer. If a necessary generic binding or retirement needs a non-deletion edit, stop and obtain a separate reviewed boundary decision before changing the gate. Never waive it for a product setting or operation.
 
-This is structural enforcement, not a proof of ownership. Reviewers must still examine changes outside the frozen paths, including Rust views, shell scripts, generators, SDK internals, upstream code, SQL and deletions that change behavior. A01 remains open for those checks. Do not confuse fewer lines with stronger assurance.
+This is structural enforcement, not a proof of ownership. Reviewers must still examine changes outside the frozen paths, including shell scripts, generators, SDK internals, upstream code, SQL and deletions that change behavior. A01 remains open for those checks. Do not confuse fewer lines with stronger assurance.
 
 ## Phase 0 evidence
 
@@ -70,7 +70,7 @@ The rows below record acceptance criteria, not sequential gates. Take ready remo
 | A16 | Finish generating public clients from A07, including request/response fields beyond the current route bindings. Verify the isolated optional SDK against the same [wire tests](../tests/native_consumer.sh) as an independent client. |
 | A17 | Rehearse Animus recall and ingestion, cursor recovery, provenance, replacements and rollback. Follow the [consumer checklist](agent-consumers.md); switch only with separate approval. |
 | A18 | Exercise actual Hermes paths for Forge and Augur separately: restart exclusions, deadlines, search, ask, tracing, shadow reads, dual writes and operations. Preserve new writes during rollback. |
-| A19 | Remove TUI database queries and duplicate ranking. Exercise canonical search and explicit diagnostics without database credentials. Rust owns presentation only. |
+| A19 | Retired the Rust TUI after removing its database queries and duplicate ranking. The compiled CLI is the terminal interface. |
 | A20 | After confirmed adoption by all consumers, delete the remaining legacy Python application. No compatibility application in the SDK. |
 | A21 | Retire transitional Python tests and resolve vendor/landing dependencies upstream. Without Python or `sdk/python/`, build, verify, test, package, deploy and operate from a clean checkout. |
 | A22 | Remove obsolete exports, adapters and compatibility layers. Reconcile the A02 inventory against linked artifacts and actual callers. |

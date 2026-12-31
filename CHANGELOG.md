@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Removed `prospecta-tui`.** Use `prospecta-cli` for bank selection, accounting,
+  search and retain. No Rust toolchain is required. Existing installed copies are not
+  uninstalled by this change. No stored memory or service behavior changed.
+
 - Generate the native service and CLI effect switch from the typed Lean instruction.
   The stepped ABI and migration runner keep their existing string operation names.
 

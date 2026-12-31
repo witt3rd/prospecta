@@ -4,10 +4,10 @@ Postgres + pgvector long-term memory for AI agents with a Lean 4–verified pure
 chunks (no LLM at write time), retrieved by one SQL query (semantic + stemmed + exact) plus a cross-encoder,
 returned as cited evidence. Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
 versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved in Lean (`spec/lean-toolchain`,
-currently `v4.37.0`, under `spec/ProspectaSpec/`), compiled into `native/build/libprospecta_core.so`, and shared
-per P23 with the sole HTTP server — bare-metal C23 `prospecta-serve` (`native/`) — and the legacy Python
-library (`prospecta/_core_ffi.py`), with a thin Rust TUI (`tui/`) over the compiled service CLI. The C23 host,
-PostgreSQL/pgvector, external model providers, and legacy Python/TUI layers are outside the Lean proof boundary.
+currently `v4.37.0`, under `spec/ProspectaSpec/`) and linked into `prospecta-serve` (the sole HTTP server)
+and `prospecta-cli` (the terminal interface). The legacy Python library uses the separate compatibility build
+`native/build/libprospecta_core.so`. The C23 host, PostgreSQL/pgvector, external model providers and legacy
+Python library are outside the Lean proof boundary.
 
 `README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
 `docs/postgres-hybrid.md` is the normative retrieval design; `PRINCIPLES.md` holds the principles;
@@ -23,7 +23,6 @@ Logo: docs/assets/prospecta-logo.png
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
 | `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |
-| `tui/` | Rust + Ratatui presentation only; no SQL or duplicate core logic (`cargo test --manifest-path tui/Cargo.toml`) |
 | `deploy/` | Regenerate the compatibility recipe with `cp Dockerfile deploy/Dockerfile.bare`. |
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_cli.sh`, `build_common_words.sh` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |
@@ -55,7 +54,6 @@ into the SDK. Resolve vendored tooling upstream. The native engine must operate 
 - **Tier 1 (fast, no Postgres):** `bash scripts/tier1.sh` runs `tests/native_service.sh` and the remaining non-DB Python suite.
 - **Full Python suite:** `uv run --extra dev python -m pytest -q`. Postgres-backed tests start a pgvector testcontainer, or use a throwaway database through `PROSPECTA_TEST_PG_URL` (`docs/testing.md`); never point that at a live bank.
 - **Docs & skills (no DB):** `python tests/test_docs_links.py` and `PROSPECTA_TIER1=1 uv run --extra dev python -m pytest -q tests/test_docs_links.py tests/test_skills.py`.
-- **TUI:** `cargo test --manifest-path tui/Cargo.toml`.
 - **Lean & native builds (build host only — never on a `no-build-host` box):** `cd spec && lake build`, `bash scripts/build_core.sh`, `bash scripts/build_serve.sh`.
 
 ## Invariants a small change can break

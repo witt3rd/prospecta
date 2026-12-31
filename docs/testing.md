@@ -57,12 +57,9 @@ the native CLI against that database. It never takes a database URL from the cal
 
 `bash scripts/build_cli.sh && bash tests/native_files.sh` checks bank creation, profile changes, feedback, scoped accounting, paired retrieval evaluation, synthesis and judging with local fixtures, `sync-docs`, `index`, one-shot and watched sweeps, repeatable initialization, backup, guarded restore and retrieval from the restored bank
 against disposable pgvector with an offline loopback embedding fixture. It needs Bash, Docker,
-PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. To check the service-only TUI, build the service and CLI, then run
-`cargo build --manifest-path tui/Cargo.toml` and
-`PROSPECTA_TEST_TUI="$PWD/tui/target/debug/prospecta-tui" bash tests/native_consumer.sh`.
-This checks the catalog, accounting, retain, ordering, refusal and withdrawal with no
-client database credentials. The removed SQL views' render tests were specific to the
-retired operator displays, not evidence of engine retrieval or event persistence.
+PostgreSQL client tools (including `pg_dump` and `psql`), jq and socat. The compiled
+CLI checks include literal stdin handling. The direct/HTTP matrix covers the catalog,
+accounting, retain and search without relying on a terminal renderer.
 
 `tests/CliGlobals.lean` exercises all five global keys, the option terminator, repeated and empty
 values, every command's default bank and preservation of the subcommand tail. The native service
