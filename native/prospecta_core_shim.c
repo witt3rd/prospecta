@@ -110,17 +110,6 @@ static lean_object *string_array(const char *const *texts, size_t count) {
     return a;
 }
 
-char *prospecta_doc_write_plan(const char *const fields[7], uint64_t actual,
-                              uint64_t expected, uint8_t cas, uint8_t explicit_fields) {
-    if (prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_doc_write_plan(string_array(fields, 7),
-        actual, expected, cas, explicit_fields));
-}
-
-char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint64_t bytes) {
-    return dup_and_dec_lean_str(prospecta_lean_doc_write_reply(string_array(fields, 8), rev, bytes));
-}
-
 static bool digest_into(const void *bytes, size_t n, void *out, size_t width,
                         lean_object *(*fn)(lean_object *)) {
     if (!out || (!bytes && n) || prospecta_core_init() != 0) return false;
@@ -141,14 +130,6 @@ bool prospecta_ep_retain_sha256_hex(const char *text, size_t len, char out[65]) 
     if (!digest_into(text, len, out, 64, prospecta_lean_digest_hex)) return false;
     out[64] = 0;
     return true;
-}
-
-void prospecta_proposal_id(const char *kind, const char *bank, const char *const *ids,
-                           size_t count, char out[17]) {
-    lean_object *id = prospecta_lean_proposal_id(lean_mk_string(kind), lean_mk_string(bank),
-        string_array(ids, count));
-    memcpy(out, lean_string_cstr(id), 17);
-    lean_dec(id);
 }
 
 char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,
@@ -246,20 +227,6 @@ char *prospecta_cited_match_kind(uint8_t exact, uint8_t lexical, uint8_t semanti
  * DocsChunker
  * ========================================================================= */
 
-char *prospecta_retain_plan(const char *const fields[9]) {
-    if (prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_retain_plan(string_array(fields, 9)));
-}
-
-char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,
-                              uint64_t rev, uint64_t offset, uint64_t limit) {
-    if (prospecta_core_init() != 0) return NULL;
-    lean_object *history = lean_mk_empty_array_with_capacity(lean_box(count));
-    for (size_t i = 0; i < count; ++i)
-        history = lean_array_push(history, string_array(rows + 6 * i, 6));
-    return dup_and_dec_lean_str(prospecta_lean_doc_read_reply(string_array(head, 13), history, rev, offset, limit));
-}
-
 static lean_object *nullable_rows(const char *const *cells, size_t count, size_t width) {
     lean_object *rows = lean_mk_empty_array_with_capacity(lean_box(count));
     for (size_t i = 0; i < count; i++) {
@@ -277,59 +244,11 @@ static lean_object *nullable_rows(const char *const *cells, size_t count, size_t
     return rows;
 }
 
-uint8_t prospecta_profile_recall_allowed(const char *profile, const char *config) {
-    if (!profile || !config || prospecta_core_init() != 0) return 0;
-    return prospecta_lean_profile_recall_allowed(lean_mk_string(profile), lean_mk_string(config));
-}
-
-char *prospecta_lookup_sql(const char *query, uint8_t window, uint32_t width) {
-    if (!query || prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_lookup_sql(lean_mk_string(query), window, width));
-}
-
-int32_t prospecta_dream_accept_target(const char *status) {
-    if (!status || prospecta_core_init() != 0) return 0;
-    return prospecta_lean_dream_accept_target(lean_mk_string(status));
-}
-
-char *prospecta_dream_promotion_sql(void) {
-    return call_lean_str1(prospecta_lean_dream_promotion_sql, "libpq");
-}
-
-char *prospecta_retain_locks(void) {
-    return call_lean_str1(prospecta_lean_retain_locks, "libpq");
-}
-
-char *prospecta_dream_snapshot_sql(void) {
-    return call_lean_str1(prospecta_lean_dream_snapshot_sql, "libpq");
-}
-
-char *prospecta_feedback_sql(uint8_t summary) {
-    if (prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_feedback_sql(summary));
-}
-
-char *prospecta_feedback_reply(const char *const *cells, size_t count, uint8_t summary) {
-    if (!cells || !count || prospecta_core_init() != 0) return NULL;
-    lean_object *rows = nullable_rows(cells, count, summary ? 18 : 10);
-    if (summary) return dup_and_dec_lean_str(prospecta_lean_accounting_reply(rows));
-    lean_object *first = lean_array_uget(rows, 0);
-    lean_dec(rows);
-    return dup_and_dec_lean_str(prospecta_lean_feedback_reply(first));
-}
-
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
                             uint32_t limit, uint8_t explain) {
     if (prospecta_core_init() != 0) return NULL;
     return dup_and_dec_lean_str(prospecta_lean_lookup_reply(nullable_rows(cells, count, 13),
         string_array(fields, 4), limit, explain));
-}
-
-char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
-                              uint8_t history, uint64_t offset) {
-    if (prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_doc_page_reply(nullable_rows(cells, count, 10),
-        lean_mk_string(retention), history, offset));
 }
 
 char *prospecta_chunk_paragraphs(const char *text, uint32_t max_chars, int32_t overlap) {
@@ -343,20 +262,6 @@ char *prospecta_chunk_paragraphs(const char *text, uint32_t max_chars, int32_t o
 /* =========================================================================
  * Dream
  * ========================================================================= */
-
-char *prospecta_dream_bind(const char *request, const char *profile, const char *config) {
-    if (!request || !profile || !config || prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_dream_bind(lean_mk_string(request),
-        lean_mk_string(profile), lean_mk_string(config)));
-}
-int32_t prospecta_dream_target_allowed(const char *profile) {
-    if (!profile || prospecta_core_init() != 0) return 0;
-    return prospecta_lean_dream_target_allowed(lean_mk_string(profile));
-}
-char *prospecta_dream_rows(const char *request, const char *const *cells, size_t count) {
-    if (!request || (!cells && count) || prospecta_core_init() != 0) return NULL;
-    return dup_and_dec_lean_str(prospecta_lean_dream_rows(lean_mk_string(request), nullable_rows(cells, count, 14)));
-}
 
 uint32_t prospecta_dream_review_harmful_min(void) {
     if (prospecta_core_init() != 0) {
@@ -377,15 +282,6 @@ uint32_t prospecta_dream_default_promote_used_min(void) {
         return 0u;
     }
     return prospecta_lean_dream_default_promote_used_min(lean_box(0));
-}
-
-/* =========================================================================
- * FiltersIgnore
- * ========================================================================= */
-
-uint8_t prospecta_index_action(const char *mode, uint8_t changed) {
-    if (prospecta_core_init() != 0) return INDEX_REJECT;
-    return prospecta_lean_index_action(lean_mk_string(mode ? mode : ""), changed);
 }
 
 /* =========================================================================

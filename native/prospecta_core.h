@@ -15,13 +15,8 @@ extern "C" {
 #define PROSPECTA_CORE_ABI_VERSION 1u
 
 char *prospecta_feedback_delta(const char *signal);
-char *prospecta_feedback_sql(uint8_t summary);
-/* One 10-column feedback row, or 18 columns per summary row. */
-char *prospecta_feedback_reply(const char *const *cells, size_t count, uint8_t summary);
 
 uint8_t prospecta_lean_accept_revision(uint8_t present, uint64_t expected, uint64_t actual);
-void prospecta_proposal_id(const char *kind, const char *bank, const char *const *ids,
-                           size_t count, char out[17]);
 
 /* Internal embedding transport bridge. Validated non-null batch arguments only.
  * Free request and successful row-major float buffer with prospecta_core_free. */
@@ -152,31 +147,19 @@ char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *de
  */
 char *prospecta_doc_put(const char *req_json);
 
-/* Fixed positional wire arrays for the native transaction boundary. */
-char *prospecta_doc_write_plan(const char *const fields[7], uint64_t actual,
-                              uint64_t expected, uint8_t cas, uint8_t explicit_fields);
-char *prospecta_retain_plan(const char *const fields[9]);
 char *prospecta_retain_reply(const char *id, const char *status);
-char *prospecta_doc_write_reply(const char *const fields[8], uint64_t rev, uint64_t bytes);
 
 /**
  * DocsStore: JSON-in/JSON-out `docGet` read.
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_doc_get(const char *req_json);
-uint8_t prospecta_profile_recall_allowed(const char *profile, const char *config);
 enum { LOOKUP_SKIP, LOOKUP_WINDOW, LOOKUP_TEXT };
 uint8_t prospecta_lean_lookup_mode(uint8_t no_stem, uint8_t no_simple, uint8_t window);
 uint32_t prospecta_lean_lookup_pool(uint32_t limit);
-char *prospecta_lookup_sql(const char *query, uint8_t window, uint32_t width);
 /* Thirteen nullable text columns per row, owned by the caller. */
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
                             uint32_t limit, uint8_t explain);
-/* Ten nullable text columns per row, owned by the caller. */
-char *prospecta_doc_page_reply(const char *const *cells, size_t count, const char *retention,
-                              uint8_t history, uint64_t offset);
-char *prospecta_doc_read_reply(const char *const head[13], const char *const *rows, size_t count,
-                              uint64_t rev, uint64_t offset, uint64_t limit);
 
 /**
  * DocsStore: JSON-in/JSON-out 1-indexed line-range slicing (`sliceDocLines`).
@@ -212,13 +195,6 @@ char *prospecta_effective_channel_config(const char *stored_json);
  * Dream: JSON-in/JSON-out `planNoteProposals`.
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
-int32_t prospecta_dream_accept_target(const char *status);
-char *prospecta_retain_locks(void);
-char *prospecta_dream_promotion_sql(void);
-char *prospecta_dream_snapshot_sql(void);
-char *prospecta_dream_bind(const char *request, const char *profile, const char *config);
-int32_t prospecta_dream_target_allowed(const char *profile);
-char *prospecta_dream_rows(const char *request, const char *const *cells, size_t count);
 char *prospecta_dream_run(const char *request);
 char *prospecta_dream_context(const char *payload, const char *receipt);
 char *prospecta_dream_finish(const char *report, const char *receipts);
@@ -337,8 +313,6 @@ char *prospecta_should_ignore(const char *req_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_resolve_reindex_mode(const char *req_json);
-enum { INDEX_REJECT, INDEX_KEEP, INDEX_CLEAR, INDEX_REPLACE };
-uint8_t prospecta_index_action(const char *mode, uint8_t changed);
 
 /* =========================================================================
  * Fusion (ProspectaSpec.FFI.Fusion)

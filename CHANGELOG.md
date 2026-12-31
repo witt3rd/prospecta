@@ -6,6 +6,16 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking C ABI change:** removed 18 legacy `libprospecta_core.so` wrappers.
+  With the common `prospecta_` prefix omitted: `doc_write_plan`, `doc_write_reply`,
+  `doc_read_reply`, `doc_page_reply`, `retain_plan`, `retain_locks`, `lookup_sql`,
+  `profile_recall_allowed`, `feedback_sql`, `feedback_reply`, `proposal_id`,
+  `dream_accept_target`, `dream_promotion_sql`, `dream_snapshot_sql`, `dream_bind`,
+  `dream_target_allowed`, `dream_rows`, `index_action` and the latter's `INDEX_*` enum.
+  The legacy ABI integer remains 1; it does not guarantee these symbols are present.
+  External callers using them must migrate to the [engine operations](docs/public-contract.md)
+  before upgrading. No HTTP, CLI or Lean export changes.
+
 - `POST /retain` accepts `action:"withdraw"` for an ordinary shared note from a bound bank owner or exact delegate. Retraction preserves the record and is safe to repeat.
 
 - **Breaking service policy:** `PROSPECTA_ZDR_ATTESTED` no longer grants attestation.
