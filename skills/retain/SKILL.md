@@ -38,7 +38,9 @@ happened. Pass the real date whenever you know it (a backfill, an import). *Evid
 - **`source`** is an opaque string the caller owns (a path, a URL, `turn:41`); the library never parses
   it. It is the citation target and the key of the anti-echo filter, so choose one you can later name in
   `excluded_sources`. With none given, `retain://<hash prefix>` is used.
-- **Compiled retain:** the same content and source with matching ordered tags and supplied metadata
+- **Compiled retain:** a protected or ambiguous source or digest returns `409 state_conflict`
+  before embedding, even on identical replay. Do not try a new source or bypass the guard.
+  For an unprotected note, the same content and source with matching ordered tags and supplied metadata
   is an unchanged replay. Different tags or metadata refresh the same ID. Changed content replaces
   that source with a new ID. `explain:true` on `/retain` distinguishes refresh from replacement.
   On a confirmed supporting `/retain` service, guard a new note with `expected_state:"absent"`

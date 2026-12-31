@@ -732,6 +732,76 @@ jq -se 'map(.outcome)|sort==["refreshed","state_conflict"]' "$work/red" "$work/b
 jq -se --argjson w "$winner" 'any(.[]; .document_id==$w.document_id and .source_state!=$w.source_state)' "$work/red" "$work/blue" >/dev/null
 echo 'conditional retain: lost reply, restart, stale retry and competing refreshes passed'
 
+# Spire withdrawal contract §3: a guarded replacement, refresh or replay must
+# not strip a parent/item restriction or send its contents for embedding.
+(
+    post banks '{"bank_id":"protect","embedding_dim":3}' >/dev/null
+    for src in parent chunk linked disputed confined scoped audience lineage; do
+        req=$(jq -nc --arg s "$src" '{bank:"protect",source:$s,content:("lantern "+$s),expected_state:"absent"}')
+        post retain "$req" | jq -er '.source_state' >"$work/state-$src"
+    done
+    sql "UPDATE documents SET standing='retracted' WHERE bank_id='protect' AND source='parent';
+        UPDATE documents SET standing='disputed' WHERE bank_id='protect' AND source='disputed';
+        UPDATE documents SET visibility_scope='confined' WHERE bank_id='protect' AND source='confined';
+        UPDATE memory_items m SET visibility_scope='scoped' FROM documents d WHERE d.id=m.document_id AND d.bank_id='protect' AND d.source='scoped';
+        UPDATE memory_items m SET standing='retracted' FROM documents d WHERE d.id=m.document_id AND d.bank_id='protect' AND d.source='chunk';
+        UPDATE memory_items m SET metadata=metadata||'{\"audience_key\":\"private\"}'::jsonb FROM documents d WHERE d.id=m.document_id AND d.bank_id='protect' AND d.source='audience';
+        UPDATE memory_items m SET provenance_refs='[{\"source_key\":\"gone\"}]' FROM documents d WHERE d.id=m.document_id AND d.bank_id='protect' AND d.source='linked';
+        UPDATE documents SET provenance_refs='[{\"source_key\":\"still-active\"}]' WHERE bank_id='protect' AND source='lineage';
+        INSERT INTO retracted_sources(bank_id,source_key) VALUES ('protect','gone')" >/dev/null
+    protected_state() {
+        sql "SELECT to_jsonb(d) FROM documents d WHERE bank_id='protect';
+             SELECT to_jsonb(m) FROM memory_items m WHERE bank_id='protect';
+             SELECT to_jsonb(r) FROM retracted_sources r WHERE bank_id='protect'" | sort | sha256sum
+    }
+    before=$(protected_state)
+    calls=$(wc -l <"$work/routes")
+    for src in parent chunk linked disputed confined scoped audience lineage; do
+        req=$(jq -nc --arg s "$src" --arg token "$(<"$work/state-$src")" '
+            {bank:"protect",source:$s,content:("lantern "+$s)} |
+            .+{expected_state:"absent"}, .+{tags:["edited"]}, .+{metadata:{kind:"note"},expected_state:$token},
+            .+{content:"replacement",expected_state:$token}, .+{content:"unguarded"}, .+{source:"different"}')
+        while read -r attempt; do
+            post retain "$attempt" 409 | jq -e '.outcome=="state_conflict" and (has("document_id") or has("source_state") or has("source") | not)' >/dev/null
+        done <<<"$req"
+    done
+    [[ $(wc -l <"$work/routes") == "$calls" && $(protected_state) == "$before" ]]
+    post lookup '{"bank":"protect","questions":["lantern"],"allowed_audience_keys":[""],"include_superseded":true}' |
+        jq -e '[.results[0].results[].source]==["lineage"]' >/dev/null
+    echo 'retain standing: 48 conflicts, zero provider calls, protected rows unchanged and independent evidence visible'
+
+    # Hold a withdrawal open. A pre-lock snapshot still sees an active row;
+    # prove the refresh actually waited and then used the committed restriction.
+    for level in parent item; do
+        note=$(jq -nc --arg s "race-$level" '{bank:"protect",source:$s,content:("lantern "+$s),explain:true}')
+        saved=$(post retain "$note")
+        id=$(jq -er .document_id <<<"$saved")
+        body=$(jq -c --argjson r "$saved" '.expected_state=$r.source_state|.tags=["refresh"]' <<<"$note")
+        calls=$(wc -l <"$work/routes")
+        table=documents; column=id
+        if [[ $level == item ]]; then table=memory_items; column=document_id; fi
+        coproc TX { psql -XAtq -v ON_ERROR_STOP=1 -d "$url"; }
+        tx=$TX_PID
+        printf "BEGIN; UPDATE %s SET standing='retracted' WHERE %s='%s'; SELECT pg_backend_pid();\n" \
+            "$table" "$column" "$id" >&"${TX[1]}"
+        read -rt 5 blocker <&"${TX[0]}"
+        [[ $blocker =~ ^[0-9]+$ ]]
+        curl -qsS --noproxy '*' --max-time 20 --json "$body" "http://$addr/retain" -o "$work/refresh" -w '%{http_code}' >"$work/code" &
+        pending=$!
+        for i in {1..80}; do
+            waiting=$(sql "SELECT count(*) FROM pg_stat_activity WHERE $blocker=ANY(pg_blocking_pids(pid))")
+            if [[ $waiting != 0 || -s $work/code ]]; then break; fi
+            sleep .025
+        done
+        printf 'COMMIT;\n\\q\n' >&"${TX[1]}"
+        wait "$tx"; wait "$pending"
+        [[ $waiting != 0 && $(<"$work/code") == 409 && $(wc -l <"$work/routes") == "$calls" ]]
+        jq -e '.outcome=="state_conflict"' "$work/refresh" >/dev/null
+        [[ $(sql "SELECT standing FROM $table WHERE $column='$id'") == retracted ]]
+        echo "retain standing: $level withdrawal won the lock; racing refresh refused"
+    done
+)
+
 # Separate legitimate observations from retries of one lost acknowledgment.
 feedback=$(jq -nc --argjson w "$winner" '{bank:"receipts",document_id:$w.document_id,signal:"used",
     event_id:"00000000-0000-4000-8000-000000000001",context:{turn:1,phase:"review"}}')

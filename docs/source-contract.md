@@ -354,7 +354,18 @@ a new ID for changed content. Omitted metadata keys do not force a refresh. A re
 the new projection; it is not a patch merging arbitrary old keys. A replay checks the locked
 candidate's stored text digest, not index completeness or retrieval quality.
 
-An occupied digest at a different source returns `source_conflict` (409). A damaged locked
+**Protection precedes replay.** An existing ordinary note matched by source or digest
+must be safe to rewrite, even for an identical retry. The compiled writer locks the
+matching parent and its items. A disputed or retracted row, non-shared scope, ACL
+principals, scope ID, provenance links (even currently active ones), or an `audience_key`
+metadata field blocks ordinary retain. The writer cannot preserve those bindings across
+a rewrite. A protected or ambiguous match returns HTTP 409 `state_conflict` without
+identifying the existing source or embedding the request. Do not drop `expected_state`,
+change the source or retry unconditionally. A state token is not permission to rewrite.
+This protects existing rows; it is not a withdrawal operation, a tombstone after physical
+deletion, or an inference that unrelated content at a different source has the same origin.
+
+A single unprotected digest match at a different source returns `source_conflict` (409). A damaged locked
 candidate returns `corrupt` (500) without repair. Embedding refusal returns `embedding_failed`
 (503); a storage or receipt failure inside the locked write returns `unavailable` (500).
 `commit_unconfirmed` (500) means a valid COMMIT acknowledgment did not arrive. These errors
@@ -367,7 +378,7 @@ confirmed receipt for that bank and source. This implies an explained receipt. R
 request including its condition **before** sending. After an uncertain result, resend that
 same request; do not substitute a fresh token or drop the condition.
 
-- An already matching note returns `unchanged` without mutation, even if the token is old.
+- An already matching **unprotected** note returns `unchanged` without mutation, even if the token is old.
   This confirms the requested state now, not who wrote it or whether an earlier attempt committed.
 - Otherwise the engine checks the condition under the source lock before mutation. A stale
   state returns HTTP 409 `state_conflict` without a document ID. Stop and reconcile the

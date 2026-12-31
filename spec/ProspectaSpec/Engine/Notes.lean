@@ -1,5 +1,6 @@
 module
 public import ProspectaSpec.Engine.Banks
+public import ProspectaSpec.Provenance.Types
 public import ProspectaSpec.Retain.Frontmatter
 public import ProspectaSpec.Retain.Types
 public import ProspectaSpec.ChunkerRegistry.Types
@@ -68,14 +69,25 @@ def stateSql := "SELECT id::text, jsonb_build_array(bank_id,source,id,content_ha
 
 def stateToken (raw : String) := String.fromUTF8! (FFI.Digest.digestHex raw.toUTF8)
 
-/-- Keep the candidate locked even on corruption. A NULL metadata cell is
-    the failed integrity witness, not an absent note or an empty object. -/
-def matching := "SELECT id::text, content_hash, source, COALESCE(array_to_json(tags)::text,'[]'),
- CASE WHEN content_hash=encode(sha256(convert_to(original_text,'UTF8')),'hex') THEN COALESCE(document_metadata::text,'{}') END" ++ ordinary ++ " AND (source=$2 OR content_hash=$3) ORDER BY (content_hash=$3) DESC NULLS LAST LIMIT 1 FOR UPDATE"
+/-- Keep protected matches in the result: filtering one out would authorize
+    creation and pruning. Two matches already preclude a write. Lock the
+    parents and every item a replacement/refresh could delete before deciding.
+    A NULL metadata cell still signals a damaged digest. -/
+def matching := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
+ AND (source=$2 OR content_hash=$3) ORDER BY id LIMIT 2 FOR UPDATE),
+ locked_items AS MATERIALIZED (
+   SELECT i.document_id,i.bank_id,i.standing,i.visibility_scope,i.scope_id,i.acl_principals,
+          i.provenance_refs,i.metadata
+   FROM memory_items i JOIN candidates c ON c.id=i.document_id ORDER BY i.id FOR UPDATE OF i)
+ SELECT d.id::text, d.content_hash, d.source, COALESCE(array_to_json(d.tags)::text,'[]'),
+ CASE WHEN d.content_hash=encode(sha256(convert_to(d.original_text,'UTF8')),'hex') THEN COALESCE(d.document_metadata::text,'{}') END,
+ (" ++ Provenance.unprotectedSql "d" ++ " AND NOT (d.document_metadata ? 'audience_key') AND NOT EXISTS (
+   SELECT FROM locked_items i WHERE i.document_id=d.id AND
+     (i.bank_id<>d.bank_id OR NOT (" ++ Provenance.unprotectedSql "i" ++ ") OR i.metadata ? 'audience_key')))
+ FROM candidates d"
 
-def decide (n : Note) (rows : Array Row) : Option Decision := do
-  if rows.isEmpty then return .create
-  let #[#[some id, some hash, source, some tags, some md]] := rows | none
+def decide (n : Note) (row : Row) : Option Decision := do
+  let #[some id, some hash, source, some tags, some md, some "t"] := row | none
   guard (!id.isEmpty && (source == some n.source || hash == n.digest))
   let row ← FFI.Retain.existing #[n.source, n.digest, n.tagsJson, n.metadata, id,
     source.getD "", hash, tags, md]
@@ -228,15 +240,35 @@ theorem replay_only_commits (n : Note) (dim : Nat) (today id : String) :
 theorem conflict_only_rolls_back (n : Note) (dim : Nat) (today source : String) :
     applyDecision n dim today (.conflict source) = abort (.conflict source) := rfl
 
+/-- MISSION.md: “Keep corrections and retractions in the record.” Spire v1 §3:
+    “Replaying the original POST /retain payload after withdrawal must not silently
+    resurrect the withdrawn note.” A token proves neither authority nor eligibility.
+    Only the affirmative locked-row witness admits even equality comparison. -/
+def matched (n : Note) (dim : Nat) (today : String) (rows : Array Row) : Program :=
+  match rows.toList with
+  | [] => applyDecision n dim today .create
+  | [row] =>
+    if row[5]? ≠ some (some "t") then abort .stale
+    else if row[4]?.join.isNone then abort .integrity
+    else match decide n row with
+      | none => abort .storage
+      | some decision => applyDecision n dim today decision
+  | _ => abort .stale
+
+/-- Assuming the locked SQL receipt reports protection, refusal precedes all
+    mutation and embedding, regardless of the payload and expected_state. -/
+theorem protected_match_rolls_back (n : Note) (dim : Nat) (today : String) (row : Row)
+    (protectedRow : row[5]? ≠ some (some "t")) :
+    matched n dim today #[row] = abort .stale := by
+  simp [matched, protectedRow]
+
 def locked (n : Note) (dim : Nat) (today : String) : Program :=
   let args : List Cell := [n.bank, n.source, n.digest]
   .sql (FFI.Retain.locks "libpq") args fun locks =>
     if selectRows locks != some #[#[some ""]] then abort .storage else
     .sql matching args fun receipt => Id.run do
       let some rows := selectRows receipt | return abort .storage
-      if let #[#[some _, some _, _, some _, none]] := rows then return abort .integrity
-      let some decision := decide n rows | return abort .storage
-      return applyDecision n dim today decision
+      return matched n dim today rows
 
 def run (env : Banks.Environment) (n : Note) : Program :=
   Banks.ensure env n.bank n.create fun dim => .today fun today =>

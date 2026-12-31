@@ -43,7 +43,10 @@ def receipts : Except String Unit := do
   for bad in [none,some ⟨"SELECT 0",#[]⟩,one #["wrong"]] do
     rolledBack (lock bad) 500 "unavailable"
   let .sql _ _ inspect := lock (one #[""]) | throw "missing lookup"
-  let existing : Row := #["id",note.digest,"guide","[]","{}"]
+  let existing : Row := #["id",note.digest,"guide","[]","{}","t"]
+  for flag in [none,some "f",some "invalid"] do
+    rolledBack (inspect (one (existing.set! 5 flag))) 409 "state_conflict"
+  rolledBack (inspect (some ⟨"SELECT 2",#[existing,existing]⟩)) 409 "state_conflict"
   confirmed (inspect (one existing)) "unchanged"
   rolledBack (inspect (one (existing.set! 2 "other"))) 409 "source_conflict"
   rolledBack (inspect (one (existing.set! 4 none))) 500 "corrupt"

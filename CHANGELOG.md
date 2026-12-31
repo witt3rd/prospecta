@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking correction:** compiled ordinary retain refuses protected or ambiguous
+  matches with `409 state_conflict`, including identical retries. Content replacement
+  and metadata refresh cannot discard recorded withdrawal, scope or provenance on
+  the matched document or its items. No new withdrawal operation is introduced.
+
 - Ordinary evidence now requires shared scope without a principal grant. Optional
   [actor-bound listeners](docs/deployment.md#binding-a-service-credential-to-an-actor)
   restrict document and archive access and can resolve a single project procedure

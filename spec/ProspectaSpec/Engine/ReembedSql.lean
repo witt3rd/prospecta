@@ -6,9 +6,7 @@ namespace ProspectaSpec.Engine.Reembed
 
 -- This migration is for active note banks, not a way to flatten revision
 -- histories, host-owned anchors, archived turns or scoped items into notes.
-def ordinary (aliasName : String) := aliasName ++ ".standing='active' AND " ++ aliasName ++
-  ".visibility_scope='shared' AND " ++ aliasName ++ ".scope_id IS NULL AND cardinality(" ++ aliasName ++
-  ".acl_principals)=0 AND " ++ aliasName ++ ".provenance_refs='[]'::jsonb"
+def ordinary := Provenance.unprotectedSql
 
 def eligible := "NOT s.versioned AND " ++ ordinary "s" ++ " AND NOT (s.document_metadata ? 'hindsight')
  AND NOT EXISTS (SELECT FROM source_refs sr WHERE sr.document_id=s.id)
