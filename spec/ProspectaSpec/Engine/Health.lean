@@ -17,8 +17,8 @@ example : compatible (some 3) (some 3) = true := rfl
 
 def reportFields (bank : String) (db : Bool) (width : Option Nat) (model : Cell) (actual : Option Nat) : List (String × Json) :=
   let number := fun (n : Option Nat) => n.elim Json.null fun k => .num ⟨k,0⟩
-  let bankReady := db && width.isSome
   let matchesBank := compatible width actual
+  let bankReady := db && width.isSome && matchesBank
   let problems := (if db then [] else [Json.str "database unavailable"]) ++
     (if actual.isNone then [.str "embedder unavailable"] else if matchesBank then [] else [.str "embedding dimension mismatch"])
   [("ok",.bool (db && matchesBank)),("database_ok",.bool db),("embedder_ok",.bool matchesBank),
@@ -33,27 +33,30 @@ theorem missingBank_not_ready (bank : String) (model : Cell) (actual : Option Na
   simp [reportFields]
 
 theorem provisionedBank_ready (bank : String) (n : Nat) (model : Cell) (actual : Option Nat) :
-    ("bank_ready", .bool true) ∈ reportFields bank true (some n) model actual := by
+    ("bank_ready", .bool true) ∈ reportFields bank true (some n) model actual ↔
+      compatible (some n) actual = true := by
   simp [reportFields]
 
 theorem mismatch_reports_actual_width (bank : String) (n m : Nat) (h : n ≠ m) (model : Cell) :
     compatible (some n) (some m) = false ∧
-    (report bank true (some n) model (some m)).status = 200 := by
-  exact ⟨mismatch n m h, rfl⟩
+    ("bank_ready", .bool false) ∈ reportFields bank true (some n) model (some m) ∧
+    ("embed_dim", .num ⟨m,0⟩) ∈ reportFields bank true (some n) model (some m) := by
+  simp [reportFields, mismatch n m h]
+
+example := mismatch_reports_actual_width "sample" 4 3 (by decide) none
 
 def probe (bank : String) (db : Bool) (width : Option Nat) : Program := .embeddingModel fun model =>
   if model.isNone then .done (report bank db width none none) else
-  .dimension "prospecta health probe" fun actual =>
-    match width with
-    | none => .done (report bank db none model actual)
-    | some n =>
-      if actual == some n then
-        -- Exercise exactly the width used by reads and writes. The batch gate
-        -- refuses wrong dimensions before returning a vector to this continuation.
-        .embed ["prospecta health probe"] n fun result =>
-          .done (report bank db width model (result.map fun _ => n))
-      else
-        .done (report bank db width model actual)
+  match width with
+  | none => .dimension "prospecta health probe" fun actual => .done (report bank db none model actual)
+  | some n =>
+    -- A provider may support the requested width even when its default differs.
+    -- Only diagnose after a failed configured-width operation. A matching
+    -- default cannot override that failure or certify readiness.
+    .embed ["prospecta health probe"] n fun result =>
+      if result.isSome then .done (report bank db width model (some n))
+      else .dimension "prospecta health probe" fun actual =>
+        .done (report bank db width model (actual.filter (· != n)))
 
 def run (bank : String) (schema : Cell) : Program := .connect fun ready =>
   let down := probe bank false none

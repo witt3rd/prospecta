@@ -146,9 +146,9 @@ expect_exit 2 with_embed --service-url=http://127.0.0.1:1 -- retain 'Must not pe
 [[ $(sql "SELECT count(*) FROM documents WHERE bank_id='trial' AND source='no-fallback'") == 0 ]]
 run create-bank --local --id mismatch --embedding-dim 4
 expect_exit 1 with_embed --bank mismatch health --json
-jq -e '.database_ok and .bank_ready and (.embedder_ok|not) and .embed_dim==3 and .bank_dim==4 and (.problems|index("embedding dimension mismatch")!=null)' "$work/out"
-expect_exit 1 with_embed --bank mismatch search --local lantern --json
-jq -e '.outcome=="incomplete"' "$work/out"
+jq -e '.database_ok and .bank_ready==false and .embedder_ok==false and .embed_dim==3 and .bank_dim==4 and (.problems|index("embedding dimension mismatch")!=null)' "$work/out"
+with_embed --bank mismatch search --local lantern --json |
+    jq -e '.outcome=="incomplete" and .degraded and .semantic_degraded and .reason=="semantic_unavailable"'
 printf 'Amber lantern' > "$work/note"
 with_embed retain --local "@$work/note" --source lantern --path "$work/copy" --tags amber,light --json |
     jq -e '.status=="created"'
