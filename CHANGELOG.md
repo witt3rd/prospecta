@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Retired the test-only `prospecta-check` JSON executable and its Python comparison
+  suite. `cd spec && lake build` checks the Lean engine, proofs and CLI. The C ABI,
+  HTTP service and CLI interfaces are unchanged.
+
 - **Breaking (legacy fixtures):** removed the Python `prospecta.dream` planning helpers
   and their private-use `prospecta_lean_dream_python` export. Use `POST /dream` with
   `dry_run:true` for a read-only preview. The service and CLI contracts are unchanged.

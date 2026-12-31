@@ -48,7 +48,7 @@ See [P23 checks for existing stories](p23-story-traces.md) for caller traces, co
 
 ## Extraction & Pinning Plan
 
-1. **Incubation (current):** Theories live in `spec/ProspectaSpec/` with `incubating: candidate vbm-*` docstrings and are verified by `lake build` and `prospecta-check`.
+1. **Incubation (current):** Theories live in `spec/ProspectaSpec/` with `incubating: candidate vbm-*` docstrings and their proofs are checked by `lake build`.
 2. **Extraction:** Once an external consumer needs a theory, extract the tagged declarations and their `Proofs.lean` theorems into the corresponding `vbm-*` repository (`vbm-rank`, `vbm-docstore`, `vbm-memory`, `vbm-chunk`) and publish a signed release tag.
 3. **Pinning:** Replace the extracted definitions in `ProspectaSpec` with `vendor/<name>` pins in `.land/pins.lock` via `land-pin`, keeping only Prospecta's domain defaults and SQL/FFI bindings local.
 4. **Caller tracing & migration tests:** Before retiring any local module or C helper, trace every remaining caller (compiled C23 engine, CLI, `prospecta/` Python, `tui/src/db/`, `sdk/python/`) per [execution ownership](ownership.md) and preserve non-Python regression evidence (for example, `tests/test_engine_migrations.py` for standalone atomic migration replay and schema isolation, and `tests/test_doc_line_slice.py` / `tests/native_abi.sh` for FFI parity and symbol reachability).

@@ -1,16 +1,12 @@
 name = "ProspectaSpec"
 version = "0.1.0"
-defaultTargets = ["ProspectaSpec", "prospecta-check"]
+defaultTargets = ["ProspectaSpec", "ProspectaCli"]
 
 [[lean_lib]]
 name = "ProspectaSpec"
 
 [[lean_lib]]
 name = "ProspectaCli"
-
-[[lean_exe]]
-name = "prospecta-check"
-root = "ProspectaSpec.CheckMain"
 
 [[require]]
 name = "vbm-simd"

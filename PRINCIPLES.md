@@ -42,7 +42,7 @@ The substrate is Postgres with pgvector 0.8 or newer. It buys HNSW, full-text se
 
 ## P11 — Proofs and tests over prose specifications
 
-Pure policy, security, and lifecycle invariants are proved in Lean 4 (`spec/ProspectaSpec/`, zero `sorry`/`axiom`) and checked by `prospecta-check`. The runtime surface — `retain`, `search`, `recall`, `ask`, `expand_and_recall`, `recall_for_task`, `index_directory`, the sweeper, `prospecta-serve`, and the C23 FFI — is locked by end-to-end tests against a real Postgres with pgvector (a testcontainer, or `PROSPECTA_TEST_PG_URL`: `docs/testing.md`) and standalone C23 test suites. Docs are checked the same way where they can be: a test verifies every relative link and every doc path a source file cites.
+Prove behavior. Test boundaries. Validate purpose. Prefer types that exclude invalid states, then prove invariants over the executable Lean definitions (`spec/ProspectaSpec/`, checked by `lake build`). Do not sample a proved property again unless the check addresses a distinct risk. Before retiring a check, confirm that production uses the proved definition and satisfies its premises. Keep independent evidence for serialization, generated ABI, PostgreSQL and pgvector, providers, recovery and other foreign effects ([testing](docs/testing.md)). Two callers of the same implementation do not provide independent evidence of its correctness.
 
 **Prevents:** API drift, "we changed the return shape and forgot three callers", confident-sounding docs that do not match code.
 

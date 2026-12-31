@@ -18,6 +18,16 @@ live bank's database.
 
 ## Native checks without Python
 
+On a build host, `cd spec && lake build` checks the executable definitions and proofs.
+The retired `prospecta-check` executable was a test JSON adapter, not the proof checker.
+Its Python comparisons often reached the same Lean implementation on both sides.
+`Stages.rerankCut_accounts_for_scores` accounts for every score occurrence across the
+floor, collapse, top-N and output counts; it does not establish correct provider indices
+or ranking. Keep independent checks for provider order and fallback, exact source slices,
+revision reconstruction and migration retries in `tests/native_archive_dream.sh` and
+`tests/native_reembed.sh`. The remaining `tests/test_prospecta_spec_differential.py`
+exercises the shared C ABI, including initialization, exports and receipts.
+
 After `bash scripts/build_core.sh`, `bash tests/native_abi.sh` compares the generated FFI header
 with dynamic symbol names in the shared core and follows initializer calls in compiler output
 from the shim's root. A disconnected root, a missing prototype and a duplicate prototype must

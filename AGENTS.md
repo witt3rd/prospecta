@@ -19,7 +19,7 @@ Logo: docs/assets/prospecta-logo.png
 
 | path | role |
 |---|---|
-| `spec/` | Lean (`spec/lean-toolchain`, `ProspectaSpec`) formal proofs, `ProspectaSpec.FFI.*` exports, and `prospecta-check` executable |
+| `spec/` | Lean (`spec/lean-toolchain`) executable engine, proofs, `ProspectaSpec.FFI.*` exports and `ProspectaCli` |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
 | `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |

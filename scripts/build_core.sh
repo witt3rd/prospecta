@@ -86,9 +86,7 @@ while IFS= read -r c_file; do
   rel="${c_file#${SPEC_DIR}/.lake/build/ir/}"
   [[ -f "$SPEC_DIR/${rel%.c}.lean" ]] || continue
   C_FILES+=("${c_file}")
-# A prior differential run builds the checker executable in the same IR tree.
-# Its entry point must not become part of either the CLI or the server.
-done < <(find "${SPEC_DIR}/.lake/build/ir/ProspectaSpec" -name '*.c' ! -name 'CheckMain.c' | sort)
+done < <(find "${SPEC_DIR}/.lake/build/ir/ProspectaSpec" -name '*.c' | sort)
 
 if [ -f "${VBM_JSON_IR_DIR}/LeanJson/Compat.c" ]; then
   C_FILES+=("${VBM_JSON_IR_DIR}/LeanJson/Compat.c")

@@ -292,6 +292,45 @@ theorem dedupStep_empty_tokens_witness :
 
 /-! ## 3. Stage 2 Rerank Cuts (`rerankCut`) -/
 
+private theorem dedup_count (texts : List String) (threshold : ExactRat) (order : List Nat)
+    (s : List Nat × List (Nat × Nat)) :
+    let out := order.foldl (dedupStep texts threshold) s
+    out.1.length + out.2.length = s.1.length + s.2.length + order.length := by
+  induction order generalizing s with
+  | nil => simp
+  | cons i rest ih =>
+    rw [List.foldl_cons]
+    dsimp only
+    rw [ih]
+    obtain ⟨survivors, collapsed⟩ := s
+    simp only [dedupStep]
+    split <;> try split
+    all_goals simp <;> omega
+
+/-- `tests/test_prospecta_spec_differential.py` at 4fee9aa:620–655 counted
+    `n_below_min_score`, collapsed pairs, `n_over_top_n` and returned indices.
+    Account for every score occurrence, even with repeated indices. This proves
+    cardinality, not correct provider indices or the identity of the survivors. -/
+theorem rerankCut_accounts_for_scores (items : List StageItem) (scores : List (Nat × ExactRat))
+    (minScore : ExactRat) (topN : Nat) (dedup : Bool) (jaccard : ExactRat) :
+    let out := rerankCut items scores minScore topN dedup jaccard
+    out.nBelowMinScore + out.collapsed.length + out.nOverTopN + out.order.length = scores.length := by
+  let ranked := SortText.sortBy scoredIdxLt scores
+  let kept := ranked.filter (fun p => ExactRat.le minScore p.2)
+  let ids := kept.map Prod.fst
+  let pair := if dedup then deduplicateNearCopies (items.map StageItem.evidence) ids jaccard else (ids, [])
+  have count : pair.1.length + pair.2.length = kept.length := by
+    dsimp only [pair]
+    split
+    · simpa [deduplicateNearCopies, ids] using dedup_count (items.map StageItem.evidence) jaccard ids ([], [])
+    · simp [ids]
+  have sorted : ranked.length = scores.length := SortText.sortBy_length _ _
+  have filtered : kept.length ≤ ranked.length := List.length_filter_le _ _
+  change ranked.length - kept.length + pair.2.length +
+    (pair.1.length - (pair.1.take topN).length) + (pair.1.take topN).length = scores.length
+  rw [List.length_take]
+  omega
+
 /-- `(rerankCut items scores minScore topN dedup jaccard).order` has length at most `topN`. -/
 theorem rerankCut_order_length_le_topN (items : List StageItem) (scores : List (Nat × ExactRat))
     (minScore : ExactRat) (topN : Nat) (dedup : Bool) (jaccard : ExactRat) :
