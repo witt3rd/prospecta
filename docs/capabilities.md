@@ -26,6 +26,19 @@ The service reads `Configuration.reindex` and uses [Retention.admit](../spec/Pro
 
 Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. The service now starts a polling thread only for a resolved async setting. Retire the remaining raw read with the generated host ABI (A08); do not conflate attestation with mode or change the public `run_ex` contract.
 
+### A09: native effect dispatch
+
+`FFI.Engine.instruction` exhaustively projects `Program` to a typed `Op` and payload.
+The service and CLI drive loop receives `inspectHost`'s private tag and payload together.
+`EngineBinding.lean` resolves the existing C template guards as symbolic labels at build
+time, rejecting missing, unknown or duplicate bindings. Generated C switches on the
+Lean tag without looking up an `op` key. Rebuild the core and host together; these
+indices are not a stable ABI. `Op.coverage` and `Op.roundtrip` establish coverage and
+tag recovery, not C handler correctness or memory ownership. `tests/native_service.sh`
+checks the lowered artifact and two damaged templates. The separate migration loop and
+stepped clients still receive the string `op` from `inspectCommand`. Payload fields,
+foreign calls, cancellation and resource cleanup remain outside this proof.
+
 ### A05: provider models
 
 [ProviderSettings](../spec/ProspectaSpec/Engine/ProviderSettings.lean) names seven closed roles and generates their help. For service and native process clients the transport reports endpoint presence. `FFI.Engine.advanceHosted` uses the original typed role, not the receipt tag, to read the process model. No endpoint means unavailable; an endpoint with no model yields an empty label for existing role-specific defaults or refusal. Request and bank choices retain precedence. The stepped entry still accepts its own host's model receipt. No endpoint URL or credential values enter this effect ABI.

@@ -158,8 +158,6 @@ static int drive(const engine_host_t *host, program_t *p, char **body, bool atte
         uint64_t now = monotonic_ms();
         if (end && now >= end) break;
         uint32_t budget = end ? (uint32_t)(end - now) : UINT32_MAX;
-        jmin_val_t *effect = engine_inspect(p);
-        const char *kind = jmin_obj_get_str(effect, "op", "");
         const char *text = jmin_obj_get_str(effect, "text", NULL);
         bool stop = false;
         if (!strcmp(kind, "reply")) {

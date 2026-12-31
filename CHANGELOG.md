@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Generate the native service and CLI effect switch from the typed Lean instruction.
+  The stepped ABI and migration runner keep their existing string operation names.
+
 - Native provider discovery and POST now select endpoint and credential setting names
   from the typed Lean effect. Removed the parallel seven-role string dispatch in C.
   Provider settings, HTTP requests and the stepped instruction format are unchanged.

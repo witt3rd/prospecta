@@ -92,33 +92,57 @@ public def serviceEntry (args : Array String) (version : String) : BaseIO (Excep
     return .error 2
   | .ok cfg => return .ok ((textFields.map (·.2 cfg)).toArray, (scalarFields.map (·.2 cfg)).toArray)
 
-private def instruction : Program → Value
-  | .done r => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber r.status)),
-                     ("body", .str r.body)]
-  | .inputSql s params _ => .obj [("op", .str "input_sql"), ("text", .str s),
-      ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
-  | .sql s params _ => .obj [("op", .str "sql"), ("text", .str s),
-      ("params", .arr (params.map fun v => (v.map Value.str).getD .null))]
-  | .structured code body => .obj [("op", .str "reply"), ("status", .num (VbmLlm.OpenAI.natNumber code)),
-                                    ("json", .bool true), ("body", .str body)]
-  | .migrations _ => .obj [("op",.str "migrations")]
-  | .sources _ => .obj [("op", .str "sources")]
-  | .embeddingModel _ => .obj [("op", .str "embedding_model")]
-  | .settings _ => .obj [("op", .str "settings")]
-  | .connect _ => .obj [("op", .str "connect")]
-  | .utc _ => .obj [("op", .str "utc")]
-  | .today _ => .obj [("op", .str "today")]
-  | .embed texts width _ => .obj [("op", .str "embed"), ("texts", .arr (texts.map Value.str)),
-      ("width", .num (VbmLlm.OpenAI.natNumber width))]
-  | .model service _ => .obj [("op", .str "model"), ("service", .str service.name)]
-  | .post service body timeout _ => .obj [("op", .str "post"), ("service", .str service.name),
-      ("text", .str body), ("timeout", .num (VbmLlm.OpenAI.natNumber timeout))]
-  | .sleep ms _ => .obj [("op",.str "sleep"),("ms",.num (VbmLlm.OpenAI.natNumber ms))]
-  | .elapsed _ => .obj [("op", .str "elapsed")]
-  | .parallel jobs workers ms _ => .obj [("op", .str "parallel"),
-      ("count", .num (VbmLlm.OpenAI.natNumber jobs.size)), ("workers", .num (VbmLlm.OpenAI.natNumber workers)),
-      ("timeout", .num (VbmLlm.OpenAI.natNumber ms))]
-  | .dimension s _ => .obj [("op", .str "dimension"), ("text", .str s)]
+/-- Constructor indices are private to one build. Only `wire` is a protocol. -/
+public inductive Op where
+  | reply | inputSql | sql | migrations | sources | embeddingModel | settings | connect
+  | utc | today | embed | model | post | sleep | elapsed | parallel | dimension
+  deriving DecidableEq
+
+@[expose] public def Op.wire : Op → String
+  | .reply => "reply" | .inputSql => "input_sql" | .sql => "sql"
+  | .migrations => "migrations" | .sources => "sources" | .embeddingModel => "embedding_model"
+  | .settings => "settings" | .connect => "connect" | .utc => "utc" | .today => "today"
+  | .embed => "embed" | .model => "model" | .post => "post" | .sleep => "sleep"
+  | .elapsed => "elapsed" | .parallel => "parallel" | .dimension => "dimension"
+
+/-- Migration catalog and stepped source configuration have separate hosts. -/
+@[expose] public def Op.hosted : List Op :=
+  [.reply, .inputSql, .sql, .sleep, .elapsed, .connect, .model, .post, .parallel,
+   .embeddingModel, .settings, .utc, .today, .embed, .dimension]
+
+-- A09, docs/roadmap.md: “Generate typed effect dispatch.” No silent omission
+-- from the general host table; numeric tags distinguish every wire operation.
+public theorem Op.coverage (op : Op) :
+    op ∈ hosted ∨ op = .migrations ∨ op = .sources := by cases op <;> decide
+
+public theorem Op.roundtrip (op : Op) : Op.ofNat op.ctorIdx = op := by cases op <;> rfl
+
+private def instruction : Program → Op × List (String × Value)
+  | .done r => (.reply, [("status", .num (VbmLlm.OpenAI.natNumber r.status)), ("body", .str r.body)])
+  | .inputSql s params _ => (.inputSql, [("text", .str s),
+      ("params", .arr (params.map fun v => (v.map Value.str).getD .null))])
+  | .sql s params _ => (.sql, [("text", .str s),
+      ("params", .arr (params.map fun v => (v.map Value.str).getD .null))])
+  | .structured code body => (.reply, [("status", .num (VbmLlm.OpenAI.natNumber code)),
+                                    ("json", .bool true), ("body", .str body)])
+  | .migrations _ => (.migrations, [])
+  | .sources _ => (.sources, [])
+  | .embeddingModel _ => (.embeddingModel, [])
+  | .settings _ => (.settings, [])
+  | .connect _ => (.connect, [])
+  | .utc _ => (.utc, [])
+  | .today _ => (.today, [])
+  | .embed texts width _ => (.embed, [("texts", .arr (texts.map Value.str)),
+      ("width", .num (VbmLlm.OpenAI.natNumber width))])
+  | .model service _ => (.model, [("service", .str service.name)])
+  | .post service body timeout _ => (.post, [("service", .str service.name),
+      ("text", .str body), ("timeout", .num (VbmLlm.OpenAI.natNumber timeout))])
+  | .sleep ms _ => (.sleep, [("ms",.num (VbmLlm.OpenAI.natNumber ms))])
+  | .elapsed _ => (.elapsed, [])
+  | .parallel jobs workers ms _ => (.parallel,
+      [("count", .num (VbmLlm.OpenAI.natNumber jobs.size)), ("workers", .num (VbmLlm.OpenAI.natNumber workers)),
+      ("timeout", .num (VbmLlm.OpenAI.natNumber ms))])
+  | .dimension s _ => (.dimension, [("text", .str s)])
 
 @[export prospecta_lean_engine_child]
 public def child (p : Program) (i : USize) : Program :=
@@ -149,7 +173,14 @@ public theorem provider_binding (r : Provider) (body : String) (ms : Nat)
 
 @[export prospecta_lean_engine_inspect]
 public def inspectCommand (p : Program) : View :=
-  (project 4 (instruction p)).getD (.node .null "" #[])
+  let (op, fields) := instruction p
+  (project 4 (.obj (("op", .str op.wire) :: fields))).getD (.node .null "" #[])
+
+/-- The main host receives a tag and payload together, never an `op` field. -/
+@[export prospecta_lean_engine_inspect_host]
+public def inspectHost (p : Program) : Option (Nat × View) := do
+  let (op, fields) := instruction p
+  return (op.ctorIdx, ← project 4 (.obj fields))
 
 @[export prospecta_lean_engine_advance]
 public def advance (p : Program) (tag : String) (rows : Array Row) (success : Bool) (dim : UInt32) : Program :=

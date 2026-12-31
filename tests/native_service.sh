@@ -41,6 +41,18 @@ bash tests/native_source_settings.sh "$server"
     PROSPECTA_QUERY_WRITER_API_KEY=fixture PROSPECTA_SYNTH_URL=fixture \
         lake env lean --run EngineBinding.lean ../native/engine.c .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/engine"
     cmp "$work/engine" "$work/.engine_obj/engine.c"
+    grep -Fq 'switch (kind)' "$work/engine"
+    if grep -Eq 'strcmp\(kind|"op"|engine_inspect\(p\)' "$work/engine"; then exit 1; fi
+    # A foreign arm must be bound exactly once; no silent default on drift.
+    for fault in incomplete duplicate; do
+        awk -v fault="$fault" '/strcmp\(kind, "elapsed"/ {
+            if (fault == "incomplete") next
+            sub(/"elapsed"/, "\"sleep\"")
+        } { print }' ../native/engine.c >"$work/bad-engine"
+        if lake env lean --run EngineBinding.lean "$work/bad-engine" \
+            .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/out" 2>&1; then exit 1; fi
+        grep -q "$fault effect handler" "$work/out"
+    done
     if lake env lean --run EngineBinding.lean ../native/engine.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected provider binding ABI' "$work/out"
     lake env lean --run ../tests/ServiceSettings.lean
