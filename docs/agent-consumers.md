@@ -1,10 +1,10 @@
 # Agent consumer cutover
 
 **One API:** the [Lean route table](../spec/ProspectaSpec/Engine/Routes.lean) defines the
-service contract. Python applications use the [generated SDK](../sdk/python/README.md)
-(`prospecta-client`, import `prospecta_client.Client`); other languages use the same
-wire operations. No client should own Prospecta SQL, migrations, ranking, model routing
-or a second memory implementation. Do not install the SDK as a drop-in `Memory`, remove
+service contract. Direct HTTP and the [generated SDK](../sdk/python/README.md)
+(`prospecta-client`, import `prospecta_client.Client`) are equally valid. No client may
+use direct Prospecta SQL, run migrations, import the legacy application, or implement
+Prospecta ranking or provider routing. Do not install the SDK as a drop-in `Memory`, remove
 an operating feed, or route a failed request back to legacy retrieval.
 
 ### Cutover status at `953887e`
@@ -15,11 +15,11 @@ This establishes route coverage, not consumer adoption. No deployment is implied
 
 | Consumer revision checked | Actual state and remaining dependency |
 |---|---|
-| Animus `ee21180` / [candidate `13b4c2f`](https://github.com/witt3rd/animus-engine/commit/13b4c2f7a1cfb6946c9bea1322c6e9eb196c83bd) | Default branch still uses `Memory`. The candidate pins SDK `953887e`; lock verification, 39 focused tests and the installed-wheel read rehearsal below passed again. Not merged or live. |
-| Animus corpus at `13b4c2f` | `corpus/cookie_prospecta/cookie_prospecta/load.py` embeds and writes SQL. `view.py` carries audience and provenance. Ordinary retain rejects audience metadata and equal text under a different source. Dropping these fields or treating a collision as a successful write is not a cutover. Preserve the cursor and the feed. |
+| Animus `ee21180` / [candidate `c939b09`](https://github.com/witt3rd/animus-engine/commit/c939b091c0b735f97457ab21eea4c1cd793875b4) | Default branch still uses `Memory`. The installed-wheel read rehearsal passed on `13b4c2f` with SDK `953887e`. `c939b09` also drops the unused PostgreSQL driver dependency; lock check, 92 focused tests and installed-wheel import without the database driver passed. Not merged or live. |
+| Animus corpus at `c939b09` | `corpus/cookie_prospecta/cookie_prospecta/load.py` embeds and writes SQL. `view.py` carries audience and provenance. Ordinary retain rejects audience metadata and equal text under a different source. Dropping these fields or treating a collision as a successful write is not a cutover. Preserve the cursor and the feed. |
 | Hermes `db26a33` | Search and expansion use SDK `a007ec1`. `__init__.py` still initializes `Memory`, runs migrations, calls `ask` and `retain`, and uses SQL for restart exclusions. CLI, health and migration helpers also depend on legacy code. A pin bump alone does not change those paths. |
 | Lung `56cc4873` | `MemoryWire.lean` targets the native HTTP API, including `source`, `rev` and `expected_rev`. It does not need a Python runtime. |
-| Beings `ed5af1a` | Provisional archive, reflection, daemon and mail callers use HTTP directly, not the generated SDK. Preserve guarded writes, journal continuity and schedules during replacement. |
+| Beings `ed5af1a` | Provisional archive, reflection, daemon and mail callers use HTTP directly. This is a supported transport, not a migration exception. Operation-level authorization and safe writes still require verification. |
 | Spire Venue `84d05b7965` | `server/src/memory/prospecta-client.ts` still declares `path`, `revision`, `expected_revision` and `/graph/view`. These are not the public contract. Translating only `path` can drop the expected revision guard. The institutional activation hold remains separate. |
 
 ## Cutover scope: Animus and Hermes
