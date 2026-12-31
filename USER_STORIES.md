@@ -101,7 +101,7 @@ The [candidate scope](spec/ProspectaSpec/Lookup/Postgres.lean#L9) and [provider 
 
 **Author path — source inspection at `968766d`.** The [public operations](spec/ProspectaSpec/Engine/Routes.lean#L43) and [local dispatch](spec/ProspectaSpec/Engine/Commands.lean#L187) expose no ordinary-note withdrawal or dispute decision. Guarded `/retain` replaces text; `/docs/put` revises an authored account. Neither changes standing. Lookup can include `superseded` notes on request, and `notes.remove` deletes rows. None substitutes for a durable, non-destructive decision.
 
-The [legacy helper](prospecta/extensions.py#L135) commits a bank/key withdrawal using a supplied database connection, not verified author authority. [Ordinary insertion](spec/ProspectaSpec/FFI/Retain.lean#L85) does not turn the caller’s `source` label into a `provenance_refs` link. The first missing handoff is an authorized decision bound to the intended bank and immutable target. The host establishes who may act; Prospecta must enforce that authority, bind the target and record the decision. No client journey was executed in this inspection.
+The [retired legacy helper at `9356927`](https://github.com/witt3rd/prospecta/blob/93569277f83b3b60d21909bfd952e62df74087c6/prospecta/extensions.py#L135) committed a bank/key retraction using a supplied database connection, not verified author authority. [Ordinary insertion](spec/ProspectaSpec/FFI/Retain.lean#L85) does not turn a `source` label into a `provenance_refs` link. No client journey was executed in that inspection. The later [authorized note operation](docs/source-contract.md) binds one ordinary note, not a provenance key or its independent copies.
 
 ### Feedback replay · 4B
 

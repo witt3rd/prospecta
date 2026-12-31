@@ -6,6 +6,13 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (legacy Python):** retired direct SQL in `prospecta.extensions`:
+  `soft_retract_source`, `list_retracted_sources`, `query_visible_documents`,
+  `query_closed_subgraph`, `merge_entity_records`, `promote_overlay_doc` and
+  `advance_dream_watermark`. No stored data or schema changed. `POST /retain`
+  with `action:"withdraw"` targets one ordinary note, not an entire provenance key.
+  No graph, overlay or watermark service operation replaces these helpers.
+
 - Retired the test-only `prospecta-check` JSON executable and its Python comparison
   suite. `cd spec && lake build` checks the Lean engine, proofs and CLI. The C ABI,
   HTTP service and CLI interfaces are unchanged.

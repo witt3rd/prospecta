@@ -31,6 +31,11 @@ env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SCHEMA=new_scope "$cli" migrat
     jq -e '.applied==[] and .skipped==[range(1;30)] and .schema_version==29'
 for scope in public new_scope; do
   [[ $(sql "SELECT count(*) FROM $scope.prospecta_schema_version") == 29 ]]
+  # Resolve migration 0024 objects in each schema, not via search_path fallback.
+  sql "SELECT r.source_key, e.standing, e.provenance_refs, l.visibility_scope,
+              h.overlay_of_bank_id, h.overlay_of_path, h.promotion_attestation, w.watermark_seq
+       FROM $scope.retracted_sources r, $scope.memory_entities e, $scope.entity_links l,
+            $scope.doc_heads h, $scope.dream_watermarks w WHERE false" >/dev/null
 done
 expect_exit() {
     local expected=$1 rc=0
