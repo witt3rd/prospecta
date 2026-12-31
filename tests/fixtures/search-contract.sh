@@ -101,7 +101,8 @@ jq -e '.outcome=="partial" and .semantic_degraded and .reason=="semantic_unavail
 env -i ENGINE_FIXTURE_DB="$url" ENGINE_FIXTURE_EMBED_URL="http://$endpoint/mixed/v1" PROSPECTA_RERANK_URL="http://$endpoint/rank" PROSPECTA_RERANKER_MODEL=fixture \
     "$work/client" notes.lookup questions "$mixed" >"$work/direct"
 [[ $(head -1 "$work/direct") == 200 ]]
-tail -n +2 "$work/direct" | jq -Se . | diff -u "$work/mixed" -
+jq -e '.retention=="unattested"' "$work/mixed" >/dev/null
+tail -n +2 "$work/direct" | jq -Se . | diff -u <(jq -S 'del(.retention)' "$work/mixed") -
 start "$current" PROSPECTA_EMBED_BASE_URL="http://$endpoint/down/v1"
 post recall '{"bank":"questions","query":"glacier","excluded_sources":["second"]}' | jq -e '.outcome=="incomplete" and .results[0].degraded and .results[0].results==[]' >/dev/null
 post search '{"bank":"questions","query":"glacier"}' | jq -e '.outcome=="partial" and .semantic_degraded and .results[0].fallback_reason=="reranker_unavailable"' >/dev/null

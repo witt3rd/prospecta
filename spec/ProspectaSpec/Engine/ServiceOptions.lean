@@ -24,7 +24,7 @@ def environment : List (String × String) := ServiceSettings.help ++ [
   EmbeddingSettings.model.help,
   queryable.help, (archiveAcl "").help, dream.help] ++ Provider.roles.flatMap Provider.help ++ [
   EmbeddingSettings.routerKey.help, EmbeddingSettings.openAIKey.help,
-  ("PROSPECTA_TIMEZONE", "Timezone for note dates"), reindex.help, zdr.help]
+  ("PROSPECTA_TIMEZONE", "Timezone for note dates"), reindex.help]
 
 def line (width : Nat) (name description : String) :=
   "  " ++ name ++ String.ofList (List.replicate (max 2 (width - name.length)) ' ') ++ description

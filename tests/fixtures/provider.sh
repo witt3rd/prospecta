@@ -8,6 +8,18 @@ while IFS= read -r line && [[ $line != $'\r' ]]; do
 done
 if [[ $method == POST ]]; then LC_ALL=C read -r -N "${len%$'\r'}" payload || exit 1; fi
 if [[ -n ${FIXTURE_ROUTES:-} ]]; then printf '%s\n' "$route" >> "$FIXTURE_ROUTES"; fi
+# The isolated TLS fixture terminates a CONNECT tunnel for the canonical origin.
+if [[ $route == /api/v1/* ]]; then
+    if ! jq -e '.provider=={zdr:true,data_collection:"deny",allow_fallbacks:false}' <<<"$payload" >/dev/null; then
+        echo bad-policy >>"$FIXTURE_ROUTES"; exit 1
+    fi
+    case $route in
+        /api/v1/embeddings) if jq -e '.input==["glacier"] or .input=="glacier"' <<<"$payload" >/dev/null; then route=/down/v1/embeddings; fi ;;
+        /api/v1/rerank) route=/rank ;;
+        /api/v1/chat/completions) route=/answer ;;
+        *) echo bad-route >>"$FIXTURE_ROUTES"; exit 1 ;;
+    esac
+fi
 # CLI wire checks use the same loopback fixture, including non-2xx bodies.
 if [[ $route == /cli/* ]]; then
     code=200

@@ -70,6 +70,10 @@ request reconcile 400 '{"references":[]}'
 request index 400 '{"bank":"other","kind":"note","record_id":"one"}'
 request index 409 '{"kind":"note","record_id":"one","schema":"bogus","views":["override"],"host":"stepped"}'
 # Replace the old Python-compiled, null-pool server with the actual service.
+request missing 404 '{}'
+jq -e '.error=="not found" and .retention=="unattested"' "$work/reply" >/dev/null
+[[ $(curl -q --noproxy '*' -sS --max-time 5 -o "$work/reply" -w '%{http_code}' -H 'Content-Length: 2000000' --data '' "http://$addr/lookup") == 413 ]]
+jq -e '.error=="body too large" and .retention=="unattested"' "$work/reply" >/dev/null
 request healthz 200
 jq -e '.status=="ok"' "$work/reply" >/dev/null
 for route in search recall ask; do request "$route" 400 '{}'; done

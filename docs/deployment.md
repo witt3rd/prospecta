@@ -52,6 +52,41 @@ Only trusted, reviewed content derived from the base and this project belongs he
   installed: in shared-database mode, `PROSPECTA_SCHEMA`, Prospecta never creates extensions,
   `docs/source-contract.md`).
 
+### Service processing boundary
+
+`prospecta-serve` no longer accepts `PROSPECTA_ZDR_ATTESTED` as evidence. It checks
+configured inference destinations before running application commands (including
+background indexing). An unsupported destination refuses the service operations
+with HTTP 503 `reason: retention`, even if the operation would not use that role.
+Check the whole configuration before upgrading. `/healthz` is **not** a policy test.
+
+- Supported external routes are exactly `https://openrouter.ai/api/v1/embeddings`
+  (base `https://openrouter.ai/api/v1`), `/api/v1/rerank` and `/api/v1/chat/completions`
+  on that same HTTPS origin for their corresponding roles. Use `OPENROUTER_API_KEY`
+  for embeddings, not an inherited OpenAI key. The decision role's System One
+  contract is not established here: do not configure that external URL. No arbitrary
+  compatible URL, alternate hostname or direct OpenAI endpoint is admitted.
+- Every OpenRouter payload requests `provider.zdr=true`, `data_collection="deny"`
+  and `allow_fallbacks=false`. The [routing contract](https://openrouter.ai/docs/guides/routing/provider-selection)
+  is enforced by the router, not by a local model list. **`attested` reports enforcement
+  of that request contract**, not proof of downstream deletion. [OpenRouter's policy](https://openrouter.ai/docs/guides/features/zdr)
+  can allow Safety Retention, implicit caching and exceptions. Before handling strict
+  workloads, require ZDR-only guardrails for the actual keys, exclude Safety Retention,
+  review BYOK overrides, and disable content logging, shadow routing and optional tools.
+  The service does not inspect those settings. Do not use this receipt alone as proof
+  of stricter contractual guarantees. Authorization to send content is separate.
+- A literal `http[s]://127.0.0.1:PORT/...` with no HTTP(S) or all-proxy setting is
+  an **internal** transport, not a verified external route. It can receive payloads;
+  the service cannot determine whether a local process logs or relays them. Use only
+  controlled local processes inside the deployment boundary. Any configured internal
+  route makes the deployment `unattested`; do not use it for strict clients. No
+  configured external route also yields `unattested`.
+
+This is a service guarantee. Direct database clients, including `prospecta-cli --local`,
+embedded hosts and legacy Python are not protected by the HTTP policy. Do not expose
+those paths to restricted consumers. No service setting changes an existing bank's
+embedding space.
+
 ### Embedding endpoint and credential selection
 
 The service and CLI require a nonempty `PROSPECTA_EMBED_MODEL` to enable embeddings.
@@ -59,7 +94,8 @@ With no explicit base URL, a nonempty `OPENROUTER_API_KEY` selects OpenRouter, o
 nonempty `OPENAI_API_KEY` selects OpenAI. With neither, the embedder is disabled.
 
 **An explicit `PROSPECTA_EMBED_BASE_URL` overrides the destination, not credential selection.**
-The first nonempty key in that same order is sent even to a custom endpoint. The engine
+The direct client can send the first nonempty key in that same order even to a custom endpoint.
+The HTTP service additionally applies the processing boundary above. The engine
 never infers the key from the hostname. For keyless endpoints unset both keys in that process.
 For a keyed endpoint use trusted HTTPS and expose only its intended credential. Do not put
 secrets in endpoint URLs or model labels; startup diagnostics include both. Do not change a

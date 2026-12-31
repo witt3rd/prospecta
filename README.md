@@ -65,7 +65,9 @@ prospecta-cli search --local "beacon material"
 ```
 
 These calls run the engine directly. Omit `--local` on retain and search to use
-`prospecta-serve` over HTTP. See `docs/deployment.md` for shared databases and provider setup.
+`prospecta-serve` over HTTP. The direct example above is **not** a supported external
+service configuration. See the [service processing boundary](docs/deployment.md#service-processing-boundary)
+for mandatory OpenRouter request restrictions and local processing limits.
 
 ### Offline / keyless retain
 

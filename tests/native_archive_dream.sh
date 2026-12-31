@@ -12,6 +12,7 @@ cleanup() {
         jq -c '{status,degraded,fallbacks,reason}' "$work/result" >&2 || :
     fi
     stop
+    if [[ -n ${proxy_pid:-} ]]; then kill "$proxy_pid" 2>/dev/null || true; fi
     if [[ -n ${tls_mock:-} ]]; then kill "$tls_mock" 2>/dev/null || true; fi
     if [[ -n ${mock:-} ]]; then kill "$mock" 2>/dev/null || true; fi
     if [[ -n ${pg:-} ]]; then docker rm -fv "$pg" >/dev/null; fi
@@ -108,6 +109,9 @@ post retain "$(jq -c '.source="other"' <<<"$note")" 409 | jq -e '.outcome=="sour
 post retain "$(jq -c '.explain=1' <<<"$note")" 400 >/dev/null
 [[ $(wc -l <"$work/routes") == "$before" ]]
 refresh=$(jq -c '.tags=["fresh"]|.metadata.person="unit"' <<<"$note")
+post retain "$(jq -c 'del(.explain)' <<<"$refresh")" |
+    jq -e --arg id "$original" '.=={status:"replaced",document_id:$id,retention:"unattested"}' >/dev/null
+post retain "$(jq -c '.tags=["prior"]' <<<"$refresh")" >/dev/null
 post retain "$refresh" | jq -e --arg id "$original" '.status=="replaced" and .outcome=="refreshed" and .document_id==$id' >/dev/null
 [[ $(sql "SELECT count(*) FROM isolated.documents WHERE id='$original' AND created_on='2025-07-04' AND person='unit' AND tags=ARRAY['fresh']") == 1 ]]
 replacement=$(jq -c '.content="Revised entry"' <<<"$refresh")
@@ -505,8 +509,8 @@ as_actor skill-fixture docs/get "$ref" 503
 echo 'procedure: scoped inheritance, local CAS, sibling, revocation, stale parent and hidden child passed'
 start "$current"
 
-# Service deployment attestation is not a request field or an ambient grant
-# to other engine clients. Cross-check the effective indexing mode in storage.
+# Neither request fields nor the retired environment switch attest a local route.
+# Cross-check the effective indexing mode in storage.
 ref='{"bank":"trial","source":"fixture.md","retention":"attested","zdr_attested":true}'
 post docs/put '{"bank":"trial","source":"fixture.md","content":"First revision","retention":"attested","reindex":"none"}' |
     jq -e '.status=="ok" and .outcome=="created" and .index_action=="indexed" and .retention=="unattested"' >/dev/null
@@ -516,14 +520,14 @@ post docs/get "$ref" | jq -e '.retention=="unattested"' >/dev/null
 start "$current" PROSPECTA_ZDR_ATTESTED=1 PROSPECTA_DOCS_REINDEX_MODE=none
 calls=$(wc -l <"$work/routes")
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Second revision","expected_rev":1,"reindex":"sync"}' |
-    jq -e '.status=="ok" and .outcome=="updated" and .index_action=="cleared" and .retention=="attested"' >/dev/null
+    jq -e '.status=="ok" and .outcome=="updated" and .index_action=="cleared" and .retention=="unattested"' >/dev/null
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Second revision","expected_rev":2}' |
     jq -e '.outcome=="unchanged" and .index_action=="unchanged" and .result.rev==2' >/dev/null
 for op in get history list; do
-    post "docs/$op" "$ref" | jq -e '.status=="ok" and .retention=="attested"' >/dev/null
+    post "docs/$op" "$ref" | jq -e '.status=="ok" and .retention=="unattested"' >/dev/null
 done
 post docs/put '{"bank":"trial","source":"fixture.md","content":"Conflict","expected_rev":1}' |
-    jq -e '.status=="conflict" and .outcome=="conflict" and .retention=="attested" and (has("index_action")|not)' >/dev/null
+    jq -e '.status=="conflict" and .outcome=="conflict" and .retention=="unattested" and (has("index_action")|not)' >/dev/null
 post docs/index-status "$ref" | jq -e '.status=="gap" and .rev==2 and .chunks==0' >/dev/null
 [[ $(wc -l <"$work/routes") == "$calls" ]]
 env -i ENGINE_FIXTURE_DB="$url" PROSPECTA_ZDR_ATTESTED=1 "$work/client" docs.get trial "$ref" >"$work/direct"
@@ -842,6 +846,25 @@ done
 get 'accounting?bank=receipts' | jq -e '.accounting.used==2 and .accounting.harmful==0' >/dev/null
 echo 'feedback identity: rejection, lost reply, restart, concurrent replay and conflicts passed'
 
+# The same fixture is reachable over localhost, but it is NOT a supported
+# external provider origin. Do not contact it, even to check availability.
+port=${endpoint##*:}
+for setting in PROSPECTA_EMBED_BASE_URL PROSPECTA_RERANK_URL; do
+    start "$current" PROSPECTA_ZDR_ATTESTED=1 "$setting=http://localhost:$port/v1"
+    calls=$(wc -l <"$work/routes")
+    post retain '{"bank":"trial","source":"refuse","content":"Do not transmit","retention":"attested"}' 503 |
+        jq -e '.retention=="unattested" and .reason=="retention"'
+    post lookup '{"bank":"trial","questions":["Do not transmit"],"zdr_attested":true}' 503 |
+        jq -e '.retention=="unattested" and .reason=="retention" and (has("results")|not)'
+    [[ $(wc -l <"$work/routes") == "$calls" && $(sql "SELECT count(*) FROM documents WHERE source='refuse'") == 0 ]]
+done
+start "$current" PROSPECTA_ZDR_ATTESTED=1 PROSPECTA_SERVICE_TOKEN=fixture
+for path in retain lookup; do
+    [[ $(curl -qs --noproxy '*' --json '{}' "http://$addr/$path" -o "$work/error" -w '%{http_code}') == 401 ]]
+    jq -e '.error=="unauthorized" and .retention=="unattested"' "$work/error"
+done
+echo 'retention: unsupported destinations, zero calls, no write, authentication refusal passed'
+
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.
 if [[ ${PROSPECTA_TEST_PROVIDER_TLS:-0} != 1 ]]; then
@@ -852,7 +875,7 @@ fi
 # loopback certificate only inside this service/CLI mount namespace.
 umask 077
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
-    -addext subjectAltName=IP:127.0.0.1 -keyout "$work/key" -out "$work/cert" 2>"$work/openssl"
+    -addext subjectAltName=IP:127.0.0.1,DNS:openrouter.ai -keyout "$work/key" -out "$work/cert" 2>"$work/openssl"
 FIXTURE_ROUTES="$work/routes" socat -d -d "OPENSSL-LISTEN:0,pf=ip4,bind=127.0.0.1,cert=$work/cert,key=$work/key,verify=0,fork" \
     EXEC:"$work/provider" 2>"$work/tls" & tls_mock=$!
 for i in {1..100}; do grep -q 'listening on' "$work/tls" && break; sleep .1; done
@@ -901,3 +924,37 @@ start "$current" "${providers[@]}" PROSPECTA_SYNTH_API_KEY=key-judge "${isolated
 post ask '{"bank":"routing","question":"lantern","sufficiency":false}' | jq -e '.status=="unavailable"' >/dev/null
 grep -Fxq rejected "$work/routes"
 echo 'provider routes: seven label/key pairs and rejection control passed'
+
+# Keep the real OpenRouter URL and TLS validation. This proxy can ONLY dial
+# the disposable fixture; no DNS, real API credentials or external inference.
+cat >"$work/tunnel" <<'TUNNEL'
+#!/usr/bin/env bash
+read -r verb authority rest
+[[ $verb == CONNECT && $authority == openrouter.ai:443 ]] || exit 1
+while IFS= read -r line && [[ $line != $'\r' ]]; do :; done
+printf 'HTTP/1.1 200 Connection established\r\n\r\n'
+exec socat - "TCP4:$FIXTURE_TLS"
+TUNNEL
+chmod 700 "$work/tunnel"
+FIXTURE_TLS="$tls" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/tunnel" 2>"$work/proxy" & proxy_pid=$!
+for i in {1..100}; do grep -q 'listening on' "$work/proxy" && break; sleep .05; done
+proxy=$(awk '/listening on/ {print $NF;exit}' "$work/proxy")
+[[ $proxy == 127.0.0.1:* ]]
+router=https://openrouter.ai/api/v1
+start "$current" PROSPECTA_BANK=policy HTTPS_PROXY="http://$proxy" PROSPECTA_EMBED_BASE_URL="$router" \
+    OPENROUTER_API_KEY=fixture PROSPECTA_RERANK_URL="$router/rerank" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_SYNTH_URL="$router/chat/completions" PROSPECTA_SYNTH_MODEL=fixture "${isolated[@]}"
+post banks '{"bank_id":"policy","embedding_dim":3}' >/dev/null
+post retain '{"source":"guide","content":"Copper lantern glacier"}' | jq -e '.status=="created" and .retention=="attested"'
+post lookup '{"questions":["lantern"]}' | jq -e '.outcome=="evidence" and .retention=="attested"'
+post lookup '{"questions":["lantern"],"excluded_sources":["guide"]}' | jq -e '.outcome=="empty" and .retention=="attested"'
+post lookup '{"questions":["..."]}' | jq -e '.outcome=="skipped" and .retention=="attested"'
+post expand '{"prompt":"lantern","gate":false}' | jq -e '.items[0].source=="guide"'
+post lookup '{"questions":["glacier"]}' | jq -e '.outcome=="partial" and .degraded and .semantic_degraded and .retention=="attested"'
+post ask '{"question":"lantern"}' | jq -e '.answer=="Copper [1]"'
+post lookup '{"questions":[]}' 400 | jq -e '.retention=="unattested" and has("error")'
+post lookup '{"bank":"absent","questions":["lantern"]}' 404 | jq -e '.outcome=="unknown_bank" and .retention=="unattested"'
+post retain '{"content":"missing source"}' 400 | jq -e '.retention=="unattested" and has("error")'
+for path in embeddings rerank chat/completions; do grep -Fxq "/api/v1/$path" "$work/routes"; done
+if grep -Eq '^bad-(route|policy)$' "$work/routes"; then exit 1; fi
+echo 'retention: enforced OpenRouter embedding, ranking, synthesis and degraded receipts passed'

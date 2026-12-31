@@ -140,6 +140,17 @@ reconciliation.
 root `Dockerfile` (`deploy/Dockerfile.bare` is a compatibility copy checked by Tier 1). The container starts
 the native binary directly and supplies the migrations in `/usr/local/share/prospecta/migrations`.
 
+`POST /retain` and `POST /lookup` return a top-level `retention` on success,
+empty, skipped, degraded and error JSON replies. The [service processing boundary](deployment.md#service-processing-boundary)
+checks the deployment before effects. `attested` means the service enforces the
+OpenRouter request policy, conditional on the provider and deployment honoring it.
+It does not certify account settings or third-party behavior. Internal or unconfigured
+processing and non-200 refusals report `unattested`. Unsupported external routes
+return 503 `reason: retention` before sending content. Never infer retrieval
+completeness or write success from this field: check HTTP status and `outcome` or
+`status` independently. A permitted route that fails can still yield attested
+`partial` lexical results. Do not treat a missing field as permission.
+
 The application routes are declared in [Engine.Routes](../spec/ProspectaSpec/Engine/Routes.lean).
 The service binds those method/path pairs at build time. Unknown routes are not engine commands.
 The transport supplies `GET /healthz` separately. Missing selectors and invalid encodings are
@@ -348,7 +359,7 @@ worker. `index` always uses the ordinary file snapshot engine for Markdown. Conf
 | the same `source`, the same `content`, matching ordered tags and supplied metadata keys | `unchanged`: no rewrite or embedding; changed tags or metadata refresh the existing document ID with status `replaced` |
 | the same `content` under another `source` | `409`, nothing changes |
 
-`explain:true` adds `outcome` and an opaque `source_state` to the two-field success receipt. `created` and `unchanged`
+`explain:true` adds `outcome` and an opaque `source_state` to the ordinary success receipt. `created` and `unchanged`
 match `status`; `refreshed` preserves the ID and rewrites chunks, whereas `replaced` assigns
 a new ID for changed content. Omitted metadata keys do not force a refresh. A refresh writes
 the new projection; it is not a patch merging arbitrary old keys. A replay checks the locked
@@ -524,9 +535,9 @@ still checks each candidate chunk and its parent, not unrelated sibling passages
   also show a gap. A queued job remains `pending` even when counts match. `failures` counts
   recorded deferrals for this job, not crashes or expired leases. A missing head returns 404,
   a broken binding or invalid head returns 500, and an unavailable status read returns 503.
-- For `/docs/get`, `/docs/put`, `/docs/history` and `/docs/list`, the service reports
-  `retention: "attested"` only when the operator sets `PROSPECTA_ZDR_ATTESTED=1`. All other
-  values mean `unattested`. This records the operator's assertion, not an independent guarantee.
+- For `/docs/get`, `/docs/put`, `/docs/history` and `/docs/list`, the service uses the
+  same [service processing boundary](deployment.md#service-processing-boundary) as `/retain`.
+  The old `PROSPECTA_ZDR_ATTESTED` switch is ignored.
   The standalone engine does not inherit it: `prospecta_engine_run_ex` supplies the caller's
   boolean, and ordinary `prospecta_engine_run` is unattested. JSON fields cannot assert it.
 - Native `/docs/put` uses `PROSPECTA_DOCS_REINDEX_MODE`. Apply migration `0028` before switching

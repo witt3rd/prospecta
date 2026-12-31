@@ -91,18 +91,15 @@ def reindex : Setting IndexMode :=
   ⟨"PROSPECTA_DOCS_REINDEX_MODE", "Set to async for durable background document indexing",
     FiltersIgnore.resolveReindexMode none⟩
 
-def zdr : Setting Bool :=
-  ⟨"PROSPECTA_ZDR_ATTESTED", "Set to 1 to attest zero-data-retention", fun raw => raw == some "1"⟩
-
 structure DocumentSettings where
   mode : IndexMode
   attested : Bool
 
 def readServiceDocuments : BaseIO DocumentSettings := do
-  return ⟨← reindex.read, ← zdr.read⟩
+  return ⟨← reindex.read, false⟩
 
 /-- Native `engine.h` at cf749d4: “Trusted service attestation is supplied by
-    the host, never command data.” Only the service reads the deployment flag.
+    the host, never command data.” Service receipts are set at dispatch.
     Other bindings take the host's boolean. Local file sync historically defaults
     to no embedding when its host supplies no explicit mode. -/
 def callerDocuments (raw : String) (attested fileSync : Bool) : DocumentSettings :=
@@ -111,13 +108,6 @@ def callerDocuments (raw : String) (attested fileSync : Bool) : DocumentSettings
 
 theorem caller_owns_attestation (raw : String) (attested fileSync : Bool) :
     (callerDocuments raw attested fileSync).attested = attested := rfl
-
-/-- `prospecta_serve_main.c` at cf749d4: `strcmp(zdr, "1") == 0`.
-    This checks the host assertion's spelling, not a provider's retention practice. -/
-theorem exact_attestation (raw : Option String) : zdr.decode raw = true ↔ raw = some "1" := by
-  simp [zdr]
-
-#guard zdr.decode (some "1") && !zdr.decode (some "true")
 
 structure Inputs where
   documents : Option DocumentSettings := none

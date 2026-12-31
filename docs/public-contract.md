@@ -59,7 +59,9 @@ commands do not belong in this table.
   first-value lookup. It is not the public route binder.
 - The [native consumer](../tests/native_consumer.sh) uses separate HTTP and engine processes,
   the same disposable PostgreSQL database and matched fixture settings. It compares application
-  status and canonical JSON, not raw transport bytes. Plain errors are wrapped for HTTP. Two
+  status and canonical JSON, not raw transport bytes. Plain errors are wrapped for HTTP.
+  The local service fixture checks its additional `unattested` receipt before comparing the
+  remaining fields with the direct command. Two
   feedback submissions intentionally create two events; the fixture checks their IDs against
   SQL and checks timestamps before excluding volatile fields. The unchanged document write
   also has a per-call timestamp. No provider request is expected during the negative pass.

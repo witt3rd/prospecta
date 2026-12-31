@@ -38,6 +38,11 @@ compare() {
         jq -es --argjson ids "$events" 'map(.accounting.feedback_id)==$ids and ($ids|unique|length)==2' "$work/http" "$work/direct" >/dev/null
         filter='del(.accounting.feedback_id,.accounting.feedback_at,.accounting.last_feedback_at)'
     elif [[ $status == 200 && $op == docs.put ]]; then filter='del(.doc.updated_at)'; fi
+    # Service-only egress receipts have no equivalent on the direct host.
+    if [[ $op == notes.retain || $op == notes.lookup || ($status != 200 && $(jq -r 'has("retention")' "$work/http") == true) ]]; then
+        jq -e '.retention=="unattested"' "$work/http" >/dev/null
+        filter='del(.retention)'
+    fi
     jq -Se "$filter" "$work/direct" >"$work/direct-json"
     jq -Se "$filter" "$work/http" >"$work/http-json"
     diff -u "$work/direct-json" "$work/http-json" || { echo "different $op receipts" >&2; exit 1; }

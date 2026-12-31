@@ -37,8 +37,11 @@ def main (args : List String) : IO Unit := do
                   r#"{"acl":{"principal":"a","pr\u0069ncipal":"b"}}"#,
                   r#"{"references":[{"record_id":"a","record_id":"b"}]}"#] do
         for start in [ProspectaSpec.FFI.Engine.beginHosted command, ProspectaSpec.FFI.Engine.beginService key] do
-          let .done reply ← start "fixture" bad.toUTF8 3 true | throw (IO.userError "effect before refusal")
-          unless reply.status == 400 && reply.body == "duplicate request field" do throw (IO.userError key)
+          match ← start "fixture" bad.toUTF8 3 true with
+          | .done ⟨400,"duplicate request field"⟩ => pure ()
+          | .structured 400 body =>
+            unless body.contains "duplicate request field" && body.contains "unattested" do throw (IO.userError key)
+          | _ => throw (IO.userError "effect before refusal")
       let useObject := key == "/POST/dream" || key.startsWith "/POST/docs/"
       unless call.body == raw.toUTF8 && empty.body == (if useObject then "{}".toUTF8 else ByteArray.empty) do
         throw (IO.userError s!"body translation changed: {key}")

@@ -70,7 +70,7 @@ def main : IO Unit := do
   if let .error e := pages then throw (IO.userError e)
   if let .error e := confirmation then throw (IO.userError e)
   let request := r#"{"source":"fixture","retention":"attested","zdr_attested":true}"#.toUTF8
-  retention (← beginService "docs.get" "trial" request 0 false) "attested"
+  retention (← beginService "docs.get" "trial" request 0 false) "unattested"
   for entry in [beginCommand, beginHosted] do
     let p ← entry "docs.get" "trial" request 0 false
     let .settings _ := p | throw (IO.userError "missing host receipt")

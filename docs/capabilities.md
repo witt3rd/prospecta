@@ -22,7 +22,7 @@ At baseline, `Program.dreamGrants` traveled via `FFI.Engine.instruction` to `nat
 
 ### A05: document settings
 
-The service entry obtains `Configuration.zdr` (only literal `1`) and `Configuration.reindex` via Lean `IO.getEnv`. The native library and stepped entry keep per-call attestation; neither infers it from an ambient deployment flag. All three use `FiltersIgnore.resolveReindexMode` and pass the typed result, including errors, to write planning. Local file sync still defaults to no embedding. Only async ticks dispatch durable work. Attestation is an operator assertion, not independent evidence of provider retention.
+The service reads `Configuration.reindex` and uses [Retention.admit](../spec/ProspectaSpec/Engine/Retention.lean) for provider routing and receipts. No service boolean confers attestation. The native library and stepped entry keep per-call attestation; neither infers it from an ambient deployment flag. All three use `FiltersIgnore.resolveReindexMode` and pass the typed result, including errors, to write planning. Local file sync still defaults to no embedding. Only async ticks dispatch durable work. The service attests request enforcement within the [provider trust boundary](deployment.md#service-processing-boundary); this is not independent evidence of provider retention.
 
 Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation in the embedded `settings` receipt. The service now starts a polling thread only for a resolved async setting. Retire the remaining raw read with the generated host ABI (A08); do not conflate attestation with mode or change the public `run_ex` contract.
 

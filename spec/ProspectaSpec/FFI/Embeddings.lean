@@ -1,5 +1,5 @@
 module
-public import ProspectaSpec.Engine.EmbeddingSettings
+public import ProspectaSpec.Engine.Retention
 import VbmLlm.OpenAI.Embeddings
 import LeanJson.Parse
 import LeanJson.PrintBytes
@@ -26,7 +26,9 @@ public def encode (endpoint model : String) (texts : Array String) (width : UInt
   | .error _ => ""
   | .ok r =>
     let body := match r.encode with
-      | .obj fields => if width == 0 then .obj (fields.filter (·.1 != "dimensions")) else r.encode
+      | .obj fields =>
+        let fs := if width == 0 then fields.filter (·.1 != "dimensions") else fields
+        if routed then Engine.Retention.routed fs else .obj fs
       | _ => r.encode
     String.fromUTF8! (printBytes body)
 

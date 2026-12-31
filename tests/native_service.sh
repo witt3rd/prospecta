@@ -33,6 +33,7 @@ bash tests/native_source_settings.sh "$server"
     if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected Lean factory ABI' "$work/out"
     lake env lean --run ../tests/ServiceSettings.lean
+    unset PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY
     lake env lean --run ../tests/ServiceRoutes.lean --inventory | LC_ALL=C sort >"$work/registered"
     awk '$2=="GET" || $2=="POST" {print "/" $2 $3, $5}' ../docs/public-contract.md | LC_ALL=C sort >"$work/documented"
     diff -u "$work/registered" "$work/documented"
@@ -229,7 +230,7 @@ done
 [[ $help == *prospecta-serve* && $help == *DATABASE_URL* && $help != *private-marker* ]]
 [[ $help == *'PROSPECTA_DREAM_GRANTS'*'default deny'* && $help == "$(env -i "$server" -h)" ]]
 [[ $(grep -c PROSPECTA_DREAM_GRANTS <<<"$help") == 1 ]]
-for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_ZDR_ATTESTED PROSPECTA_DOCS_REINDEX_MODE; do
+for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_SOURCE_SCHEMA PROSPECTA_SOURCE_VIEWS PROSPECTA_INDEX_CONCURRENCY PROSPECTA_DOCS_REINDEX_MODE; do
     [[ $(grep -c "$key" <<<"$help") == 1 ]]
 done
 if grep -E 'PROSPECTA_DREAM_GRANTS|PROSPECTA_QUERYABLE_MEMORY|PROSPECTA_ARCHIVE_ACL|"dream_grants"' native/*.[ch]; then exit 1; fi

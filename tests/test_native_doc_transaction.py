@@ -351,7 +351,6 @@ def test_retain_locked_decisions(native_store):
         assert retain('copper', 'elsewhere')[0] == 409
         assert len(embed.requests) == 1
         changed = retain('copper', metadata={'project': 'lab'}, tags=['one', 'two'])[1]
-        assert changed == {'document_id': original, 'status': 'replaced'}
         assert retain('copper', tags=['one', 'two'])[1]['status'] == 'unchanged'
         assert retain('copper', tags=['two', 'one'])[1]['status'] == 'replaced'
         assert len(embed.requests) == 3

@@ -6,6 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking service policy:** `PROSPECTA_ZDR_ATTESTED` no longer grants attestation.
+  `/retain` and `/lookup` include retention receipts. Unsupported external destinations
+  block application operations. OpenRouter requests require ZDR routing; internal
+  loopback processing is unattested. Review [deployment prerequisites](docs/deployment.md#service-processing-boundary)
+  including account Safety Retention settings before any upgrade.
+
 - **Breaking correction:** compiled ordinary retain refuses protected or ambiguous
   matches with `409 state_conflict`, including identical retries. Content replacement
   and metadata refresh cannot discard recorded withdrawal, scope or provenance on

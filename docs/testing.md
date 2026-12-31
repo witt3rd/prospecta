@@ -94,6 +94,14 @@ rejects a changed compiler prototype and checks failed construction. The optiona
 rehearsal below also validates embedding authorization and label selection on both the
 service and CLI paths. It does not call a commercial endpoint.
 
+For the service retention contract the same HTTPS rehearsal runs an isolated CONNECT
+proxy that can only tunnel to the fixture. It checks the actual embedding, rerank and
+chat request bodies for mandatory routing preferences, including a failed dense lane,
+and checks full, skipped, empty, partial and invalid response receipts. An unsupported
+origin must produce no receiver calls and no note. The literal loopback control is an
+internal transport with no positive attestation. These observations do not verify any
+real account, private proxy or provider. See [the trust boundary](deployment.md#service-processing-boundary).
+
 `tests/ProviderSettings.lean` exercises the hosted and stepped model receipts under the service
 gate. The archive rehearsal checks that a keyed provider cannot use plain HTTP, even on loopback.
 For the seven-role model and credential test, run `PROSPECTA_TEST_PROVIDER_TLS=1 bash tests/native_archive_dream.sh`

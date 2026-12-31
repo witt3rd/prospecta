@@ -1,6 +1,6 @@
 module
 public import ProspectaSpec.Engine.Commands
-public import ProspectaSpec.Engine.ProviderSettings
+public import ProspectaSpec.Engine.Retention
 public import ProspectaSpec.Engine.ServiceOptions
 public import ProspectaSpec.Engine.Routes
 import ProspectaSpec.Engine.Http
@@ -27,8 +27,12 @@ public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) 
 public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
   start ⟨dim.toNat, embed⟩ op bank payload .process
 
-/-- Only the service binding accepts deployment attestation. Native clients
-    and stepped embedders keep their own per-call trust boundary. -/
+public def serviceProgram (op : String) (program : Program) : BaseIO Program := do
+  if op == "source.check" then return program
+  let label := ["notes.retain", "notes.lookup", "docs.get", "docs.put", "docs.list", "docs.history"].contains op
+  return Retention.admit (← Retention.policy) label program
+
+/-- Apply deployment routing to HTTP commands and background indexing alike. -/
 @[export prospecta_lean_engine_start_service]
 public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
   -- Registered callbacks pass a constant /METHOD/path key. Internal startup
@@ -36,12 +40,14 @@ public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) 
   if op.startsWith "/" then
     match Routes.resolve op bank payload with
     | .error message => pure (.done (failure message 400))
-    | .ok call => launch ⟨dim.toNat, embed⟩ .service (decodePublic call.route call.bank call.body)
+    | .ok call => do
+      let program ← launch ⟨dim.toNat, embed⟩ .service (decodePublic call.route call.bank call.body)
+      serviceProgram call.command program
   -- The migration runner is the database operator, not the HTTP actor.
   -- These bootstrap calls have no public route or service-only settings.
   else if op == "schema.discover" || op == "schema.migrate" then
     start ⟨dim.toNat, embed⟩ op bank payload .process
-  else start ⟨dim.toNat, embed⟩ op bank payload .service
+  else do serviceProgram op (← start ⟨dim.toNat, embed⟩ op bank payload .service)
 
 /-- After a successful HTTP translation the service runs exactly the public
     command on those bytes and bank with the same host capabilities. This
@@ -50,7 +56,7 @@ public theorem service_dispatch (key bank : String) (body : ByteArray) (dim : UI
     (call : Routes.Call) (wire : key.startsWith "/" = true)
     (bound : Routes.resolve key bank body = .ok call) :
     beginService key bank body dim embed =
-      start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service := by
+      (start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service >>= serviceProgram call.command) := by
   simp [beginService, wire, bound, start, Routes.Call.command, shared_decoder]
 
 /-- The service owns one immutable snapshot until its host loop returns.
@@ -156,7 +162,7 @@ public def advanceHosted (p : Program) (tag : String) (rows : Array Row) (succes
   | _ => return advance p tag rows success dim
 
 @[export prospecta_lean_engine_http_error]
-public def httpError (message : String) := printBytes (.obj [("error", .str message)])
+public def httpError (message : String) := printBytes (.obj [("error", .str message), ("retention", .str "unattested")])
 
 @[export prospecta_lean_engine_http_reply]
 public def httpReply (code : UInt32) (mime : String) (size : USize) (keep head : Bool) :=
