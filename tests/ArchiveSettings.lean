@@ -43,9 +43,11 @@ def traceFailure (p : Program) : Except String Json := do
 def epoch : Except String Unit := do
   unless ProspectaSpec.FFI.Digest.proposalId "merge" "trial" #["b","a"] == "ff699513b4fe7bb7" do
     throw "proposal identity changed"
-  let project := ProspectaSpec.FFI.EpochSkeletal.epochSkeletonizeJson
-  let bad ← Json.parse (project r#"{"agent_id":"unit","session_id":"test","turns":[{"role":"bogus","content":"x","turn_index":0}]}"#)
-  unless bad.compress.contains "invalid turn role" do throw "invalid role accepted"
+  let bad ← decode "epochs.put" "trial"
+    r#"{"agent_id":"unit","session_id":"test","epoch_seq":0,"turns":[{"role":"bogus","content":"x","turn_index":0}]}"#.toUTF8
+  let .done ⟨400, reason⟩ := execute ⟨3,false⟩ {ceiling := .ok Configuration.sharedOnly} bad
+    | throw "invalid turn reached storage"
+  unless reason.contains "invalid turn role" do throw "wrong refusal"
   let body := r#"{"agent_id":"agent-1","session_id":"sess-9","epoch_seq":1,"raw_wire_uri":"fixture://wire",
     "max_tool_chars":16,"visibility_scope":"confined","acl_principals":["agent-1"],"acl":{"principal":"agent-1"},
     "provenance_refs":[{"source_key":"src-a","content_hash":"h1"}],"turns":[
@@ -53,12 +55,7 @@ def epoch : Except String Unit := do
     {"role":"user","turn_index":1,"content":"check hypothesis"},
     {"role":"tool","turn_index":2,"content":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
      "wire_uri":"fixture://wire","byte_start":10,"byte_end":90,"sha256":"fixture"}]}"#
-  let projected ← Json.parse (project body)
-  let .arr #[user,tool] := projected.getObjValD "turns" | throw "wrong turn count"
   let ptr ← Json.parse r#"{"wire_uri":"fixture://wire","byte_start":10,"byte_end":90,"sha256":"fixture"}"#
-  unless user.getObjValD "content" == .str "check hypothesis" && tool.getObjValD "trimmed" == .bool true &&
-      tool.getObjValD "escape_pointer" == ptr && projected.getObjValD "escape_pointers" == .arr #[ptr] do
-    throw "invalid epoch projection"
   let put ← decode "epochs.put" "trial" body.toUTF8
   let grants := some r#"{"trial":{"principal":"agent-1"}}"#
   let cfg : Configuration.Inputs := {ceiling := (Configuration.archiveAcl "trial").decode grants}
@@ -90,7 +87,7 @@ def epoch : Except String Unit := do
   let digest := Json.str "be2c3ce4998a85d97e2239a7c4343803750785330037699356cf6813f5a3be66"
   let text := "[user#1] check hypothesis\n[tool_result#2] XXXXXXXX\n...[trimmed]...\nXXXXXXXX"
   let .arr pointers := saved.getObjValD "escape_pointers" | throw "missing pointers"
-  unless saved.getObjValD "skeletal_text" == .str text && saved.getObjValD "content_sha256" == digest && pointers.size == 1 do
+  unless saved.getObjValD "skeletal_text" == .str text && saved.getObjValD "content_sha256" == digest && pointers == #[ptr] do
     throw "wrong projection"
   for (who, gone, status) in [("agent-1", [], 200), ("agent-2", [], 404), ("agent-1", ["src-a"], 404)] do
     let request := Json.mkObj [("agent_id",.str "agent-1"),("session_id",.str "sess-9"),("epoch_seq",.num 1),

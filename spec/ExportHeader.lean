@@ -39,17 +39,14 @@ def declarations (root : System.FilePath) (mod : String) : IO (List (String × S
 -- each generated call against both the public header and compiler exports.
 def stringBindings (exports : List String) : IO String := do
   let unary := ["scorecut_pool_min_rel_json", "scorecut_rel_cut_json", "scorecut_split_batches_json",
-    "cited_build_citations", "cited_render_answer", "doc_put", "feedback_delta", "doc_get",
-    "doc_slice_lines", "validate_channel_config", "effective_channel_config", "dream_run",
+    "cited_build_citations", "cited_render_answer", "feedback_delta",
+    "validate_channel_config", "effective_channel_config", "dream_run",
     "dream_plan_note_proposals_json", "dream_apply_proposals_json", "dream_cluster_near_duplicates_json",
     "expand_clean_window", "expand_norm_term", "expand_guard_terms", "expand_normalize_decision",
     "expand_deduplicate_by_meaning", "expand_merge_records", "coerce_date", "filter_fields",
-    "doc_metadata", "parse_ignore_patterns", "should_ignore", "resolve_reindex_mode", "fusion_fuse_json",
+    "doc_metadata", "parse_ignore_patterns", "should_ignore", "fusion_fuse_json",
     "default_profile_config", "source_validate_config", "source_config_from_env", "source_ref_metadata",
-    "source_tally_coverage", "stages_validate_recall_config", "stages_deduplicate_near_copies",
-    "ext_can_read_json", "ext_strict_scope_meet_json", "ext_is_visible_json", "ext_closed_subgraph_json",
-    "ext_merge_nodes_json", "ext_can_promote_overlay_json", "ext_eligible_rollup_json",
-    "epoch_skeletonize_json", "ghost_probe_compile_json", "ghost_probe_escalate_json", "ghost_can_see_epoch_json"]
+    "source_tally_coverage", "stages_validate_recall_config", "stages_deduplicate_near_copies"]
   let binary := ["cited_supporting_snippet", "doc_compute_reverse_delta", "doc_apply_reverse_delta",
     "retain_reply", "dream_context", "dream_finish", "retain_projection", "body_and_offset",
     "validate_profile_config", "effective_profile_config", "source_document_record_id"]

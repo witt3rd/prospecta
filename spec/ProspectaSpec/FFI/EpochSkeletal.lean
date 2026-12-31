@@ -12,9 +12,6 @@ open LeanJson.Compat (Json)
 open ProspectaSpec.EpochSkeletal
 open ProspectaSpec.FFI.Codec
 
-def errJson (e : String) : String :=
-  (Json.mkObj [("status", Json.str "error"), ("error", Json.str e)]).compress
-
 def decodeNatField (j : Json) (k : String) (default : Nat) : Except String Nat := do
   match getOptField? j k with
   | none => .ok default
@@ -66,51 +63,6 @@ def encodeEscapePointer (p : EscapePointer) : Json :=
     ("byte_end", Json.num p.byteEnd),
     ("sha256", Json.str p.sha256)
   ]
-
-def encodeSkeletalTurn (t : SkeletalTurn) : Json :=
-  Json.mkObj [
-    ("turn_index", Json.num t.turnIndex),
-    ("role", Json.str t.role.toString),
-    ("content", Json.str t.content),
-    ("trimmed", Json.bool t.trimmed),
-    ("escape_pointer", match t.escapePointer with
-      | none => Json.null
-      | some p => encodeEscapePointer p)
-  ]
-
-def encodeSkeletalEpoch (ep : SkeletalEpoch) : Json :=
-  Json.mkObj [
-    ("status", Json.str "ok"),
-    ("epoch_id", Json.mkObj [
-      ("agent_id", Json.str ep.epochId.agentId),
-      ("session_id", Json.str ep.epochId.sessionId),
-      ("epoch_seq", Json.num ep.epochId.epochSeq)
-    ]),
-    ("raw_wire_uri", Json.str ep.rawWireUri),
-    ("turns", Json.arr (ep.turns.map encodeSkeletalTurn).toArray),
-    ("escape_pointers", Json.arr (ep.escapePointers.map encodeEscapePointer).toArray)
-  ]
-
-@[export prospecta_lean_epoch_skeletonize_json]
-def epochSkeletonizeJson (reqJson : String) : String :=
-  match Json.parse reqJson with
-  | .error e => errJson s!"json parse error: {e}"
-  | .ok j =>
-    let res : Except String Json := do
-      let maxToolChars ← decodeNatField j "max_tool_chars" 2000
-      let agentId ← (← getRequiredField j "agent_id").getStr?
-      let sessionId ← (← getRequiredField j "session_id").getStr?
-      let epochSeq ← decodeNatField j "epoch_seq" 0
-      let rawWireUri ← decodeStrField j "raw_wire_uri" ""
-      let turnsArr ← (← getRequiredField j "turns").getArr?
-      let turns ← turnsArr.toList.mapM decodeRawTurn
-      let ep := skeletonizeEpoch maxToolChars
-        { agentId := agentId, sessionId := sessionId, epochSeq := epochSeq }
-        rawWireUri turns
-      .ok (encodeSkeletalEpoch ep)
-    match res with
-    | .ok out => out.compress
-    | .error e => errJson e
 
 end ProspectaSpec.FFI.EpochSkeletal
 

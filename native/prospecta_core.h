@@ -136,33 +136,14 @@ char *prospecta_doc_compute_reverse_delta(const char *new_text, const char *old_
  */
 char *prospecta_doc_apply_reverse_delta(const char *current_text, const char *delta_json);
 
-/**
- * DocsStore: JSON-in/JSON-out `docPut` CAS transition.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_doc_put(const char *req_json);
-
 char *prospecta_retain_reply(const char *id, const char *status);
 
-/**
- * DocsStore: JSON-in/JSON-out `docGet` read.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_doc_get(const char *req_json);
 enum { LOOKUP_SKIP, LOOKUP_WINDOW, LOOKUP_TEXT };
 uint8_t prospecta_lean_lookup_mode(uint8_t no_stem, uint8_t no_simple, uint8_t window);
 uint32_t prospecta_lean_lookup_pool(uint32_t limit);
 /* Thirteen nullable text columns per row, owned by the caller. */
 char *prospecta_lookup_reply(const char *const *cells, size_t count, const char *const fields[4],
                             uint32_t limit, uint8_t explain);
-
-/**
- * DocsStore: JSON-in/JSON-out 1-indexed line-range slicing (`sliceDocLines`).
- * Input: `{"text": "...", "offset"?: nat, "limit"?: nat}`.
- * Output: `{"ok":true,"content":"...","total_lines":N,"line_offset":M,"lines_returned":K,"truncated":bool}`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_doc_slice_lines(const char *req_json);
 
 /**
  * ChunkerRegistry: chunk `text` into paragraphs of at most `max_chars` with `overlap`.
@@ -303,12 +284,6 @@ char *prospecta_parse_ignore_patterns(const char *content);
  */
 char *prospecta_should_ignore(const char *req_json);
 
-/**
- * FiltersIgnore: JSON-in/JSON-out `resolveReindexMode`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_resolve_reindex_mode(const char *req_json);
-
 /* =========================================================================
  * Fusion (ProspectaSpec.FFI.Fusion)
  * ========================================================================= */
@@ -423,38 +398,6 @@ char *prospecta_stages_validate_recall_config(const char *req_json);
  * Caller must free non-NULL return value with `prospecta_core_free()`.
  */
 char *prospecta_stages_deduplicate_near_copies(const char *req_json);
-
-/* =========================================================================
- * EpochSkeletal (ProspectaSpec.FFI.EpochSkeletal)
- * ========================================================================= */
-
-/**
- * EpochSkeletal: JSON-in/JSON-out `skeletonizeEpoch` (0 LLM calls).
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_epoch_skeletonize_json(const char *req_json);
-
-/* =========================================================================
- * GhostProbe (ProspectaSpec.FFI.GhostProbe)
- * ========================================================================= */
-
-/**
- * GhostProbe: JSON-in/JSON-out `compileProbe`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_ghost_probe_compile_json(const char *req_json);
-
-/**
- * GhostProbe: JSON-in/JSON-out `evaluateEscalation`.
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_ghost_probe_escalate_json(const char *req_json);
-
-/**
- * GhostProbe: JSON-in/JSON-out `canGhostSeeEpoch` (ACL .ghostProbe + Provenance.isVisible).
- * Caller must free non-NULL return value with `prospecta_core_free()`.
- */
-char *prospecta_ghost_can_see_epoch_json(const char *req_json);
 
 #ifdef __cplusplus
 }

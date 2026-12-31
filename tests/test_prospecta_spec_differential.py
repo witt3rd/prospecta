@@ -102,8 +102,6 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
         fn.argtypes = c_str_out_2
         fn.restype = ctypes.c_void_p
     for sym in (
-        "prospecta_doc_put",
-        "prospecta_doc_get",
         "prospecta_validate_channel_config",
         "prospecta_effective_channel_config",
     ):
@@ -156,7 +154,6 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
         "prospecta_doc_metadata",
         "prospecta_parse_ignore_patterns",
         "prospecta_should_ignore",
-        "prospecta_resolve_reindex_mode",
     ):
         fn = getattr(lib, sym)
         fn.argtypes = c_str_out_1
@@ -294,7 +291,6 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
         all_exports: list[str] = []
         for lf in lean_files:
             found = re.findall(r"@\[export\s+([^\]]+)\]", lf.read_text(encoding="utf-8"))
-            self.assertGreater(len(found), 0, f"No @[export] symbols found in {lf}")
             all_exports.extend(found)
         missing = [sym for sym in all_exports if not hasattr(self.lib, sym)]
         self.assertEqual(missing, [], f"Missing Lean @[export] symbols in libprospecta_core.so: {missing}")

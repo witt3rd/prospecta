@@ -11,6 +11,12 @@ mods=()
 for f in spec/ProspectaSpec/FFI/*.lean; do
     name=${f##*/}
     mods+=("ProspectaSpec.FFI.${name%.lean}")
+    # Codec-only modules must stay internal; every other module has a C boundary.
+    case $name in
+        Codec.lean|Extensions.lean|EpochSkeletal.lean|GhostProbe.lean)
+            if grep -q '^@\[export ' "$f"; then echo "unexpected export: $name" >&2; exit 1; fi ;;
+        *) grep -q '^@\[export ' "$f" || { echo "missing export: $name" >&2; exit 1; } ;;
+    esac
 done
 lean --run spec/ExportHeader.lean spec "${mods[@]}" >"$work/header"
 awk '{split($3, parts, "\\("); print parts[1]}' "$work/header" | sort >"$work/declared"

@@ -37,7 +37,10 @@ compatibility artifacts.
 Tier 1 also checks the optional shared library. After `bash scripts/build_core.sh`,
 `bash tests/native_abi.sh` compares the generated FFI header
 with dynamic symbol names in the shared core and follows initializer calls in compiler output
-from the shim's root. A disconnected root, a missing prototype and a duplicate prototype must
+from the shim's root. `Codec`, `EpochSkeletal`, `Extensions` and `GhostProbe` supply
+internal codecs rather than standalone C exports. `tests/ArchiveSettings.lean` checks
+malformed turns and exact escape pointers through the actual `epochs.put` command.
+A disconnected root, a missing prototype and a duplicate prototype must
 all fail. These checks run under `tests/native_service.sh`. They check the pinned compiler's
 output format, not arbitrary C syntax or semantic compatibility of ownership conventions.
 

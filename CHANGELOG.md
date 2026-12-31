@@ -6,6 +6,16 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking legacy ABI change:** removed `prospecta.extensions` and 15 pairs of
+  `prospecta_` / `prospecta_lean_` compatibility exports: `doc_put`, `doc_get`,
+  `doc_slice_lines`, `resolve_reindex_mode`, `epoch_skeletonize_json`,
+  `ghost_probe_compile_json`, `ghost_probe_escalate_json`, `ghost_can_see_epoch_json`,
+  and the seven `ext_*_json` helpers. Also removed `prospecta_lean_index_action`.
+  The ABI integer remains 1; check external symbol dependencies before upgrading.
+  Use the [public operations](docs/public-contract.md) for stored documents, epochs
+  and probes. Pure graph and overlay rules are not public service operations.
+  No HTTP or CLI operation, stored data, migration or policy proof was removed.
+
 - **Removed legacy Python helpers** `prospecta.docs_store` and `prospecta.docs_reindex`.
   Use `POST /docs/get` for historical line ranges and `/docs/index-status` for coverage.
   The service, CLI, shared library and stored revision format are unchanged.

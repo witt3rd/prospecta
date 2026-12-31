@@ -90,14 +90,6 @@ class _LeanDocsChunkerABI:
         self._doc_apply_reverse_delta.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         self._doc_apply_reverse_delta.restype = ctypes.c_void_p
 
-        self._doc_put = lib.prospecta_lean_doc_put
-        self._doc_put.argtypes = [ctypes.c_void_p]
-        self._doc_put.restype = ctypes.c_void_p
-
-        self._doc_get = lib.prospecta_lean_doc_get
-        self._doc_get.argtypes = [ctypes.c_void_p]
-        self._doc_get.restype = ctypes.c_void_p
-
         self._chunk_paragraphs = lib.prospecta_lean_chunk_paragraphs
         self._chunk_paragraphs.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32]
         self._chunk_paragraphs.restype = ctypes.c_void_p
@@ -133,14 +125,6 @@ class _LeanDocsChunkerABI:
             self._to_lean_str(current_text),
             self._to_lean_str(delta_json),
         )
-        return json.loads(self._from_lean_str(out))
-
-    def doc_put(self, req: dict) -> dict:
-        out = self._doc_put(self._to_lean_str(json.dumps(req)))
-        return json.loads(self._from_lean_str(out))
-
-    def doc_get(self, req: dict) -> dict:
-        out = self._doc_get(self._to_lean_str(json.dumps(req)))
         return json.loads(self._from_lean_str(out))
 
     def chunk_paragraphs(self, text: str, max_chars: int = 1000, overlap: int = 100) -> dict:
@@ -189,12 +173,6 @@ class _SubprocessDocsChunkerABI:
 
     def apply_reverse_delta(self, current_text: str, delta_json: str) -> dict:
         return self._call("apply_reverse_delta", current_text, delta_json)
-
-    def doc_put(self, req: dict) -> dict:
-        return self._call("doc_put", req)
-
-    def doc_get(self, req: dict) -> dict:
-        return self._call("doc_get", req)
 
     def chunk_paragraphs(self, text: str, max_chars: int = 1000, overlap: int = 100) -> dict:
         return self._call("chunk_paragraphs", text, max_chars, overlap)
@@ -261,67 +239,6 @@ class TestFFIDocsChunker(unittest.TestCase):
         bad = self.abi.apply_reverse_delta("hello", '{"v":99,"ops":[]}')
         self.assertFalse(bad["ok"])
         self.assertIn("Unsupported reverse_delta format", bad["error"])
-
-    def test_doc_put_and_doc_get_cas_state_machine(self) -> None:
-        # Absent doc with expected_rev=1 -> revision_conflict
-        conflict0 = self.abi.doc_put({
-            "content": "v1",
-            "payload": {"content_hash": "h1"},
-            "expected_rev": 1,
-        })
-        self.assertFalse(conflict0["ok"])
-        self.assertEqual(conflict0["error"], {"kind": "revision_conflict", "expected_rev": 1, "actual_rev": 0})
-
-        # Create rev 1
-        r1 = self.abi.doc_put({
-            "content": "alpha\nbeta\n",
-            "payload": {"content_hash": "h1", "metadata_key": "m1", "tags_key": ["t1"]},
-            "expected_rev": 0,
-        })
-        self.assertTrue(r1["ok"])
-        self.assertEqual(r1["rev"], 1)
-        self.assertEqual(r1["put_status"], "created")
-        s1 = r1["state"]
-        self.assertEqual(s1["head_rev"], 1)
-
-        # Idempotent unchanged put
-        r1_same = self.abi.doc_put({
-            "state": s1,
-            "content": "alpha\nbeta\n",
-            "payload": {"content_hash": "h1", "metadata_key": "m1", "tags_key": ["t1"]},
-            "expected_rev": 1,
-        })
-        self.assertTrue(r1_same["ok"])
-        self.assertEqual(r1_same["rev"], 1)
-        self.assertEqual(r1_same["put_status"], "unchanged")
-
-        # Update to rev 2
-        r2 = self.abi.doc_put({
-            "state": s1,
-            "content": "alpha\ngamma\ndelta\n",
-            "payload": {"content_hash": "h2", "metadata_key": "m1", "tags_key": ["t1"]},
-            "expected_rev": 1,
-        })
-        self.assertTrue(r2["ok"])
-        self.assertEqual(r2["rev"], 2)
-        self.assertEqual(r2["put_status"], "updated")
-        s2 = r2["state"]
-
-        # Stale expected_rev=1 against head_rev=2 -> revision_conflict
-        stale = self.abi.doc_put({
-            "state": s2,
-            "content": "v3",
-            "payload": {"content_hash": "h3"},
-            "expected_rev": 1,
-        })
-        self.assertFalse(stale["ok"])
-        self.assertEqual(stale["error"], {"kind": "revision_conflict", "expected_rev": 1, "actual_rev": 2})
-
-        # docGet rev 1 (reconstructed via reverse delta) and rev 2 (HEAD)
-        g1 = self.abi.doc_get({"state": s2, "rev": 1})
-        self.assertEqual(g1, {"ok": True, "rev": 1, "content": "alpha\nbeta\n"})
-        g_head = self.abi.doc_get({"state": s2})
-        self.assertEqual(g_head, {"ok": True, "rev": 2, "content": "alpha\ngamma\ndelta\n"})
 
     def test_chunk_paragraphs_parity_with_python(self) -> None:
         cases = [

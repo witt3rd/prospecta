@@ -178,40 +178,6 @@ public def leanShouldIgnore (reqJson : String) : String :=
     | .ok j => j.compress
     | .error err => errJson err
 
-/-- Resolve and validate a docs re-index mode (`sync` | `async` | `none`).
-    Request: `{"mode": str|null, "env_mode": str|null}`
-    Response: `{"ok": true, "mode": "sync"|"async"|"none"}` or `{"ok": false, "error": "..."}`. -/
-@[export prospecta_lean_resolve_reindex_mode]
-public def leanResolveReindexMode (reqJson : String) : String :=
-  match Json.parse reqJson with
-  | .error err => errJson s!"json parse error: {err}"
-  | .ok req =>
-    let res : Except String Json := do
-      let mode? ← decodeOptStr req "mode"
-      let envMode? ← decodeOptStr req "env_mode"
-      match resolveReindexMode mode? envMode? with
-      | .ok m =>
-        .ok (Json.mkObj [
-          ("ok", Json.bool true),
-          ("mode", Json.str m.toString)
-        ])
-      | .error err =>
-        .ok (Json.mkObj [
-          ("ok", Json.bool false),
-          ("error", Json.str err)
-        ])
-    match res with
-    | .ok j => j.compress
-    | .error err => errJson err
-
-@[export prospecta_lean_index_action]
-public def leanIndexAction (mode : String) (changed : Bool) : UInt8 :=
-  match indexAction (resolveReindexMode none (some mode)) changed with
-  | .reject => 0
-  | .keep => 1
-  | .clear => 2
-  | .replace => 3
-
 /-- One projection for document metadata, typed filters and the body used for chunking. -/
 @[export prospecta_lean_retain_projection]
 public def retainProjection (content metadata : String) : String :=
