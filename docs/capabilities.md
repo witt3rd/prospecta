@@ -30,7 +30,7 @@ Remaining C debt: `engine.c` forwards raw mode beside the caller's attestation i
 
 [ProviderSettings](../spec/ProspectaSpec/Engine/ProviderSettings.lean) names seven closed roles and generates their help. For service and native process clients the transport reports endpoint presence. `FFI.Engine.advanceHosted` uses the original typed role, not the receipt tag, to read the process model. No endpoint means unavailable; an endpoint with no model yields an empty label for existing role-specific defaults or refusal. Request and bank choices retain precedence. The stepped entry still accepts its own host's model receipt. No endpoint URL or credential values enter this effect ABI.
 
-The transport still maps roles to URL and credential variables in `engine.c`; the help declarations alone do not retire this duplication. Preserve role isolation when replacing it at the shared transport boundary. Embedding uses a different base URL and key selection path, not these seven roles.
+`FFI.Engine.providerNames` selects `Provider.urlName` and `Provider.keyName` from the original typed model or POST continuation, not the JSON role string. This is the same URL setting used by `Retention.policy`. [EngineBinding](../spec/EngineBinding.lean) checks the compiler prototype and generates the borrowed-program and owned-array bridge in the build directory. Only the host reads the two named variables. This relies on an immutable environment, Lean reference ownership and the generated field layout. Build through `scripts/build_engine.sh`, not the bare `engine.c` template. Embedding uses a separate constructor.
 
 ### A05: embedding selection and constructor binding
 
@@ -74,7 +74,7 @@ At `dfbbe5f`, no active in-tree callers were found for the five `prospecta_{look
 
 ### Current native setting reads
 
-Literal keys only, no values. `tests/native_ownership.sh` compares this list to reads via `getenv`, `env_or_default` and `parse_u32_env` in tracked native sources. It does not infer indirect keys, shell defaults, provider libraries' own environment or the separate Python and Rust clients.
+Names only, no values. `tests/native_ownership.sh` compares this list to literal reads in tracked C and the setting names returned by the Lean provider binding. It does not infer other indirect keys, shell defaults, provider libraries' own environment or separate clients.
 
 | Entry point | Keys still read in C | Compatibility obligation |
 |---|---|---|

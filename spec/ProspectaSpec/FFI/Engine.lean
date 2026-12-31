@@ -126,6 +126,27 @@ public def child (p : Program) (i : USize) : Program :=
   | .parallel jobs _ _ _ => jobs[i.toNat]?.getD (.done (failure "missing job"))
   | _ => .done (failure "not a parallel job")
 
+/-- Host binding projection. Only deployment setting names cross this ABI;
+    the stepped instruction still carries just the public role name. -/
+@[expose] public def providerFields : List (String × (Provider → String)) :=
+  [("url", Provider.urlName), ("key", Provider.keyName)]
+
+@[export prospecta_lean_engine_provider_names]
+public def providerNames (p : Program) : Array String :=
+  match p with
+  | .model role _ | .post role _ _ _ => (providerFields.map (·.2 role)).toArray
+  | _ => #[]
+
+/-- `native/engine.c:provider_step` at 567081c: “No URLs or keys in the
+    command ABI.” Discovery and POST must select the same role-specific
+    settings regardless of payload. Assumes the host reads those names from
+    the same immutable environment used by Retention.policy. -/
+public theorem provider_binding (r : Provider) (body : String) (ms : Nat)
+    (model : Cell → Program) (post : Response → Program) :
+    providerNames (.model r model) = #[r.urlName, r.keyName] ∧
+    providerNames (.post r body ms post) = #[r.urlName, r.keyName] := by
+  exact ⟨rfl, rfl⟩
+
 @[export prospecta_lean_engine_inspect]
 public def inspectCommand (p : Program) : View :=
   (project 4 (instruction p)).getD (.node .null "" #[])

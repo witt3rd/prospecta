@@ -38,6 +38,11 @@ bash tests/native_source_settings.sh "$server"
     printf '%s\n' 'LEAN_EXPORT lean_object* prospecta_lean_embed_config(uint32_t);' >"$work/wrong-abi"
     if lake env lean --run FactoryBinding.lean "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
     grep -q 'unexpected Lean factory ABI' "$work/out"
+    PROSPECTA_QUERY_WRITER_API_KEY=fixture PROSPECTA_SYNTH_URL=fixture \
+        lake env lean --run EngineBinding.lean ../native/engine.c .lake/build/ir/ProspectaSpec/FFI/Engine.c >"$work/engine"
+    cmp "$work/engine" "$work/.engine_obj/engine.c"
+    if lake env lean --run EngineBinding.lean ../native/engine.c "$work/wrong-abi" >"$work/out" 2>&1; then exit 1; fi
+    grep -q 'unexpected provider binding ABI' "$work/out"
     lake env lean --run ../tests/ServiceSettings.lean
     unset PROSPECTA_EMBED_BASE_URL PROSPECTA_EMBED_MODEL OPENROUTER_API_KEY OPENAI_API_KEY
     lake env lean --run ../tests/ServiceRoutes.lean --inventory | LC_ALL=C sort >"$work/registered"

@@ -29,7 +29,10 @@ done
 awk -F ' *[|] *' '/^\| Entry point /{active=1;next} /^$/{active=0}
     active && /^\| / {n=split($3,a," "); for(i=1;i<=n;i++) print a[i]}' docs/capabilities.md | sort >"$work/keys"
 git grep -hoE '(getenv|env_or_default|parse_u32_env)\("[A-Z0-9_]+"' -- 'native/*.c' 'native/*.h' |
-    cut -d '"' -f2 | sort -u >"$work/reads"
+    cut -d '"' -f2 | sort -u >"$work/literals"
+(cd spec && PATH="$(bash ../scripts/lean_bin.sh):$PATH" lake env lean --run ../tests/ProviderSettings.lean --inventory) >"$work/providers"
+# Keep duplicates across sources: a restored handwritten role must fail the diff.
+sort "$work/literals" "$work/providers" >"$work/reads"
 diff -u "$work/keys" "$work/reads"
 
 # Symbol presence alone can reflect unused objects. Require a compiled reference too.

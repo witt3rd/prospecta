@@ -10,8 +10,12 @@ def expect (p : Program) (label : String) : IO Unit := do
   let .done r := p | throw (IO.userError "unexpected effect")
   unless r.body == label do throw (IO.userError "provider selection mismatch")
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
   let roles : List Provider := [.rerank, .synth, .judge, .writer, .decision, .probe, .witness]
+  if args == ["--inventory"] then
+    for role in roles do
+      for name in providerNames (receipt role) do IO.println name
+    return
   for role in roles do
     let p := receipt role
     expect (← advanceHosted p "untrusted" #[] false 0) "disabled"
