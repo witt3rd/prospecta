@@ -5,7 +5,6 @@ import ctypes
 import datetime as dt
 import importlib.util
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BUILD_SCRIPT = _REPO_ROOT / "scripts" / "build_core.sh"
@@ -48,32 +46,6 @@ def _load_local_module(name: str, rel_path: str):
 _core_ffi = _load_core_ffi_module()
 _filters = _load_local_module("prospecta_filters_mod", "prospecta/_filters.py")
 _ignore = _load_local_module("prospecta_ignore_mod", "prospecta/_ignore.py")
-
-
-def _load_resolve_reindex_mode():
-    try:
-        from prospecta.docs_reindex import resolve_reindex_mode
-        return resolve_reindex_mode
-    except ModuleNotFoundError:
-        # Lightweight fallback when optional runtime deps (e.g., psycopg) are absent
-        # in an isolated environment; mirrors prospecta/docs_reindex.py:resolve_reindex_mode.
-        valid = ("sync", "async", "none")
-
-        def _fallback(mode: str | None = None) -> str:
-            raw = os.environ.get("PROSPECTA_DOCS_REINDEX_MODE") if mode is None else mode
-            if raw is None or (isinstance(raw, str) and not raw.strip()):
-                return "sync"
-            if not isinstance(raw, str):
-                raise ValueError(f"Invalid reindex mode {raw!r}; expected one of {valid}")
-            norm = raw.strip().lower()
-            if norm not in valid:
-                raise ValueError(f"Invalid reindex mode {mode!r}; expected one of {valid}")
-            return norm
-
-        return _fallback
-
-
-_resolve_reindex_mode = _load_resolve_reindex_mode()
 
 
 def _py_doc_metadata(metadata: dict[str, Any], frontmatter: dict[str, Any]) -> dict[str, Any]:
@@ -167,10 +139,6 @@ class _LeanFiltersIgnoreABI:
         self._should_ignore.argtypes = [ctypes.c_void_p]
         self._should_ignore.restype = ctypes.c_void_p
 
-        self._resolve_reindex_mode = lib.prospecta_lean_resolve_reindex_mode
-        self._resolve_reindex_mode.argtypes = [ctypes.c_void_p]
-        self._resolve_reindex_mode.restype = ctypes.c_void_p
-
     def _to_lean_str(self, s: str) -> int:
         raw = s.encode("utf-8")
         return int(self._mk_string(raw, len(raw)))
@@ -209,11 +177,6 @@ class _LeanFiltersIgnoreABI:
     def should_ignore(self, path_parts: list[str], root_parts: list[str], patterns: list[str]) -> dict:
         payload = {"path_parts": path_parts, "root_parts": root_parts, "patterns": patterns}
         out = self._should_ignore(self._to_lean_str(json.dumps(payload)))
-        return json.loads(self._from_lean_str(out))
-
-    def resolve_reindex_mode(self, mode: str | None, env_mode: str | None) -> dict:
-        payload = {"mode": mode, "env_mode": env_mode}
-        out = self._resolve_reindex_mode(self._to_lean_str(json.dumps(payload)))
         return json.loads(self._from_lean_str(out))
 
 
@@ -262,9 +225,6 @@ class _SubprocessFiltersIgnoreABI:
 
     def should_ignore(self, path_parts: list[str], root_parts: list[str], patterns: list[str]) -> dict:
         return self._call("should_ignore", path_parts, root_parts, patterns)
-
-    def resolve_reindex_mode(self, mode: str | None, env_mode: str | None) -> dict:
-        return self._call("resolve_reindex_mode", mode, env_mode)
 
 
 @unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
@@ -395,37 +355,6 @@ class TestFFIFiltersIgnoreParity(unittest.TestCase):
                 resp = self.abi.should_ignore(list(p.parts), root_parts, lean_pats["patterns"])
                 self.assertTrue(resp["ok"], msg=(rel, resp))
                 self.assertEqual(resp["ignored"], py_ignored, msg=rel)
-
-    def test_resolve_reindex_mode_parity(self) -> None:
-        cases: list[tuple[str | None, str | None]] = [
-            (None, None),
-            (None, "sync"),
-            (None, "  ASYNC "),
-            (None, "none"),
-            (None, "   "),
-            ("sync", "none"),
-            ("  ASYNC ", "none"),
-            ("NoNe", "sync"),
-            ("   ", "async"),
-            ("invalid", None),
-            (None, "bogus"),
-        ]
-        for mode, env_mode in cases:
-            env_patch = {} if env_mode is None else {"PROSPECTA_DOCS_REINDEX_MODE": env_mode}
-            with mock.patch.dict(os.environ, env_patch, clear=True):
-                py_ok = True
-                py_mode: str | None = None
-                try:
-                    py_mode = _resolve_reindex_mode(mode)
-                except ValueError:
-                    py_ok = False
-
-            resp = self.abi.resolve_reindex_mode(mode, env_mode)
-            self.assertEqual(resp["ok"], py_ok, msg=(mode, env_mode, resp))
-            if py_ok:
-                self.assertEqual(resp["mode"], py_mode, msg=(mode, env_mode))
-            else:
-                self.assertIn("Invalid reindex mode", resp["error"])
 
 
 if __name__ == "__main__":

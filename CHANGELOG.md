@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Removed legacy Python helpers** `prospecta.docs_store` and `prospecta.docs_reindex`.
+  Use `POST /docs/get` for historical line ranges and `/docs/index-status` for coverage.
+  The service, CLI, shared library and stored revision format are unchanged.
+
 - `--version`, `--check-core` and `prospecta_core_version()` now report the declared
   release and build toolchain rather than a fixed `1.0.0-lean4.35`. ABI revision remains 1.
 

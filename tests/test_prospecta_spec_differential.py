@@ -19,7 +19,6 @@ from prospecta import (  # noqa: E402
     _scorecut,
     bank_defaults,
     cited,
-    docs_reindex,
     source,
     stages,
 )
@@ -32,10 +31,6 @@ from prospecta._types import GateDecision, RecalledMemory, SearchSpec  # noqa: E
 from prospecta.channels import registry as channel_registry  # noqa: E402
 from prospecta.channels.base import Candidate  # noqa: E402
 from prospecta.channels.fusion import FusedDoc, fuse  # noqa: E402
-from prospecta.docs_store import (  # noqa: E402
-    compute_reverse_delta,
-    sha256_text,
-)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC_DIR = REPO_ROOT / "spec"
@@ -428,34 +423,10 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
     def test_docs_chunker_c23_parity(self) -> None:
         old_text = "line 1\nline 2\nline 3\n"
         new_text = "line 1\nline TWO\nline 3\n"
-        py_delta = compute_reverse_delta(new_text, old_text)
         c_delta_raw = _call_c23_str(self.lib, self.lib.prospecta_doc_compute_reverse_delta, new_text, old_text)
-        self.assertEqual(json.loads(c_delta_raw), json.loads(py_delta))
         applied_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_doc_apply_reverse_delta, new_text, c_delta_raw))
         self.assertTrue(applied_resp["ok"])
         self.assertEqual(applied_resp["text"], old_text)
-
-        put_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_doc_put,
-            {
-                "state": None,
-                "content": new_text,
-                "payload": {"content_hash": sha256_text(new_text), "metadata_key": "{}", "tags_key": []},
-                "expected_rev": 0,
-                "valid_source": True,
-            },
-        )
-        self.assertTrue(put_resp["ok"])
-        self.assertEqual(put_resp["rev"], 1)
-
-        get_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_doc_get,
-            {"state": put_resp["state"], "rev": 1},
-        )
-        self.assertTrue(get_resp["ok"])
-        self.assertEqual(get_resp["content"], new_text)
 
         text = "Para one.\n\nPara two.\n\nPara three."
         py_chunks = _chunker.chunk_paragraphs(text, max_chars=20, overlap=5)
@@ -704,13 +675,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
             {"path_parts": ["root", "scratch.tmp"], "root_parts": ["root"], "patterns": pats_resp["patterns"]},
         )
         self.assertTrue(si_resp["ignored"])
-
-        rm_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_resolve_reindex_mode,
-            {"mode": "SYNC", "env_mode": "none"},
-        )
-        self.assertEqual(rm_resp["mode"], docs_reindex.resolve_reindex_mode("SYNC"))
 
     def test_fusion_c23_parity(self) -> None:
         self.assertEqual(int(self.lib.prospecta_fusion_default_rrf_k()), 60)

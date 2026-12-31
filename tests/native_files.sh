@@ -31,6 +31,12 @@ env -i PATH="$PATH" DATABASE_URL="$url" PROSPECTA_SCHEMA=new_scope "$cli" migrat
     jq -e '.applied==[] and .skipped==[range(1;30)] and .schema_version==29'
 for scope in public new_scope; do
   [[ $(sql "SELECT count(*) FROM $scope.prospecta_schema_version") == 29 ]]
+  # PostgreSQL must resolve both partial uniqueness rules from 0023. An
+  # unscoped digest constraint would prevent independently authored copies.
+  sql "EXPLAIN INSERT INTO $scope.documents DEFAULT VALUES
+         ON CONFLICT (bank_id,content_hash) WHERE versioned=false DO NOTHING;
+       EXPLAIN INSERT INTO $scope.documents DEFAULT VALUES
+         ON CONFLICT (bank_id,source) WHERE versioned=true DO NOTHING" >/dev/null
   # Resolve migration 0024 objects in each schema, not via search_path fallback.
   sql "SELECT r.source_key, e.standing, e.provenance_refs, l.visibility_scope,
               h.overlay_of_bank_id, h.overlay_of_path, h.promotion_attestation, w.watermark_seq

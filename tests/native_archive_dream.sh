@@ -621,7 +621,7 @@ start "$current" PROSPECTA_DOCS_REINDEX_MODE=none
 (
     post banks '{"bank_id":"versions","embedding_dim":3}' >/dev/null
     mkdir "$work/collision"
-    text=$'Café 🌙\r\nsecond line\n'
+    text=$'Café 🌙\r\nsecond line\nlast without newline'
     printf %s "$text" >"$work/collision/guide.md"
     digest=$(sha256sum "$work/collision/guide.md" | cut -d' ' -f1)
     req=$(jq -cn --arg t "$text" '{bank:"versions",source:"files/guide.md",content:$t,expected_rev:0,author:"fixture",message:"initial"}')
@@ -641,6 +641,17 @@ start "$current" PROSPECTA_DOCS_REINDEX_MODE=none
     post retain "$(jq -c '{bank,source:"note",content}' <<<"$req")" | jq -e '.status=="created"' >/dev/null
     post docs/get "$req" | jq -e --arg id "$head_id" '.doc.document_id==$id and .doc.rev==2 and .doc.content=="" and .doc.size_bytes==0' >/dev/null
     post docs/get "$(jq -c '.rev=1' <<<"$req")" | jq -e --arg t "$text" --arg h "$digest" '.doc.content==$t and .doc.content_hash==$h' >/dev/null
+    # Cross the historical reconstruction and line-slice boundary together.
+    for offset in 1 3; do
+        post docs/get "$(jq -c --argjson offset "$offset" '.rev=1|.offset=$offset|.limit=2' <<<"$req")" >"$work/slice-$offset"
+    done
+    jq -se --arg t "$text" --arg h "$digest" 'map(.doc) |
+        all(.[]; .rev==1 and .head_rev==2 and .content_hash==$h and .total_lines==3) and
+        map([.line_offset,.lines_returned,.truncated])==[[1,2,true],[3,1,false]] and
+        (map(.content)|join(""))==$t' "$work/slice-1" "$work/slice-3" >/dev/null
+    for bad in '{"offset":true}' '{"limit":-1}'; do
+        post docs/get "$(jq -c --argjson bad "$bad" '.+$bad' <<<"$req")" 400 | jq -e 'has("doc")|not' >/dev/null
+    done
     post docs/get '{"bank":"versions","source":"archive"}' | jq -e --arg t "$text" '.doc.content==$t' >/dev/null
     post docs/history "$req" | jq -e '[.history[].rev]==[2,1] and .history[1].author=="fixture" and .history[1].message=="initial"' >/dev/null
     sql "UPDATE document_revisions SET content_sha256=repeat('0',64) WHERE document_id='$head_id' AND rev=1" >/dev/null
