@@ -8,10 +8,6 @@ C-ABI symbols:
   - `prospecta_lean_validate_profile_config`
   - `prospecta_lean_effective_profile_config`
   - `prospecta_lean_retire_block_code`
-
-Verifies 100% parity against `prospecta.bank_defaults` (`validate_bank_profile`,
-`default_profile_config`, `validate_profile_config`, `effective_profile_config`)
-and `prospecta.dream` retire-block semantics.
 """
 from __future__ import annotations
 

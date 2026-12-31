@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking (legacy fixtures):** removed the Python `prospecta.dream` planning helpers
+  and their private-use `prospecta_lean_dream_python` export. Use `POST /dream` with
+  `dry_run:true` for a read-only preview. The service and CLI contracts are unchanged.
+
 - **Breaking C ABI change:** removed 18 legacy `libprospecta_core.so` wrappers.
   With the common `prospecta_` prefix omitted: `doc_write_plan`, `doc_write_reply`,
   `doc_read_reply`, `doc_page_reply`, `retain_plan`, `retain_locks`, `lookup_sql`,

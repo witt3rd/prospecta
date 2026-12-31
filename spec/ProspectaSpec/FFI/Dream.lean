@@ -441,41 +441,37 @@ private def render (r : Request) (profile : String) (dates : Std.HashMap String 
     ("blocked_reason", optStrJson (p.blockedReason?.map DreamBlockReason.toString)),
     ("evidence", evidence r i dates), ("provenance", provenance i profile)]
 
-public def annotationSql (python : Bool) : String :=
-  let slot := fun (n : Nat) => if python then "%s" else "$" ++ toString n
+public def annotationSql : String :=
   "UPDATE documents SET document_metadata = COALESCE(document_metadata, '{}'::jsonb) || " ++
-    slot 1 ++ "::jsonb, updated_at = now() WHERE bank_id = " ++ slot 2 ++ " AND id = " ++
-    slot 3 ++ "::uuid AND NOT versioned"
+    "$1::jsonb, updated_at = now() WHERE bank_id = $2 AND id = $3::uuid AND NOT versioned"
 
 public def mergeMetadata (ds : List NoteView) : Json :=
   Json.mkObj [("merged_from_ids", strings (ds.map (·.documentId))),
     ("merged_from_sources", strings (ds.map (·.source)))]
 
-public def feedbackContext (python : Bool) (profile : String) (r : Request) (i : Item) : Json :=
+public def feedbackContext (r : Request) (i : Item) : Json :=
   let id := identifier i
   let context := Json.mkObj [("dream_action", .str i.decision.kind.toString), ("proposal_id", .str id)]
-  let context := if python then context.setObjVal! "provenance" (provenance i profile) else context
   match i.decision.kind with
     | .merge => context.mergeObj (Json.mkObj [("canonical_document_id", .str i.note.documentId),
         ("canonical_source", .str i.note.source)])
     | .retire => context.setObjVal! "reason" (.str (actionReason i.decision).2)
     | .promoteFromStaging => context.setObjVal! "target_bank_id" (optStrJson r.target)
 
-private def steps (python : Bool) (profile : String) (r : Request) (i : Item) : List Json :=
-  let payload := feedbackContext python profile r i
+private def steps (r : Request) (i : Item) : List Json :=
+  let payload := feedbackContext r i
   (effects r.dry i).map fun e => match e with
     | .annotate n ds =>
       let patch := mergeMetadata ds
       Json.mkObj [("op", .str "annotate"), ("document_id", .str n.documentId), ("metadata", .str patch.compress),
-        ("sql", .str (annotationSql python))]
+        ("sql", .str annotationSql)]
     | .promote n target => Json.mkObj [("op", .str "promote"), ("document_id", .str n.documentId),
         ("target", .str target)]
     | .supersede n =>
       let command := Json.mkObj [("document_id", .str n.documentId), ("signal", .str "superseded"),
                                  ("context", payload)]
       Json.mkObj [("op", .str "feedback"), ("document_id", .str n.documentId),
-        ("signal", .str "superseded"), ("context", .str payload.compress)] |>.mergeObj
-        (if python then Json.mkObj [] else Json.mkObj [("command", .str command.compress)])
+        ("signal", .str "superseded"), ("context", .str payload.compress), ("command", .str command.compress)]
 
 private def proposalCounts (ps : List DreamProposal) : Json :=
   let applied := ps.filter (·.applied)
@@ -496,14 +492,13 @@ public def countsJson (raw : String) : String :=
   | .ok j => j.compress
   | .error e => errJson e
 
-/-- `prospecta/dream.py:plan_dream`: "Return proposals, never applied, even
-    when previewing an apply request." The wire plan must expose no effects
-    even if a caller passes an already authorized decision to the renderer. -/
-private def wireEffects (preview python : Bool) (profile : String) (r : Request) (items : List Item) : Array Json :=
-  if preview then #[] else (items.flatMap (steps python profile r)).toArray
-
-private theorem preview_no_effects (profile : String) (r : Request) (items : List Item) :
-    wireEffects true true profile r items = #[] := rfl
+/-- docs/source-contract.md, dream: “It previews by default. Only `--apply` requests changes.”
+    Given a decoded dry run, even previously authorized items produce no wire steps. -/
+private theorem preview_no_effects (r : Request) (items : List Item) (h : r.dry = true) :
+    items.flatMap (steps r) = [] := by
+  induction items with
+  | nil => rfl
+  | cons i rest ih => simp only [List.flatMap_cons, ih, steps, h, dry_no_effects, List.map_nil, List.append_nil]
 
 public def decodeRun (req : Json) : Except String Request := do
   let profile ← (← getRequiredField req "profile").getStr?
@@ -540,13 +535,12 @@ public def report (r : Request) (notes : List ClusterNoteView) (dates : Std.Hash
     ("proposals", .arr (items.map (render r profile dates)).toArray)])
 
 private def runPlan (req : Json) (notes : List ClusterNoteView) (dates : Std.HashMap String String)
-    (python := false) (preview := false) : Except String Json := do
+    : Except String Json := do
   let r ← decodeRun req
-  let profile := r.profile.toString
-  let items := if preview then propose r notes else plan r notes
+  let items := plan r notes
   let report := report r notes dates items
   return Json.mkObj [("status", .str "ok"), ("report", .str report.compress),
-    ("steps", .arr (wireEffects preview python profile r items))]
+    ("steps", .arr (items.flatMap (steps r)).toArray)]
 
 @[export prospecta_lean_dream_target_allowed]
 public def targetAllowed (profile : String) : Bool :=
@@ -623,24 +617,17 @@ public def runRows (raw : String) (rows : Array (Array (Option String))) : Strin
   | .ok obj => obj.compress
   | .error _ => errJson "invalid dream snapshot"
 
-private def runNotes (python : Bool) (req : Json) : Except String Json := do
+private def runNotes (req : Json) : Except String Json := do
   let rows ← (← getRequiredField req "notes").getArr?
   let notes ← rows.toList.mapM decodeClusterNoteView
   let mut dates : Std.HashMap String String := {}
   for j in rows do
     if let some d ← decodeOptStr j "date" then dates := dates.insert (← (j.getObjValD "document_id").getStr?) d
-  let preview := python && (← decodeOptBool req "preview").getD false
-  runPlan req notes dates python preview
-
-@[export prospecta_lean_dream_python]
-public def pythonJson (raw : String) : String :=
-  match Json.parse raw >>= runNotes true with
-  | .ok j => j.compress
-  | .error e => errJson e
+  runPlan req notes dates
 
 @[export prospecta_lean_dream_run]
 public def runJson (raw : String) : String :=
-  match Json.parse raw >>= runNotes false with
+  match Json.parse raw >>= runNotes with
   | .ok j => j.compress
   | .error e => errJson e
 

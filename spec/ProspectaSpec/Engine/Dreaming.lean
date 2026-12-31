@@ -109,7 +109,7 @@ def promote (s : Snapshot) (note : NoteView) (target : String) (next : String â†
 abbrev Continue := List String â†’ Program
 
 def record (s : Snapshot) (i : Item) (n : NoteView) (receipt : Option String) (next : Program) : Program :=
-  let ctx := FFI.Dream.feedbackContext false s.request.profile.toString s.request i
+  let ctx := FFI.Dream.feedbackContext s.request i
   let ctx := match receipt with
     | none => ctx
     | some id => FFI.Dream.withReceipt ctx id
@@ -125,7 +125,7 @@ def applyItem (s : Snapshot) (i : Item) (next : Continue) (ids : List String) : 
     promote s n target fun id => record s i origin (some id) (next (id :: ids))
   | actions => actions.foldr (fun action tail => match action with
     | .annotate n ds =>
-      query (FFI.Dream.annotationSql false) [(FFI.Dream.mergeMetadata ds).compress, s.request.bank, n.documentId]
+      query FFI.Dream.annotationSql [(FFI.Dream.mergeMetadata ds).compress, s.request.bank, n.documentId]
         "failed to update canonical note" (fun r => if r.tag == "UPDATE 1" && r.rows.isEmpty then tail else abort "merge target unavailable") closeTransaction
     | .supersede n => record s i n none tail
     | .promote .. => abort "missing promotion feedback") (next ids)

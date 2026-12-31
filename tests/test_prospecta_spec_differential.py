@@ -4,7 +4,6 @@ Builds `prospecta-check` via `lake build prospecta-check` in `spec/` when `lake`
 and compares Lean specification outputs against the Python reference implementations:
   1. `prospecta._scorecut`: `rel_cut`, `split_batches`, `pool_min_rel`
   2. `prospecta.bank_defaults`: `validate_profile_config`, `effective_profile_config`
-  4. `prospecta.dream` (`DreamCluster`): `cluster_near_duplicates` (guardrails, cosine/Jaccard, canonical ranking)
   6. `prospecta.channels.fusion` (`Fusion`): `fuse` (weighted RRF, best-rank dedup, zero-weight exclusion, tie-breaking, pool cap)
   7. `prospecta.cited` (`Cited`): `match_kind`, `supporting_snippet`, `build_citations`, `render_answer`
   9. `prospecta.stages` (`Stages`): `validate_recall_config`, `deduplicate_near_copies`, `rerank_cut`, `is_date_only`, `run_reranker`
@@ -60,12 +59,6 @@ from prospecta.docs_store import (  # noqa: E402
     apply_reverse_delta,
     compute_reverse_delta,
     sha256_text,
-)
-from prospecta.dream import (  # noqa: E402
-    DEFAULT_PROMOTE_USED_MIN,
-    NoteSnapshot,
-    cluster_near_duplicates,
-    plan_dream,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -266,238 +259,6 @@ class TestProfilePolicyDifferential(unittest.TestCase):
                 }
             )
             self.assertEqual(lean_resp["effective"], py_eff)
-
-
-class TestDreamDifferential(unittest.TestCase):
-    def test_plan_note_proposals_and_windowing_conformance(self) -> None:
-        as_of = datetime.date(2026, 4, 15)
-        epoch = datetime.date(2026, 1, 1)
-
-        def note_spec(
-            doc_id: str,
-            source: str,
-            *,
-            recalled: int = 0,
-            used: int = 0,
-            harmful: int = 0,
-            verification_status: str = "unverified",
-            day_offset: int | None = None,
-        ) -> tuple[NoteSnapshot, dict[str, Any]]:
-            created_on = (epoch + datetime.timedelta(days=day_offset)) if day_offset is not None else None
-            snap = NoteSnapshot(
-                bank_id="bank-spec",
-                document_id=doc_id,
-                source=source,
-                content=f"Synthetic note {doc_id}",
-                recalled=recalled,
-                used=used,
-                harmful=harmful,
-                verification_status=verification_status,
-                created_on=created_on,
-            )
-            lean_note = {
-                "document_id": doc_id,
-                "source": source,
-                "considered": 0,
-                "recalled": recalled,
-                "used": used,
-                "harmful": harmful,
-                "verification_status": verification_status,
-                "created_on_days": day_offset,
-            }
-            return snap, lean_note
-
-        as_of_days = (as_of - epoch).days
-        raw_notes = [
-            note_spec("doc-harmful", "s1", harmful=1, verification_status="harmful", day_offset=as_of_days - 2),
-            note_spec("doc-stale", "s2", recalled=4, used=0, verification_status="unverified", day_offset=as_of_days - 5),
-            note_spec("doc-old", "s3", recalled=0, used=1, verification_status="verified", day_offset=as_of_days - 40),
-            note_spec("doc-undated", "s4", harmful=1, verification_status="harmful", day_offset=None),
-            note_spec("doc-future", "s5", harmful=1, verification_status="harmful", day_offset=as_of_days + 1),
-        ]
-        py_notes = [n for n, _ in raw_notes]
-        lean_notes = [ln for _, ln in raw_notes]
-
-        scenarios: list[tuple[str, dict[str, Any], str | None, bool]] = [
-            ("task_domain", {"window": 7, "retention_days": 30}, None, True),
-            ("task_domain", {"auto_retire": False, "retention_days": 10}, None, False),
-            ("lived_experience", {"auto_retire": True, "retention_days": 5}, None, False),
-            ("staging", {"window": 10}, "harbour-notes", False),
-            ("staging", {}, None, True),
-        ]
-
-        for profile, profile_config, target_bank_id, dry_run in scenarios:
-            _, py_props = plan_dream(
-                py_notes,
-                bank_id="bank-spec",
-                profile=profile,
-                profile_config=profile_config,
-                target_bank_id=target_bank_id,
-                dry_run=dry_run,
-                as_of_date=as_of,
-            )
-            lean_resp = _run_lean(
-                {
-                    "op": "plan_note_proposals",
-                    "bank_id": "bank-spec",
-                    "profile": profile,
-                    "stored": profile_config,
-                    "target_bank_id": target_bank_id,
-                    "dry_run": dry_run,
-                    "promote_used_min": 1,
-                    "as_of": as_of_days,
-                    "notes": lean_notes,
-                }
-            )
-            lean_props = lean_resp["proposals"]
-            self.assertEqual(len(lean_props), len(py_props), f"count mismatch for {profile}, {profile_config}")
-            for lp, pp in zip(lean_props, py_props):
-                self.assertEqual(lp["kind"], pp.kind)
-                self.assertEqual(lp["bank_id"], pp.bank_id)
-                self.assertEqual(lp["target_bank_id"], pp.target_bank_id)
-                self.assertEqual(lp["dry_run"], pp.dry_run)
-                self.assertEqual(lp["applied"], pp.applied)
-                self.assertEqual(lp["auto_apply_allowed"], pp.auto_apply_allowed)
-                self.assertEqual(lp["blocked_reason"], pp.blocked_reason)
-                if pp.kind == "retire":
-                    self.assertEqual(lp["retire_reason"], pp.reason)
-                elif pp.kind == "promote_from_staging":
-                    self.assertEqual(lp["promote_reason"], pp.reason)
-
-
-class TestDreamClusterDifferential(unittest.TestCase):
-    def test_cluster_near_duplicates_conformance(self) -> None:
-        def mk_note(
-            doc_id: str,
-            source: str,
-            *,
-            embedding: list[int] | None = None,
-            tokens: list[str] = (),
-            considered: int = 0,
-            recalled: int = 0,
-            used: int = 0,
-            harmful: int = 0,
-            verification_status: str = "unverified",
-        ) -> tuple[NoteSnapshot, dict[str, Any]]:
-            snap = NoteSnapshot(
-                bank_id="bank-cluster",
-                document_id=doc_id,
-                source=source,
-                content=f"Synthetic cluster note {doc_id}",
-                embedding=[float(x) for x in embedding] if embedding is not None else None,
-                exact_tokens=frozenset(tokens),
-                considered=considered,
-                recalled=recalled,
-                used=used,
-                harmful=harmful,
-                verification_status=verification_status,
-            )
-            lean_note = {
-                "document_id": doc_id,
-                "source": source,
-                "considered": considered,
-                "recalled": recalled,
-                "used": used,
-                "harmful": harmful,
-                "verification_status": verification_status,
-                "embedding": embedding,
-                "exact_tokens": list(tokens),
-            }
-            return snap, lean_note
-
-        # Transitive bridge via cosine + Jaccard, plus superseded & harmful guardrails and singleton
-        raw_notes = [
-            mk_note(
-                "d-unv-high",
-                "s2",
-                embedding=[10, 0],
-                tokens=["alpha", "beta", "gamma", "delta"],
-                used=8,
-                recalled=10,
-                verification_status="unverified",
-            ),
-            mk_note(
-                "d-ver-low",
-                "s3",
-                embedding=[9, 1],  # cos = 9/sqrt(82) ~ 0.994 >= 0.90
-                tokens=["alpha", "beta", "epsilon", "zeta"],
-                used=1,
-                recalled=2,
-                verification_status="verified",
-            ),
-            mk_note(
-                "d-tsv-bridge",
-                "s1",
-                embedding=[0, 10],  # orthogonal to d-ver-low, but shares 9/10 tokens with d-tsv-mate
-                tokens=["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"],
-                used=3,
-                verification_status="unverified",
-            ),
-            mk_note(
-                "d-tsv-mate",
-                "s4",
-                embedding=None,
-                tokens=["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10"],  # 9/10 = 0.90 >= 0.85
-                used=5,
-                verification_status="unverified",
-            ),
-            mk_note(
-                "d-superseded",
-                "s0",
-                embedding=[10, 0],
-                tokens=["alpha", "beta", "gamma", "delta"],
-                used=99,
-                verification_status="superseded",
-            ),
-            mk_note(
-                "d-harmful",
-                "s0b",
-                embedding=[10, 0],
-                tokens=["alpha", "beta", "gamma", "delta"],
-                harmful=2,
-                verification_status="harmful",
-            ),
-            mk_note(
-                "d-singleton",
-                "s9",
-                embedding=[1, 10],
-                tokens=["omega", "psi"],
-                used=4,
-            ),
-        ]
-        py_notes = [n for n, _ in raw_notes]
-        lean_notes = [ln for _, ln in raw_notes]
-
-        for include_superseded, include_harmful in [
-            (False, True),
-            (False, False),
-            (True, True),
-            (True, False),
-        ]:
-            py_clusters = cluster_near_duplicates(
-                py_notes,
-                include_superseded=include_superseded,
-                include_harmful=include_harmful,
-            )
-            lean_resp = _run_lean(
-                {
-                    "op": "cluster_near_duplicates",
-                    "include_superseded": include_superseded,
-                    "include_harmful": include_harmful,
-                    "notes": lean_notes,
-                }
-            )
-            lean_clusters = lean_resp["clusters"]
-            self.assertEqual(
-                len(lean_clusters),
-                len(py_clusters),
-                f"cluster count mismatch for include_superseded={include_superseded}, include_harmful={include_harmful}",
-            )
-            for lc, pc in zip(lean_clusters, py_clusters):
-                self.assertEqual(lc["canonical_id"], pc.canonical.document_id)
-                self.assertEqual(lc["duplicate_ids"], [d.document_id for d in pc.duplicates])
-                self.assertEqual(lc["note_ids"], [n.document_id for n in pc.notes])
-                self.assertEqual(lc["match_signals"], list(pc.match_signals))
 
 
 class TestDocsStoreDifferential(unittest.TestCase):
@@ -2020,21 +1781,10 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
             int(self.lib.prospecta_dream_review_recalled_without_use_min()),
             REVIEW_RECALLED_WITHOUT_USE_MIN,
         )
-        self.assertEqual(int(self.lib.prospecta_dream_default_promote_used_min()), DEFAULT_PROMOTE_USED_MIN)
 
         as_of = datetime.date(2026, 4, 15)
         epoch = datetime.date(2026, 1, 1)
         as_of_days = (as_of - epoch).days
-        py_note = NoteSnapshot(
-            bank_id="bank-c23",
-            document_id="doc-h",
-            source="s1",
-            content="Synthetic note",
-            harmful=1,
-            verification_status="harmful",
-            created_on=as_of - datetime.timedelta(days=1),
-        )
-        _, py_props = plan_dream([py_note], bank_id="bank-c23", profile="task_domain", as_of_date=as_of)
         plan_resp = _call_c23_json(
             self.lib,
             self.lib.prospecta_dream_plan_note_proposals_json,
@@ -2061,8 +1811,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
             },
         )
         self.assertEqual(plan_resp["status"], "ok")
-        self.assertEqual(len(plan_resp["proposals"]), len(py_props))
-        self.assertEqual(plan_resp["proposals"][0]["kind"], py_props[0].kind)
 
         apply_resp = _call_c23_json(
             self.lib,
@@ -2077,27 +1825,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         self.assertEqual(apply_resp["status"], "ok")
         self.assertEqual(apply_resp["proposals"][0]["blocked_reason"], "lived_experience_protected")
 
-        cl_notes = [
-            NoteSnapshot(
-                bank_id="bank-c23",
-                document_id="d1",
-                source="s1",
-                content="a",
-                embedding=[10.0, 0.0],
-                exact_tokens=frozenset(["alpha", "beta"]),
-                used=5,
-            ),
-            NoteSnapshot(
-                bank_id="bank-c23",
-                document_id="d2",
-                source="s2",
-                content="b",
-                embedding=[9.0, 1.0],
-                exact_tokens=frozenset(["alpha", "gamma"]),
-                used=1,
-            ),
-        ]
-        py_clusters = cluster_near_duplicates(cl_notes)
         cl_resp = _call_c23_json(
             self.lib,
             self.lib.prospecta_dream_cluster_near_duplicates_json,
@@ -2131,8 +1858,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
             },
         )
         self.assertEqual(cl_resp["status"], "ok")
-        self.assertEqual(len(cl_resp["clusters"]), len(py_clusters))
-        self.assertEqual(cl_resp["clusters"][0]["canonical_id"], py_clusters[0].canonical.document_id)
 
     def test_expand_c23_parity(self) -> None:
         cw_resp = _call_c23_json(

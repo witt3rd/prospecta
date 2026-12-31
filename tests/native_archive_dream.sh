@@ -165,6 +165,21 @@ post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 an
 post dream '{"bank":"trial","dry_run":false}' 403 | jq -e '.error=="dream apply not authorized" and .outcome=="denied" and (has("summary") or has("proposals")|not)'
 echo 'service: persisted epoch discovery, witness configuration, dry run and scheduled dream passed'
 
+# The PostgreSQL snapshot must preserve both edges: A–B via pgvector
+# (decimal cosine exactly at the threshold), B–C only via exact_tsv.
+post banks '{"bank_id":"hybrid","embedding_dim":3}' >/dev/null
+post retain '{"bank":"hybrid","source":"a","content":"Solo"}' >/dev/null
+hybrid_id=$(post retain '{"bank":"hybrid","source":"b","content":"Cabinet amber"}' | jq -er .document_id)
+post feedback "{\"bank\":\"hybrid\",\"document_id\":\"$hybrid_id\",\"signal\":\"verified\"}" >/dev/null
+post retain '{"bank":"hybrid","source":"c","content":"Amber cabinet"}' >/dev/null
+sql "UPDATE memory_items m SET embedding=(CASE d.source WHEN 'a' THEN '[1e-7,0,0]'
+    WHEN 'b' THEN '[0.3,-0.4,0]' ELSE '[0,0,1]' END)::vector
+    FROM documents d WHERE d.id=m.document_id AND d.bank_id='hybrid'" >/dev/null
+post dream '{"bank":"hybrid","cosine_threshold":0.6}' | jq -e --arg id "$hybrid_id" '
+    .outcome=="preview" and .summary.merge==1 and .proposals[0].provenance.canonical_document_id==$id and
+    (.proposals[0].evidence | .cluster_size==3 and .max_cosine==0.6 and .max_exact_jaccard==1
+      and (.match_signals|sort)==["exact_tsv","pgvector"])' >/dev/null
+
 # P01: all three front doors must agree on nonempty, actionable previews.
 cli=$PWD/native/build/prospecta-cli
 [[ -x $cli ]] || bash scripts/build_cli.sh
@@ -202,7 +217,8 @@ sql "UPDATE memory_items SET embedding='[0,0,1]' WHERE document_id='$late'" >/de
 post feedback "{\"bank\":\"inbox\",\"document_id\":\"$late\",\"signal\":\"harmful\"}" >/dev/null
 get 'accounting?bank=inbox&limit=1' | jq -e '.outcome=="tracked" and .accounting.notes_tracked==2 and (.accounting.review_candidates|length)==1' >/dev/null
 get 'accounting?bank=target' | jq -e '.outcome=="empty" and .accounting.notes_tracked==0' >/dev/null
-get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==3' >/dev/null
+# One verified hybrid note, one trial note and two inbox notes.
+get 'accounting?limit=1' | jq -e '.accounting.notes_tracked==4' >/dev/null
 # Keep the ordinary fixture's chronology intact. Make each tied row observable
 # as a singleton retirement proposal, including the final page without a cursor.
 post banks '{"bank_id":"ties","embedding_dim":3}' >/dev/null
