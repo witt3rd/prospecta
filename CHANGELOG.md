@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `--version`, `--check-core` and `prospecta_core_version()` now report the declared
+  release and build toolchain rather than a fixed `1.0.0-lean4.35`. ABI revision remains 1.
+
 - **Removed `prospecta-tui`.** Use `prospecta-cli` for bank selection, accounting,
   search and retain. No Rust toolchain is required. Existing installed copies are not
   uninstalled by this change. No stored memory or service behavior changed.

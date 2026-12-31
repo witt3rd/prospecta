@@ -74,10 +74,6 @@ uint32_t prospecta_core_abi_version(void) {
     return prospecta_lean_abi_version(lean_box(0));
 }
 
-const char *prospecta_core_version(void) {
-    return "1.0.0-lean4.35";
-}
-
 void prospecta_core_free(void *ptr) {
     free(ptr);
 }

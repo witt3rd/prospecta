@@ -267,7 +267,6 @@ class TestUnifiedC23ABISymbols(unittest.TestCase):
         self.assertEqual(int(self.lib.prospecta_core_abi_version()), _core_ffi.PROSPECTA_CORE_ABI_VERSION)
         self.assertEqual(int(self.lib.prospecta_core_ping()), 42)
         ver = self.lib.prospecta_core_version().decode("utf-8")
-        self.assertIn("lean4.35", ver)
         self.lib.prospecta_core_free(None)
 
     def test_all_header_c23_symbols_exported(self) -> None:

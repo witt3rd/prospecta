@@ -8,7 +8,8 @@ server=$work/prospecta-serve
 # Tier 1 separately checks the legacy shared ABI. Native builds no longer
 # produce this artifact as a side effect. Do not test an older library.
 core=${PROSPECTA_CORE_SO:-$PWD/native/build/libprospecta_core.so}
-if [[ ! -f $core || ${core%.so}.service.o -nt $core ]]; then
+if [[ ! -f $core || ${core%.so}.service.o -nt $core || VERSION -nt $core ||
+      spec/lean-toolchain -nt $core || spec/ExportHeader.lean -nt $core ]]; then
     bash scripts/build_core.sh "$core"
 fi
 PROSPECTA_CORE_SO="$core" bash scripts/build_serve.sh "$server"
@@ -105,8 +106,10 @@ if grep -Eq 'getenv\(|parse_global_opt|strcmp\(argv' native/{prospecta_cli_main,
 ldd "$cli" >"$work/cli-links"
 if grep -Ei 'python|libleanshared|libprospecta_core' "$work/cli-links"; then exit 1; fi
 for lib in libcurl.so libpq.so; do grep -Fq "$lib" "$work/cli-links"; done
-[[ $(env -i "$cli" --version) == *abi=1*lean_ping=42* ]]
-[[ $(env -i "$cli" --check-core) == *'ok abi=1'*'ping=42'* ]]
+pin=$(<spec/lean-toolchain)
+label="$(<VERSION)-lean${pin##*:v}"
+[[ $(env -i "$cli" --version) == "prospecta-cli $label (abi=1, lean_ping=42)" ]]
+[[ $(env -i "$cli" --check-core) == "ok abi=1 version=$label ping=42" ]]
 cli_error() {
     local expected=$1 message=$2 rc=0; shift 2
     env -i "$cli" "$@" >"$work/out" 2>&1 || rc=$?
@@ -258,8 +261,8 @@ for key in PROSPECTA_QUERYABLE_MEMORY PROSPECTA_ARCHIVE_ACL PROSPECTA_SOURCE_SCH
 done
 if grep -E 'PROSPECTA_DREAM_GRANTS|PROSPECTA_QUERYABLE_MEMORY|PROSPECTA_ARCHIVE_ACL|"dream_grants"' native/*.[ch]; then exit 1; fi
 if grep -F 'PROSPECTA_ZDR_ATTESTED' native/*.c; then exit 1; fi
-[[ $("$server" --version) == *abi=1*lean_ping=42* ]]
-[[ $("$server" --check-core) == *'ok abi=1'*'ping=42'* ]]
+[[ $("$server" --version) == "prospecta-serve $label (abi=1, lean_ping=42)" ]]
+[[ $("$server" --check-core) == "ok abi=1 version=$label ping=42" ]]
 refuses() {
     local message=$1 rc=0
     shift
@@ -323,7 +326,7 @@ done
 # BuildKit reads -f separately from the context and cannot follow a symlink outside deploy/.
 cmp Dockerfile deploy/Dockerfile.bare
 if grep -Ev '^\s*#' Dockerfile | grep -Ei '\b(python3?|pip3?|uv)\b'; then exit 1; fi
-for part in 'AS builder' 'AS runtime' 'scripts/build_core.sh --native' scripts/build_serve.sh scripts/build_cli.sh \
+for part in 'AS builder' 'AS runtime' 'COPY VERSION VERSION' 'scripts/build_core.sh --native' scripts/build_serve.sh scripts/build_cli.sh \
             'COPY db/migrations/' 'ENTRYPOINT ["/usr/local/bin/prospecta-serve"]' /healthz; do
     grep -Fq "$part" Dockerfile
 done

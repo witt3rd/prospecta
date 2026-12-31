@@ -54,7 +54,14 @@ def stringBindings (exports : List String) : IO String := do
     "retain_reply", "dream_context", "dream_finish", "retain_projection", "body_and_offset",
     "validate_profile_config", "effective_profile_config", "source_document_record_id"]
   requireUnique (unary ++ binary) "duplicate string binding"
-  let mut out := "#include \"prospecta_core_shim.c\"\n"
+  -- This ABI returns static storage even before Lean runtime initialization.
+  -- Restrict build inputs to literal-safe ASCII; never splice arbitrary file text into C.
+  let release := (include_str "../VERSION").trimAscii.toString
+  let label := release ++ "-lean" ++ Lean.versionString
+  unless !release.isEmpty && label.toList.all (fun c => c.isAlphanum || ['.', '-', '+'].contains c) do
+    throw (IO.userError "invalid native version label")
+  let mut out := "#include \"prospecta_core_shim.c\"\n" ++
+    "const char *prospecta_core_version(void) { return \"" ++ label ++ "\"; }\n"
   for (names,params,args,arity) in [(unary,"const char *a","a",1),
       (binary,"const char *a, const char *b","a, b",2)] do
     for name in names do

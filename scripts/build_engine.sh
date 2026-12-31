@@ -20,7 +20,8 @@ case ${2:-process} in
 esac
 # The private dispatch tags and their generated cases must come from the
 # same Engine module. Never reuse bindings from before a tag edit.
-if [[ ! -f $CORE_OBJ || $ROOT_DIR/spec/ProspectaSpec/FFI/Engine.lean -nt $CORE_OBJ ||
+if [[ ! -f $CORE_OBJ || $ROOT_DIR/VERSION -nt $CORE_OBJ || $ROOT_DIR/spec/lean-toolchain -nt $CORE_OBJ ||
+      $ROOT_DIR/spec/ExportHeader.lean -nt $CORE_OBJ || $ROOT_DIR/spec/ProspectaSpec/FFI/Engine.lean -nt $CORE_OBJ ||
       $ROOT_DIR/spec/.lake/build/ir/ProspectaSpec/FFI/Engine.c -nt $CORE_OBJ ]]; then
   bash "${ROOT_DIR}/scripts/build_core.sh" --native "${CORE_SO}"
 fi

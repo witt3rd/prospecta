@@ -30,7 +30,6 @@ int prospecta_embed_response(const char *bytes, size_t len, const char *model, c
  * ========================================================================= */
 
 /**
- * Initialize the Lean 4.35 runtime and all 12 ProspectaSpec.FFI.* modules.
  * Idempotent and thread-safe; safe to call multiple times.
  * Returns 0 on success, non-zero on initialization failure.
  */
@@ -46,9 +45,6 @@ int32_t prospecta_core_is_initialized(void);
  */
 uint32_t prospecta_core_abi_version(void);
 
-/**
- * Return a static NUL-terminated version string (e.g., "1.0.0-lean4.35").
- */
 const char *prospecta_core_version(void);
 
 /**
@@ -58,7 +54,6 @@ const char *prospecta_core_version(void);
 void prospecta_core_free(void *ptr);
 
 /**
- * Ping the Lean 4.35 runtime via an @[export] Lean function.
  * Initializes the runtime if needed and returns the Lean runtime ping value (42),
  * or negative on initialization failure.
  */

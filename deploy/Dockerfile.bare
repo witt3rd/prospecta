@@ -15,6 +15,7 @@ RUN set -eu; \
 ENV PATH="/opt/lean/bin:${PATH}"
 COPY .land/tool/lean .land/tool/lean
 COPY vendor vendor
+COPY VERSION VERSION
 COPY spec spec
 COPY native native
 COPY scripts scripts
