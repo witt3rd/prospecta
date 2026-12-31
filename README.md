@@ -80,7 +80,9 @@ configured; absent a reranker, the engine keeps Stage 1 order and reports the fa
 ### Health check
 
 `prospecta-cli health [--json]` probes PostgreSQL and the embedding endpoint. An existing
-bank is probed at its stored width. The command exits 0 on success and 1 when unavailable.
+bank is probed at its stored width. Check `bank_ready` for the selected bank: an
+unprovisioned bank can still have a successful infrastructure probe (exit 0).
+A dimension mismatch or unavailable dependency returns exit 1.
 
 ---
 

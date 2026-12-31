@@ -6,6 +6,18 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Ordinary evidence now requires shared scope without a principal grant. Optional
+  [actor-bound listeners](docs/deployment.md#binding-a-service-credential-to-an-actor)
+  restrict document and archive access and can resolve a single project procedure
+  against its verified parent. Grants are deployment-bound, not live membership.
+- Archive writes distinguish verified same-reader readback from `stored_only`.
+  Authorized owners can request [direct quotations](docs/queryable-memory.md)
+  without secondary inference.
+- Read-only dream previews support continuation on unchanged banks. Matching
+  remains page-local. Expansion reports `drop_reason` for token-budget omissions.
+- CLI health distinguishes bank readiness from a functioning infrastructure
+  probe and reports incompatible embedding widths separately.
+
 - Automatic recall now intersects each generated search's date window with the
   caller's inclusive bounds before retrieval and revalidation. Search receipts show
   effective dates. Disjoint windows return no evidence for that search.
