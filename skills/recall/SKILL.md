@@ -11,6 +11,10 @@ The design is [`docs/postgres-hybrid.md`](../../docs/postgres-hybrid.md) section
 Each practice below carries its reason and its evidence. Where the plugin and the library differ, the
 paragraph says which side owns the rule.
 
+For strict ZDR on `POST /lookup`, send `require_zdr:true` in the request itself.
+Only use [upgraded replicas](../../docs/deployment.md#service-processing-boundary).
+Do not substitute a preflight, another endpoint or a non-strict retry on refusal.
+
 ## 1. When to search, and when to skip
 
 - **Skip acknowledgements, go-aheads, greetings and live-state questions** (`ok`, `ship it`, "what is

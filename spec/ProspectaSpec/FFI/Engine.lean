@@ -27,10 +27,17 @@ public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) 
 public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
   start ⟨dim.toNat, embed⟩ op bank payload .process
 
-public def serviceProgram (op : String) (program : Program) : BaseIO Program := do
-  if op == "source.check" then return program
+public def serviceProgram (op : String) (program : Program) (strict := false) : BaseIO Program := do
+  if !strict && op == "source.check" then return program
   let label := ["notes.retain", "notes.lookup", "docs.get", "docs.put", "docs.list", "docs.history"].contains op
-  return Retention.admit (← Retention.policy) label program
+  return Retention.admit (← Retention.policy) label program strict
+
+/-- Only the service can discharge the requirement. Launch constructs the
+    normal actor-mediated effect tree; no host effect runs until admission. -/
+public def dispatch (env : Banks.Environment) (op : String) (request : Except String Command) : BaseIO Program := do
+  match request with
+  | .ok (.requireZdr cmd) => serviceProgram op (← launch env .service (.ok cmd)) true
+  | _ => serviceProgram op (← launch env .service request)
 
 /-- Apply deployment routing to HTTP commands and background indexing alike. -/
 @[export prospecta_lean_engine_start_service]
@@ -40,9 +47,7 @@ public def beginService (op bank : String) (payload : ByteArray) (dim : UInt32) 
   if op.startsWith "/" then
     match Routes.resolve op bank payload with
     | .error message => pure (.done (failure message 400))
-    | .ok call => do
-      let program ← launch ⟨dim.toNat, embed⟩ .service (decodePublic call.route call.bank call.body)
-      serviceProgram call.command program
+    | .ok call => dispatch ⟨dim.toNat, embed⟩ call.command (decodePublic call.route call.bank call.body)
   -- The migration runner is the database operator, not the HTTP actor.
   -- These bootstrap calls have no public route or service-only settings.
   else if op == "schema.discover" || op == "schema.migrate" then
@@ -56,8 +61,8 @@ public theorem service_dispatch (key bank : String) (body : ByteArray) (dim : UI
     (call : Routes.Call) (wire : key.startsWith "/" = true)
     (bound : Routes.resolve key bank body = .ok call) :
     beginService key bank body dim embed =
-      (start ⟨dim.toNat, embed⟩ call.command call.bank call.body .service >>= serviceProgram call.command) := by
-  simp [beginService, wire, bound, start, Routes.Call.command, shared_decoder]
+      dispatch ⟨dim.toNat, embed⟩ call.command (decode call.command call.bank call.body) := by
+  simp [beginService, wire, bound, Routes.Call.command, shared_decoder]
 
 /-- The service owns one immutable snapshot until its host loop returns.
     Names drive build-time binding generation; values are runtime only. -/

@@ -9,6 +9,9 @@ description: Writing notes into a Prospecta bank. Use when deciding what to reta
 reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics". The compiled engine is
 [`Engine/Notes.lean`](../../spec/ProspectaSpec/Engine/Notes.lean); `prospecta/_retain.py` is legacy.
 
+For strict ZDR, use [upgraded service replicas](../../docs/deployment.md#service-processing-boundary)
+and send `require_zdr:true` on every `POST /retain`, including retries. Never downgrade on refusal.
+
 For explicit withdrawal, follow the [ordinary withdrawal contract](../../docs/source-contract.md):
 `POST /retain` with `action:"withdraw"`, bank, source, document ID and the last state token.
 Never substitute supersession, deletion or a blank replacement. Stop on denial or stale state.

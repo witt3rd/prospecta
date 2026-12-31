@@ -140,6 +140,16 @@ reconciliation.
 root `Dockerfile` (`deploy/Dockerfile.bare` is a compatibility copy checked by Tier 1). The container starts
 the native binary directly and supplies the migrations in `/usr/local/share/prospecta/migrations`.
 
+**Strict processing.** Send the top-level JSON boolean `"require_zdr":true` on each
+`POST /retain` (including withdrawal) or `POST /lookup` (including task briefs).
+The serving instance checks its own routing policy before the first operation effect.
+If it cannot attest, it returns HTTP 503 with `reason:"retention"` and
+`retention:"unattested"`, without writing or contacting any provider, including loopback.
+A duplicate or non-boolean field is invalid (400). Omission or `false` keeps the normal
+policy; it cannot override a prohibited destination. Direct engine callers cannot opt
+into the HTTP guarantee. Do not retry without the requirement. [Upgrade every backend](deployment.md#service-processing-boundary)
+before sending sensitive content; no preliminary request establishes this guarantee.
+
 `POST /retain` and `POST /lookup` return a top-level `retention` on success,
 empty, skipped, degraded and error JSON replies. The [service processing boundary](deployment.md#service-processing-boundary)
 checks the deployment before effects. `attested` means the service enforces the

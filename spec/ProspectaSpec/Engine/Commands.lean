@@ -24,6 +24,7 @@ open LeanJson VbmLlm ProfilePolicy
 @[expose] public section
 
 inductive Command where
+  | requireZdr (inner : Command)
   | archive (key : Archive.Key) (body : Compat.Json) (write : Bool)
   | probe (request : Probe.Request)
   | dream (bank : String) (body : Value)
@@ -60,6 +61,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
   | .builder p => p
+  | .requireZdr _ => .done (failure "require_zdr needs service enforcement" 400)
   | .localReply reply => .done reply
   | .file snapshot => Files.index snapshot
   | .remove bank sources onlyFiles => Files.remove bank sources onlyFiles
@@ -159,9 +161,7 @@ end
 
 /-- All public requests enter through this exhaustive decoder. HTTP does not
     re-dispatch the selected operation by its string name through local commands. -/
-def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Except String Command := do
-  let body := payload bytes
-  unless unambiguous body do throw "duplicate request field"
+def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except String Command := do
   match route with
   | .banks => return .banks .list
   | .createBank => return .banks (← create body)
@@ -192,6 +192,19 @@ def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Ex
   | .putEpoch | .getEpoch =>
     let obj ← Compat.Json.parse (jsonText body)
     return .archive (← Archive.keyOf obj bank) obj (decide (route = .putEpoch))
+
+/-- A requirement can restrict processing, never attest it. Validate before
+    removing the transport field from the application payload. -/
+def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Except String Command := do
+  let body := payload bytes
+  unless unambiguous body do throw "duplicate request field"
+  if let .obj fields := body then
+    if let some flag := fields.lookup "require_zdr" then
+      let .bool strict := flag | throw "require_zdr must be a boolean"
+      unless route == .retain || route == .lookup do throw "require_zdr requires /retain or /lookup"
+      let cmd ← decodeBody route bank (.obj (fields.filter (·.1 != "require_zdr")))
+      return if strict then .requireZdr cmd else cmd
+  decodeBody route bank body
 
 theorem ambiguous_request_refused (route : Routes.Route) (bank : String) (bytes : ByteArray)
     (h : unambiguous (payload bytes) = false) :

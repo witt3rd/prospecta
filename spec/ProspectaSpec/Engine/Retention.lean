@@ -132,18 +132,32 @@ def children (p : Policy) : List Program → List Program
   | j::js => protect p none j :: children p js
 end
 
-/-- Spire v1 §4: refuse unsupported external destinations before any outbound
-    transfer. Preflight before even BEGIN, so a policy refusal cannot strand a write. -/
-def admit (p : Policy) (label : Bool) (program : Program) : Program :=
-  let routes := p.embedding :: Provider.roles.map p.role
-  if Destination.unsupported ∈ routes then refused else
-  protect p (if label then some (routes.contains .router && !routes.contains .internal) else none) program
+def Policy.routes (p : Policy) := p.embedding :: Provider.roles.map p.role
 
-theorem unsupported_refused (p : Policy) (label : Bool) (program : Program)
+def Policy.attested (p : Policy) : Bool :=
+  p.routes.contains .router && !p.routes.contains .internal && !p.routes.contains .unsupported
+
+/-- Use the same immutable policy for admission and the success receipt. -/
+def admit (p : Policy) (label : Bool) (program : Program) (strict := false) : Program :=
+  if Destination.unsupported ∈ p.routes then refused else
+  if strict && !p.attested then refused else
+  protect p (if label then some p.attested else none) program
+
+/-- Spire atomic ZDR v1 §2: “before any outbound embedder/reranker/model call
+    (including loopback/private-network targets)”. For a truthful route snapshot,
+    strict refusal replaces the whole program, including SQL and parallel children. -/
+theorem strict_refused (p : Policy) (label : Bool) (program : Program) (h : p.attested = false) :
+    admit p label program true = refused := by
+  simp [admit, h]
+
+theorem internal_unattested (p : Policy) (h : Destination.internal ∈ p.routes) :
+    p.attested = false := by
+  simp [Policy.attested, h]
+
+theorem unsupported_refused (p : Policy) (label strict : Bool) (program : Program)
     (bad : Destination.unsupported ∈ p.embedding :: Provider.roles.map p.role) :
-    admit p label program = refused := by
-  unfold admit
-  exact ite_eq_left bad
+    admit p label program strict = refused := by
+  simp [admit, Policy.routes, bad]
 
 end
 end ProspectaSpec.Engine.Retention

@@ -934,6 +934,30 @@ for path in retain lookup; do
 done
 echo 'retention: unsupported destinations, zero calls, no write, authentication refusal passed'
 
+# Spire atomic ZDR v1 §3. Count TCP accepts as well as complete HTTP bodies.
+# This fixture has no persistent upstream connection. A permissive operation
+# afterward must reach the same mock, so an offline mock cannot pass the check.
+strict_refusal() {
+    local accepts calls
+    start "$current" PROSPECTA_BANK=trial
+    accepts=$(grep -c 'accepting connection' "$work/mock")
+    calls=$(wc -l <"$work/routes")
+    post retain '{"source":"strict-denied","content":"Synthetic iris","require_zdr":true}' 503 |
+        jq -e '.reason=="retention" and .retention=="unattested" and (has("document_id")|not)'
+    post lookup '{"questions":["iris"],"require_zdr":true}' 503 |
+        jq -e '.reason=="retention" and .retention=="unattested" and (has("results")|not)'
+    post retain '{"source":"strict-denied","content":"Synthetic iris","require_zdr":"true"}' 400 |
+        jq -e '.retention=="unattested"'
+    post lookup '{"questions":["iris"],"require_zdr":null}' 400 | jq -e '.retention=="unattested"'
+    post lookup '{"questions":["iris"],"require_zdr":true,"require_zdr":false}' 400 | jq -e '.retention=="unattested"'
+    [[ $(grep -c 'accepting connection' "$work/mock") == "$accepts" && $(wc -l <"$work/routes") == "$calls" ]]
+    [[ $(sql "SELECT count(*) FROM documents WHERE source='strict-denied'") == 0 ]]
+    post lookup '{"questions":["iris"],"require_zdr":false}' | jq -e '.retention=="unattested"'
+    [[ $(grep -c 'accepting connection' "$work/mock") -gt $accepts && $(wc -l <"$work/routes") -gt $calls ]]
+    echo "strict ZDR ($1): retain/lookup 503; malformed/duplicate 400; zero TCP accepts, requests and writes; non-strict control reached mock"
+}
+strict_refusal loopback
+
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.
 if [[ ${PROSPECTA_TEST_PROVIDER_TLS:-0} != 1 ]]; then
@@ -1014,12 +1038,12 @@ start "$current" PROSPECTA_BANK=policy HTTPS_PROXY="http://$proxy" PROSPECTA_EMB
     OPENROUTER_API_KEY=fixture PROSPECTA_RERANK_URL="$router/rerank" PROSPECTA_RERANKER_MODEL=fixture \
     PROSPECTA_SYNTH_URL="$router/chat/completions" PROSPECTA_SYNTH_MODEL=fixture "${isolated[@]}"
 post banks '{"bank_id":"policy","embedding_dim":3}' >/dev/null
-post retain '{"source":"guide","content":"Copper lantern glacier"}' | jq -e '.status=="created" and .retention=="attested"'
-post lookup '{"questions":["lantern"]}' | jq -e '.outcome=="evidence" and .retention=="attested"'
-post lookup '{"questions":["lantern"],"excluded_sources":["guide"]}' | jq -e '.outcome=="empty" and .retention=="attested"'
+post retain '{"source":"guide","content":"Copper lantern glacier","require_zdr":true}' | jq -e '.status=="created" and .retention=="attested"'
+post lookup '{"questions":["lantern"],"require_zdr":true}' | jq -e '.outcome=="evidence" and .retention=="attested"'
+post lookup '{"questions":["lantern"],"excluded_sources":["guide"],"require_zdr":true}' | jq -e '.outcome=="empty" and .retention=="attested"'
 post lookup '{"questions":["..."]}' | jq -e '.outcome=="skipped" and .retention=="attested"'
 post expand '{"prompt":"lantern","gate":false}' | jq -e '.items[0].source=="guide"'
-post lookup '{"questions":["glacier"]}' | jq -e '.outcome=="partial" and .degraded and .semantic_degraded and .retention=="attested"'
+post lookup '{"questions":["glacier"],"require_zdr":true}' | jq -e '.outcome=="partial" and .degraded and .semantic_degraded and .retention=="attested"'
 post ask '{"question":"lantern"}' | jq -e '.answer=="Copper [1]"'
 post lookup '{"questions":[]}' 400 | jq -e '.retention=="unattested" and has("error")'
 post lookup '{"bank":"absent","questions":["lantern"]}' 404 | jq -e '.outcome=="unknown_bank" and .retention=="unattested"'
@@ -1027,3 +1051,5 @@ post retain '{"content":"missing source"}' 400 | jq -e '.retention=="unattested"
 for path in embeddings rerank chat/completions; do grep -Fxq "/api/v1/$path" "$work/routes"; done
 if grep -Eq '^bad-(route|policy)$' "$work/routes"; then exit 1; fi
 echo 'retention: enforced OpenRouter embedding, ranking, synthesis and degraded receipts passed'
+# Replace the attested listener, retaining the same PostgreSQL database.
+strict_refusal restart

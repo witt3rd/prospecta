@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `POST /retain` and `POST /lookup` accept `require_zdr:true`. An unattested listener
+  refuses before writes or provider calls, including loopback. Upgrade all replicas
+  first: older versions may ignore the field.
+
 - **Breaking (legacy Python):** retired direct SQL in `prospecta.extensions`:
   `soft_retract_source`, `list_retracted_sources`, `query_visible_documents`,
   `query_closed_subgraph`, `merge_entity_records`, `promote_overlay_doc` and

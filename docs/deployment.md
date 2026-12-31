@@ -56,6 +56,14 @@ Only trusted, reviewed content derived from the base and this project belongs he
 
 ### Service processing boundary
 
+For strict `/retain` and `/lookup`, **upgrade every reachable replica first**. Older
+binaries may silently ignore `require_zdr`. Drain them or isolate upgraded listeners
+before use, and ensure the proxy preserves the JSON body. On upgraded replicas send
+`"require_zdr":true` on every operation, not a `/docs/list` probe. A replacement
+listener or another replica with loopback, mixed, absent or unsupported routes refuses
+before processing. This protects onward model transfers, not transport to Prospecta
+itself. Keep checking the receipt and never downgrade a refused request.
+
 `prospecta-serve` no longer accepts `PROSPECTA_ZDR_ATTESTED` as evidence. It checks
 configured inference destinations before running application commands (including
 background indexing). An unsupported destination refuses the service operations
