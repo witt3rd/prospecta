@@ -10,11 +10,13 @@ an operating feed, or route a failed request back to legacy retrieval.
 ### Application retirement and installed consumers
 
 Removing `Memory` from this repository does **not** update installed environments.
-The two target Hermes gateways and the Animus conversation reader use the SDK.
-The separate Animus corpus environment still uses `f8c64e7` until its own handoff.
-Do not repoint any installed environment to the repository root. Forge's `deploy/scripts/index-substrate.py`
-and `deploy/scripts/substrate-index.py` still name retired interfaces; neither is a
-supported maintenance path. Do not assume that switching a gateway updates those scripts.
+The two target Hermes gateways, Animus conversation reader and separate corpus
+writer use the SDK. Do not repoint installed environments to the repository root.
+Forge's `deploy/scripts/index-substrate.py`, `deploy/scripts/substrate-index.py`
+and historical theme ingest helpers name interfaces already absent before this
+removal (`defaults`, `embed` or `cli._common`). No matching scheduled invocation
+was found in the checked cron and unit definitions. That is not proof of non-use:
+these are unsupported, not converted maintenance commands. Do not run them.
 No consumer is authorized to use storage credentials as a fallback.
 
 ### Consumer evidence (SDK `953887e`)
@@ -26,10 +28,10 @@ This establishes route coverage, not consumer adoption. No deployment is implied
 | Consumer revision checked | Actual state and remaining dependency |
 |---|---|
 | Animus reader `ad2dd2f` | SDK reader deployed across five domain centers. The conversation environment no longer includes the old application or database driver. |
-| Animus corpus candidate `a42d25f` | Installed SDK writer rehearsed on compiled `c4ac307` with disposable PostgreSQL and a controlled TLS provider. A slow commit and then a lost receipt held the cursor. Retry confirmed all 74 additions without duplicate embedding. No migration or ledger reseed. Not evidence of live adoption. |
+| Animus corpus `b39307f` | SDK-only indexer deployed with a separate bank-bound writer listener (`c4ac307`). The live launcher confirmed a known observation without writing. On disposable PostgreSQL with controlled TLS, a slow commit and a lost receipt held the cursor; retry confirmed all 74 additions without duplicate embedding. No live migration or ledger reseed. The host's cost estimate and pacing are not an account balance check. |
 | [Hermes `9a52839`](https://github.com/witt3rd/hermes-prospecta/commit/9a52839c3ebfec39b11d9b6d53ac55680fe4222c) | SDK-only plugin on main. Two live gateways verified with separate [owner listeners](deployment.md#binding-a-service-credential-to-an-actor) and natural capture receipts. Earlier `db26a33` evidence below describes the superseded adapter. |
 | Lung `56cc4873` | `MemoryWire.lean` targets the native HTTP API, including `source`, `rev` and `expected_rev`. It does not need a Python runtime. |
-| Beings `ed5af1a` | Provisional archive, reflection, daemon and mail callers use HTTP directly. This is a supported transport, not a migration exception. Operation-level authorization and safe writes still require verification. |
+| Beings `6330c87` | Provisioning now uses HTTP bank creation and create-only document writes, not the retired CLI. Archive, reflection, daemon and mail callers also use HTTP. This describes source, not every installed timer override. |
 | Spire Venue `84d05b7965` | `server/src/memory/prospecta-client.ts` still declares `path`, `revision`, `expected_revision` and `/graph/view`. These are not the public contract. Translating only `path` can drop the expected revision guard. The institutional activation hold remains separate. |
 
 ### In-place capture rehearsal
