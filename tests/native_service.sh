@@ -279,6 +279,11 @@ refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=pri
 refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_AUTHORITY='[]'
 refuses 'expected exclusive actor' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker PROSPECTA_AUTHORITY='[]' PROSPECTA_SERVICE_TOKEN=private-marker
 refuses 'invalid service authority' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker PROSPECTA_AUTHORITY='["bank",["agent",1],["agent",1],[["unknown",["x"]]]]'
+for policy in '["bank",["plugin",1],["agent",1],[["retain",[]]]]' \
+              '["bank",["agent",1],["agent",1],[["profile",[]]],["base","path",1,1]]' \
+              '["bank",["agent",1],["agent",1],[["accounting",["other"]]]]'; do
+    refuses 'invalid service authority' DATABASE_URL=unused PROSPECTA_ACTOR_TOKEN=private-marker PROSPECTA_AUTHORITY="$policy"
+done
 if grep -q private-marker "$work/out"; then exit 1; fi
 refuses PROSPECTA_EMBEDDING_DIM DATABASE_URL=unused PROSPECTA_EMBEDDING_DIM=invalid
 refuses PROSPECTA_SERVICE_PORT DATABASE_URL=unused PROSPECTA_SERVICE_PORT=65536

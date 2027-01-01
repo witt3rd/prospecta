@@ -482,6 +482,38 @@ jq -e '.outcome=="empty" and .citations==[]' "$work/result" >/dev/null
 as_actor owner-fixture docs/get "$address" 200
 jq -e '.doc.version==2 and .doc.content=="second"' "$work/result" >/dev/null
 echo 'actor: credential binding, ownership, attribution independence, exact grants and restart revocation passed'
+
+owner_get() {
+    local code
+    code=$(curl -q --noproxy '*' -sS --max-time 10 -H 'Authorization: Bearer owner-fixture' \
+        "http://$addr/$1" -o "$work/result" -w '%{http_code}')
+    [[ $code == "$2" ]] || { echo "$1: expected $2, got $code" >&2; return 1; }
+}
+capture='{"bank":"vault","source":"turn:fixture:1","content":"Indigo compass","expected_state":"absent"}'
+as_actor owner-fixture retain "$capture" 403
+owner_get 'banks/profile?bank=vault' 403
+owner_get 'accounting?bank=vault' 403
+calls=$(wc -l <"$work/routes")
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["retain",[]]]' <<<"$owner")"
+owner_get 'banks/profile?bank=vault' 403
+owner_get 'accounting?bank=vault' 403
+as_actor owner-fixture retain "$(jq -c '.create=true' <<<"$capture")" 403
+as_actor owner-fixture retain "$(jq -c '.bank="trial"' <<<"$capture")" 403
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+as_actor owner-fixture retain "$capture" 200
+jq -e '.status=="created" and .document_id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.content="changed"' <<<"$capture")" 409
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["profile",[]],["accounting",[]]]' <<<"$owner")"
+as_actor owner-fixture retain "$capture" 403
+as_actor owner-fixture banks/profile '{"bank":"vault","profile":"staging"}' 403
+owner_get 'banks/profile?bank=vault' 200
+jq -e '.bank_id=="vault"' "$work/result" >/dev/null
+owner_get 'accounting?bank=vault' 200
+jq -e '.accounting.notes_tracked==0' "$work/result" >/dev/null
+owner_get 'banks/profile?bank=inbox' 403
+owner_get 'accounting?bank=inbox' 403
+owner_get 'accounting' 403
+echo 'owner: explicit capture and scoped diagnostics, restart revocation and bank isolation passed'
 start "$current"
 
 # An actor-bound assignment inherits one parent. Never concatenate versions,

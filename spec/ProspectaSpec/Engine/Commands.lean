@@ -330,6 +330,9 @@ def permits (b : Authority.Binding) : Command → Bool
   | .archive k _ writing =>
     let target := Authority.Target.epoch k.agent k.session k.seq
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
+  | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
+  | .banks (.profile bank) => b.ownerOp bank .profile
+  | .ledger (.summary (some bank) _) => b.ownerOp bank .accounting
   | .withdraw w => b.permits w.bank (.withdrawal w.id) .write
   | .lookup r => b.permits r.bank .collection .read
   | .expand r => b.permits r.base.bank .collection .read
@@ -337,6 +340,13 @@ def permits (b : Authority.Binding) : Command → Bool
   -- Internal host operations, not representable by public routes.
   | .docTick | .sources ⟨_, _, .check⟩ => true
   | _ => false
+
+/-- docs/deployment.md: “Retention cannot create a bank or promote a note.”
+The same decoded bank and note go to Notes.run on the admitted path. -/
+theorem retain_permitted (b : Authority.Binding) (n : Notes.Note) :
+    permits b (.retain n) = true ↔ (n.create = false ∧ n.promotion = false) ∧
+      (b.skill = none ∧ .retain ∈ b.enabled) ∧ b.rules.owner (n.bank, .collection) = some b.actor := by
+  simp [permits, Authority.ownerOp_iff]
 
 theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
     permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl
@@ -351,6 +361,11 @@ def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
     | some _, _ => denied
   else denied
 
+/-- docs/deployment.md: “All-bank accounting is always denied on a bound listener.” -/
+theorem unscoped_accounting_denied (env : Banks.Environment) (cfg : Configuration.Inputs)
+    (b : Authority.Binding) (limit : Nat) :
+    mediated env cfg b (.ledger (.summary none limit)) = denied := rfl
+
 /-- Spire v1 §3: no unbound caller, including a service bearer, can withdraw. -/
 theorem unbound_withdrawal_denied (env : Banks.Environment) (cfg : Configuration.Inputs)
     (w : Notes.Withdrawal) : execute env cfg (.withdraw w) = denied := rfl
@@ -359,7 +374,10 @@ theorem denied_before_effect (env : Banks.Environment) (cfg : Configuration.Inpu
     (actor : Authority.Binding) (cmd : Command) (h : permits actor cmd = false) :
     mediated env cfg actor cmd = denied := by simp [mediated, h]
 
-example : permits ⟨.plugin 1, ⟨fun _ => some (.agent 1), []⟩,none⟩
+example : permits ⟨.agent 1, ⟨fun _ => some (.agent 1), []⟩, none, [.profile]⟩
+    (.banks (.profile "b")) = true := by decide
+
+example : permits ⟨.plugin 1, ⟨fun _ => some (.agent 1), []⟩,none,[]⟩
     (.docs ⟨.put,"b","d",.null⟩) = false := by decide
 
 /-- The native HTTP host checks the credential chosen at startup. Process

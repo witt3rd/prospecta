@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Owner listeners can explicitly enable ordinary capture, profile reads and scoped
+  accounting independently. Existing bindings gain no rights. See [deployment](docs/deployment.md#binding-a-service-credential-to-an-actor).
+
 - The optional Python SDK now exposes all 25 registered public operations, including
   scoped GET requests, generated from Lean. The six existing method names remain.
   No database access, provider calls or fallback implementation in the SDK.

@@ -17,10 +17,26 @@ This establishes route coverage, not consumer adoption. No deployment is implied
 |---|---|
 | Animus `ee21180` / [candidate `c939b09`](https://github.com/witt3rd/animus-engine/commit/c939b091c0b735f97457ab21eea4c1cd793875b4) | Default branch still uses `Memory`. The installed-wheel read rehearsal passed on `13b4c2f` with SDK `953887e`. `c939b09` also drops the unused PostgreSQL driver dependency; lock check, 92 focused tests and installed-wheel import without the database driver passed. Not merged or live. |
 | Animus corpus at `c939b09` | `corpus/cookie_prospecta/cookie_prospecta/load.py` embeds and writes SQL. `view.py` carries audience and provenance. Ordinary retain rejects audience metadata and equal text under a different source. Dropping these fields or treating a collision as a successful write is not a cutover. Preserve the cursor and the feed. |
-| Hermes `db26a33` | Search and expansion use SDK `a007ec1`. `__init__.py` still initializes `Memory`, runs migrations, calls `ask` and `retain`, and uses SQL for restart exclusions. CLI, health and migration helpers also depend on legacy code. A pin bump alone does not change those paths. |
+| [Hermes `9a52839`](https://github.com/witt3rd/hermes-prospecta/commit/9a52839c3ebfec39b11d9b6d53ac55680fe4222c) | SDK-only plugin on main. Installed wheel exercised with separate [owner listeners](deployment.md#binding-a-service-credential-to-an-actor), not live gateways. Earlier `db26a33` evidence below describes the superseded adapter. |
 | Lung `56cc4873` | `MemoryWire.lean` targets the native HTTP API, including `source`, `rev` and `expected_rev`. It does not need a Python runtime. |
 | Beings `ed5af1a` | Provisional archive, reflection, daemon and mail callers use HTTP directly. This is a supported transport, not a migration exception. Operation-level authorization and safe writes still require verification. |
 | Spire Venue `84d05b7965` | `server/src/memory/prospecta-client.ts` still declares `path`, `revision`, `expected_revision` and `/graph/view`. These are not the public contract. Translating only `path` can drop the expected revision guard. The institutional activation hold remains separate. |
+
+### Hermes owner rehearsal
+
+On `91cd221`, an owner could withdraw and read but ordinary retain, bank profile and accounting
+returned 403. An administrative bearer working was not evidence of a usable owner installation.
+The same installed wheel and SDK `953887e` ran with two disposable banks, distinct owner tokens
+and explicit `retain`, `profile` and `accounting` entries. Status, stats, Unicode replay, source
+conflict, cited answer, empty-bank abstention, turn capture and provider recreation with two
+persisted exclusions passed. Automatic recall reported partial retrieval with loopback providers.
+After listener replacement with only `retain` enabled, diagnostics returned 403, cross-bank search
+returned 403, fresh capture succeeded, and withdrawal removed the note from search and automatic
+context. Replaying it reached standing enforcement (409), not a credential denial.
+
+This used the Hermes provider interface, not a full gateway restart. Verify host installation,
+processing authority, backup ownership, prior session exclusions, capture continuity and rollback
+before switching a profile. No live credential, grant, gateway or schedule changed.
 
 ## Cutover scope: Animus and Hermes
 

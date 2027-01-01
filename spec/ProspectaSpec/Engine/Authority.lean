@@ -28,10 +28,27 @@ structure Skill where
   project : Nat
   role : Nat
 
+/-- Explicit listener capabilities, not transferable document grants. -/
+inductive OwnerOp where
+  | retain | profile | accounting
+  deriving DecidableEq
+
 structure Binding where
   actor : Principal
   rules : Policy Resource Operation
   skill : Option Skill := none
+  enabled : List OwnerOp := []
+
+def Binding.ownerOp (b : Binding) (bank : String) (op : OwnerOp) : Bool :=
+  b.skill.isNone && b.enabled.contains op && decide (b.rules.owner (bank, .collection) = some b.actor)
+
+/-- docs/deployment.md, Binding a service credential: “Only an explicitly enabled
+operation on the owner's own bank is available outside procedure mode.” This
+characterizes the decoded check, not the authenticity of the deployment. -/
+theorem ownerOp_iff (b : Binding) (bank : String) (op : OwnerOp) :
+    b.ownerOp bank op = true ↔ (b.skill = none ∧ op ∈ b.enabled) ∧
+      b.rules.owner (bank, .collection) = some b.actor := by
+  simp [Binding.ownerOp]
 
 def Binding.permits (b : Binding) (bank : String) (target : Target) (op : Operation) :=
   b.rules.allows b.actor (bank, target) op
@@ -74,10 +91,21 @@ def decode (raw : String) : Option Binding := do
   let actor ← principal who
   let owner ← principal holder
   let mut rules : Policy Resource Operation := ⟨fun k => if k.1 == bank then some owner else none, []⟩
+  let mut enabled := []
   for row in grants do
-    let (target, op) ← permission row
-    rules ← rules.issue owner actor (bank, target) op
-  return ⟨actor, rules, skill⟩
+    match row with
+    | .arr #[.str verb, .arr #[]] =>
+      guard (actor == owner && skill.isNone)
+      let op ← match verb with
+        | "retain" => some OwnerOp.retain
+        | "profile" => some OwnerOp.profile
+        | "accounting" => some OwnerOp.accounting
+        | _ => none
+      enabled := op :: enabled
+    | _ =>
+      let (target, op) ← permission row
+      rules ← rules.issue owner actor (bank, target) op
+  return ⟨actor, rules, skill, enabled⟩
 
 def policyName := "PROSPECTA_AUTHORITY"
 def credentialName := "PROSPECTA_ACTOR_TOKEN"
