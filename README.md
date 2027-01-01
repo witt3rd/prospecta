@@ -18,6 +18,9 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 
 ## Three ways to recall
 
+The `hybrid_chunk` channel combines semantic, stemmed and exact matches in one
+PostgreSQL query. The cross-encoder reranks eligible chunks, not entire documents.
+
 | | mode | entry points | what runs |
 |---|---|---|---|
 | **Mode 1** | automatic recall for a chat message or a task brief | `POST /expand`, `POST /lookup {"task": ...}` | Optional Stage 0 gate (chat only) → query writer expands the prompt into N structured searches (`query`, verbatim `terms`, date window) → Stage 1 + Stage 2 in parallel → one merged, cited block inside a 7 s deadline |
