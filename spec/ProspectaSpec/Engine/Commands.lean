@@ -174,7 +174,8 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
   | .retain =>
     let .obj fields := body | throw "request body must be a JSON object"
     if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
-    if get body "action" == .str "capture" then return .capture (← Notes.captureRequest body)
+    if get body "action" == .str "capture" || get body "action" == .str "preview_capture" then
+      return .capture (← Notes.captureRequest body)
     unless get body "action" == .str "withdraw" && fields.all (fun f =>
         ["bank","action","source","document_id","expected_state","expected_rev"].contains f.1) do
       throw "invalid withdrawal request"

@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `POST /retain` with `action:"preview_capture"` checks for conflicts and reports the
+  pending embedding input size without writing notes or calling providers.
+
 - The decision role now accepts OpenRouter's exact System One endpoint with
   mandatory provider preferences. No model or endpoint is enabled by default.
 

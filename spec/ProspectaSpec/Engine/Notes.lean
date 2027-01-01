@@ -293,6 +293,7 @@ structure Capture where
   person : Cell
   kind : String
   checkOnly : Bool
+  preview : Bool
 
 def captureRequest (body : Value) : Except String Capture := do
   let .obj fields := body | throw "invalid capture"
@@ -313,7 +314,7 @@ def captureRequest (body : Value) : Except String Capture := do
   let .arr tags := get v "tags" | throw "missing tags"
   return ⟨⟨bank, text, 0, jsonText (.obj filters), pgArray (tags.filterMap str?)⟩, source,
     String.fromUTF8! (FFI.Digest.digestHex text.toUTF8), jsonText (.obj md), str? day,
-    str? (get (.obj md) "person"), kind, checkOnly⟩
+    str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture"⟩
 
 -- Keep the original row, including additional stored attribution. Compare the
 -- complete supplied fields rather than using JSON containment on nested arrays.
@@ -345,11 +346,22 @@ def captureSpace (bank : String) (dim : Nat) (next : Program) : Program :=
         if label == model || label == model ++ "@" ++ toString dim then next else abort .stale
       | _ => abort .storage
 
+/-- Count the same embedding inputs as `indexThen`, including repeated overlap.
+    The operator's price estimate is not a provider billing receipt. -/
+def previewCapture (body : String) : Program :=
+  match chunkParagraphs body with
+  | .ok (first :: rest) =>
+    let chars := rest.foldl (fun n chunk => n + chunk.content.length) first.content.length
+    .sql "COMMIT" [] (publish (ok (.mkObj [("status", .str "would_create"),
+      ("chunks", .num ⟨rest.length + 1, 0⟩), ("embedding_chars", .num ⟨chars, 0⟩)])))
+  | _ => abort .storage
+
 def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.run do
   match rows with
   | #[#[some id,some "t"]] => return captureCommit id "unchanged"
   | #[] =>
     if c.checkOnly then return abort .stale
+    if c.preview then return captureSpace c.item.bank dim (previewCapture c.item.body)
     let some (sql, _, _) := FFI.Retain.sqlStep .insert | return abort .storage
     return captureSpace c.item.bank dim <|
       .sql sql [c.item.bank,c.source,c.item.body,c.digest,c.item.tags,c.metadata,c.day,none,c.person,c.kind]
@@ -364,6 +376,18 @@ def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.
 Assumes the locked query's equality and visibility witness. -/
 theorem capture_replay (c : Capture) (dim : Nat) (id : String) :
     captureMatched c dim #[#[some id,some "t"]] = captureCommit id "unchanged" := rfl
+
+/-- docs/source-contract.md: preview on an absent observation only checks the
+    bank's embedding space and counts inputs, never entering the insert path.
+    Assumes a truthful empty result from the locked matching query. -/
+theorem preview_absent (c : Capture) (dim : Nat) :
+    captureMatched {c with preview := true, checkOnly := false} dim #[] =
+      captureSpace c.item.bank dim (previewCapture c.item.body) := rfl
+
+theorem preview_finishes (body : String) :
+    ∃ sql k, (sql = "COMMIT" ∨ sql = "ROLLBACK") ∧ previewCapture body = .sql sql [] k := by
+  unfold previewCapture
+  split <;> first | exact ⟨_, _, .inl rfl, rfl⟩ | exact ⟨"ROLLBACK", _, .inr rfl, rfl⟩
 
 theorem missing_capture_check (c : Capture) (dim : Nat) :
     captureMatched {c with checkOnly := true} dim #[] = abort .stale := rfl

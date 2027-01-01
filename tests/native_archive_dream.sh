@@ -526,7 +526,15 @@ fresh=$(jq -c '.source="fixture:fresh"|.content="Amber prism"|.metadata.audience
 as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$fresh")" 409
 sql "UPDATE banks SET embedding_model_id='other@3' WHERE bank_id='vault'" >/dev/null
 as_actor owner-fixture retain "$fresh" 409
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"' <<<"$fresh")" 409
 sql "UPDATE banks SET embedding_model_id='fixture@3' WHERE bank_id='vault'" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"' <<<"$observed")" 200
+jq -e --arg id "$old" '.status=="unchanged" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"|.content="changed"' <<<"$observed")" 409
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"|.check_only=true' <<<"$fresh")" 409
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"|.content="雪 prism"' <<<"$fresh")" 200
+jq -e '.status=="would_create" and .chunks==1 and .embedding_chars==7 and (has("document_id")|not)' "$work/result" >/dev/null
+[[ $(sql "SELECT count(*) FROM documents WHERE bank_id='vault' AND source='fixture:fresh'") == 0 ]]
 [[ $(wc -l <"$work/routes") == "$calls" ]]
 as_actor owner-fixture retain "$fresh" 200
 jq -e '.status=="created"' "$work/result" >/dev/null
