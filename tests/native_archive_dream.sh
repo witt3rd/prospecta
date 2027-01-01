@@ -1197,13 +1197,14 @@ proxy=$(awk '/listening on/ {print $NF;exit}' "$work/proxy")
 router=https://openrouter.ai/api/v1
 start "$current" PROSPECTA_BANK=policy "${source_config[@]}" HTTPS_PROXY="http://$proxy" PROSPECTA_EMBED_BASE_URL="$router" \
     OPENROUTER_API_KEY=fixture PROSPECTA_RERANK_URL="$router/rerank" PROSPECTA_RERANKER_MODEL=fixture \
+    PROSPECTA_DECISION_URL="$router/systemone" PROSPECTA_DECISION_API_KEY=fixture \
     PROSPECTA_SYNTH_URL="$router/chat/completions" PROSPECTA_SYNTH_MODEL=fixture "${isolated[@]}"
 post banks '{"bank_id":"policy","embedding_dim":3}' >/dev/null
 post retain '{"source":"guide","content":"Copper lantern glacier","require_zdr":true}' | jq -e '.status=="created" and .retention=="attested"'
 post lookup '{"questions":["lantern"],"require_zdr":true}' | jq -e '.outcome=="evidence" and .retention=="attested"'
 post lookup '{"questions":["lantern"],"excluded_sources":["guide"],"require_zdr":true}' | jq -e '.outcome=="empty" and .retention=="attested"'
 post lookup '{"questions":["..."]}' | jq -e '.outcome=="skipped" and .retention=="attested"'
-post expand '{"prompt":"lantern","gate":false}' | jq -e '.items[0].source=="guide"'
+post expand '{"prompt":"lantern","gate":true}' | jq -e '.items[0].source=="guide" and all(.fallbacks[]; startswith("gate_")|not)'
 post lookup '{"questions":["glacier"],"require_zdr":true}' | jq -e '.outcome=="partial" and .degraded and .semantic_degraded and .retention=="attested"'
 post ask '{"question":"lantern"}' | jq -e '.answer=="Copper [1]"'
 post lookup '{"questions":[]}' 400 | jq -e '.retention=="unattested" and has("error")'
@@ -1217,7 +1218,7 @@ post reconcile "$strict_batch" | jq -e '.outcome=="complete" and .indexed==1 and
 post index '{"kind":"library_passage","reindex":true,"require_zdr":true}' | jq -e '.unchanged==1 and .retention=="attested"'
 post remove "$strict_one" | jq -e '.status=="removed" and .revision=="rev2" and .retention=="attested"'
 echo 'strict source TLS: index, revision reconciliation, whole-kind replay and removal attested'
-for path in embeddings rerank chat/completions; do grep -Fxq "/api/v1/$path" "$work/routes"; done
+for path in embeddings rerank systemone chat/completions; do grep -Fxq "/api/v1/$path" "$work/routes"; done
 if grep -Eq '^bad-(route|policy)$' "$work/routes"; then exit 1; fi
 echo 'retention: enforced OpenRouter embedding, ranking, synthesis and degraded receipts passed'
 # Replace the attested listener, retaining the same PostgreSQL database.

@@ -47,8 +47,22 @@ def destination (url path : String) (direct : Bool) : Destination :=
 
 def providerPath : Provider → String
   | .rerank => "/rerank"
-  | .decision => "" -- no verified provider routing contract for System One
+  | .decision => "/systemone"
   | .writer | .synth | .probe | .witness | .judge => "/chat/completions"
+
+/-- OpenRouter POST /systemone, DecisionsRequest.provider: “Provider routing
+preferences for the request.” Only the documented endpoint is a router for
+this role. `router_post` and `routing_required` bind the outbound preferences;
+this does not prove provider compliance. -/
+theorem decision_router_iff (url : String) (direct : Bool) :
+    destination url (providerPath .decision) direct = .router ↔
+      url = routerBase ++ "/systemone" := by
+  by_cases h : url = routerBase ++ "/systemone"
+  · subst url; exact iff_of_true rfl rfl
+  · simp [destination, providerPath, h]
+    split
+    · simp
+    · split <;> simp
 
 structure Policy where
   embedding : Destination

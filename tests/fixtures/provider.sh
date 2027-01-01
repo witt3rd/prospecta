@@ -16,6 +16,9 @@ if [[ $route == /api/v1/* ]]; then
     case $route in
         /api/v1/embeddings) if jq -e '.input==["glacier"] or .input=="glacier"' <<<"$payload" >/dev/null; then route=/down/v1/embeddings; fi ;;
         /api/v1/rerank) route=/rank ;;
+        /api/v1/systemone)
+            jq -e '.model=="typesafe/jev-1.14" and .questions.needs_memory.type=="noul"' <<<"$payload" >/dev/null || { echo bad-route >>"$FIXTURE_ROUTES"; exit 1; }
+            route=/decision ;;
         /api/v1/chat/completions) route=/answer ;;
         *) echo bad-route >>"$FIXTURE_ROUTES"; exit 1 ;;
     esac

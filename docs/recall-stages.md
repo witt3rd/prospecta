@@ -212,7 +212,7 @@ All configurable; the first that applies:
 - **Decision model** (System One: the Stage 0 gate and the Stage 3 sufficiency gate): the per-call
   `decision_model=`, then `Memory(decision_model=)`, then `recall_config.models.decision_model`,
   then `PROSPECTA_DECISION_MODEL` (alias `PROSPECTA_JEV_MODEL`, read at import), then
-  `typesafe/jev-1.14`. The external System One route lacks a verified processing contract and is not supported by the service.
+  `typesafe/jev-1.14`. The service accepts the exact OpenRouter System One URL under the [processing policy](deployment.md#service-processing-boundary).
 - **Query-writer model** of `expand_and_recall` (and so of `recall_for_task`): the per-call
   `query_writer_model=`, then `recall_config.models.query_writer_model`, then
   `PROSPECTA_QUERY_WRITER_MODEL`, then `openrouter/deepseek/deepseek-v4.1-flash-1017`; it is passed to

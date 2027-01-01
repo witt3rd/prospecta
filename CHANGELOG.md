@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- The decision role now accepts OpenRouter's exact System One endpoint with
+  mandatory provider preferences. No model or endpoint is enabled by default.
+
 - Breaking legacy Python change: removed provider factories, embedding extras and
   direct OpenRouter transports. Use `prospecta-client` from `sdk/python` or HTTP.
   No change to bank data, model selection in the service or its wire contract.

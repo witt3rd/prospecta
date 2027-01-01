@@ -85,10 +85,12 @@ with HTTP 503 `reason: retention`, even if the operation would not use that role
 Check the whole configuration before upgrading. `/healthz` is **not** a policy test.
 
 - Supported external routes are exactly `https://openrouter.ai/api/v1/embeddings`
-  (base `https://openrouter.ai/api/v1`), `/api/v1/rerank` and `/api/v1/chat/completions`
-  on that same HTTPS origin for their corresponding roles. Use `OPENROUTER_API_KEY`
-  for embeddings, not an inherited OpenAI key. The decision role's System One
-  contract is not established here: do not configure that external URL. No arbitrary
+  (base `https://openrouter.ai/api/v1`), `/api/v1/rerank`, `/api/v1/chat/completions`
+  and `/api/v1/systemone` on that same HTTPS origin for their corresponding roles.
+  Use `OPENROUTER_API_KEY` for embeddings, not an inherited OpenAI key.
+  The [System One request schema](https://openrouter.ai/docs/api/api-reference/systemone/submit-a-system-one-request)
+  binds `DecisionsRequest.provider` to `ProviderPreferences` including `zdr`,
+  `data_collection` and `allow_fallbacks`. Only the decision role uses this path. No arbitrary
   compatible URL, alternate hostname or direct OpenAI endpoint is admitted.
 - Every OpenRouter payload requests `provider.zdr=true`, `data_collection="deny"`
   and `allow_fallbacks=false`. The [routing contract](https://openrouter.ai/docs/guides/routing/provider-selection)
