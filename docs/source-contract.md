@@ -383,6 +383,8 @@ identifying the existing source or embedding the request. Do not drop `expected_
 change the source or retry unconditionally. A state token is not permission to rewrite.
 This protects existing rows, not physically deleted records or unrelated text at another source.
 
+**Withdraw a versioned account.** Send `POST /retain` with `action:"withdraw"`, explicit `bank`, `source`, canonical `document_id` and positive integer `expected_rev` instead of `expected_state`. Only an owner listener explicitly enabled for `withdraw_head` can do this. The parent and chunks must be shared (audience metadata is permitted); the ID, source and bank must match the locked versioned head. A stale approval cannot withdraw a newer revision (409). An exact replay confirms the same withdrawal without a second mutation. This withdraws the entire account, not only one revision. Ordinary reads, history and reindexing are withheld. The head, reverse history, provenance and chunks stay in custody. This is not erasure, revocation of previous disclosures or permission to withdraw another source. For correction instead use `/docs/put` with the reviewed `expected_rev` and complete replacement fields; after an uncertain reply compare the exact head before retrying.
+
 **Withdraw an ordinary note.** Send `POST /retain` with `action:"withdraw"`, explicit
 `bank`, exact `source` and `document_id` from the retain receipt. Include `expected_state`
 from its `source_state` to reject an intervening refresh (409); without it the decision

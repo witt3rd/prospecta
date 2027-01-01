@@ -173,11 +173,15 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
     let .obj fields := body | throw "request body must be a JSON object"
     if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
     unless get body "action" == .str "withdraw" && fields.all (fun f =>
-        ["bank","action","source","document_id","expected_state"].contains f.1) do
+        ["bank","action","source","document_id","expected_state","expected_rev"].contains f.1) do
       throw "invalid withdrawal request"
     let (b, source) ← documentAddress body ""
     let some id := (str? (get body "document_id")).bind FFI.Dream.uuid | throw "invalid document_id"
-    return .withdraw ⟨b,source,id,← Notes.expectedState fields⟩
+    if let some v := fields.lookup "expected_rev" then
+      let some rev := nat? v | throw "invalid withdrawal revision"
+      unless rev > 0 && (fields.lookup "expected_state").isNone do throw "invalid withdrawal revision"
+      return .withdraw ⟨b,source,id,.head rev⟩
+    return .withdraw ⟨b,source,id,.ordinary (← Notes.expectedState fields)⟩
   | .lookup => return .lookup (← Search.decode body bank)
   | .search | .recall => return .lookup (← Search.decode (← Search.alias body false) bank)
   | .ask => return .lookup (← Search.decode (← Search.alias body true) bank true)
@@ -336,7 +340,9 @@ def permits (b : Authority.Binding) : Command → Bool
   | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
   | .banks (.profile bank) => b.ownerOp bank .profile
   | .ledger (.summary (some bank) _) => b.ownerOp bank .accounting
-  | .withdraw w => b.permits w.bank (.withdrawal w.id) .write
+  | .withdraw w => match w.guard with
+    | .ordinary _ => b.permits w.bank (.withdrawal w.id) .write
+    | .head _ => b.ownerOp w.bank .withdrawHead
   | .lookup r => b.permits r.bank .collection .read
   | .expand r => b.permits r.base.bank .collection .read
   | .probe r => b.permits r.bank .collection .read
@@ -357,6 +363,12 @@ theorem index_status_scoped (b : Authority.Binding) (bank source : String) :
     permits b (.indexStatus bank source) = true ↔
       (b.skill = none ∧ .indexStatus ∈ b.enabled) ∧ b.rules.owner (bank, .collection) = some b.actor :=
   Authority.ownerOp_iff b bank .indexStatus
+
+/-- docs/deployment.md: ordinary grants do not authorize versioned withdrawal. -/
+theorem head_withdrawal_scoped (b : Authority.Binding) (bank source id : String) (rev : Nat) :
+    permits b (.withdraw ⟨bank,source,id,.head rev⟩) = true ↔
+      (b.skill = none ∧ .withdrawHead ∈ b.enabled) ∧ b.rules.owner (bank, .collection) = some b.actor :=
+  Authority.ownerOp_iff b bank .withdrawHead
 
 theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
     permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl

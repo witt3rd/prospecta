@@ -282,22 +282,33 @@ def run (env : Banks.Environment) (n : Note) : Program :=
     | none => .done (failure "clock unavailable")
     | some date => beginChecked false fun _ => locked n dim date
 
+inductive WithdrawalGuard where
+  | ordinary (expected : Cell)
+  | head (rev : Nat)
+
 structure Withdrawal where
   bank : String
   source : String
   id : String
-  expected : Cell
+  guard : WithdrawalGuard
 
 -- Lock the same ordinary parent as retain. No grant on a bank alone can
 -- authorize rewriting a separately confined parent or item.
-def withdrawSql := "WITH parent AS MATERIALIZED (SELECT *" ++ ordinary ++ "
- AND source=$2 AND id=$3::uuid FOR UPDATE),
+def withdrawSql (g : WithdrawalGuard) :=
+  let (parent, state, audience, child) := match g with
+    | .ordinary _ => ("SELECT *" ++ ordinary ++ " AND source=$2 AND id=$3::uuid FOR UPDATE",
+        stateFields, " AND NOT (d.document_metadata ? 'audience_key')", " OR i.metadata ? 'audience_key'")
+    | .head _ => ("SELECT d.*,h.head_rev FROM doc_heads h JOIN documents d ON d.id=h.document_id
+        AND d.bank_id=h.bank_id AND d.source=h.source AND d.versioned
+        WHERE h.bank_id=$1 AND h.source=$2 AND h.document_id=$3::uuid FOR UPDATE OF h,d",
+        "d.id::text,d.head_rev::text", "", "")
+  "WITH parent AS MATERIALIZED (" ++ parent ++ "),
  items AS MATERIALIZED (SELECT i.bank_id,i.visibility_scope,i.scope_id,i.acl_principals,i.metadata
  FROM memory_items i JOIN parent d ON i.document_id=d.id
  ORDER BY i.id FOR UPDATE OF i)
- SELECT " ++ stateFields ++ ", standing, (" ++ Provenance.sharedScopeSql "d" ++ "
- AND NOT (d.document_metadata ? 'audience_key') AND NOT EXISTS (SELECT FROM items i WHERE
- i.bank_id<>d.bank_id OR NOT (" ++ Provenance.sharedScopeSql "i" ++ ") OR i.metadata ? 'audience_key')) FROM parent d"
+ SELECT " ++ state ++ ", standing, (" ++ Provenance.sharedScopeSql "d" ++ audience ++ "
+ AND NOT EXISTS (SELECT FROM items i WHERE
+ i.bank_id<>d.bank_id OR NOT (" ++ Provenance.sharedScopeSql "i" ++ ")" ++ child ++ ")) FROM parent d"
 
 def confirmWithdrawal (w : Withdrawal) : Program :=
   .sql "COMMIT" [] (publish (ok (.mkObj [("status",.str "withdrawn"),("outcome",.str "withdrawn"),
@@ -306,8 +317,9 @@ def confirmWithdrawal (w : Withdrawal) : Program :=
 def markWithdrawn (w : Withdrawal) (current : Provenance.Standing) : Program :=
   let target := Provenance.meetStanding current .retracted
   if current == target then confirmWithdrawal w else
-  .sql "UPDATE documents SET standing=$4 WHERE bank_id=$1 AND source=$2 AND id=$3::uuid AND NOT versioned
-    RETURNING id::text,standing" [w.bank,w.source,w.id,target.toString] fun result =>
+  let versioned := match w.guard with | .head _ => "true" | .ordinary _ => "false"
+  .sql "UPDATE documents SET standing=$4 WHERE bank_id=$1 AND source=$2 AND id=$3::uuid AND versioned=$5::boolean
+    RETURNING id::text,standing" [w.bank,w.source,w.id,target.toString,versioned] fun result =>
     if result.any (fun r => r.tag == "UPDATE 1" && r.rows == #[#[some w.id,some "retracted"]]) then
       confirmWithdrawal w
     else abort .storage
@@ -320,14 +332,25 @@ theorem withdrawal_replay (w : Withdrawal) :
 theorem withdrawal_target (current : Provenance.Standing) :
     Provenance.meetStanding current .retracted = .retracted := by cases current <;> rfl
 
+def guardedWithdrawal (w : Withdrawal) (current : Provenance.Standing) (state : String) : Program :=
+  match w.guard with
+  | .ordinary expected => if expected.any (· != stateToken state) then abort .stale else markWithdrawn w current
+  | .head rev => if state = toString rev then markWithdrawn w current else abort .stale
+
+/-- docs/source-contract.md: a stale approval cannot withdraw a newer revision.
+Assumes the locked result is the current PostgreSQL head revision in decimal. -/
+theorem stale_head_rollback (w : Withdrawal) (current : Provenance.Standing) (rev : Nat)
+    (state : String) (head : w.guard = .head rev) (changed : state ≠ toString rev) :
+    guardedWithdrawal w current state = abort .stale := by
+  simp only [guardedWithdrawal, head, ite_eq_right changed]
+
 def withdraw (w : Withdrawal) : Program := beginChecked false fun _ =>
-  .sql withdrawSql [w.bank,w.source,w.id] fun receipt => Id.run do
+  .sql (withdrawSql w.guard) [w.bank,w.source,w.id] fun receipt => Id.run do
     let some rows := selectRows receipt | return abort .storage
     let #[#[some id,some state,some standing,some "t"]] := rows | return abort .denied
     if id != w.id then return abort .denied
     let some current := Provenance.Standing.ofString? standing | return abort .storage
-    if w.expected.any (· != stateToken state) then return abort .stale
-    return markWithdrawn w current
+    return guardedWithdrawal w current state
 
 end Notes
 end

@@ -30,7 +30,7 @@ structure Skill where
 
 /-- Explicit listener capabilities, not transferable document grants. -/
 inductive OwnerOp where
-  | retain | profile | accounting | indexStatus
+  | retain | profile | accounting | indexStatus | withdrawHead
   deriving DecidableEq
 
 structure Binding where
@@ -101,6 +101,7 @@ def decode (raw : String) : Option Binding := do
         | "profile" => some OwnerOp.profile
         | "accounting" => some OwnerOp.accounting
         | "index_status" => some OwnerOp.indexStatus
+        | "withdraw_head" => some OwnerOp.withdrawHead
         | _ => none
       enabled := op :: enabled
     | _ =>

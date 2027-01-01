@@ -532,6 +532,40 @@ jq -e '.results[0].results==[]' "$work/result" >/dev/null
 as_actor owner-fixture search "$(jq -c '.date_from="2024-03-01"|.date_to=.date_from' <<<"$window")" 200
 jq -e '[.results[].results[].source]==["dated"]' "$work/result" >/dev/null
 echo 'owner: explicit capture and scoped diagnostics, restart revocation and bank isolation passed'
+
+# The reviewed revision is the unit of consent. No ordinary grant can withdraw a head.
+head_id=$(jq -er '.results[0].results[0].document_id' "$work/result")
+retire_head=$(jq -cn --arg id "$head_id" '{bank:"vault",source:"dated",document_id:$id,action:"withdraw",expected_rev:2}')
+as_actor owner-fixture retain "$retire_head" 403
+head_rule=$(jq -c '.[3]=[["withdraw_head",[]]]' <<<"$owner")
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$head_rule"
+as_actor owner-fixture retain "$(jq -c '.expected_rev=0' <<<"$retire_head")" 400
+as_actor owner-fixture retain "$(jq -c '.expected_state="absent"' <<<"$retire_head")" 400
+as_actor owner-fixture retain "$(jq -c 'del(.expected_rev)' <<<"$retire_head")" 403
+as_actor owner-fixture retain "$(jq -c '.bank="trial"' <<<"$retire_head")" 403
+as_actor owner-fixture retain "$(jq -c '.source="account"' <<<"$retire_head")" 403
+as_actor owner-fixture retain "$(jq -c '.expected_rev=1' <<<"$retire_head")" 409
+head_address='{"bank":"vault","source":"dated"}'
+as_actor owner-fixture docs/get "$head_address" 200
+jq -e '.doc.rev==2' "$work/result" >/dev/null
+snapshot_head() {
+    sql "SELECT content_hash,original_text,(SELECT count(*) FROM document_revisions WHERE document_id=d.id),(SELECT count(*) FROM memory_items WHERE document_id=d.id) FROM documents d WHERE id='$head_id'"
+}
+before_head=$(snapshot_head)
+as_actor owner-fixture retain "$retire_head" 200
+jq -e '.outcome=="withdrawn"' "$work/result" >/dev/null
+version=$(sql "SELECT xmin FROM documents WHERE id='$head_id'")
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$head_rule"
+as_actor owner-fixture retain "$retire_head" 200
+[[ $(snapshot_head) == "$before_head" && $(sql "SELECT xmin FROM documents WHERE id='$head_id'") == "$version" ]]
+as_actor owner-fixture docs/get "$(jq -c '.rev=1' <<<"$head_address")" 200
+jq -e '.outcome=="not_found" and (has("doc")|not)' "$work/result" >/dev/null
+as_actor owner-fixture docs/put "$(jq -c '.expected_rev=2' <<<"$dated")" 403
+as_actor owner-fixture search "$(jq -c 'del(.date_from,.date_to)' <<<"$window")" 200
+jq -e '.results[0].results==[]' "$work/result" >/dev/null
+as_actor owner-fixture docs/get "$address" 200
+jq -e '.doc.content=="second"' "$work/result" >/dev/null
+echo 'versioned withdrawal: exact head, stale consent, restart replay, history custody and independent control passed'
 start "$current"
 
 # An actor-bound assignment inherits one parent. Never concatenate versions,

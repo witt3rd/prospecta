@@ -32,7 +32,7 @@ def confirmed (p : Program) (why : String) : Except String Unit := do
 def receipts : Except String Unit := do
   let .retain note ← decode "notes.retain" "trial"
     r#"{"source":"guide","content":"Blue lamp","explain":true}"#.toUTF8 | throw "missing note"
-  let w : Notes.Withdrawal := ⟨"trial","guide","id",some (Notes.stateToken "old")⟩
+  let w : Notes.Withdrawal := ⟨"trial","guide","id",.ordinary (some (Notes.stateToken "old"))⟩
   let .sql "BEGIN" _ start := Notes.withdraw w | throw "missing withdrawal transaction"
   let .sql _ _ read := start (some ⟨"BEGIN",#[]⟩) | throw "missing withdrawal lock"
   rolledBack (read (one #["id","old","active","f"])) 403 "denied"

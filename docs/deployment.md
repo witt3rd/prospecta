@@ -26,6 +26,7 @@ For ordinary capture and diagnostics the deployment can add any subset of these 
 | `["retain",[]]` | Ordinary `POST /retain` on an existing bank, including refresh and replacement. Retention cannot create a bank or promote a note. `create:true` is refused. Withdrawal is a separate permission. |
 | `["profile",[]]` | `GET /banks/profile` for this bank, including configuration. No changes or listing. |
 | `["accounting",[]]` | `GET /accounting?bank=…` including review identifiers and sources. All-bank accounting is always denied on a bound listener. |
+| `["withdraw_head",[]]` | Versioned withdrawal with an exact document ID and `expected_rev`. Ordinary grants do not authorize versioned withdrawal. Use only for explicit decisions, not scheduled ingestion. |
 | `["index_status",[]]` | `POST /docs/index-status` requires explicit owner opt-in for the addressed bank. Returns head revision and index coverage, not a reindex permission. |
 
 Example for a new owner listener needing capture, profile and accounting: `["vault",["agent",7],["agent",7],[["retain",[]],["profile",[]],["accounting",[]]]]`. These entries do not make an owner a limited writer: the usual owner read and withdrawal rights still apply. Do not give the owner token to a capture-only client.
