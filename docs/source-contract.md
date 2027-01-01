@@ -139,7 +139,13 @@ root `Dockerfile` (`deploy/Dockerfile.bare` is a compatibility copy checked by T
 the native binary directly and supplies the migrations in `/usr/local/share/prospecta/migrations`.
 
 **Strict processing.** Send the top-level JSON boolean `"require_zdr":true` on each
-`POST /retain` (including withdrawal) or `POST /lookup` (including task briefs).
+`POST /retain` (including withdrawal), `POST /lookup` (including task briefs),
+`POST /index` (including whole-kind reindex), `POST /reconcile` or `POST /remove`.
+For source operations place the flag on the request, not inside each reference.
+All three require an attested embedding route in strict mode, even for removal or
+an unchanged record. A different routed role cannot attest a missing embedder.
+Strict source successes carry `retention:"attested"`; still check the operation's
+outcome and per-reference failures. Omission or `false` preserves normal source receipts.
 The serving instance checks its own routing policy before the first operation effect.
 If it cannot attest, it returns HTTP 503 with `reason:"retention"` and
 `retention:"unattested"`, without writing or contacting any provider, including loopback.

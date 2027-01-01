@@ -56,7 +56,12 @@ post retain '{"bank":"trial","source":"strict","content":"iris","require_zdr":tr
     jq -e '.retention=="unattested" and .reason=="retention"'
 post lookup '{"bank":"trial","questions":["iris"],"require_zdr":true}' fixture 503 |
     jq -e '.retention=="unattested" and .reason=="retention"'
-[[ $(wc -l < "$work/routes") == 1 ]] # Neither replay nor conflict may re-embed.
+for op in index remove reconcile; do
+    strict='{"kind":"note","record_id":"1","require_zdr":true}'
+    if [[ $op == reconcile ]]; then strict='{"references":[{"kind":"note","record_id":"1"}],"require_zdr":true}'; fi
+    post "$op" "$strict" fixture 503 | jq -e '.retention=="unattested" and .reason=="retention"'
+done
+[[ $(wc -l < "$work/routes") == 1 ]] # Neither replay, conflict nor strict refusal may re-embed.
 post search '{"bank":"trial","query":"lantern","limit":1}' | jq -e --arg id "$id" '
     .outcome=="evidence" and .degraded==false and .results[0].outcome=="evidence" and .results[0].mode=="text" and
     (.results[0].results | length==1 and (.[0] | .document_id==$id and .content=="Copper lantern — 雪" and

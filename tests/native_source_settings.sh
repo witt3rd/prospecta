@@ -6,6 +6,7 @@ server=${1:?service binary required}
 work=$(mktemp -d)
 cleanup() {
     if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+    if [[ -n ${mock:-} ]]; then kill "$mock" 2>/dev/null || true; wait "$mock" || true; fi
     rm -r -- "$work"
 }
 trap cleanup EXIT
@@ -15,7 +16,14 @@ env -i DATABASE_URL="host=$work dbname=unused" PROSPECTA_SKIP_MIGRATE=1 PROSPECT
     PROSPECTA_SOURCE_SCHEMA=bad.schema timeout 5 "$server" >"$work/invalid" 2>&1 || rc=$?
 [[ $rc == 1 ]]
 grep -q 'invalid source schema' "$work/invalid"
+# Observe TCP accepts even when a caller never finishes its HTTP request.
+install -m755 tests/fixtures/provider.sh "$work/provider"
+FIXTURE_ROUTES="$work/routes" socat -d -d TCP4-LISTEN:0,bind=127.0.0.1,fork EXEC:"$work/provider" 2>"$work/mock" & mock=$!
+for i in {1..100}; do grep -q 'listening on' "$work/mock" && break; sleep .05; done
+endpoint=$(awk '/listening on/ {print $NF; exit}' "$work/mock")
+[[ $endpoint == 127.0.0.1:* ]]
 env -i DATABASE_URL="host=$work dbname=unused" PROSPECTA_SKIP_MIGRATE=1 \
+    PROSPECTA_EMBED_BASE_URL="http://$endpoint/v1" PROSPECTA_EMBED_MODEL=fixture \
     PROSPECTA_SERVICE_PORT=0 PROSPECTA_SOURCE_VIEWS=records PROSPECTA_INDEX_CONCURRENCY=8 PROSPECTA_QUERYABLE_MEMORY=1 \
     "$server" 2>"$work/log" & pid=$!
 for i in {1..100}; do grep -q 'listening on' "$work/log" && break; sleep .05; done
@@ -29,6 +37,19 @@ request() {
     [[ $code == "$2" ]] || { echo "$1: expected $2, got $code" >&2; exit 1; }
     if [[ $code == 409 ]]; then grep -q PROSPECTA_SOURCE_SCHEMA "$work/reply"; fi
 }
+for op in index reconcile remove; do
+    fields='"kind":"library_passage","record_id":"psg_gh_2"'
+    if [[ $op == reconcile ]]; then fields="\"references\":[{$fields}]"; fi
+    request "$op" 503 "{$fields,\"require_zdr\":true}"
+    jq -e '.outcome=="unavailable" and .reason=="retention" and .retention=="unattested"' "$work/reply" >/dev/null
+    request "$op" 400 "{$fields,\"require_zdr\":1}"
+    request "$op" 400 "{$fields,\"require_zdr\":false,\"require_zdr\":true}"
+    request "$op" 409 "{$fields,\"require_zdr\":false}"
+done
+[[ ! -s $work/routes ]] && ! grep -q 'accepting connection' "$work/mock" || exit 1
+curl -q --noproxy '*' -fsS --max-time 5 --json '{}' "http://$endpoint/v1/embeddings" >/dev/null
+grep -Fxq '/v1/embeddings' "$work/routes"
+echo 'strict source operations: 503 before source configuration, malformed flags 400, zero embedder connections'
 request index 409 '{"kind":"doc","record_id":"1"}'
 request remove 409 '{"kind":"doc","record_id":"1"}'
 request reconcile 409 '{"references":[{"kind":"doc","record_id":"1"}]}'

@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `POST /index`, `/reconcile` and `/remove` now accept top-level `require_zdr:true`.
+  Unattested source operations fail before reading the host view, writing or contacting providers.
+
 - `POST /retain` with `action:"capture"` checks or creates attributed ordinary notes
   in place. No migration, revision conversion, refresh or replay embedding.
 

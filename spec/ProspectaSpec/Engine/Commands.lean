@@ -210,7 +210,9 @@ def decodePublic (route : Routes.Route) (bank : String) (bytes : ByteArray) : Ex
   if let .obj fields := body then
     if let some flag := fields.lookup "require_zdr" then
       let .bool strict := flag | throw "require_zdr must be a boolean"
-      unless route == .retain || route == .lookup do throw "require_zdr requires /retain or /lookup"
+      match route with
+      | .retain | .lookup | .source .index | .source .reconcile | .source .remove => pure ()
+      | _ => throw "require_zdr is unsupported for this operation"
       let cmd ← decodeBody route bank (.obj (fields.filter (·.1 != "require_zdr")))
       return if strict then .requireZdr cmd else cmd
   decodeBody route bank body

@@ -1054,6 +1054,8 @@ port=${endpoint##*:}
 for setting in PROSPECTA_EMBED_BASE_URL PROSPECTA_RERANK_URL; do
     start "$current" PROSPECTA_ZDR_ATTESTED=1 "$setting=http://localhost:$port/v1"
     calls=$(wc -l <"$work/routes")
+    post index '{"kind":"doc","record_id":"a","require_zdr":"true"}' 400 | jq -e '.retention=="unattested"'
+    post reconcile '{"references":[],"require_zdr":true,"require_zdr":false}' 400 | jq -e '.retention=="unattested"'
     post retain '{"bank":"trial","source":"refuse","content":"Do not transmit","retention":"attested"}' 503 |
         jq -e '.retention=="unattested" and .reason=="retention"'
     post lookup '{"bank":"trial","questions":["Do not transmit"],"zdr_attested":true}' 503 |
@@ -1070,15 +1072,33 @@ echo 'retention: unsupported destinations, zero calls, no write, authentication 
 # Spire atomic ZDR v1 §3. Count TCP accepts as well as complete HTTP bodies.
 # This fixture has no persistent upstream connection. A permissive operation
 # afterward must reach the same mock, so an offline mock cannot pass the check.
+sql "CREATE SCHEMA strict_host; CREATE SEQUENCE strict_host.reads;
+ CREATE TABLE strict_host.passages(kind text,record_id text,revision text,title text,text text,
+   person text,project text,created_date date,audience_key text,deleted_at timestamptz);
+ INSERT INTO strict_host.passages(kind,record_id,revision,text,audience_key) VALUES
+   ('library_passage','psg_gh_2','rev1','HarbourGate prism','project:trial');
+ CREATE VIEW strict_host.records AS SELECT * FROM strict_host.passages WHERE nextval('strict_host.reads')>0" >/dev/null
+source_config=(PROSPECTA_SOURCE_SCHEMA=strict_host PROSPECTA_SOURCE_VIEWS=records)
+strict_one='{"kind":"library_passage","record_id":"psg_gh_2","require_zdr":true}'
+strict_batch='{"references":[{"kind":"library_passage","record_id":"psg_gh_2"}],"require_zdr":true}'
 strict_refusal() {
-    local accepts calls
-    start "$current" PROSPECTA_BANK=trial
+    local accepts calls reads
+    start "$current" PROSPECTA_BANK=trial "${source_config[@]}"
+    reads=$(sql 'SELECT last_value,is_called FROM strict_host.reads')
     accepts=$(grep -c 'accepting connection' "$work/mock")
     calls=$(wc -l <"$work/routes")
     post retain '{"source":"strict-denied","content":"Synthetic iris","require_zdr":true}' 503 |
         jq -e '.reason=="retention" and .retention=="unattested" and (has("document_id")|not)'
     post lookup '{"questions":["iris"],"require_zdr":true}' 503 |
         jq -e '.reason=="retention" and .retention=="unattested" and (has("results")|not)'
+    for op in index remove reconcile; do
+        body=$strict_one
+        if [[ $op == reconcile ]]; then body=$strict_batch; fi
+        post "$op" "$body" 503 | jq -e '.outcome=="unavailable" and .reason=="retention" and .retention=="unattested"'
+    done
+    post index '{"kind":"library_passage","reindex":true,"require_zdr":true}' 503 | jq -e '.reason=="retention"'
+    [[ $(sql 'SELECT last_value,is_called FROM strict_host.reads') == "$reads" ]]
+    [[ $(sql "SELECT count(*) FROM source_refs WHERE bank_id='trial' AND kind='library_passage'") == 0 ]]
     post retain '{"source":"strict-denied","content":"Synthetic iris","require_zdr":"true"}' 400 |
         jq -e '.retention=="unattested"'
     post lookup '{"questions":["iris"],"require_zdr":null}' 400 | jq -e '.retention=="unattested"'
@@ -1087,9 +1107,17 @@ strict_refusal() {
     [[ $(sql "SELECT count(*) FROM documents WHERE source='strict-denied'") == 0 ]]
     post lookup '{"questions":["iris"],"require_zdr":false}' | jq -e '.retention=="unattested"'
     [[ $(grep -c 'accepting connection' "$work/mock") -gt $accepts && $(wc -l <"$work/routes") -gt $calls ]]
-    echo "strict ZDR ($1): retain/lookup 503; malformed/duplicate 400; zero TCP accepts, requests and writes; non-strict control reached mock"
+    post index "$(jq -c '.require_zdr=false' <<<"$strict_one")" | jq -e '.status=="indexed"'
+    [[ $(sql 'SELECT last_value,is_called FROM strict_host.reads') != "$reads" ]]
+    post remove "$(jq -c 'del(.require_zdr)' <<<"$strict_one")" | jq -e '.status=="removed"'
+    echo "strict ZDR ($1): retain/lookup/index/reconcile/remove 503; malformed/duplicate 400; zero view reads, TCP accepts, requests and writes; permissive controls reached view and mock"
 }
 strict_refusal loopback
+# An unrelated router role cannot attest a missing embedding route.
+start "$current" PROSPECTA_BANK=trial "${source_config[@]}" PROSPECTA_EMBED_MODEL='' \
+    PROSPECTA_RERANK_URL=https://openrouter.ai/api/v1/rerank
+post index "$strict_one" 503 | jq -e '.reason=="retention" and .retention=="unattested"'
+post reconcile "$strict_batch" 503 | jq -e '.reason=="retention" and .retention=="unattested"'
 
 # Verify model and credential pairing at the receiving endpoint, including
 # worker threads. Only synthetic settings are passed to these processes.
@@ -1167,7 +1195,7 @@ for i in {1..100}; do grep -q 'listening on' "$work/proxy" && break; sleep .05; 
 proxy=$(awk '/listening on/ {print $NF;exit}' "$work/proxy")
 [[ $proxy == 127.0.0.1:* ]]
 router=https://openrouter.ai/api/v1
-start "$current" PROSPECTA_BANK=policy HTTPS_PROXY="http://$proxy" PROSPECTA_EMBED_BASE_URL="$router" \
+start "$current" PROSPECTA_BANK=policy "${source_config[@]}" HTTPS_PROXY="http://$proxy" PROSPECTA_EMBED_BASE_URL="$router" \
     OPENROUTER_API_KEY=fixture PROSPECTA_RERANK_URL="$router/rerank" PROSPECTA_RERANKER_MODEL=fixture \
     PROSPECTA_SYNTH_URL="$router/chat/completions" PROSPECTA_SYNTH_MODEL=fixture "${isolated[@]}"
 post banks '{"bank_id":"policy","embedding_dim":3}' >/dev/null
@@ -1181,6 +1209,14 @@ post ask '{"question":"lantern"}' | jq -e '.answer=="Copper [1]"'
 post lookup '{"questions":[]}' 400 | jq -e '.retention=="unattested" and has("error")'
 post lookup '{"bank":"absent","questions":["lantern"]}' 404 | jq -e '.outcome=="unknown_bank" and .retention=="unattested"'
 post retain '{"content":"missing source"}' 400 | jq -e '.retention=="unattested" and has("error")'
+calls=$(grep -cx /api/v1/embeddings "$work/routes")
+post index "$strict_one" | jq -e '.status=="indexed" and .revision=="rev1" and .retention=="attested"'
+sql "UPDATE strict_host.passages SET revision='rev2',text='HarbourGate beacon'" >/dev/null
+post reconcile "$strict_batch" | jq -e '.outcome=="complete" and .indexed==1 and .retention=="attested"'
+[[ $(grep -cx /api/v1/embeddings "$work/routes") == $((calls+2)) ]]
+post index '{"kind":"library_passage","reindex":true,"require_zdr":true}' | jq -e '.unchanged==1 and .retention=="attested"'
+post remove "$strict_one" | jq -e '.status=="removed" and .revision=="rev2" and .retention=="attested"'
+echo 'strict source TLS: index, revision reconciliation, whole-kind replay and removal attested'
 for path in embeddings rerank chat/completions; do grep -Fxq "/api/v1/$path" "$work/routes"; done
 if grep -Eq '^bad-(route|policy)$' "$work/routes"; then exit 1; fi
 echo 'retention: enforced OpenRouter embedding, ranking, synthesis and degraded receipts passed'

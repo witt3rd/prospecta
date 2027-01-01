@@ -37,8 +37,10 @@ note = client.retain(bank='trial', source='demo', content='Copper lantern',
 result = client.lookup(bank='trial', questions=['lantern'], require_zdr=True)
 ```
 
-Use `require_zdr=True` **on every strict retain or lookup** and only against upgraded
-replicas. Other operations do not support this requirement. Never retry without it.
+Use `require_zdr=True` on every strict `retain`, `lookup`, `index`, `reconcile` or
+`remove` call, only against upgraded replicas. On `reconcile` pass it alongside
+`references`, not inside the list. Check `retention` and the operation outcome.
+Other operations do not support this requirement. Never retry without it.
 For authorized withdrawal use `retain(action='withdraw', bank=..., source=...,
 document_id=..., expected_state=...)`; `remove` is for a host projection, not withdrawal.
 For documents use `source`, `rev` and `expected_rev`, not legacy field aliases.

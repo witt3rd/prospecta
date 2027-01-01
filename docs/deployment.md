@@ -68,7 +68,9 @@ Only trusted, reviewed content derived from the base and this project belongs he
 
 ### Service processing boundary
 
-For strict `/retain` and `/lookup`, **upgrade every reachable replica first**. Older
+For strict `/retain`, `/lookup`, `/index`, `/reconcile` and `/remove`, **upgrade every
+reachable replica first**. A server supporting strict note operations may still reject
+strict source operations. Older
 binaries may silently ignore `require_zdr`. Drain them or isolate upgraded listeners
 before use, and ensure the proxy preserves the JSON body. On upgraded replicas send
 `"require_zdr":true` on every operation, not a `/docs/list` probe. A replacement

@@ -27,16 +27,20 @@ public def beginCommand (op bank : String) (payload : ByteArray) (dim : UInt32) 
 public def beginHosted (op bank : String) (payload : ByteArray) (dim : UInt32) (embed : Bool) : BaseIO Program :=
   start ⟨dim.toNat, embed⟩ op bank payload .process
 
-public def serviceProgram (op : String) (program : Program) (strict := false) : BaseIO Program := do
+public def serviceProgram (op : String) (program : Program) (strict := false) (source := false) : BaseIO Program := do
   if !strict && op == "source.check" then return program
   let label := ["notes.retain", "notes.lookup", "docs.get", "docs.put", "docs.list", "docs.history"].contains op
-  return Retention.admit (← Retention.policy) label program strict
+  return Retention.admit (← Retention.policy) label program strict source
 
 /-- Only the service can discharge the requirement. Launch constructs the
     normal actor-mediated effect tree; no host effect runs until admission. -/
 public def dispatch (env : Banks.Environment) (op : String) (request : Except String Command) : BaseIO Program := do
   match request with
-  | .ok (.requireZdr cmd) => serviceProgram op (← launch env .service (.ok cmd)) true
+  -- A malformed request has no program to admit. Even an unsupported
+  -- deployment must not turn a bad strict flag into a retryable 503.
+  | .error message => return Retention.receipt false 400 message false
+  | .ok (.requireZdr cmd) =>
+    serviceProgram op (← launch env .service (.ok cmd)) true (cmd matches .sources _)
   | _ => serviceProgram op (← launch env .service request)
 
 /-- Apply deployment routing to HTTP commands and background indexing alike. -/

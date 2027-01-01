@@ -138,10 +138,18 @@ def Policy.attested (p : Policy) : Bool :=
   p.routes.contains .router && !p.routes.contains .internal && !p.routes.contains .unsupported
 
 /-- Use the same immutable policy for admission and the success receipt. -/
-def admit (p : Policy) (label : Bool) (program : Program) (strict := false) : Program :=
+def admit (p : Policy) (label : Bool) (program : Program) (strict := false) (source := false) : Program :=
   if Destination.unsupported ∈ p.routes then refused else
-  if strict && !p.attested then refused else
-  protect p (if label then some p.attested else none) program
+  if strict && (!p.attested || (source && p.embedding != .router)) then refused else
+  protect p (if strict || label then some p.attested else none) program
+
+/-- Spire source-index handoff v1 §Expected Contract 1: another routed role
+cannot attest a missing or local embedder. Refusal replaces the entire source
+program, including catalog reads, writes and parallel jobs. -/
+theorem strict_source_refused (p : Policy) (label : Bool) (program : Program)
+    (h : p.attested = false ∨ p.embedding ≠ .router) :
+    admit p label program true true = refused := by
+  rcases h with h | h <;> simp [admit, h]
 
 /-- Spire atomic ZDR v1 §2: “before any outbound embedder/reranker/model call
     (including loopback/private-network targets)”. For a truthful route snapshot,
