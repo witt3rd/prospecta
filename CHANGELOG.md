@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- `POST /retain` with `action:"capture"` checks or creates attributed ordinary notes
+  in place. No migration, revision conversion, refresh or replay embedding.
+
 - A separately enabled owner can soft-withdraw a versioned account through `/retain`
   with the reviewed document ID and `expected_rev`. Existing credentials gain no rights.
 

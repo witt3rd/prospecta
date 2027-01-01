@@ -32,6 +32,7 @@ inductive Command where
   | indexStatus (bank source : String)
   | docTick
   | retain (note : Notes.Note)
+  | capture (request : Notes.Capture)
   | withdraw (request : Notes.Withdrawal)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
@@ -59,6 +60,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | .ok .async => DocIndex.work none
     | _ => .done ⟨204,""⟩
   | .retain note => Notes.run env note
+  | .capture c => Notes.capture env c
   | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
@@ -172,6 +174,7 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
   | .retain =>
     let .obj fields := body | throw "request body must be a JSON object"
     if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
+    if get body "action" == .str "capture" then return .capture (← Notes.captureRequest body)
     unless get body "action" == .str "withdraw" && fields.all (fun f =>
         ["bank","action","source","document_id","expected_state","expected_rev"].contains f.1) do
       throw "invalid withdrawal request"
@@ -337,6 +340,7 @@ def permits (b : Authority.Binding) : Command → Bool
     let target := Authority.Target.epoch k.agent k.session k.seq
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
   | .indexStatus bank _ => b.ownerOp bank .indexStatus
+  | .capture c => b.ownerOp c.item.bank .retain
   | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
   | .banks (.profile bank) => b.ownerOp bank .profile
   | .ledger (.summary (some bank) _) => b.ownerOp bank .accounting

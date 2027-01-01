@@ -383,6 +383,10 @@ identifying the existing source or embedding the request. Do not drop `expected_
 change the source or retry unconditionally. A state token is not permission to rewrite.
 This protects existing rows, not physically deleted records or unrelated text at another source.
 
+**Capture an attributed observation in place.** `POST /retain` with `action:"capture"` uses the existing ordinary tables and retain authority. Supply `bank`, `source`, verbatim `content`, optional ordered `tags`, optional `created_on` (canonical day or null), and `metadata` with nonempty `kind` and explicit string `audience_key` (including `""`). The service indexes the whole observation without Markdown reinterpretation. Document attributes are retained; chunk filters use kind, audience, person, project, era and author. This is not a grant of authority to choose an audience.
+
+A matching capture only confirms the existing ID. The locked match checks original bytes and digest, source, tags, day, person, kind, supplied document attributes, current visibility and matching chunk metadata. It is not an audit of chunk coverage. Additional stored document attributes are preserved. `check_only:true` refuses absence. Otherwise absence permits creation in an existing bank, with the configured model checked against any stored label (`model` or `model@dimension`). A successful receipt has `document_id` and `status` `created` or `unchanged`. Ambiguity, incompatible state or another source with the same digest yields 409, never replacement or consolidation. Require a capture-aware server before enabling clients. No schema change or backfill is required.
+
 **Withdraw a versioned account.** Send `POST /retain` with `action:"withdraw"`, explicit `bank`, `source`, canonical `document_id` and positive integer `expected_rev` instead of `expected_state`. Only an owner listener explicitly enabled for `withdraw_head` can do this. The parent and chunks must be shared (audience metadata is permitted); the ID, source and bank must match the locked versioned head. A stale approval cannot withdraw a newer revision (409). An exact replay confirms the same withdrawal without a second mutation. This withdraws the entire account, not only one revision. Ordinary reads, history and reindexing are withheld. The head, reverse history, provenance and chunks stay in custody. This is not erasure, revocation of previous disclosures or permission to withdraw another source. For correction instead use `/docs/put` with the reviewed `expected_rev` and complete replacement fields; after an uncertain reply compare the exact head before retrying.
 
 **Withdraw an ordinary note.** Send `POST /retain` with `action:"withdraw"`, explicit
@@ -439,11 +443,12 @@ own kind, `record_id` null), and accepts `excluded_sources` as the questions for
 
 For versioned document writes, `metadata.created_on` is an optional canonical `YYYY-MM-DD` source day. Each new head projects it into the same date column used by search. Absent or null on a new revision clears the projection (search falls back to document creation day). Existing heads are not rewritten. A `covered` index status for the same revision confirms chunk count, not recall relevance or provider availability.
 
-**Architectural decision, not current API behavior.** Use the existing versioned document
-store as the single authority for text entrusted to Prospecta, including authored notes.
-Keep `retain` as the capture operation, not as a second store. Do not redirect it to
-`/docs/put` today. This decision changes neither existing data nor the current P7
-cross-source conflict rule.
+**Persistence boundary.** Replacing a client or implementation is not a reason to
+convert ordinary notes to versioned documents. Keep ordinary capture on `/retain`
+with its existing IDs, text, metadata, chunks and embeddings. Use `/docs/put` when
+revision history is part of the actual requirement. The earlier single-store proposal
+below concerns future history guarantees, not a migration requirement or authorization.
+The P7 cross-source conflict rule still applies to ordinary notes.
 
 The unit of history is **one independently identified account**, not a text hash,
 chunk, author or filename. Within a bank a stable source key names that account;

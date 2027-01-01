@@ -282,6 +282,106 @@ def run (env : Banks.Environment) (n : Note) : Program :=
     | none => .done (failure "clock unavailable")
     | some date => beginChecked false fun _ => locked n dim date
 
+/-- An attributed observation is verbatim, not Markdown to reinterpret. Its
+    audience is explicit (including the empty key). No refresh or replacement. -/
+structure Capture where
+  item : IndexInput
+  source : String
+  digest : String
+  metadata : String
+  day : Cell
+  person : Cell
+  kind : String
+  checkOnly : Bool
+
+def captureRequest (body : Value) : Except String Capture := do
+  let .obj fields := body | throw "invalid capture"
+  unless fields.all (fun f => ["action","bank","source","content","tags","metadata","created_on","check_only"].contains f.1) do
+    throw "invalid capture fields"
+  let .bool checkOnly := go fields "check_only" (.bool false) | throw "invalid check_only"
+  let .obj md := get body "metadata" | throw "capture metadata required"
+  let some kind := str? (get (.obj md) "kind") | throw "capture kind required"
+  unless !kind.isEmpty && (str? (get (.obj md) "audience_key")).isSome do throw "invalid capture scope"
+  let filters := md.filter fun f => ["kind","audience_key","project","person","era","author"].contains f.1
+  unless filters.all (fun f => f.1 == "author" || (str? f.2).isSome) do throw "invalid capture filter"
+  let day := get body "created_on"
+  unless isNull day || (str? day).any FFI.Retain.canonicalDate do throw "invalid capture date"
+  let v ← FFI.Retain.normalize (.obj (fields.filter (·.1 != "metadata"))) ""
+  let some bank := str? (get v "bank") | throw "missing bank"
+  let some source := str? (get v "source") | throw "missing source"
+  let some text := str? (get v "content") | throw "missing content"
+  let .arr tags := get v "tags" | throw "missing tags"
+  return ⟨⟨bank, text, 0, jsonText (.obj filters), pgArray (tags.filterMap str?)⟩, source,
+    String.fromUTF8! (FFI.Digest.digestHex text.toUTF8), jsonText (.obj md), str? day,
+    str? (get (.obj md) "person"), kind, checkOnly⟩
+
+-- Keep the original row, including additional stored attribution. Compare the
+-- complete supplied fields rather than using JSON containment on nested arrays.
+def captureMatch := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
+ AND (source=$2 OR content_hash=$3) ORDER BY id LIMIT 2 FOR UPDATE),
+ items AS MATERIALIZED (SELECT i.document_id,i.bank_id,i.kind,i.metadata,i.standing,i.visibility_scope,i.provenance_refs
+ FROM memory_items i JOIN candidates c ON c.id=i.document_id
+ ORDER BY i.id FOR UPDATE OF i)
+ SELECT d.id::text,(d.source=$2 AND d.content_hash=$3 AND d.original_text=$4 AND d.tags=$5::text[]
+ AND d.created_on IS NOT DISTINCT FROM $6::date AND d.person IS NOT DISTINCT FROM $7::text AND d.source_kind=$8
+ AND NOT EXISTS (SELECT FROM jsonb_each($9::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
+ AND " ++ Provenance.activeDocumentSql ++ " AND EXISTS (SELECT FROM items m WHERE m.document_id=d.id)
+ AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND
+   (m.bank_id<>d.bank_id OR m.kind<>'chunk' OR m.metadata IS DISTINCT FROM $10::jsonb OR NOT (" ++
+   Provenance.activeChunkSql ++ ")))) FROM candidates d"
+
+def captureCommit (id status : String) : Program :=
+  .sql "COMMIT" [] (publish ⟨200, FFI.Retain.reply id status⟩)
+
+/-- Check the existing bank under lock before indexing. Neither a matching
+width alone nor a caller-supplied model establishes the embedding space. -/
+def captureSpace (bank : String) (dim : Nat) (next : Program) : Program :=
+  .embeddingModel fun configured => match configured with
+  | none => abort .embedding
+  | some model => .sql "SELECT embedding_model_id FROM banks WHERE bank_id=$1 AND embedding_dim=$2::int FOR SHARE"
+      [bank,toString dim] fun result => match selectRows result with
+      | some #[#[none]] => next
+      | some #[#[some label]] =>
+        if label == model || label == model ++ "@" ++ toString dim then next else abort .stale
+      | _ => abort .storage
+
+def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.run do
+  match rows with
+  | #[#[some id,some "t"]] => return captureCommit id "unchanged"
+  | #[] =>
+    if c.checkOnly then return abort .stale
+    let some (sql, _, _) := FFI.Retain.sqlStep .insert | return abort .storage
+    return captureSpace c.item.bank dim <|
+      .sql sql [c.item.bank,c.source,c.item.body,c.digest,c.item.tags,c.metadata,c.day,none,c.person,c.kind]
+      fun result => match selectRows result with
+      | some #[#[some id]] => indexThen c.item id dim
+          (fun err => abort (if err.status == 503 then .embedding else .storage))
+          (fun count => if count == 0 then abort .storage else captureCommit id "created")
+      | _ => abort .storage
+  | _ => return abort .stale
+
+/-- docs/source-contract.md: “A matching capture only confirms the existing ID.”
+Assumes the locked query's equality and visibility witness. -/
+theorem capture_replay (c : Capture) (dim : Nat) (id : String) :
+    captureMatched c dim #[#[some id,some "t"]] = captureCommit id "unchanged" := rfl
+
+theorem missing_capture_check (c : Capture) (dim : Nat) :
+    captureMatched {c with checkOnly := true} dim #[] = abort .stale := rfl
+
+theorem capture_mismatch (c : Capture) (dim : Nat) (id : String) :
+    captureMatched c dim #[#[some id,some "f"]] = abort .stale := rfl
+
+def capture (env : Banks.Environment) (c : Capture) : Program :=
+  Banks.ensure env c.item.bank false fun dim => beginChecked false fun _ =>
+    let args : List Cell := [c.item.bank,c.source,c.digest]
+    .sql (FFI.Retain.locks "libpq") args fun locks =>
+      if selectRows locks != some #[#[some ""]] then abort .storage else
+      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata]
+      .sql captureMatch (args ++ fields)
+        fun result => match selectRows result with
+        | some rows => captureMatched c dim rows
+        | none => abort .storage
+
 inductive WithdrawalGuard where
   | ordinary (expected : Cell)
   | head (rev : Nat)

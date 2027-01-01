@@ -16,11 +16,21 @@ This establishes route coverage, not consumer adoption. No deployment is implied
 | Consumer revision checked | Actual state and remaining dependency |
 |---|---|
 | Animus `ee21180` / [candidate `c939b09`](https://github.com/witt3rd/animus-engine/commit/c939b091c0b735f97457ab21eea4c1cd793875b4) | Default branch still uses `Memory`. The installed-wheel read rehearsal passed on `13b4c2f` with SDK `953887e`. `c939b09` also drops the unused PostgreSQL driver dependency; lock check, 92 focused tests and installed-wheel import without the database driver passed. Not merged or live. |
-| Animus corpus at `c939b09` | `corpus/cookie_prospecta/cookie_prospecta/load.py` embeds and writes SQL. `view.py` carries audience and provenance. Ordinary retain rejects audience metadata and equal text under a different source. Dropping these fields or treating a collision as a successful write is not a cutover. Preserve the cursor and the feed. |
+| Animus corpus candidate `b811b49` | `Client.retain(action="capture")` keeps the original bank and ordinary note addresses. Known ledger keys are check-only. The candidate removes the experimental versioned baseline and review loader; no migration, re-embedding of stored notes or ledger reseed. Default branch still uses direct SQL. Conflicts, explicit retirements, partial removals and spending controls need operational resolution before activation. |
 | [Hermes `9a52839`](https://github.com/witt3rd/hermes-prospecta/commit/9a52839c3ebfec39b11d9b6d53ac55680fe4222c) | SDK-only plugin on main. Installed wheel exercised with separate [owner listeners](deployment.md#binding-a-service-credential-to-an-actor), not live gateways. Earlier `db26a33` evidence below describes the superseded adapter. |
 | Lung `56cc4873` | `MemoryWire.lean` targets the native HTTP API, including `source`, `rev` and `expected_rev`. It does not need a Python runtime. |
 | Beings `ed5af1a` | Provisional archive, reflection, daemon and mail callers use HTTP directly. This is a supported transport, not a migration exception. Operation-level authorization and safe writes still require verification. |
 | Spire Venue `84d05b7965` | `server/src/memory/prospecta-client.ts` still declares `path`, `revision`, `expected_revision` and `/graph/view`. These are not the public contract. Translating only `path` can drop the expected revision guard. The institutional activation hold remains separate. |
+
+### In-place capture rehearsal
+
+The compiled service recognized a pre-existing synthetic ordinary row with extra attribution,
+leaving document and chunk IDs, row versions, metadata and embedding unchanged. A new note
+was indexed once in the same bank. The installed delta loader initially exposed a rejected
+structured author; capture now preserves that JSON value. An uncertain write replayed without
+a second embedding and advanced the disposable cursor; a conflicting edit and a file retirement
+held it. This verifies neither every historical record nor the deployed feed. A missing
+section in a still-active file is not detected by comparing the remaining notes.
 
 ### Hermes owner rehearsal
 

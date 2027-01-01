@@ -503,6 +503,44 @@ as_actor owner-fixture retain "$(jq -c '.bank="trial"' <<<"$capture")" 403
 as_actor owner-fixture retain "$capture" 200
 jq -e '.status=="created" and .document_id' "$work/result" >/dev/null
 as_actor owner-fixture retain "$(jq -c '.content="changed"' <<<"$capture")" 409
+# An ordinary note and chunk in the existing loader's shape. No head or
+# revision and no provider work required to recognize it in place.
+observed='{"bank":"vault","action":"capture","source":"fixture:original","content":"Copper prism","tags":["note"],"created_on":"2024-01-01","metadata":{"audience_key":"east","kind":"note","revision":"a"}}'
+old=$(sql "WITH d AS (INSERT INTO documents(bank_id,source,original_text,content_hash,tags,created_on,source_kind,document_metadata)
+ VALUES ('vault','fixture:original','Copper prism',encode(sha256(convert_to('Copper prism','UTF8')),'hex'),'{note}','2024-01-01','note',
+ '{\"audience_key\":\"east\",\"kind\":\"note\",\"revision\":\"a\",\"also\":[{\"source\":\"other\"}]}') RETURNING id),
+ i AS (INSERT INTO memory_items(bank_id,document_id,content,original_chunk,embedding,metadata,tags,update_mode,llm_generated,kind,ordinal,char_start,char_end)
+ SELECT 'vault',id,'Copper prism','Copper prism','[1,0,0]','{\"audience_key\":\"east\",\"kind\":\"note\"}','{note}','append',false,'chunk',0,0,12 FROM d)
+ SELECT id FROM d")
+original_rows() { sql "SELECT d.xmin,m.xmin,d.id,m.id,d.document_metadata,m.embedding FROM documents d JOIN memory_items m ON m.document_id=d.id WHERE d.id='$old'"; }
+prior=$(original_rows)
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$observed" 200
+jq -e --arg id "$old" '.status=="unchanged" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.metadata.audience_key="west"' <<<"$observed")" 409
+as_actor owner-fixture retain "$(jq -c '.source="independent"' <<<"$observed")" 409
+as_actor owner-fixture retain "$(jq -c '.content="changed"' <<<"$observed")" 409
+as_actor owner-fixture retain "$(jq -c 'del(.metadata.audience_key)' <<<"$observed")" 400
+as_actor owner-fixture retain "$(jq -c '.bank="trial"' <<<"$observed")" 403
+fresh=$(jq -c '.source="fixture:fresh"|.content="Amber prism"|.metadata.audience_key="west"|.metadata.author={type:"agent",id:"unit"}' <<<"$observed")
+as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$fresh")" 409
+sql "UPDATE banks SET embedding_model_id='other@3' WHERE bank_id='vault'" >/dev/null
+as_actor owner-fixture retain "$fresh" 409
+sql "UPDATE banks SET embedding_model_id='fixture@3' WHERE bank_id='vault'" >/dev/null
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+as_actor owner-fixture retain "$fresh" 200
+jq -e '.status=="created"' "$work/result" >/dev/null
+as_actor owner-fixture retain "$fresh" 200
+[[ $(wc -l <"$work/routes") == $((calls+1)) && $(original_rows) == "$prior" ]]
+[[ $(sql "SELECT count(*) FROM documents WHERE bank_id='vault' AND source='fixture:fresh' AND NOT versioned") == 1 ]]
+for pair in east:original west:fresh; do
+    as_actor owner-fixture search "$(jq -cn --arg key "${pair%:*}" '{bank:"vault",query:"prism",kind:"note",allowed_audience_keys:[$key],date_to:"2024-01-01"}')" 200
+    jq -e --arg src "fixture:${pair#*:}" '[.results[].results[].source]==[$src]' "$work/result" >/dev/null
+done
+sql "UPDATE documents SET standing='retracted' WHERE id='$old'" >/dev/null
+as_actor owner-fixture retain "$observed" 409
+sql "UPDATE banks SET embedding_model_id=NULL WHERE bank_id='vault'" >/dev/null
+echo 'capture: in-place replay, preserved rows, independent scope, withdrawal and new ordinary write passed'
 start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["profile",[]],["accounting",[]]]' <<<"$owner")"
 as_actor owner-fixture retain "$capture" 403
 as_actor owner-fixture banks/profile '{"bank":"vault","profile":"staging"}' 403
