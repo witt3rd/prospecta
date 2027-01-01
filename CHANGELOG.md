@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Narrow membership candidates before expanding secondary origins. Check the
+  complete chunk set in one pass; missing chunks still invalidate the snapshot.
+
 - Capture several new, compatible origins of an identical passage in one
   transaction. Preview and index the passage once. New bindings also check
   for conflicting secondary origins.

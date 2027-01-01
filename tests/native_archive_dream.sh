@@ -632,6 +632,15 @@ as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$preview")" 200
 jq -e '.status=="unchanged"' "$work/result" >/dev/null
 as_actor owner-fixture retain "$(jq -c '.metadata.revision="copy-2"' <<<"$attach")" 409
 [[ $(original_rows) == "$attached" && $(sql "SELECT xmin,to_jsonb(m) FROM memory_items m WHERE document_id='$old'") == "$chunk_before" ]]
+# A historical origin has its own ID but lacks the parent's file selector.
+# It cannot confirm a richer observation just because text and audience match.
+sql "UPDATE documents SET document_metadata=document_metadata || jsonb_build_object('file','primary.md',
+ 'also',document_metadata->'also' || jsonb_build_array(jsonb_build_object('doc_id','legacy-id',
+ 'doc_key','legacy-id:' || left(content_hash,16),'source','legacy:copy','kind','note','audience_key','east',
+ 'created_date','2024-01-01'))) WHERE id='$old'" >/dev/null
+legacy_key=$(sql "SELECT 'legacy-id:' || left(content_hash,16) FROM documents WHERE id='$old'")
+as_actor owner-fixture retain "$(jq -c --arg k "$legacy_key" '.source="legacy:copy"|.check_only=true|
+ .metadata={doc_id:"legacy-id",doc_key:$k,kind:"note",audience_key:"east",created_date:"2024-01-01",file:"secondary.md"}' <<<"$observed")" 409
 # Read membership without quoting history or treating a hidden match as absence.
 members='{"action":"capture_members","bank":"vault","field":"audience_key","values":["west","east"]}'
 as_actor owner-fixture retain "$members" 403
@@ -644,11 +653,19 @@ as_actor owner-fixture retain "$(jq -c '.values=["missing"]' <<<"$members")" 200
 jq -e '.status=="current" and .members==[]' "$work/result" >/dev/null
 as_actor owner-fixture retain "$members" 200
 current_id=$(sql "SELECT id FROM documents WHERE source='fixture:fresh' AND NOT (retain_params ? 'capture_successor')")
-jq -e --arg old "$old" --arg id "$current_id" '.status=="current" and (.members|length)==3 and
-  [.members[]|[.value,.source,.document_id,.secondary]]==[["east","fixture:copy",$old,true],["east","fixture:original",$old,false],["west","fixture:fresh",$id,false]] and
+jq -e --arg old "$old" --arg id "$current_id" '.status=="current" and (.members|length)==4 and
+  [.members[]|[.value,.source,.document_id,.secondary]]==[["east","fixture:copy",$old,true],["east","fixture:original",$old,false],["east","legacy:copy",$old,true],["west","fixture:fresh",$id,false]] and
   all(.members[]; (.content_hash|length)==64 and (keys|length)==5)' "$work/result" >/dev/null
 as_actor owner-fixture retain "$(jq -c '.field="doc_key"|.values=["second"]' <<<"$members")" 200
 jq -e '[.members[].source]==["fixture:copy"]' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.field="doc_id"|.values=["legacy-id"]' <<<"$members")" 200
+jq -e '[.members[].source]==["legacy:copy"]' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.field="file"|.values=["primary.md","secondary.md"]' <<<"$members")" 200
+jq -e '[.members[].source]==["fixture:original"]' "$work/result" >/dev/null
+sql "INSERT INTO documents(bank_id,source,original_text,content_hash,document_metadata)
+ VALUES ('vault','unindexed','No chunks',encode(sha256(convert_to('No chunks','UTF8')),'hex'),
+ jsonb_build_object('audience_key','unindexed'))" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.values=["unindexed","east"]' <<<"$members")" 409
 sql "UPDATE memory_items SET standing='disputed' WHERE document_id='$old'" >/dev/null
 as_actor owner-fixture retain "$members" 409
 sql "UPDATE memory_items SET standing='active' WHERE document_id='$old'" >/dev/null

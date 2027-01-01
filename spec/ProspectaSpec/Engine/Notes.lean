@@ -574,16 +574,19 @@ def capture (env : Banks.Environment) (c : Capture) (prior : Cell := none) : Pro
 -- Exact, top-level metadata membership in one statement snapshot. Include
 -- secondary origins only under their own attributes, never the parent's.
 -- A matched but inaccessible row invalidates the snapshot, not a subtraction.
+-- Before expanding origins, exclude only rows that cannot supply a match.
+-- Never require an additional origin to share the primary's selector.
+-- One aggregate checks all items; an empty item set returns NULL (refusal).
 def membersSql := "WITH current_docs AS (SELECT *" ++ ordinary ++ "
- AND NOT (retain_params ? 'capture_successor'))
+ AND NOT (retain_params ? 'capture_successor')
+ AND (document_metadata ? 'also' OR document_metadata->>$2::text=ANY($3::text[])))
  SELECT a.attrs->>$2::text,a.source,d.id::text,d.content_hash,a.secondary,
  (" ++ Provenance.unprotectedSql "d" ++ " AND jsonb_typeof(d.document_metadata->'audience_key')='string'
   AND d.content_hash=encode(sha256(convert_to(d.original_text,'UTF8')),'hex')
-  AND EXISTS (SELECT FROM memory_items m WHERE m.document_id=d.id)
-  AND NOT EXISTS (SELECT FROM memory_items m WHERE m.document_id=d.id AND
-    (m.bank_id<>d.bank_id OR m.kind<>'chunk' OR NOT (" ++ Provenance.unprotectedSql "m" ++ ")
-     OR m.metadata->'audience_key' IS DISTINCT FROM d.document_metadata->'audience_key'
-     OR m.metadata->'project' IS DISTINCT FROM d.document_metadata->'project')))
+  AND (SELECT bool_and((m.bank_id=d.bank_id AND m.kind='chunk' AND " ++ Provenance.unprotectedSql "m" ++ "
+     AND m.metadata->'audience_key' IS NOT DISTINCT FROM d.document_metadata->'audience_key'
+     AND m.metadata->'project' IS NOT DISTINCT FROM d.document_metadata->'project') IS TRUE)
+     FROM memory_items m WHERE m.document_id=d.id))
  FROM current_docs d CROSS JOIN LATERAL (
    SELECT d.document_metadata,d.source,false
    UNION ALL SELECT x,x->>'source',true FROM jsonb_array_elements(d.document_metadata->'also') x
