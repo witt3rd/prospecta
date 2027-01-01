@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Added opt-in, predecessor-bound edits for single-origin attributed notes.
+  Current search and dream exclude past projections without deleting them.
+  Upgrade every reader and writer before granting `revise_capture`.
+
 - Attributed capture can explicitly append an origin to an exact, same-scope
   match by document ID. No change to primary citations, chunks or embeddings.
 

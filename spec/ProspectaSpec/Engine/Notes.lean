@@ -325,26 +325,39 @@ def captureRequest (body : Value) : Except String Capture := do
   let .arr tags := get v "tags" | throw "missing tags"
   return ⟨⟨bank, text, 0, jsonText (.obj filters), pgArray (tags.filterMap str?)⟩, source,
     String.fromUTF8! (FFI.Digest.digestHex text.toUTF8), jsonText (.obj md), str? day,
-    str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture", target,
+    str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture" || get body "action" == .str "preview_revision", target,
     jsonText (.obj (("source", .str source) :: md))⟩
 
 -- Keep the original row, including additional stored attribution. Compare the
 -- complete supplied fields rather than using JSON containment on nested arrays.
 -- An attribution describes this exact passage, not a second retrieval key.
 def captureMatch := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
- AND (source=$2 OR content_hash=$3) ORDER BY id LIMIT 2 FOR UPDATE),
+ AND ((source=$2 AND NOT (retain_params ? 'capture_successor')) OR content_hash=$3)
+ ORDER BY id LIMIT 2 FOR UPDATE),
  items AS MATERIALIZED (SELECT i.document_id,i.bank_id,i.kind,i.metadata,i.standing,i.visibility_scope,
    i.scope_id,i.acl_principals,i.provenance_refs FROM memory_items i JOIN candidates c ON c.id=i.document_id
  ORDER BY i.id FOR UPDATE OF i)
- SELECT d.id::text, CASE WHEN d.content_hash=$3 AND d.original_text=$4 AND d.tags=$5::text[]
+ SELECT d.id::text, CASE WHEN d.tags=$5::text[]
  AND d.created_on IS NOT DISTINCT FROM $6::date AND d.person IS NOT DISTINCT FROM $7::text AND d.source_kind=$8
  AND " ++ Provenance.activeDocumentSql ++ " AND EXISTS (SELECT FROM items m WHERE m.document_id=d.id)
  AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND
    (m.bank_id<>d.bank_id OR m.kind<>'chunk' OR m.metadata IS DISTINCT FROM $10::jsonb OR NOT (" ++
    Provenance.activeChunkSql ++ "))) THEN CASE
- WHEN d.source=$2 AND NOT EXISTS (SELECT FROM jsonb_each($9::jsonb) f
-   WHERE d.document_metadata->f.key IS DISTINCT FROM f.value) THEN 't'
- WHEN d.source<>$2 AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
+ WHEN d.source=$2 AND d.content_hash=$3 AND d.original_text=$4 AND NOT EXISTS (SELECT FROM jsonb_each($9::jsonb) f
+   WHERE d.document_metadata->f.key IS DISTINCT FROM f.value) THEN CASE
+   WHEN $12::text IS NULL THEN 't'
+   WHEN EXISTS (SELECT FROM documents p WHERE p.bank_id=$1 AND p.source=$2 AND p.id::text=$12
+      AND p.retain_params->>'capture_successor'=d.id::text) THEN 'replayed_edit' END
+ WHEN d.source=$2 AND d.id::text=$12 AND d.content_hash<>$3
+   AND d.content_hash=encode(sha256(convert_to(d.original_text,'UTF8')),'hex')
+   AND COALESCE(d.document_metadata->'also','[]')='[]'::jsonb
+   AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
+   AND NOT EXISTS (SELECT FROM jsonb_each($10::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
+   AND " ++ Provenance.unprotectedSql "d" ++ "
+   AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND NOT (" ++ Provenance.unprotectedSql "m" ++ "))
+   AND NOT EXISTS (SELECT FROM note_accounting a WHERE a.document_id=d.id AND a.verification_status='superseded')
+   THEN 'edit'
+ WHEN d.content_hash=$3 AND d.original_text=$4 AND d.source<>$2 AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
    AND NOT EXISTS (SELECT FROM jsonb_each($10::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
    AND " ++ Provenance.unprotectedSql "d" ++ "
    AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND NOT (" ++ Provenance.unprotectedSql "m" ++ "))
@@ -370,13 +383,51 @@ def captureSpace (bank : String) (dim : Nat) (next : Program) : Program :=
 
 /-- Count the same embedding inputs as `indexThen`, including repeated overlap.
     The operator's price estimate is not a provider billing receipt. -/
-def previewCapture (body : String) : Program :=
+def previewCapture (body : String) (status := "would_create") : Program :=
   match chunkParagraphs body with
   | .ok (first :: rest) =>
     let chars := rest.foldl (fun n chunk => n + chunk.content.length) first.content.length
-    .sql "COMMIT" [] (publish (ok (.mkObj [("status", .str "would_create"),
+    .sql "COMMIT" [] (publish (ok (.mkObj [("status", .str status),
       ("chunks", .num ⟨rest.length + 1, 0⟩), ("embedding_chars", .num ⟨chars, 0⟩)])))
   | _ => abort .storage
+
+def insertCapture (c : Capture) (dim : Nat) (finish : String → Program) : Program := Id.run do
+  let some (sql, _, _) := FFI.Retain.sqlStep .insert | return abort .storage
+  return captureSpace c.item.bank dim <|
+    .sql sql [c.item.bank,c.source,c.item.body,c.digest,c.item.tags,c.metadata,c.day,none,c.person,c.kind]
+    fun result => match selectRows result with
+    | some #[#[some id]] => indexThen c.item id dim
+        (fun err => abort (if err.status == 503 then .embedding else .storage))
+        (fun count => if count == 0 then abort .storage else finish id)
+    | _ => abort .storage
+
+-- The predecessor stays intact, including its original source, feedback and
+-- chunks. Publish both the new index and the succession link in one commit.
+def revisionMatched (c : Capture) (dim : Nat) (prior : String) (rows : Array Row) : Program :=
+  match rows with
+  | #[#[some id,some "replayed_edit"]] => captureCommit id "unchanged"
+  | #[#[some id,some "edit"]] =>
+    if prior != id then abort .stale else
+    if c.preview then captureSpace c.item.bank dim (previewCapture c.item.body "would_revise") else
+    insertCapture c dim fun successor =>
+      .sql "UPDATE documents SET retain_params=jsonb_set(retain_params,'{capture_successor}',to_jsonb($4::text))
+        WHERE bank_id=$1 AND source=$2 AND id=$3::uuid AND NOT (retain_params ? 'capture_successor')
+        AND jsonb_typeof(retain_params)='object' RETURNING retain_params->>'capture_successor'"
+        [c.item.bank,c.source,prior,successor] fun result =>
+          if result.any (fun r => r.tag == "UPDATE 1" && r.rows == #[#[some successor]]) then
+            captureCommit successor "revised" else abort .storage
+  | _ => abort .stale
+
+/-- docs/source-contract.md: an absent predecessor never authorizes creation.
+    These obligations assume the locked query results, not SQL correctness. -/
+theorem revision_absent (c : Capture) (dim : Nat) (prior : String) :
+    revisionMatched c dim prior #[] = abort .stale := rfl
+
+theorem revision_preview (c : Capture) (dim : Nat) (prior : String) :
+    revisionMatched {c with preview := true} dim prior #[#[some prior,some "edit"]] =
+      captureSpace c.item.bank dim (previewCapture c.item.body "would_revise") := by
+  change (if prior != prior then abort .stale else _) = _
+  simp
 
 def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.run do
   match rows with
@@ -399,14 +450,7 @@ def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.
   | #[] =>
     if c.checkOnly || c.attributeTo.isSome then return abort .stale
     if c.preview then return captureSpace c.item.bank dim (previewCapture c.item.body)
-    let some (sql, _, _) := FFI.Retain.sqlStep .insert | return abort .storage
-    return captureSpace c.item.bank dim <|
-      .sql sql [c.item.bank,c.source,c.item.body,c.digest,c.item.tags,c.metadata,c.day,none,c.person,c.kind]
-      fun result => match selectRows result with
-      | some #[#[some id]] => indexThen c.item id dim
-          (fun err => abort (if err.status == 503 then .embedding else .storage))
-          (fun count => if count == 0 then abort .storage else captureCommit id "created")
-      | _ => abort .storage
+    return insertCapture c dim fun id => captureCommit id "created"
   | _ => return abort .stale
 
 /-- docs/source-contract.md: “A matching capture only confirms the existing ID.”
@@ -448,15 +492,17 @@ theorem missing_capture_check (c : Capture) (dim : Nat) :
 theorem capture_mismatch (c : Capture) (dim : Nat) (id : String) :
     captureMatched c dim #[#[some id,none]] = abort .stale := rfl
 
-def capture (env : Banks.Environment) (c : Capture) : Program :=
+def capture (env : Banks.Environment) (c : Capture) (prior : Cell := none) : Program :=
   Banks.ensure env c.item.bank false fun dim => beginChecked false fun _ =>
     let args : List Cell := [c.item.bank,c.source,c.digest]
     .sql (FFI.Retain.locks "libpq") args fun locks =>
       if selectRows locks != some #[#[some ""]] then abort .storage else
-      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata,c.attribution]
+      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata,c.attribution,prior]
       .sql captureMatch (args ++ fields)
         fun result => match selectRows result with
-        | some rows => captureMatched c dim rows
+        | some rows => match prior with
+          | none => captureMatched c dim rows
+          | some id => revisionMatched c dim id rows
         | none => abort .storage
 
 inductive WithdrawalGuard where

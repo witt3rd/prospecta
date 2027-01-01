@@ -545,6 +545,65 @@ for pair in east:original west:fresh; do
     as_actor owner-fixture search "$(jq -cn --arg key "${pair%:*}" '{bank:"vault",query:"prism",kind:"note",allowed_audience_keys:[$key],date_to:"2024-01-01"}')" 200
     jq -e --arg src "fixture:${pair#*:}" '[.results[].results[].source]==[$src]' "$work/result" >/dev/null
 done
+# Source-authorized edit. Preserve the prior identity, evidence and chunk.
+prior_id=$(sql "SELECT id FROM documents WHERE bank_id='vault' AND source='fixture:fresh'")
+previous() { sql "SELECT to_jsonb(d)-'retain_params',m.xmin,to_jsonb(m) FROM documents d JOIN memory_items m ON m.document_id=d.id WHERE d.id='$prior_id'"; }
+prior_rows=$(previous)
+edit=$(jq -c --arg id "$prior_id" '.action="revise_capture"|.revises=$id|.content="Ochre prism"|.metadata.revision="b"' <<<"$fresh")
+revision_owner=$(jq -c '.[3]=[["retain",[]],["revise_capture",[]]]' <<<"$owner")
+as_actor owner-fixture retain "$edit" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner"
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$(jq -c '.action="preview_revision"' <<<"$edit")" 200
+jq -e '.status=="would_revise" and .embedding_chars==11' "$work/result" >/dev/null
+for change in '.metadata.audience_key="east"' '.metadata.project="other"' '.source="absent"' '.content="Copper prism"' '.revises="00000000-0000-4000-8000-000000000000"'; do
+    as_actor owner-fixture retain "$(jq -c "$change" <<<"$edit")" 409
+done
+as_actor owner-fixture retain "$(jq -c --arg id "$old" '.action="revise_capture"|.revises=$id|.content="Other prism"' <<<"$observed")" 409
+[[ $(wc -l <"$work/routes") == "$calls" && $(previous) == "$prior_rows" ]]
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner" PROSPECTA_EMBED_BASE_URL="http://$endpoint/down/v1"
+as_actor owner-fixture retain "$edit" 503
+[[ $(previous) == "$prior_rows" && $(sql "SELECT count(*) FROM documents WHERE source='fixture:fresh'") == 1 ]]
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner"
+sql 'CREATE CONSTRAINT TRIGGER reject_edit AFTER UPDATE ON documents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION isolated.reject_change()' >/dev/null
+as_actor owner-fixture retain "$edit" 500
+sql 'DROP TRIGGER reject_edit ON documents' >/dev/null
+[[ $(sql "SELECT count(*) FROM documents WHERE source='fixture:fresh' AND NOT (retain_params ? 'capture_successor')") == 1 ]]
+[[ $(sql "SELECT count(*) FROM documents WHERE source='fixture:fresh'") == 1 ]]
+as_actor owner-fixture retain "$fresh" 200
+as_actor owner-fixture retain "$edit" 200
+successor=$(jq -er 'select(.status=="revised")|.document_id' "$work/result")
+[[ $successor != "$prior_id" && $(previous) == "$prior_rows" ]]
+[[ $(sql "SELECT retain_params->>'capture_successor' FROM documents WHERE id='$prior_id'") == "$successor" ]]
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner"
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$edit" 200
+jq -e --arg id "$successor" '.status=="unchanged" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.content="Racing edit"' <<<"$edit")" 409
+as_actor owner-fixture retain "$fresh" 409
+as_actor owner-fixture retain "$(jq -c 'del(.revises)|.action="capture"|.check_only=true' <<<"$edit")" 200
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+as_actor owner-fixture search '{"bank":"vault","query":"prism","kind":"note","allowed_audience_keys":["west"],"include_superseded":true}' 200
+jq -e '[.results[].results[].content]==["Ochre prism"]' "$work/result" >/dev/null
+# Competing edits to the same successor: exactly one new current row.
+race_edit() {
+    local body
+    body=$(jq -c --arg id "$successor" --arg t "$1" '.revises=$id|.content=$t' <<<"$edit")
+    curl -q --noproxy '*' -sS --max-time 20 -H 'Authorization: Bearer owner-fixture' --json "$body" \
+        "http://$addr/retain" -o "$work/$1.json" -w '%{http_code}\n' >"$work/$1.code"
+}
+calls=$(wc -l <"$work/routes")
+race_edit jasper & first_edit=$!
+race_edit marble & second_edit=$!
+wait "$first_edit"; wait "$second_edit"
+[[ $(sort "$work/jasper.code" "$work/marble.code") == $'200\n409' ]]
+[[ $(wc -l <"$work/routes") == $((calls+1)) ]]
+[[ $(sql "SELECT count(*),count(*) FILTER (WHERE NOT (retain_params ? 'capture_successor')) FROM documents WHERE source='fixture:fresh'") == '3|1' ]]
+as_actor owner-fixture retain "$edit" 409
+start "$current"
+post dream '{"bank":"vault","include_superseded":true}' | jq -e '.notes_scanned==3' >/dev/null
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner"
+echo 'revision: grant, preview, shared refusal, rollback, history, restart, racing edits, search and dream passed'
 # Attribute an identical observation explicitly, without rewriting the text,
 # changing the indexed scope, replacing another origin or calling a provider.
 copy=$(jq -c '.source="fixture:copy"|.metadata.revision="copy-1"|.metadata.doc_key="second"' <<<"$observed")

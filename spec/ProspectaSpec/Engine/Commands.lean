@@ -33,6 +33,7 @@ inductive Command where
   | docTick
   | retain (note : Notes.Note)
   | capture (request : Notes.Capture)
+  | revise (request : Notes.Capture) (prior : String)
   | withdraw (request : Notes.Withdrawal)
   | lookup (request : Search.Request)
   | expand (input : Expansion.Input)
@@ -61,7 +62,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | _ => .done ⟨204,""⟩
   | .retain note => Notes.run env note
   | .capture c => Notes.capture env c
-  | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
+  | .revise .. | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
   | .builder p => p
@@ -176,6 +177,12 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
     if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
     if get body "action" == .str "capture" || get body "action" == .str "preview_capture" then
       return .capture (← Notes.captureRequest body)
+    if get body "action" == .str "revise_capture" || get body "action" == .str "preview_revision" then
+      let some id := (str? (get body "revises")).bind FFI.Dream.uuid | throw "invalid predecessor"
+      unless (fields.filter (·.1 == "revises")).length == 1 do throw "ambiguous predecessor"
+      let c ← Notes.captureRequest (.obj (fields.filter (·.1 != "revises")))
+      if c.checkOnly || c.attributeTo.isSome then throw "invalid revision"
+      return .revise c id
     unless get body "action" == .str "withdraw" && fields.all (fun f =>
         ["bank","action","source","document_id","expected_state","expected_rev"].contains f.1) do
       throw "invalid withdrawal request"
@@ -344,6 +351,7 @@ def permits (b : Authority.Binding) : Command → Bool
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
   | .indexStatus bank _ => b.ownerOp bank .indexStatus
   | .capture c => b.ownerOp c.item.bank .retain
+  | .revise c _ => b.ownerOp c.item.bank .retain && b.ownerOp c.item.bank .reviseCapture
   | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
   | .banks (.profile bank) => b.ownerOp bank .profile
   | .ledger (.summary (some bank) _) => b.ownerOp bank .accounting
@@ -385,6 +393,7 @@ def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
   if permits actor cmd then
     match actor.skill, cmd with
     | none, .withdraw w => Notes.withdraw w
+    | none, .revise c id => Notes.capture env c (some id)
     | some s, .docs r => Procedure.run actor s r cfg.documents
     | some _, .sources ⟨_, _, .check⟩ | some _, .docTick | none, _ => execute env cfg cmd
     | some _, _ => denied

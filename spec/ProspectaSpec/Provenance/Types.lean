@@ -108,7 +108,8 @@ def unprotectedSql (aliasName : String) := aliasName ++ ".standing='" ++ Standin
   sharedScopeSql aliasName ++ " AND " ++
   aliasName ++ ".provenance_refs='[]'::jsonb"
 
-def activeDocumentSql := activeSql true
+/-- A past source projection is history, not a retraction or a feedback signal. -/
+def activeDocumentSql := "(" ++ activeSql true ++ " AND NOT (d.retain_params ? 'capture_successor'))"
 def activeChunkSql := activeSql false
 
 /-- A whole-note proposal may expose more than the representative chunk. -/
