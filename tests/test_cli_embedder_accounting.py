@@ -12,22 +12,6 @@ def test_memory_importable_from_package():
     assert Memory is M2
 
 
-def test_default_embedder_is_large_1536(monkeypatch):
-    import litellm
-    from prospecta.defaults import make_default_embedder
-    monkeypatch.delenv("PROSPECTA_EMBED_MODEL", raising=False)
-    monkeypatch.delenv("PROSPECTA_EMBED_DIM", raising=False)
-    got = {}
-
-    class R:
-        data = [{"embedding": [0.0]}]
-    monkeypatch.setattr(litellm, "embedding", lambda **kw: got.update(kw) or R())
-    make_default_embedder()(["x"])
-    assert got["model"] == "openai/text-embedding-3-large" and got["dimensions"] == 1536
-    make_default_embedder(dimensions=3072)(["x"])
-    assert got["dimensions"] == 3072
-
-
 def _accounted(text):
     return lambda messages, **kw: LLMResult(text=text, model="m", cost_usd=0.5)
 

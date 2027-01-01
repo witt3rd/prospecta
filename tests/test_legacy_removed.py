@@ -148,10 +148,6 @@ def test_the_stages_are_the_cross_encoder_stage_3_and_the_decision_model():
                  "blend_order", "read_all", "SONNET_MODEL", "CHEAP_CHANNELS", "JEV_GATE_THRESHOLD", "RETIRED_STAGES",
                  "RETIRED_RECALL_KEYS", "warn_retired_recall_config"):
         assert not hasattr(stages, gone), gone
-    for kept in ("CrossEncoderReranker", "JevScore", "JevSufficiency", "STAGE3_THRESHOLD", "JEV_MODEL", "JEV_URL",
-                 "openrouter_jev_transport", "openrouter_rerank_transport", "read_recall_config", "run_stages",
-                 "validate_recall_config"):
-        assert hasattr(stages, kept), kept
 
 
 def test_the_types_of_the_removed_calls_are_gone():

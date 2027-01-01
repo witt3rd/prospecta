@@ -17,7 +17,6 @@ import math
 import os
 import re
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -36,7 +35,6 @@ STAGE3_THRESHOLD = 0.70        # stage 3: evidence_sufficient / 3 under this run
 # recall_config.models.decision_model and StageDeps.decision_model override it.
 JEV_MODEL = (os.environ.get("PROSPECTA_DECISION_MODEL") or os.environ.get("PROSPECTA_JEV_MODEL")
              or "typesafe/jev-1.14")
-JEV_URL = "https://openrouter.ai/api/v1/systemone"
 logger = logging.getLogger(__name__)
 
 STAGES = ("cross_encoder",)
@@ -44,7 +42,6 @@ STAGES = ("cross_encoder",)
 # Cross-encoder (Stage 2) defaults; the model and every number is configurable
 # (recall_config.rerank.*, see docs/recall-stages.md).
 RERANKER_MODEL = "qwen/qwen3-reranker-8b"
-RERANK_URL = "https://openrouter.ai/api/v1/rerank"
 RERANK_INSTRUCTION = ("Instruct: Retrieve memory records that directly answer or provide factual "
                       "background for the query, honoring exact names, dates, and quoted phrases.\n"
                       "Query: ")
@@ -231,33 +228,7 @@ def build_items(conn, docs: list[FusedDoc]) -> list[Item]:
 JevTransport = Callable[[dict, float], dict]
 
 
-def _openrouter_transport(url: str, api_key: str | None, what: str):
-    def transport(request: dict, timeout: float) -> dict:
-        key = api_key or os.environ.get("OPENROUTER_API_KEY")
-        if not key:
-            raise RuntimeError(f"no OpenRouter key for {what}")
-        req = urllib.request.Request(
-            url, data=json.dumps(request).encode(),
-            headers={"Authorization": f"Bearer {key}",
-                     "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read())
-    return transport
-
-
-def openrouter_jev_transport(api_key: str | None = None,
-                             url: str = JEV_URL):
-    """POST to OpenRouter's System One door. The key comes from the argument or
-    OPENROUTER_API_KEY and is never stored."""
-    return _openrouter_transport(url, api_key, "Jev")
-
-
 class JevScore:
-    """The decision model (typesafe/jev-1.14, System One): the holder of its transport (a callable
-    `(request, timeout) -> response`, e.g. openrouter_jev_transport), its model and its timeout.
-    Stage 0 (the `needs_memory` gate of Memory.expand_and_recall) and Stage 3 (the
-    `evidence_sufficient` question of Memory.ask, JevSufficiency) call it through
-    `Memory(jev=...)`."""
     name = "jev"
 
     def __init__(self, transport: JevTransport, model: str = JEV_MODEL,
@@ -266,12 +237,6 @@ class JevScore:
 
 
 # ---------------------------------------------------------------- cross-encoder
-
-def openrouter_rerank_transport(api_key: str | None = None, url: str = RERANK_URL):
-    """POST to OpenRouter's rerank endpoint. The key comes from the argument or
-    OPENROUTER_API_KEY and is never stored."""
-    return _openrouter_transport(url, api_key, "rerank")
-
 
 def _words(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w+", text.lower()))

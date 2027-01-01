@@ -143,9 +143,6 @@ class Memory:
         # prospecta.stages.JevScore, the decision model of Stage 0's gate and Stage 3 (None = no Jev).
         self._synth_llm = synth_llm
         self._jev = jev
-        # Stage 2 cross-encoder (recall_config.rerank.stage = cross_encoder): its
-        # transport (prospecta.stages.openrouter_rerank_transport) and the
-        # call-argument model overrides for it and for Jev (the decision model).
         self._rerank_transport = rerank_transport
         self._reranker_model = reranker_model
         self._decision_model = decision_model

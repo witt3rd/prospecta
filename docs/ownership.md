@@ -32,8 +32,6 @@ The tables are an executable inventory. Each row names a directory and **exact f
 | prospecta | _expand.py _expand_run.py _scorecut.py _shadow.py cited.py stages.py | Automatic expansion, reranking, shadow comparisons and evidence rendering | A18/A20 preserve exclusion, deadlines, cost reporting and citation behavior. | tests/test_engine_expand.py |
 | prospecta | _llmutil.py _template.py _tracer.py | Legacy provider utilities, templates and trace dispatch | A13/A20 preserve observable failure and privacy semantics, not legacy callbacks. | tests/test_tracer.py |
 | prospecta/prompts | ask-cited.md expand-searches.md | Legacy synthesis and expansion templates | A13/A20 compare model contracts and remove Python-only templates. | tests/test_engine_answer.py |
-| prospecta/defaults | __init__.py _litellm.py | Legacy provider defaults and model selection | A13 explicit configuration; no implicit provider changes. | tests/test_stages.py |
-| prospecta/embed | __init__.py openai.py openai_compatible.py sentence_transformers.py | Legacy remote and local embedding transports | A13/A17/A18 preserve each consumer's space; matching width alone is insufficient. | tests/test_embed_migrate.py |
 | prospecta/observability | __init__.py postgres_sink.py | Python event projection and persistence | A07/A19/A20 preserve observable event meaning and redaction. | tests/test_postgres_sink.py |
 | sdk/python/prospecta_client | __init__.py _routes.py | Optional HTTP client and generated methods | A16 retain transport only; method paths now generated from Lean. | sdk/python/check.sh |
 | sdk/python | generate.sh Generate.lean check.sh pyproject.toml | SDK generation, wheel and isolated test | A16 verify field contracts; A21 keep removable. | sdk/python/check.sh |

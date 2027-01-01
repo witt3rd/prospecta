@@ -6,13 +6,13 @@ Load-bearing principles for **prospecta**. Each names a failure mode it prevents
 
 ## P2 — Standalone first, plugin second
 
-The library has no agent-framework dependency. A Hermes plugin, a venue server calling the HTTP service, a script or a notebook are adapters over the same `Memory` API. If a design move requires host-specific knowledge inside the library, that is a code smell: the move belongs in the adapter.
+The engine has no agent-framework dependency. Plugins, servers, scripts and notebooks use the same public HTTP API, directly or through a thin SDK. Host-specific knowledge belongs in the consumer.
 
 **Prevents:** coupling that stops other agents, scripts and notebooks from using prospecta directly.
 
-## P3 — Models are injected callables, not providers
+## P3 — Models are effects, not client dependencies
 
-The library takes an `embed` callable and an `llm` callable from the caller; the decision model and the reranker are reached through injected transports (`Memory(jev=...)`, `Memory(rerank_transport=...)`). The library code imports no provider SDK: `prospecta.defaults` (LiteLLM) and `prospecta.embed.*` (OpenAI, sentence-transformers) are the modules that do. (`litellm` is nevertheless listed in the core `dependencies` of `pyproject.toml`, so `pip install prospecta` installs it.)
+Lean specifies the model request, allowed processing destinations and response handling. The host performs the physical call. The service, not the consumer, holds provider credentials. Neither the engine nor the SDK requires a provider SDK.
 
 **Prevents:** locking the library to one provider; turning prospecta into a provider-routing layer it is not.
 
@@ -54,15 +54,9 @@ The sweeper handles drift (files added, modified or deleted outside the library)
 
 ## P16 — Client lift is a first-class design surface
 
-Every change that touches the path from `pip install` to the first successful `search` answers one question: *does this add a step?* If yes, it justifies the step or compensates for it (a default, a one-command bootstrap, an environment fallback). The step count is a tracked number: `prospecta-cli --bank prospecta init --compose`, `prospecta-cli retain --local ...`, `prospecta-cli search --local ...`. A bank created fresh runs the whole architecture without configuration, so there is no fourth step.
+Every change that touches the path from `pip install` to the first successful `search` answers one question: *does this add a step?* If yes, it justifies the step or compensates for it (a default, a one-command bootstrap, an environment fallback). The step count is a tracked number: `prospecta-cli --bank prospecta init --compose`, `prospecta-cli retain --local ...`, `prospecta-cli search --local ...`. These steps assume an operator has configured the database and model destinations; clients do not repeat that setup.
 
 **Prevents:** the substrate's power being inaccessible because the on-ramp is six manual steps; the plugin shipping convenience the library lacks.
-
-## P17 — Capable defaults ship as an extras module
-
-Provider code lives in `prospecta.defaults` (`pip install 'prospecta[defaults]'`: LiteLLM, `make_default_embedder()`, `make_default_llm()`) and `prospecta.embed.*` (`[embedder]`, `[embed-openai]`, `[embed-openai-compatible]`). They read environment variables (`OPENAI_API_KEY`, `PROSPECTA_EMBED_MODEL`, `PROSPECTA_EMBEDDER`) and return callables that satisfy the injection contract; callers that pass their own `embed=` / `llm=` always win (P4). The pattern is "capable defaults, bring your own API key, the caller can always override the abstraction."
-
-**Prevents:** provider code spreading into the core ("just one little import"); and the opposite, no defaults, which forces every caller to hand-roll a provider client.
 
 ## P19 — Observability is durable, not ephemeral
 

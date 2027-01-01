@@ -188,8 +188,7 @@ reports it, `tokens_in` = `usage.total_tokens`, `cost_usd` = `usage.cost`, `dura
 
 **Date-only questions are not reranked.** A search whose items all came from the date-only listing (`match_kind` `date`: no searchable words, a date window) is a listing, newest first. Stage 2 makes no call (no cost), the order stands, `min_score` and the near-copy collapse are not applied, `reranked` is false and `fallback_reason` is `date-only listing: nothing to rank`; this is not a failure and Mode 1 adds nothing to `fallbacks`. A mixed search still reranks.
 
-Wire the transport: `Memory(rerank_transport=openrouter_rerank_transport())` (key from
-`OPENROUTER_API_KEY`; the CLI and the service build it when the key is set).
+Configure `PROSPECTA_RERANK_URL` on the service under the [processing policy](deployment.md#service-processing-boundary). The following in-process configuration example is historical.
 
 ```python
 mem.set_recall_config({
@@ -213,8 +212,7 @@ All configurable; the first that applies:
 - **Decision model** (System One: the Stage 0 gate and the Stage 3 sufficiency gate): the per-call
   `decision_model=`, then `Memory(decision_model=)`, then `recall_config.models.decision_model`,
   then `PROSPECTA_DECISION_MODEL` (alias `PROSPECTA_JEV_MODEL`, read at import), then
-  `typesafe/jev-1.14`. It needs `Memory(jev=JevScore(openrouter_jev_transport()))`
-  (`POST https://openrouter.ai/api/v1/systemone`).
+  `typesafe/jev-1.14`. The external System One route lacks a verified processing contract and is not supported by the service.
 - **Query-writer model** of `expand_and_recall` (and so of `recall_for_task`): the per-call
   `query_writer_model=`, then `recall_config.models.query_writer_model`, then
   `PROSPECTA_QUERY_WRITER_MODEL`, then `openrouter/deepseek/deepseek-v4.1-flash-1017`; it is passed to

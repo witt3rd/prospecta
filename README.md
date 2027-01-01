@@ -20,16 +20,16 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 
 | | mode | entry points | what runs |
 |---|---|---|---|
-| **Mode 1** | automatic recall for a chat message or a task brief | `Memory.expand_and_recall`, `Memory.recall_for_task`, `POST /lookup {"task": ...}` | Optional Stage 0 gate (chat only) → query writer expands the prompt into N structured searches (`query`, verbatim `terms`, date window) → Stage 1 + Stage 2 in parallel → one merged, cited block inside a 7 s deadline |
-| **Mode 2A** | direct lookup: keywords, phrases, filters | `Memory.search`, `Memory.recall`, `prospecta-cli search --local`, `POST /lookup {"questions": ...}` | Stage 1 + Stage 2, no gate, no writer |
-| **Mode 2B** | a question answered from memory | `Memory.ask` | Stage 1 + Stage 2, optional Stage 3 sufficiency check, then an answer with `[n]` citations tied to `[source \| date] "verbatim snippet"` |
+| **Mode 1** | automatic recall for a chat message or a task brief | `POST /expand`, `POST /lookup {"task": ...}` | Optional Stage 0 gate (chat only) → query writer expands the prompt into N structured searches (`query`, verbatim `terms`, date window) → Stage 1 + Stage 2 in parallel → one merged, cited block inside a 7 s deadline |
+| **Mode 2A** | direct lookup: keywords, phrases, filters | `POST /search`, `POST /recall`, `POST /lookup {"questions": ...}` | Stage 1 + Stage 2, no gate, no writer |
+| **Mode 2B** | a question answered from memory | `POST /ask` | Stage 1 + Stage 2, optional Stage 3 sufficiency check, then an answer with `[n]` citations tied to `[source \| date] "verbatim snippet"` |
 
 ## Status & Requirements
 
-**v2.0.1** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). A freshly created bank runs the full hybrid + cross-encoder pipeline out of the box with no configuration.
+**v2.0.1** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). Configure model endpoints on the service, not in each client.
 
 - **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
-- **Models:** Embedder and `llm` are injected callables (no provider SDK in core). Stage 2 reranking (`qwen/qwen3-reranker-8b`, 4 s timeout, 1 retry on 503/429), Stage 0/3 gating (`typesafe/jev-1.14`), and Mode 1 query expansion (`openrouter/deepseek/deepseek-v4.1-flash-1017`, override `PROSPECTA_QUERY_WRITER_MODEL`) use OpenRouter when `OPENROUTER_API_KEY` is set—without it, Stage 1 retrieval still works and records the fallback.
+- **Models:** See the [service processing boundary](docs/deployment.md#service-processing-boundary). Preserve the bank's embedding space. The SDK needs no model libraries or provider keys.
 - **Normative design & formal core:** `docs/postgres-hybrid.md` (retrieval pipeline), `spec/ProspectaSpec.lean` (pure Lean core per `spec/lean-toolchain`; see [family boundaries](docs/vbm-family-extractions.md) and [capability audit](docs/capabilities.md) for pinned `vbm-*` packages vs incubating theories). Tests: `tests/` (`docs/testing.md`).
 
 ---
@@ -93,56 +93,37 @@ A dimension mismatch or unavailable dependency returns exit 1.
 
 ---
 
-## The library
+## The Python client
+
+Install [the SDK](sdk/python/README.md) from `sdk/python`, not the repository root.
+Use an existing bank and its authorized listener. The legacy `Memory.expand_and_recall`
+call corresponds to `client.expand`; the SDK returns the service's JSON, not legacy objects.
 
 ```python
-from prospecta import Memory
-from prospecta.defaults import make_default_embedder, make_default_llm
-from prospecta.stages import JevScore, openrouter_jev_transport, openrouter_rerank_transport
+import os
+from prospecta_client import Client
 
-m = Memory(
-    database_url="postgres://localhost:5432/prospecta",
-    bank_id="default",
-    embed=make_default_embedder(),                    # or your own: (list[str]) -> list[list[float]]
-    llm=make_default_llm(),                           # or your own: (messages, *, json_mode, model=None) -> str
-    jev=JevScore(openrouter_jev_transport()),         # Stage 0 gate and Stage 3 (optional)
-    rerank_transport=openrouter_rerank_transport(),   # Stage 2 (optional)
-)
-
-m.create_bank("default", embedding_dim=1536)   # once (prospecta-cli init does it); a new bank needs no more configuration
-
-# Write: the note is cut into chunks and embedded; no model call
-m.retain("Kelly was born March 4th 1990. Her birthday party in 2026 was epic.",
-         source="kelly.md", tags=["family", "kelly"], metadata={"created_on": "2026-03-05"})
-
-# Mode 2A: search. Phrases, OR, -exclude and identifiers work; the filters apply inside Stage 1
-hits = m.search('"electric dreams" 0x80070005', date_from="2024-01-01", excluded_sources=["turn:41"])
-hits[0].source, hits[0].created_on, hits[0].match_kind, hits[0].relevance_score, hits[0].exact_snippet
-
-# Mode 2B: ask. Every statement carries [n]; optional Stage 3 widens the search once if the evidence falls short
-res = m.ask("how are deletes handled?", sufficiency=True)
-print(res.rendered)       # the answer, then   [n] [source | date] "verbatim supporting snippet"
-
-# Mode 1: automatic recall, a chat message or a task brief
-got = m.expand_and_recall("do you remember who I saw it with?", agent_last="You mentioned the Spring show.",
-                          excluded_sources=["turn:41", "turn:42"], date_from="2024-01-01")
-got = m.recall_for_task(title="Library tree view", ask="Build it", done="folders page in", project="atlas")
-print(got.block)          # the searches that ran, "cite [n]", then the numbered items
-got.searches, got.items, got.fallbacks, got.timings_ms, got.accounting    # what ran, what was found, what degraded, ms, tokens and cost
+client = Client(os.environ['PROSPECTA_SERVICE_URL'], token=os.environ['PROSPECTA_SERVICE_TOKEN'])
+result = client.search(bank='trial', query='copper lantern', date_from='2024-01-01')
+print(result['outcome'], result['degraded'])
+for group in result['results']:
+    for hit in group['results']:
+        print(hit['document_id'], hit['created_on'])
 ```
+
+Check outcome and degradation separately. HTTP refusal raises `ResponseError`;
+transport failure is not an empty result. Do not fall back to local storage or inference.
 
 **Mode 1 in five lines** (`docs/postgres-hybrid.md`, section 1, is the design; `docs/recall-stages.md` has every setting):
 
-1. **Gate** (chat only; a task is never gated): the decision model's `needs_memory` skips acknowledgements, go-aheads, greetings and live-state questions (at or above 0.5 it goes on). `decision=callable` injects your own; `gate=False` switches it off.
+1. **Gate** (chat only; a task is never gated): the decision model's `needs_memory` skips acknowledgements, go-aheads, greetings and live-state questions (at or above 0.5 it goes on). `gate=False` switches it off.
 2. **Writer**: about 3 searches for a short message, up to 10 to 20 for an elaborate one, at most `max_searches` (20). Each is `{query, terms, date_from, date_to}`: `query` feeds the semantic and stemmed retrievers and the reranker; `terms` (**only** proper names, identifiers, versions, paths, error codes and "quoted phrases", verbatim from the prompt, never common words: a deterministic filter drops a plain English word the prompt did not quote) feed the exact retriever; a period is pushed into Stage 1. A name, identifier or quoted phrase of the prompt that no search carries is put back into the first one. A bad reply falls back to one search: the prompt itself. If the filter drops every search, nothing is asked (a skipped, empty result).
 3. **Stage 1 and 2 in parallel**, each search against its own query, with the same filters; at most `max_concurrency` (8) searches in the database at once.
 4. **Merge**: one record once (best score, `found_by` the searches), near-copies collapsed (by wording, then by meaning: chunk-embedding cosine of 0.90 or more; the kept record lists what collapsed into it), best first, a task's own project first; sized by relevance, never by a count.
 5. **Never raises on a provider failure and stays inside the deadline** (7 s): a step that fails or runs late degrades and is named in `fallbacks`.
 
-Mode 1 runs on every bank: it needs Stage 1's `hybrid_chunk`, which a bank with an empty `channel_config` runs with its defaults. (Only a config that disables it, `{"name": "hybrid_chunk", "enabled": false}`, makes `expand_and_recall` return an `error`.)
-
 Other entry points:
-- **Corpus & indexing:** `Memory.index_directory` (walks a corpus; frontmatter `created`, `person`, `source_kind` become the note's date, person and kind), `prospecta-cli sweep PATH --watch` (separate drift safety net), `Memory.set_channel_config` / `set_recall_config` (`docs/recall-stages.md`), `Memory.bank_stats`. The compiled service [indexes host records in place](docs/source-contract.md) from database views.
+- **Corpus & indexing:** `prospecta-cli index PATH` and `prospecta-cli sweep PATH --watch` for files. The compiled service [indexes host records in place](docs/source-contract.md) from database views.
 - **Bank profiles (migration `0021`):** `GET /banks/profile`, `POST /banks/profile` or `prospecta-cli set-profile` (`task_domain`, `lived_experience`, `staging`). `staging` banks refuse recall by default (`recall_allowed: false`); `lived_experience` banks never auto-retire.
 - **Recall feedback & accounting (migrations `0022`, `0029`):** `POST /feedback` (reuse the same `event_id` UUID on retry) and `GET /accounting?bank=ID` maintain an append-only signal ledger (`recall_feedback`) and per-note counters (`note_accounting`). Stage 1 excludes `superseded` notes by default unless `include_superseded=True`.
 - **Consolidation preview:** `prospecta-cli dream --local --json` or `POST /dream` returns proposals without changing memory by default. Check `scan_complete`; a preview is not authorization to apply. See the [compiled contract](docs/source-contract.md).

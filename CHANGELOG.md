@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Breaking legacy Python change: removed provider factories, embedding extras and
+  direct OpenRouter transports. Use `prospecta-client` from `sdk/python` or HTTP.
+  No change to bank data, model selection in the service or its wire contract.
+
 - `POST /index`, `/reconcile` and `/remove` now accept top-level `require_zdr:true`.
   Unattested source operations fail before reading the host view, writing or contacting providers.
 

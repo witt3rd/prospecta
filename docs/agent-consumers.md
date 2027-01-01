@@ -32,6 +32,17 @@ a second embedding and advanced the disposable cursor; a conflicting edit and a 
 held it. This verifies neither every historical record nor the deployed feed. A missing
 section in a still-active file is not detected by comparing the remaining notes.
 
+### Hermes process restart
+
+With `hermes-agent` `415c8e0acd` and installed plugin `9a52839`, Hermes' own discovery,
+`MemoryManager` and `SessionDB` ran in isolated processes. An explicit note and a completed
+turn survived shutdown. A fresh process searched both, returned a qualified cited answer,
+recovered the prior assistant reply and excluded that recent turn from automatic context.
+Another profile using the first bank's owner credential against a different bank received
+403 on reads and writes. No legacy package, database driver, model SDK or provider key was
+present in the consumer. This used synthetic data and a loopback service, not either live
+gateway. The former `4d37121` Python import-surface test no longer represents this plugin.
+
 ### Hermes owner rehearsal
 
 On `91cd221`, an owner could withdraw and read but ordinary retain, bank profile and accounting
