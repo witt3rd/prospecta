@@ -3,6 +3,7 @@ public import ProspectaSpec.FFI.NativeJson
 public import ProspectaSpec.Engine.Routes
 public import VbmLlm.Wire
 import VbmLlm.OpenAI.Request
+import ProspectaSpec.FFI.Retain
 
 namespace ProspectaSpec.FFI.DocRequest
 open LeanJson NativeJson
@@ -44,6 +45,10 @@ private def putFields (obj : Value) : Except String (List (String × Value)) := 
   for k in ["metadata", "tags", "author", "message"] do
     let v := VbmLlm.get obj k
     if VbmLlm.isNull v then continue
+    if k == "metadata" then
+      let day := VbmLlm.get v "created_on"
+      unless VbmLlm.isNull day || (VbmLlm.str? day).any Retain.canonicalDate do
+        throw "metadata.created_on must be a YYYY-MM-DD date"
     let valid := match k, v with
       | "metadata", .obj _ => true
       | "tags", .arr xs => xs.all stringVal

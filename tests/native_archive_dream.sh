@@ -513,6 +513,24 @@ jq -e '.accounting.notes_tracked==0' "$work/result" >/dev/null
 owner_get 'banks/profile?bank=inbox' 403
 owner_get 'accounting?bank=inbox' 403
 owner_get 'accounting' 403
+dated='{"bank":"vault","source":"dated","content":"Indigo chronicle","expected_rev":0,"metadata":{"created_on":"2024-02-29","audience_key":"east","kind":"note"}}'
+as_actor owner-fixture docs/put "$(jq -c '.metadata.created_on="2023-02-29"' <<<"$dated")" 400
+as_actor owner-fixture docs/put "$dated" 200
+as_actor owner-fixture docs/index-status "$address" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["index_status",[]]]' <<<"$owner")"
+as_actor owner-fixture docs/index-status '{"bank":"trial","source":"dated"}' 403
+as_actor owner-fixture docs/index-status '{"bank":"vault","source":"dated"}' 200
+jq -e '.rev==1 and .status=="covered" and .chunks==1' "$work/result" >/dev/null
+window='{"bank":"vault","query":"chronicle","date_from":"2024-02-29","date_to":"2024-02-29","allowed_audience_keys":["east"],"kind":"note"}'
+as_actor owner-fixture search "$window" 200
+jq -e '[.results[].results[].source]==["dated"]' "$work/result" >/dev/null
+as_actor owner-fixture search "$(jq -c '.allowed_audience_keys=["west"]' <<<"$window")" 200
+jq -e '.results[0].results==[]' "$work/result" >/dev/null
+as_actor owner-fixture docs/put "$(jq -c '.expected_rev=1|.metadata.created_on="2024-03-01"' <<<"$dated")" 200
+as_actor owner-fixture search "$window" 200
+jq -e '.results[0].results==[]' "$work/result" >/dev/null
+as_actor owner-fixture search "$(jq -c '.date_from="2024-03-01"|.date_to=.date_from' <<<"$window")" 200
+jq -e '[.results[].results[].source]==["dated"]' "$work/result" >/dev/null
 echo 'owner: explicit capture and scoped diagnostics, restart revocation and bank isolation passed'
 start "$current"
 

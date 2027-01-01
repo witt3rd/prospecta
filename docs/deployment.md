@@ -19,15 +19,16 @@ For [ordinary withdrawal](source-contract.md), use `["withdraw",["<canonical-low
 
 For documents and epochs each grant is `[operation, address]` where the operation is `read` or `write` and the address is `[documentSource]` or `[agentId, sessionId, epochSequence]`. Document reads include history. An epoch write also needs read authority because it returns a verified readback. Archive visibility and retractions still apply independently. Only the bound bank owner may list documents, search, expand or probe. Additional owner operations require the explicit entries below. Other public operations are refused on this listener. `author` is claimed attribution, not the actor. To revoke, remove the grant and restart the listener; this does not withdraw prior disclosures or stop other processes.
 
-For ordinary capture and diagnostics the deployment can add any subset of these entries to the fourth array. Only an explicitly enabled operation on the owner's own bank is available outside procedure mode. Existing tuples enable none of these three operations. A delegate, procedure assignment or nonempty address with one of these verbs fails startup. Never change an existing credential's scope implicitly; provision a distinct credential for the intended scope.
+For ordinary capture and diagnostics the deployment can add any subset of these entries to the fourth array. Only an explicitly enabled operation on the owner's own bank is available outside procedure mode. A binding enables only the entries it names. A delegate, procedure assignment or nonempty address with one of these verbs fails startup. Never change an existing credential's scope implicitly; provision a distinct credential for the intended scope.
 
 | Entry | Authority |
 |---|---|
 | `["retain",[]]` | Ordinary `POST /retain` on an existing bank, including refresh and replacement. Retention cannot create a bank or promote a note. `create:true` is refused. Withdrawal is a separate permission. |
 | `["profile",[]]` | `GET /banks/profile` for this bank, including configuration. No changes or listing. |
 | `["accounting",[]]` | `GET /accounting?bank=…` including review identifiers and sources. All-bank accounting is always denied on a bound listener. |
+| `["index_status",[]]` | `POST /docs/index-status` requires explicit owner opt-in for the addressed bank. Returns head revision and index coverage, not a reindex permission. |
 
-Example for a new owner listener needing all three: `["vault",["agent",7],["agent",7],[["retain",[]],["profile",[]],["accounting",[]]]]`. These entries do not make an owner a limited writer: the usual owner read and withdrawal rights still apply. Do not give the owner token to a capture-only client.
+Example for a new owner listener needing capture, profile and accounting: `["vault",["agent",7],["agent",7],[["retain",[]],["profile",[]],["accounting",[]]]]`. These entries do not make an owner a limited writer: the usual owner read and withdrawal rights still apply. Do not give the owner token to a capture-only client.
 
 This restriction is scoped to that listener. The original service bearer remains an administrative trust boundary, not a restricted client. With neither token, loopback retains unauthenticated operator access. Do not expose another privileged path to the same data to restricted callers. Native clients with direct database access, startup migrations and internal indexing jobs act under database authority, not an HTTP grant.
 

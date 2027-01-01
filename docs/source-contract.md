@@ -435,6 +435,8 @@ own kind, `record_id` null), and accepts `excluded_sources` as the questions for
 
 ### Durable memory identity
 
+For versioned document writes, `metadata.created_on` is an optional canonical `YYYY-MM-DD` source day. Each new head projects it into the same date column used by search. Absent or null on a new revision clears the projection (search falls back to document creation day). Existing heads are not rewritten. A `covered` index status for the same revision confirms chunk count, not recall relevance or provider availability.
+
 **Architectural decision, not current API behavior.** Use the existing versioned document
 store as the single authority for text entrusted to Prospecta, including authored notes.
 Keep `retain` as the capture operation, not as a second store. Do not redirect it to

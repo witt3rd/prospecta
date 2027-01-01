@@ -15,7 +15,7 @@ private def safeString (v : Value) : Option String := do
   return s
 
 /-- Unlike the query writer, retention requires a complete, canonical date. -/
-private def canonicalDate (s : String) : Bool :=
+public def canonicalDate (s : String) : Bool :=
   (Expand.parseDay s false).any fun date => date.toIso == s
 
 private def validateMeta (v : Value) : Except String Unit := do

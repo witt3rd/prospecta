@@ -29,6 +29,7 @@ inductive Command where
   | probe (request : Probe.Request)
   | dream (bank : String) (body : Value)
   | docs (request : Documents.Request)
+  | indexStatus (bank source : String)
   | docTick
   | retain (note : Notes.Note)
   | withdraw (request : Notes.Withdrawal)
@@ -52,6 +53,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
   | .probe r => Probe.run r cfg
   | .dream bank body => Dreaming.run bank body cfg.grants
   | .docs request => Documents.run request cfg.documents
+  | .indexStatus bank source => DocIndex.status bank source
   | .docTick => Documents.withSettings cfg.documents false fun settings =>
     match settings.mode with
     | .ok .async => DocIndex.work none
@@ -183,7 +185,7 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
   | .document op => return .docs (← Documents.decode op bank body)
   | .indexStatus =>
     let (b,source) ← documentAddress body bank
-    return .builder (DocIndex.status b source)
+    return .indexStatus b source
   | .source action => return .sources (← Sources.decode (some action) bank body)
   | .feedback => return .ledger (← Ledger.record bank body)
   | .accounting => return .ledger (← Ledger.summary body)
@@ -330,6 +332,7 @@ def permits (b : Authority.Binding) : Command → Bool
   | .archive k _ writing =>
     let target := Authority.Target.epoch k.agent k.session k.seq
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
+  | .indexStatus bank _ => b.ownerOp bank .indexStatus
   | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
   | .banks (.profile bank) => b.ownerOp bank .profile
   | .ledger (.summary (some bank) _) => b.ownerOp bank .accounting
@@ -347,6 +350,13 @@ theorem retain_permitted (b : Authority.Binding) (n : Notes.Note) :
     permits b (.retain n) = true ↔ (n.create = false ∧ n.promotion = false) ∧
       (b.skill = none ∧ .retain ∈ b.enabled) ∧ b.rules.owner (n.bank, .collection) = some b.actor := by
   simp [permits, Authority.ownerOp_iff]
+
+/-- docs/deployment.md: index status requires explicit owner opt-in for the
+addressed bank. Unlike a generic builder, the command retains that address. -/
+theorem index_status_scoped (b : Authority.Binding) (bank source : String) :
+    permits b (.indexStatus bank source) = true ↔
+      (b.skill = none ∧ .indexStatus ∈ b.enabled) ∧ b.rules.owner (bank, .collection) = some b.actor :=
+  Authority.ownerOp_iff b bank .indexStatus
 
 theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
     permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl

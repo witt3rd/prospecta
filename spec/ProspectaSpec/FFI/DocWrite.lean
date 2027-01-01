@@ -14,13 +14,13 @@ private def num (n : Nat) : Json := .num ⟨Int.ofNat n, 0⟩
 open ProspectaSpec.FFI.Codec.Persistence
 
 public def sqlStep : Effect → Option (String × List Param × String)
-  | .createDocument => some ("INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, versioned) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,TRUE) RETURNING id::text",
+  | .createDocument => some ("INSERT INTO documents (bank_id, source, original_text, content_hash, tags, document_metadata, versioned, created_on) VALUES ($1,$2,$3,$4,$5::text[],$6::jsonb,TRUE,($6::jsonb->>'created_on')::date) RETURNING id::text",
     [.bank,.source,.content,.digest,.tags,.meta], "id")
   | .createHead => some ("INSERT INTO doc_heads (bank_id, source, document_id, head_rev, content_hash, size_bytes, metadata, tags) VALUES ($1,$2,$3::uuid,$4::int,$5,$6::int,$7::jsonb,$8::text[])",
     [.bank,.source,.docId,.rev,.digest,.size,.meta,.tags], "one")
   | .saveDelta => some ("UPDATE document_revisions SET reverse_delta = $4 WHERE bank_id=$1 AND source=$2 AND rev=$3::int AND document_id=$5::uuid AND reverse_delta=''",
     [.bank,.source,.prev,.delta,.docId], "one")
-  | .updateDocument => some ("UPDATE documents SET original_text = $2, content_hash=$3, tags=$4::text[], document_metadata=$5::jsonb, updated_at=now() WHERE id=$1::uuid AND bank_id=$6 AND source=$7 AND versioned",
+  | .updateDocument => some ("UPDATE documents SET original_text = $2, content_hash=$3, tags=$4::text[], document_metadata=$5::jsonb, created_on=($5::jsonb->>'created_on')::date, updated_at=now() WHERE id=$1::uuid AND bank_id=$6 AND source=$7 AND versioned",
     [.docId,.content,.digest,.tags,.meta,.bank,.source], "one")
   | .updateHead => some ("UPDATE doc_heads SET head_rev=$3::int, content_hash=$4, size_bytes=$5::int, metadata=$6::jsonb, tags=$7::text[], updated_at=now() WHERE bank_id=$1 AND source=$2 AND document_id=$8::uuid AND head_rev=$9::int",
     [.bank,.source,.rev,.digest,.size,.meta,.tags,.docId,.prev], "one")

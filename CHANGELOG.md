@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Versioned writes use canonical `metadata.created_on` for retrieval windows. Invalid
+  dates are refused. Owner listeners may opt into `index_status` for their bank.
+
 - Owner listeners can explicitly enable ordinary capture, profile reads and scoped
   accounting independently. Existing bindings gain no rights. See [deployment](docs/deployment.md#binding-a-service-credential-to-an-actor).
 
