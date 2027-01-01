@@ -2,19 +2,23 @@
 
 # Prospecta
 
-**Postgres-backed long-term memory for AI agents with a Lean 4–verified pure core.**
+**Durable, cited memory for agents, backed by PostgreSQL and pgvector.**
 
-Most agent memory systems ask an LLM to summarize or extract facts on every write (slow, lossy, and prone to drift) and retrieve with vector search alone (which loses exact identifiers, error codes, and provenance). Prospecta takes the opposite approach: **store notes verbatim with no LLM on the write path, retrieve with native Postgres hybrid search plus cross-encoder reranking, return only cited evidence, and prove the security and policy invariants in Lean 4.**
+Prospecta keeps what an agent wrote and helps it recover the original evidence later. The agent decides what the experience means. [Read the mission](MISSION.md).
+
+**[Download v3.0.0](https://github.com/witt3rd/prospecta/releases/tag/v3.0.0)** · [Upgrade from 2.x](docs/deployment.md#upgrade-from-2x) · [HTTP API](docs/public-contract.md) · [Python SDK](sdk/python/README.md)
+
+The server and CLI run the same compiled engine. Neither requires Python. Applications use HTTP directly or through the optional SDK; they do not need database access, model credentials or a copy of the engine.
 
 ## What Prospecta does
 
-- **Verbatim, model-free writes.** `retain` cuts a note into chunks, embeds them, and writes them in one Postgres transaction—no LLM call, no lossy summary, no model-guessed proxy questions.
+- **Verbatim writes without summarization.** `retain` cuts a note into chunks, embeds them, and writes them in one Postgres transaction—no LLM call, no lossy summary, no model-guessed proxy questions.
 - **Hybrid retrieval in one Postgres query + cross-encoder.** Stage 1 runs semantic (`pgvector` HNSW), stemmed full-text, and exact/phrase lexical search (`"quoted phrases"`, paths, error codes, identifiers) in a single query with reserved slots per retriever, returning highlighted `exact_snippet`s. Stage 2 reranks candidates with a cross-encoder (`qwen/qwen3-reranker-8b`) and falls back cleanly to Postgres order on timeout or missing API key—recall degrades, it never crashes an agent turn.
-- **Cited evidence, never unattributed prose.** Every recalled hit and synthesized answer carries its `source`, `created_on`, `match_kind`, `relevance_score`, and a verbatim highlighted snippet, formatted as quoted material rather than instructions.
+- **Cited evidence.** Search results identify the source and passage. A citation lets you check an answer against the original; it does not prove that the passage supports the claim. Treat recalled text as evidence, not instructions.
 - **Visibility and withdrawal.** The compiled engine checks standing, scope and linked source retractions on ordinary retrieval and dream previews. A bound owner or exact delegate can [withdraw an ordinary shared note](docs/source-contract.md) without deleting its stored text.
 - **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, and offline dream previews. Closed-subgraph queries, cross-bank rollup watermarks and four-gate overlay promotion have Lean policy definitions and storage support, not [public service operations](docs/public-contract.md).
 - **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads and an opt-in [Ghost Probe](docs/queryable-memory.md) over indexed sessions.
-- **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled into `libprospecta_core.so`. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and Python test fixtures lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
+- **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled and linked into both native executables. The compatibility shared library is a separate build. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and Python test fixtures lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
 
 ## Three ways to recall
 
@@ -29,7 +33,7 @@ PostgreSQL query. The cross-encoder reranks eligible chunks, not entire document
 
 ## Status & Requirements
 
-**v3.0.0** (migrations `0001`–`0029`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). Configure model endpoints on the service, not in each client.
+**v3.0.0** ships migrations `0001`–`0029`. The [changelog](CHANGELOG.md) lists breaking changes, including removal of the Python `Memory` application, Rust TUI and legacy ABI exports. Keep existing banks and their embedding models. Upgrading does not require re-ingestion.
 
 - **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
 - **Models:** See the [service processing boundary](docs/deployment.md#service-processing-boundary). Preserve the bank's embedding space. The SDK needs no model libraries or provider keys.
@@ -38,6 +42,23 @@ PostgreSQL query. The cross-encoder reranks eligible chunks, not entire document
 ---
 
 ## Install
+
+### Linux x86-64 release
+
+Download the tarball, wheel and `SHA256SUMS.txt` from the same release. The executables require a compatible glibc, libpq, libcurl and libgcc. From a fresh directory containing the three downloads:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+tar -xzf prospecta-v3.0.0-linux-x86_64.tar.gz
+export PATH="$PWD/bin:$PATH"
+export PROSPECTA_MIGRATIONS_DIR="$PWD/db/migrations"
+prospecta-serve --check-core
+prospecta-cli --version
+```
+
+The wheel is optional at runtime. On a Python 3.11+ client, install it with `pip install ./prospecta_client-3.0.0-py3-none-any.whl`. For other platforms use the source build or container.
+
+### From source
 
 Build on Linux with the Lean version in `spec/lean-toolchain`, a C23 compiler, libpq and
 libcurl development headers. The native commands do not require Python. From the repository root:
@@ -59,23 +80,28 @@ root Python application or wheel. `prospecta/` remains only for verification fix
 
 ## Quickstart
 
-For a **new** local database, set `POSTGRES_PASSWORD` and the matching `DATABASE_URL`
-(see `.env.example`). Configure an OpenAI-compatible embedding endpoint and model; use the
-provider's key from the environment if required. The example assumes a 1536-dimensional
-`text-embedding-3-small` endpoint. Do not change an existing bank's embedding space.
+Use a **new** PostgreSQL database with pgvector. In the server shell, supply `DATABASE_URL`, `OPENROUTER_API_KEY` and a fresh `PROSPECTA_SERVICE_TOKEN` through your secret manager. The following example sends synthetic text to an external embedding provider and may incur charges. Review the [processing boundary](docs/deployment.md#service-processing-boundary) first.
 
 ```bash
-export PROSPECTA_EMBED_MODEL=text-embedding-3-small
-export PROSPECTA_EMBED_BASE_URL=https://api.openai.com/v1
-prospecta-cli --bank prospecta init --compose --embedding-dim 1536
-prospecta-cli retain --local "The beacon uses copper" --source beacon.md
-prospecta-cli search --local "beacon material"
+export PROSPECTA_BANK=trial
+export PROSPECTA_EMBED_BASE_URL=https://openrouter.ai/api/v1
+export PROSPECTA_EMBED_MODEL=openai/text-embedding-3-large
+export PROSPECTA_EMBEDDING_DIM=1536
+export PROSPECTA_SERVICE_HOST=127.0.0.1 PROSPECTA_SERVICE_PORT=8080
+prospecta-cli migrate
+prospecta-cli create-bank --local --id trial --embedding-dim 1536
+prospecta-serve
 ```
 
-These calls run the engine directly. Omit `--local` on retain and search to use
-`prospecta-serve` over HTTP. The direct example above is **not** a supported external
-service configuration. See the [service processing boundary](docs/deployment.md#service-processing-boundary)
-for mandatory OpenRouter request restrictions and local processing limits.
+In another shell, use the CLI over HTTP with the same token. Do not give a shared administrative token to an agent; configure [actor-bound access](docs/deployment.md#binding-a-service-credential-to-an-actor) for actual users.
+
+```bash
+export PROSPECTA_SERVICE_URL=http://127.0.0.1:8080
+prospecta-cli --bank trial retain "The beacon uses copper" --source beacon.md
+prospecta-cli --bank trial search "beacon material" --json
+```
+
+Look for `beacon.md` and the original text. Without a configured reranker the service reports a fallback. Check the outcome and degradation separately.
 
 ### Offline / keyless retain
 
@@ -85,7 +111,7 @@ Unset cloud provider keys for a keyless endpoint. Retain embeds verbatim chunks 
 chat model. The native CLI does not load Python embedding plugins. Reranking is separately
 configured; absent a reranker, the engine keeps Stage 1 order and reports the fallback.
 
-**Note dates:** every retained note gets `documents.created_on`: its own date (frontmatter `created` / `created_on` / `date`, or the `metadata=` kwarg), else today's date in the zone named by `PROSPECTA_TIMEZONE` (an IANA name such as `America/Los_Angeles`; UTC when unset).
+**Note dates:** every retained note gets `documents.created_on`: its own date (frontmatter `created` / `created_on` / `date`, or the request's `metadata` field), else today's date in the zone named by `PROSPECTA_TIMEZONE` (an IANA name such as `America/Los_Angeles`; UTC when unset).
 
 ### Health check
 
@@ -160,7 +186,7 @@ prospecta-cli config                         # show loaded config (passwords red
 prospecta-cli backup FILE / prospecta-cli restore FILE     # docs/backup-restore.md
 ```
 
-The global options are `--database-url` (else `DATABASE_URL`) and `--bank` (else `PROSPECTA_BANK`, default `prospecta`).
+Global options include `--bank`, `--schema`, `--database-url`, `--service-url` and `--token`. Prefer environment variables for credentials. See [CLI precedence](docs/source-contract.md#banks-and-standalone-notes).
 
 ## The HTTP service
 
@@ -171,6 +197,7 @@ The image includes `prospecta-cli` and `db/migrations/`; neither command require
 - `POST /lookup {"questions": [...], "limit": 10, ...}` — Mode 2A for each question: ranked records, each with its citation fields (`created_on`, `match_kind`, `exact_snippet`, `relevance_score`). Returns `403` if the bank's profile disallows recall.
 - `POST /lookup {"task": {"title", "ask", "done"?, "project"?}}` — Mode 1: the cited context block plus `searches`, `results`, `fallbacks` and `error`. No `limit`: the block is sized by relevance.
 - `POST /retain {"content", "source", "bank"?, "metadata"?, "tags"?, "create"?}` — save a standalone note, keyed by `source` (`created`, `replaced` or `unchanged`); `/lookup` returns it as `kind: "chunk"`.
+- `POST /retain` also supports explicit [attributed capture and source revision](docs/source-contract.md#banks-and-standalone-notes). Ordinary replacement is not a history API. Use versioned documents when you need revision reads.
 - `POST /docs/get {"bank"?, "source", "rev"?, "offset"?, "limit"?}` — read a versioned context document (O(1) HEAD or SHA-256-verified historical revision), with optional 1-indexed line-range reading (`offset >= 1`, `limit >= 1`, returning `total_lines`, `line_offset`, `lines_returned`, `truncated`).
 - `POST /docs/put {"bank"?, "source", "content", "expected_rev"?, "metadata"?, "tags"?, "author"?, "message"?}` — create or update a versioned document with `expected_rev` CAS and reverse line-level deltas.
 - `POST /docs/list {"bank"?, "prefix"?, "limit"?, "offset"?}` and `POST /docs/history {"bank"?, "source", "limit"?, "offset"?}` — list versioned document heads and inspect revision history.
@@ -179,13 +206,13 @@ The image includes `prospecta-cli` and `db/migrations/`; neither command require
 - `POST /dream` — run an offline dreaming/consolidation pass (`dry_run` defaults to `true`).
 - `POST /index`, `POST /remove`, `POST /reconcile`, `GET /coverage`, `GET /healthz` — in-place indexing of a host's records and health probe.
 
-Every call may name its `bank` (`?bank=` on a GET); absent means `PROSPECTA_BANK`.
+For bank-scoped calls, name the bank explicitly. Selecting a bank does not grant access. See the [operation inventory](docs/public-contract.md) for the complete route list.
 
 Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo list), `include_superseded`, `kind`, `project`, `person`, `allowed_audience_keys`, `allowed_projects`; per-call `reranker_model` and `decision_model`. The contract, shared-database mode (`PROSPECTA_SCHEMA`, e.g. `PROSPECTA_SCHEMA=prospecta`), and every environment variable are in `docs/source-contract.md`.
 
 ### Native core & bare-metal service (`spec/`, `native/`)
 
-- **`libprospecta_core.so`** (`scripts/build_core.sh`): compiles the Lean 4 `ProspectaSpec.FFI.*` modules (`spec/`) and C23 shim (`native/prospecta_core_shim.c`) into `native/build/libprospecta_core.so`, loaded by Python via `prospecta/_core_ffi.py`.
+- **`libprospecta_core.so`**: optional compatibility and verification build (`bash scripts/build_core.sh` without `--native`). It needs the matching Lean shared libraries. Neither executable nor the HTTP SDK loads it.
 - **`prospecta-serve`** (`scripts/build_serve.sh`, `deploy/Dockerfile.bare`): **the sole HTTP server** (zero Python fallback) — a native binary statically linking the compiled Lean engine and dynamically linking `libpq`, `libcurl`, and `pthread`, serving `/healthz`, `/retain`, `/lookup`, `/search`, `/recall`, `/ask`, `/docs/get`, `/docs/put`, `/docs/list`, `/docs/history`, `/banks`, `/banks/profile`, `/dream`, `/feedback`, `/accounting`, `/index`, `/remove`, `/reconcile`, `/coverage`, and Queryable Memory (`/epochs/put`, `/epochs/get`, `/ghost-probe`).
 
 ### Queryable Memory (Time-of-Use Distillation)
@@ -196,7 +223,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 
 ## Observability
 
-Every load-bearing event is recorded in Postgres event tables, a durable audit trail rather than ephemeral stderr: `retain_events`, `recall_events` (the queries, the surfaced notes, the per-stage trace with the rerank's cuts and fallback reason, cost and tokens) with `recall_event_candidates`, `llm_calls` (every model call with its purpose, model, tokens, cost and, opt-out, the verbatim prompt and response), `sweep_passes` and `sweeper_state`. `docs/observability.md` is the inspection guide with the `psql` cheat sheet, the tracer, and the opt-outs.
+Inspect the service receipt for each operation. Use `/accounting` for note feedback counters and `/docs/index-status` for document index coverage. **The native service does not record a complete durable trace of every recall.** The [historical event tables](docs/observability.md) can still contain sensitive data from older installations; a missing row is not evidence that a search never ran.
 
 ---
 
@@ -208,7 +235,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 | [`docs/recall-stages.md`](docs/recall-stages.md) | `channel_config` / `recall_config`: Stage 1 params, Stage 2, the models, Mode 1 settings, Stage 3, depth, the cited-evidence contract |
 | [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0029 (profiles, accounting, versioned docs, ACL/provenance/KG/overlays, queryable epochs & ghost probes) |
 | [`docs/limits.md`](docs/limits.md) | every numeric limit and why it is there |
-| [`docs/observability.md`](docs/observability.md) | the event tables, the `psql` cheat sheet, tracers |
+| [`docs/observability.md`](docs/observability.md) | historical event tables and limits of current receipts |
 | [`docs/bank-isolation.md`](docs/bank-isolation.md) | why one bank's size no longer slows another: the per-bank HNSW and GIN indexes |
 | [`docs/exact-tsv.md`](docs/exact-tsv.md) | the stored exact vector (migration 0020, which rewrites `memory_items`), its operator runbook, the cost of plain questions |
 | [`docs/deployment.md`](docs/deployment.md) | Docker, local Postgres, Neon, Azure; pgvector 0.8 |
@@ -223,7 +250,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 | [`docs/hybrid-implementation-plan.md`](docs/hybrid-implementation-plan.md) | the plan that built this and the status of its slices (removed when slices 5 and 6 finish) |
 | [`docs/vbm-family-extractions.md`](docs/vbm-family-extractions.md) | `witt3rd/vbm` formal-theory extraction boundaries (`vbm-rank`, `vbm-chunk`, `vbm-docstore`; Decision 0062) |
 | [`PRINCIPLES.md`](PRINCIPLES.md) | the load-bearing principles |
-| [`AGENTS.md`](AGENTS.md) and the skills | the practice, with its reasons and evidence: [recall](skills/recall/SKILL.md), [retain](skills/retain/SKILL.md), [search-and-ask](skills/search-and-ask/SKILL.md), [tuning-and-testing](skills/tuning-and-testing/SKILL.md), [operating](skills/operating/SKILL.md); other projects adopt them, and lessons come back as PRs |
+| [`AGENTS.md`](AGENTS.md) and the skills | the practice, with its reasons and evidence: [recall](skills/recall/SKILL.md), [retain](skills/retain/SKILL.md), [search-and-ask](skills/search-and-ask/SKILL.md), [tuning-and-testing](skills/tuning-and-testing/SKILL.md), [operating](skills/operating/SKILL.md); other projects adopt them, and lessons return through direct landing |
 
 ## Caveats
 

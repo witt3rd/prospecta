@@ -242,10 +242,11 @@ channel, the channel's raw score, the fusion weight applied). `hybrid_chunk` is 
 **A bank per call.** Every JSON body may carry `"bank"` (a `GET` takes `?bank=`). Absent, the call
 is about the process's default bank (`PROSPECTA_BANK`), so a host that never sends it sees no
 change. One process, one connection pool, any number of banks: a named bank is looked up on every
-call. An unknown bank is `404`; `/retain` with `"create": true` makes it first (`Memory.create_bank`,
-the embedder's dimension, or `PROSPECTA_EMBEDDING_DIM`, and the new-bank defaults). A bank whose
-`embedding_dim` differs from the service's embedder is `409`; an invalid name is `400`. The service
-has one bearer token for every bank; it does not authorize per bank.
+call. An unknown bank is `404`; an administrative `/retain` with `"create": true` can create it first
+using the configured dimension or the embedder's width. A bank whose `embedding_dim` differs
+from the service's embedder is `409`; an invalid name is `400`. A service bearer is administrative.
+[Actor-bound listeners](deployment.md#binding-a-service-credential-to-an-actor) enforce the assigned
+bank and permissions and refuse implicit bank creation.
 
 **Bank identity (`POST /banks`).** The compiled engine returns `outcome:"created"` or
 `"existing"` and the stored `bank`. Creation does not patch an existing mission or profile.
@@ -276,17 +277,10 @@ maintenance. Known `profile_config` keys:
 `recall_allowed` (bool), `auto_retire` (bool), `promote_to` (non-empty string), `retention_days`
 (positive int), `window` (positive int, restricting dreaming scans to notes dated within
 `[as_of - window, as_of]`). When `effective_profile_config['recall_allowed']` is `false` (for example,
-`staging` banks by default), Python `Memory` read paths enforce it too: `Memory.search`,
-`Memory.recall`, and `Memory.ask` raise `PermissionError`, while `Memory.expand_and_recall` (and
-`Memory.recall_for_task`) returns an empty `ExpandedRecall` with `error` set. Python callers can
-read a bank's profile, stored `profile_config`, and `effective_profile_config` via
-`Memory.bank_profile(bank_id=None)` (returning `{"bank_id", "profile", "profile_config",
-"effective_profile_config"}`, or raising `ValueError` if `bank_id` is invalid or unknown).
-`Memory.set_channel_config(config, bank_id=None)` and `Memory.set_recall_config(config, bank_id=None)`
-likewise default to the instance's bank only when `bank_id is None`, validating explicit `bank_id`
-values via `validate_bank_id` (so an empty or invalid `bank_id` raises `ValueError` before any
-database call), and raising `ValueError` (`No such bank: ...`, rolling back the transaction) when
-the target bank does not exist.
+`staging` banks by default), the service refuses recall. Do not treat refusal as an empty result.
+Authorized clients can inspect the profile with `GET /banks/profile?bank=trial` or
+`client.bank_profile(bank="trial")`. The SDK raises `ResponseError` for non-2xx replies.
+The old Python channel and recall configuration setters are not part of the HTTP API.
 
 **CLI precedence.** `--database-url`, `--schema`, `--bank`, `--service-url` and `--token` accept
 `--name VALUE` and `--name=VALUE`. The last explicit value wins, including an empty value.

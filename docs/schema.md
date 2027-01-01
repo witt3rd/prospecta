@@ -3,8 +3,7 @@
 The Postgres schema as the migrations `0001` to `0029` build it
 (`db/migrations/`). It is the reference for anyone who queries or operates the
 database; the retrieval design is `docs/postgres-hybrid.md` and the formal policy core is
-`spec/ProspectaSpec.lean`. Everything below was verified against migrations `0001`–`0026`
-(pgvector 0.8+).
+`spec/ProspectaSpec.lean`. Use pgvector 0.8+. See [migrations](#migrations) for the changes after 0026 and [deployment](deployment.md#upgrade-from-2x) for the upgrade order.
 
 ## Layout in one screen
 
@@ -31,7 +30,7 @@ deleting a bank cascades to everything it owns, except `llm_calls.bank_id` and
 
 ## The migration runner
 
-The standalone engine, native startup, CLI and Python adapter use the same `schema.migrate`
+The standalone engine, native startup and CLI use the same `schema.migrate`
 program in [Migrations.lean](../spec/ProspectaSpec/Engine/Migrations.lean). The deployment
 supplies a trusted directory or in-memory catalog through the host, **not** command JSON.
 Scripts must be UTF-8 SQL without transaction control. `schema.discover` selects numbered
@@ -90,17 +89,14 @@ config, its own indexes.
 | `profile_config` | jsonb `'{}'` (0021) | per-profile policy overrides (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) |
 | `created_at`, `updated_at` | timestamptz | |
 
-A bank created by `Memory.create_bank` (or by `prospecta-cli init`, `prospecta-cli create-bank`, the service,
-`migrate-bank` and `import hindsight`) gets explicit values in the `INSERT`
-(`prospecta/bank_defaults.py`): `channel_config = [hybrid_chunk]`, `recall_config = {"rerank":
+A bank created through `POST /banks` or `prospecta-cli create-bank` gets explicit values in the `INSERT`
+([Banks.lean](../spec/ProspectaSpec/Engine/Banks.lean)): `channel_config = [hybrid_chunk]`, `recall_config = {"rerank":
 {"enabled": true, "stage": "cross_encoder"}}`, `profile = 'task_domain'` (unless specified) and
 `profile_config = {}` (validated when supplied); `link_config` is left at its column default. The
 column `DEFAULT`s stay `[]` and `{}`, and no migration writes bank config, so a bank that exists
-keeps exactly what it stored (the library never rewrites a stored config); a bank inserted by
-anything but `create_bank` runs the same `hybrid_chunk` with its defaults, with no rerank stage.
+keeps its stored configuration. A bank using the column defaults runs `hybrid_chunk` without a configured rerank stage.
 
-**Bank profiles and `profile_config` (`prospecta/bank_defaults.py`).** `effective_profile_config(profile, profile_config)`
-merges per-profile policy defaults with the stored `profile_config` (`POST /banks/profile`
+**Bank profiles and `profile_config`.** The engine merges per-profile policy defaults with the stored `profile_config` (`POST /banks/profile`
 validates and updates them):
 - `task_domain`: `recall_allowed = true`, `auto_retire = true`
 - `lived_experience`: `recall_allowed = true`, `auto_retire = false` (`auto_retire` can never be enabled on `lived_experience`)
@@ -155,8 +151,8 @@ What is searched. One row per chunk.
 | `created_at`, `updated_at` | timestamptz | |
 
 Chunks: at most **1000 characters**, cut at paragraph boundaries, with **100 characters** of
-overlap from `retain` and **200** by default from `index_directory` (`chunk_size`,
-`chunk_overlap`; `prospecta/_chunker.py`). No model is called to write them.
+overlap from ordinary `retain` and **200** by default for file indexing. The engine
+requests embeddings, not chat completions or generated questions.
 
 Indexes: `(bank_id, created_at DESC)`, `(bank_id, kind)`, `(document_id)`, GIN on `tags`,
 `content_tsv`, `body_tsv`, `exact_tsv` (`memory_items_exact_tsv_gin`, built concurrently), and,
@@ -270,20 +266,13 @@ and a digest bound elsewhere conflicts. Versioned documents, file-owned rows and
 are excluded from this replacement policy. The document and its chunks commit together. See the
 [HTTP receipt contract](source-contract.md) for failures and retry constraints.
 
-**Legacy Python `retain(content, source=...)`** (`prospecta/_retain.py`), in one transaction:
-
-1. `content_hash = sha256(content)`. A transaction advisory lock on `(bank, hash)` serialises
-   writers of the same text.
-2. A document with the same hash and the **same source** exists: **replace**. The document row
-   is kept (`updated_at`, tags and metadata refreshed), its `memory_items` are deleted and
-   written again.
-3. The same hash under a **different source**: `DocumentSourceConflictError`. The library
-   treats `source` as opaque and does not re-bind a document; the caller routes.
-4. A new hash: a new document row, whatever the source. (`index_directory` goes further: a file
-   whose content changed replaces the earlier document of that source.)
-5. The note is cut into chunks (frontmatter excluded), embedded in one call, and written as
-   `kind = 'chunk'` items, and nothing else. **No model is called.**
-6. `documents.created_on` is always set (see above); a `retain_events` row is written.
+**Attributed capture** is explicit, not ordinary replace-on-source behavior. Additional
+compatible origins can share an index through `document_metadata.also`; the original
+source remains the citation. An authorized `revise_capture` commits a new ordinary row
+and index together with `retain_params.capture_successor` on its predecessor. Current
+recall and dream exclude the predecessor, even with `include_superseded`. Earlier text,
+chunks and feedback remain in custody. This is not `doc_heads` revision history, a
+withdrawal or an accounting signal. See [the capture contract](source-contract.md).
 
 **File snapshots** (`files.select`, `files.index`, `files.summary`, `files.remove`) are local engine
 commands. Paths are labels, never requests for the service to open a server file. The filesystem
@@ -300,8 +289,8 @@ incomplete embedding batch preserves the previous set. A missing chunk triggers 
 same document ID and preserves its accounting. The engine refuses a digest already owned by another
 source rather than silently moving it. Ignored or unreadable inputs are not deletion requests.
 
-**Deleting** with `files.remove` targets file-owned rows only. `Memory.remove_documents` uses
-`notes.remove` for ordinary notes and files. Neither removes versioned heads or source-view anchors.
+**Deleting** with `files.remove` targets file-owned rows only, not versioned heads or source-view anchors.
+Ordinary soft withdrawal uses `POST /retain` with `action:"withdraw"`, not `POST /remove`.
 `source.remove` retires its own derived anchor. Dependent items and their link and entity rows cascade.
 
 ## Gotchas

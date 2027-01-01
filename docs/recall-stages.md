@@ -5,7 +5,7 @@ find the candidates: Stage 1) and `banks.recall_config` (what runs after them: S
 Mode 1 settings, Stage 3, the models, the depth). `docs/postgres-hybrid.md` is the design; this
 page is the reference for the settings.
 
-**A bank created fresh stores** (`prospecta/bank_defaults.py`):
+**A bank created through `POST /banks` stores** ([Banks.lean](../spec/ProspectaSpec/Engine/Banks.lean)):
 
 ```python
 channel_config = [{"name": "hybrid_chunk", "enabled": True, "weight": 1, "params": {}}]
@@ -14,13 +14,11 @@ recall_config  = {"rerank": {"enabled": True, "stage": "cross_encoder"}}
 
 Everything not named is the code default below: the model, the floor, `top_n` and the timeout
 are not stored, so a changed default (or `PROSPECTA_RERANKER_MODEL`) reaches every bank that
-does not pin its own. Change a bank with `Memory.set_channel_config([...])` and
-`Memory.set_recall_config({...})` (they replace the whole value; `{}` turns every stage off).
+does not pin its own. The old Python channel and recall configuration setters are not
+public service operations. `POST /banks/profile` changes profile policy, not these columns.
 
 **One channel, and what a stored config may hold.** `hybrid_chunk` is the only channel, and the
-keys below are the only `recall_config` keys. A **new** config (`set_channel_config`,
-`set_recall_config`) is checked: another channel name or another key raises `ValueError`. A
-**stored** one is never rewritten and never an error: a `channel_config` that is empty, or names
+settings below describe stored configuration. For legacy banks, a `channel_config` that is empty, or names
 only channels the library no longer has, runs `hybrid_chunk` with its defaults; an entry that
 names a removed channel (`dense_chunk`, `meta`, `bm25`, `keyword`, `question`, `graph`) is
 ignored beside it and listed in the recall trace's `skipped`; a `recall_config` key the library
@@ -28,7 +26,7 @@ does not read (`gate`, `reader`, `link_completeness`, `fusion`, `evidence`, `rer
 `rerank.stage` other than `cross_encoder`, ...) is ignored, silently. A bank that stored a rerank
 stage the library does not have therefore keeps the Stage 1 order. (`hybrid_chunk` with
 `"enabled": false` is an explicit choice and stays off: nothing is retrieved, and
-`expand_and_recall` returns an `error`.)
+check the response for a skipped or unavailable operation.)
 
 | `recall_config` key | what | page section |
 |---|---|---|
@@ -275,7 +273,7 @@ stale evidence is refused rather than returned. These checks establish source id
 
 ## Mode 1 settings (`expansion`, `stage0_gate`)
 
-`Memory.expand_and_recall(prompt, kind="chat" | "task", ...)` and `Memory.recall_for_task(...)`
+`POST /expand` and `POST /lookup` with a `task` object
 (`docs/postgres-hybrid.md`, section 1, is the design; `docs/limits.md` has the numbers). Per
 call, else the bank's `recall_config`, else the default:
 
@@ -323,7 +321,7 @@ fused `score`) and `exact_snippet` (`ts_headline` of the matched words, `<<marke
 renders items as the cited, non-instructional block (`[n] source=... | date=... | kind=... |
 match=...`, an `Exact match snippet:` line when one fired, then the full chunk).
 
-- **Mode 2A, search** (`Memory.search`, `recall`, `POST /lookup`): Stage 1 + Stage 2, no Stage 0
+- **Mode 2A, search** (`POST /search`, `POST /recall`, `POST /lookup`): Stage 1 + Stage 2, no Stage 0
   gate. `date_from`, `date_to` and `excluded_sources` are pushed into the channel's three
   retrievers.
 - **Mode 1, automatic recall by query expansion** (`expand_and_recall`, `recall_for_task`): the gate
@@ -332,7 +330,7 @@ match=...`, an `Exact match snippet:` line when one fired, then the full chunk).
   deadline. It returns an `ExpandedRecall` (`block`, `items`, `searches`, `runs`, `fallbacks`,
   `timings_ms`, `accounting`; `.queries`) and never raises. Calls and one `recall` event are
   recorded for a task by default (`record=`), not for a chat.
-- **Mode 2B, ask** (`Memory.ask(question)`): Stage 1 + Stage 2, then the synthesis model answers
+- **Mode 2B, ask** (`POST /ask`): Stage 1 + Stage 2, then the synthesis model answers
   from the top notes alone and cites `[n]` per statement. `AskResult.citations` ties each `[n]` to
   its source, date and the verbatim sentence of the chunk that supports it; `rendered` appends
   them as `[n] [source | date] "snippet"`. With no evidence the answer is `not in memory` and no
@@ -366,10 +364,9 @@ else raises `ValueError`; `None` / omitted = not set). Precedence, first that ap
 3. the bank default `recall_config.depth` (`mem.set_recall_config({"depth": "deep", ...})`);
 4. `standard`.
 
-Where it is accepted: `Memory.recall(queries, ..., depth="deep")`, `Memory.search(text, ...,
-depth="deep")`, `expand_and_recall(..., depth=)`, `ask(..., depth=)`; the CLI
+Use the `depth` request field where supported by the [public contract](source-contract.md), or the CLI
 `prospecta-cli search --local QUERY --depth {standard,deep}` and `prospecta-cli eval QUESTIONS.md --depth ...`.
-The trace is `recall_events.depth` (migration 0015; NULL on rows written before it).
+The historical `recall_events.depth` column (0015) is not a current logging guarantee.
 
 ## Accounting
 

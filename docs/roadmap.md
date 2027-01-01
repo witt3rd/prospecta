@@ -71,7 +71,7 @@ The rows below record acceptance criteria, not sequential gates. Take ready remo
 | A17 | Rehearse Animus recall and ingestion, cursor recovery, provenance, replacements and rollback. Follow the [consumer checklist](agent-consumers.md); switch only with separate approval. |
 | A18 | Exercise actual Hermes paths for Forge and Augur separately: restart exclusions, deadlines, search, ask, tracing, shadow reads, dual writes and operations. Preserve new writes during rollback. |
 | A19 | Retired the Rust TUI after removing its database queries and duplicate ranking. The compiled CLI is the terminal interface. |
-| A20 | After confirmed adoption by all consumers, delete the remaining legacy Python application. No compatibility application in the SDK. |
+| A20 | Retired the root Python application and wheel in `e6b0a84`. [Consumer evidence](agent-consumers.md) distinguishes deployed SDK callers from obsolete maintenance scripts. The SDK is HTTP transport only; verification helpers remain under A21. |
 | A21 | Retire transitional Python tests and resolve vendor/landing dependencies upstream. Without Python or `sdk/python/`, build, verify, test, package, deploy and operate from a clean checkout. |
 | A22 | Remove obsolete exports, adapters and compatibility layers. Reconcile the A02 inventory against linked artifacts and actual callers. |
 

@@ -1,5 +1,7 @@
 # Re-embedding a bank: runbook
 
+**Not a software upgrade step.** For a 2.x → 3.0 upgrade with the same embedding space, follow the [deployment checklist](deployment.md#upgrade-from-2x) instead.
+
 A bank's `embedding_dim` is fixed, so a change of embedder (another model, another width) means
 a **new bank**, `<bank>-v2`: the notes are re-chunked and embedded again into it. The source
 bank is only read, never modified; it keeps serving until you switch the callers' bank id.
@@ -75,24 +77,16 @@ ordered offsets, tags, metadata and vector dimensions. `verified: true` is struc
 at that snapshot. It does not certify provider identity, vector values, quality or future writes.
 Compare `prospecta-cli eval` on both banks with their respective embedders before cutover.
 
-## 4. Shadow reads (legacy Python consumers)
+## 4. Compare without shadow traffic
 
-```python
-Memory(database_url=url, bank_id="forge", embed=embed_old,
-       shadow_bank_id="forge-v2", shadow_embed=embed_new)
-```
-
-Every `recall()` then also queries the new bank; callers still receive only
-the old bank's results. Both runs are stored in `recall_events` (one row per
-bank, same `trace->'shadow'->>'id'`, `role` old/new, plus both result sets
-mapped to original document ids and their `jaccard` overlap). A shadow failure
-(an embedder error, a failing Stage 1) is recorded in the trace and never fails
-the recall. Compare on the logged queries. The single-event behaviour is
-unchanged when no shadow bank is set.
+The Python shadow reader was removed. Use an approved test panel and compare
+both banks with [the evaluation command](eval.md). Verify expected sources,
+visibility and degraded outcomes, not just overlap. Do not silently send live
+queries to another bank or provider.
 
 ## 5. Cut over and rollback
 
-Change the bank id in the callers' config to `<bank>-v2` (and its embedder).
-Rollback is the same flip back. Keep the old bank for a rollback period, then
-remove it (the delete cascades its items). Those are separate, human-approved
-steps; this tool does none of them.
+After approval, switch callers to the new bank and its correctly configured service.
+Keep the old bank intact. If new writes have occurred, switching back alone would
+lose access to them. Reconcile those observations before any rollback. The tool
+does not switch callers or delete the old bank.

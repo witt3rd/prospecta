@@ -5,6 +5,16 @@ Everything else (the embedder, the models, the service) is configuration. This p
 what every deployment shares, then the four ways to get the database: Docker, a local
 Postgres, Neon and Azure Database for PostgreSQL.
 
+## Upgrade from 2.x
+
+1. Inventory each reader, writer and scheduled job. Move Python `Memory` and `/lung-memory/1` callers to the [public HTTP operations](public-contract.md) or [SDK](../sdk/python/README.md). Use `prospecta-cli` instead of the old Python command or Rust TUI. Review removed C exports in the [changelog](../CHANGELOG.md).
+2. [Back up and rehearse a restore](backup-restore.md). Preserve bank IDs, embedding model labels and dimensions. Do **not** run `migrate-bank` for a software upgrade.
+3. Extract the Linux x86-64 bundle into a new directory. Verify `bin/prospecta-serve --check-core` and `bin/prospecta-cli --version`. The executables link the Lean runtime directly. Only standalone users of `lib/libprospecta_core.so` need the Lean 4.37 shared libraries on their loader path.
+4. Set `DATABASE_URL` from the secret manager, preserve `PROSPECTA_SCHEMA` if used, and set `PROSPECTA_MIGRATIONS_DIR` to the absolute path of the release's `db/migrations`. Run `bin/prospecta-cli migrate` against the intended database. From 0026, the [pending changes](schema.md#migrations) are epoch search (0027), durable document index jobs (0028) and feedback retry IDs (0029). Plan for index-build locks.
+5. Verify the provider routes, grants and representative authorized reads and refusals on the new service. Keep one active writer per source. Drain old replicas before relying on `require_zdr` or enabling `revise_capture`. Check scheduled dream callers: previews are not consent to apply.
+
+**Rollback:** old readers can surface historical projections after a source revision. Do not return to a reader or writer that ignores succession links, or restore a backup over newer observations. Rehearse recovery on a separate copy first.
+
 ## Binding a service credential to an actor
 
 One HTTP listener authenticates **one** bearer. To restrict that credential, provide a unique secret `PROSPECTA_ACTOR_TOKEN` and trusted `PROSPECTA_AUTHORITY` together, without `PROSPECTA_SERVICE_TOKEN`. Incomplete, malformed or mixed bindings refuse startup. Use an authenticated transport. Never give the owner credential to a delegate. The deployment, not a request field, supplies ownership and owner-approved grants. Holders of the same credential are indistinguishable.
@@ -153,12 +163,12 @@ Stage 1 order stands. Retain requires embeddings but not chat inference.
 ### Smoke test
 
 ```bash
-prospecta-cli retain --local "Kelly was born March 4th 1990" --source kelly.md
-prospecta-cli search --local "Kelly birthday"
+prospecta-cli retain --local "The beacon uses copper" --source beacon.md
+prospecta-cli search --local "beacon material"
 ```
 
-Expected: one hit, `source` `kelly.md`, the note's chunk text unchanged. (A note retained
-with `--index-text` is a question item, which a new bank does not read.)
+On a fresh bank, expect one hit with `source` `beacon.md` and the original text.
+The following operator query
 
 ```sql
 SELECT bank_id, channel_config, recall_config, link_config FROM banks;

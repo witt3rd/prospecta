@@ -1,9 +1,8 @@
 # Prospecta HTTP client
 
-Install this directory alone with `pip install ./sdk/python`. It has no runtime dependencies
-outside Python 3.11+ and does not import the legacy `prospecta` package. Configure the database,
-providers, allowed audiences and migrations on the server, never in the SDK. Use a trusted
-loopback origin or HTTPS. The bearer token grants service access, not a single-bank capability.
+Install `prospecta_client-3.0.0-py3-none-any.whl` from the [v3.0.0 release](https://github.com/witt3rd/prospecta/releases/tag/v3.0.0) with `python -m pip install ./prospecta_client-3.0.0-py3-none-any.whl`, or run `pip install ./sdk/python` from the source checkout. The client needs only Python 3.11+ and the standard library. It does not replace `Memory` in place: use `Client` methods and inspect JSON receipts.
+
+Configure PostgreSQL, providers and migrations on the server. Use HTTPS or trusted loopback. Give the client the credential for its [authorized listener](https://github.com/witt3rd/prospecta/blob/v3.0.0/docs/deployment.md#binding-a-service-credential-to-an-actor), not a shared administrative bearer. The `bank` argument selects a bank; it does not grant access.
 
 ```python
 import os
