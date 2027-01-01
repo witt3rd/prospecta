@@ -6,6 +6,10 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Capture several new, compatible origins of an identical passage in one
+  transaction. Preview and index the passage once. New bindings also check
+  for conflicting secondary origins.
+
 - Added owner-only `capture_members` to inspect current source identities and
   content digests without returning passage text or calling a provider.
 

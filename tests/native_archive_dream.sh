@@ -663,6 +663,33 @@ as_actor owner-fixture retain "$attach" 409
 echo 'attribution: pinned owner target, original provenance retained, no widening, no re-embedding, exact replay and withdrawal passed'
 sql "UPDATE banks SET embedding_model_id=NULL WHERE bank_id='vault'" >/dev/null
 echo 'capture: in-place replay, preserved rows, independent scope, withdrawal and new ordinary write passed'
+# Multiple new origins require one compatible projection and a single commit.
+joint=$(jq -c '.source="multi:first"|.metadata.audience_key="multi"|.content="Indigo lens"|.origins=[(del(.bank,.action)|.source="multi:second"|.metadata.revision="two"), (del(.bank,.action)|.source="multi:third")]' <<<"$observed")
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$(jq -c '.action="preview_capture"' <<<"$joint")" 200
+jq -e '.status=="would_create" and .embedding_chars==11' "$work/result" >/dev/null
+for change in '.content="different"' '.metadata.audience_key="west"' '.metadata.author=["other"]' '.tags=[]' \
+              '.created_on=null' '.source="multi:first"' '.source="multi:second"' '.metadata.also=[]' '.bank="trial"'; do
+    as_actor owner-fixture retain "$(jq -c ".origins[1] |= ($change)" <<<"$joint")" 400
+done
+as_actor owner-fixture retain "$(jq -c '.origins[1].source="fixture:fresh"' <<<"$joint")" 409
+as_actor owner-fixture retain "$(jq -c '.origins[1].source="fixture:copy"' <<<"$joint")" 409
+[[ $(wc -l <"$work/routes") == "$calls" && $(sql "SELECT count(*) FROM documents WHERE source='multi:first'") == 0 ]]
+sql 'CREATE CONSTRAINT TRIGGER reject_joint AFTER INSERT ON documents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION isolated.reject_change()' >/dev/null
+as_actor owner-fixture retain "$joint" 500
+sql 'DROP TRIGGER reject_joint ON documents' >/dev/null
+[[ $(sql "SELECT count(*) FROM documents WHERE source='multi:first'") == 0 ]]
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$joint" 200
+joint_id=$(jq -er 'select(.status=="created")|.document_id' "$work/result")
+as_actor owner-fixture retain "$joint" 200
+jq -e --arg id "$joint_id" '.status=="unchanged" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.origins[0]+{bank:"vault",action:"capture",check_only:true}' <<<"$joint")" 200
+jq -e --arg id "$joint_id" '.status=="unchanged" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.origins[0]+{bank:"vault",action:"capture",content:"Changed lens"}' <<<"$joint")" 409
+[[ $(wc -l <"$work/routes") == $((calls+1)) ]]
+[[ $(sql "SELECT document_metadata->'also'->0->>'source',document_metadata->'also'->1->>'source',(SELECT count(*) FROM memory_items WHERE document_id=d.id) FROM documents d WHERE id='$joint_id'") == 'multi:second|multi:third|1' ]]
+echo 'joint capture: all origins validated, conflict before inference, commit rollback, one index, exact retry passed'
 start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["profile",[]],["accounting",[]]]' <<<"$owner")"
 as_actor owner-fixture retain "$capture" 403
 as_actor owner-fixture banks/profile '{"bank":"vault","profile":"staging"}' 403

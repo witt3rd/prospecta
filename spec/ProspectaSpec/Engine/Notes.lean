@@ -296,8 +296,9 @@ structure Capture where
   preview : Bool
   attributeTo : Cell
   attribution : String
+  additional : List String := []
 
-def captureRequest (body : Value) : Except String Capture := do
+def singleCapture (body : Value) : Except String Capture := do
   let .obj fields := body | throw "invalid capture"
   unless fields.all (fun f => ["action","bank","source","content","tags","metadata","created_on","check_only","attribute_to"].contains f.1) do
     throw "invalid capture fields"
@@ -314,7 +315,8 @@ def captureRequest (body : Value) : Except String Capture := do
     throw "source and also are reserved attribution fields"
   let some kind := str? (get (.obj md) "kind") | throw "capture kind required"
   unless !kind.isEmpty && (str? (get (.obj md) "audience_key")).isSome do throw "invalid capture scope"
-  let filters := md.filter fun f => ["kind","audience_key","project","person","era","author"].contains f.1
+  let filters := (md.filter fun f => ["kind","audience_key","project","person","era","author"].contains f.1).mergeSort
+    (fun a b => a.1 ≤ b.1)
   unless filters.all (fun f => f.1 == "author" || (str? f.2).isSome) do throw "invalid capture filter"
   let day := get body "created_on"
   unless isNull day || (str? day).any FFI.Retain.canonicalDate do throw "invalid capture date"
@@ -326,13 +328,46 @@ def captureRequest (body : Value) : Except String Capture := do
   return ⟨⟨bank, text, 0, jsonText (.obj filters), pgArray (tags.filterMap str?)⟩, source,
     String.fromUTF8! (FFI.Digest.digestHex text.toUTF8), jsonText (.obj md), str? day,
     str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture" || get body "action" == .str "preview_revision", target,
-    jsonText (.obj (("source", .str source) :: md))⟩
+    jsonText (.obj (("source", .str source) :: md)), []⟩
+
+/-- docs/source-contract.md: exact text, ordered tags, day and all projected
+    filters must agree. Neither a digest nor semantic similarity suffices. -/
+def sameProjection (a b : Capture) : Bool :=
+  a.item.body == b.item.body && a.item.tags == b.item.tags && a.day == b.day &&
+  a.item.metadata == b.item.metadata
+
+theorem sameProjection_iff (a b : Capture) : sameProjection a b = true ↔
+    a.item.body = b.item.body ∧ a.item.tags = b.item.tags ∧ a.day = b.day ∧
+    a.item.metadata = b.item.metadata := by simp [sameProjection, and_assoc]
+
+def captureRequest (body : Value) : Except String Capture := do
+  let .obj fields := body | throw "invalid capture"
+  let some raw := fields.lookup "origins" | return ← singleCapture body
+  let .arr origins := raw | throw "invalid origins"
+  let c ← singleCapture (.obj (fields.filter (·.1 != "origins")))
+  unless !origins.isEmpty && c.attributeTo.isNone && !c.checkOnly &&
+      [Value.str "capture", .str "preview_capture"].contains (get body "action") do
+    throw "origins require a new capture"
+  let .obj md := get body "metadata" | throw "missing metadata"
+  let mut sources := [c.source]
+  let mut entries := []
+  for origin in origins do
+    let .obj attrs := origin | throw "invalid origin"
+    unless attrs.all (fun f => ["source","content","tags","created_on","metadata"].contains f.1) do
+      throw "invalid origin fields"
+    let other ← singleCapture (.obj (("bank", .str c.item.bank) :: attrs))
+    unless sameProjection c other && !sources.contains other.source do throw "incompatible origin"
+    let .obj attributes := get origin "metadata" | throw "missing origin metadata"
+    sources := other.source :: sources
+    entries := Value.obj (("source", .str other.source) :: attributes) :: entries
+  return {c with metadata := jsonText (.obj (("also", .arr entries.reverse) :: md)),
+                 additional := sources.reverse.tail}
 
 -- Keep the original row, including additional stored attribution. Compare the
 -- complete supplied fields rather than using JSON containment on nested arrays.
 -- An attribution describes this exact passage, not a second retrieval key.
 def captureMatch := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
- AND ((source=$2 AND NOT (retain_params ? 'capture_successor')) OR content_hash=$3)
+ AND (content_hash=$3 OR (source=ANY($13::text[]) AND NOT (retain_params ? 'capture_successor')))
  ORDER BY id LIMIT 2 FOR UPDATE),
  items AS MATERIALIZED (SELECT i.document_id,i.bank_id,i.kind,i.metadata,i.standing,i.visibility_scope,
    i.scope_id,i.acl_principals,i.provenance_refs FROM memory_items i JOIN candidates c ON c.id=i.document_id
@@ -357,7 +392,7 @@ def captureMatch := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
    AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND NOT (" ++ Provenance.unprotectedSql "m" ++ "))
    AND NOT EXISTS (SELECT FROM note_accounting a WHERE a.document_id=d.id AND a.verification_status='superseded')
    THEN 'edit'
- WHEN d.content_hash=$3 AND d.original_text=$4 AND d.source<>$2 AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
+ WHEN cardinality($13::text[])=1 AND d.content_hash=$3 AND d.original_text=$4 AND d.source<>$2 AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
    AND NOT EXISTS (SELECT FROM jsonb_each($10::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
    AND " ++ Provenance.unprotectedSql "d" ++ "
    AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND NOT (" ++ Provenance.unprotectedSql "m" ++ "))
@@ -492,16 +527,47 @@ theorem missing_capture_check (c : Capture) (dim : Nat) :
 theorem capture_mismatch (c : Capture) (dim : Nat) (id : String) :
     captureMatched c dim #[#[some id,none]] = abort .stale := rfl
 
+-- Take every source lock in a stable order before the shared digest lock.
+-- The existing single-source path already locks its source then its digest.
+def lockOrigins (c : Capture) (next : Program) : Program :=
+  if c.additional.isEmpty then next else
+  .sql "SELECT pg_advisory_xact_lock(hashtextextended('retain-source:' || $1::text || ':' || s,0))
+    FROM (SELECT s FROM unnest($2::text[]) AS u(s) ORDER BY s COLLATE \"C\") ordered"
+    [c.item.bank,pgArray (c.source :: c.additional)] fun result =>
+      match selectRows result with
+      | some rows => if rows.size == c.additional.length + 1 then next else abort .storage
+      | none => abort .storage
+
+-- Keep the indexed source/digest lookup for replay. A new source binding
+-- must also rule out reuse of a secondary origin on another passage. All
+-- capture writers hold the corresponding source locks across both queries.
+def guardOrigins (c : Capture) (rows : Array Row) (next : Program) : Program :=
+  match rows with
+  | #[] | #[#[some _, some "attach"]] =>
+    if c.checkOnly then abort .stale else
+    .sql ("SELECT 1" ++ ordinary ++ " AND NOT (retain_params ? 'capture_successor')
+      AND document_metadata ? 'also' AND EXISTS (SELECT FROM jsonb_array_elements(document_metadata->'also') x
+        WHERE x->>'source'=ANY($2::text[])) LIMIT 1") [c.item.bank,pgArray (c.source :: c.additional)] fun result =>
+      match selectRows result with
+      | some #[] => next
+      | some _ => abort .stale
+      | none => abort .storage
+  | _ => next
+
+theorem guardOrigins_missing_check (c : Capture) (next : Program) :
+    guardOrigins {c with checkOnly := true} #[] next = abort .stale := rfl
+
 def capture (env : Banks.Environment) (c : Capture) (prior : Cell := none) : Program :=
   Banks.ensure env c.item.bank false fun dim => beginChecked false fun _ =>
     let args : List Cell := [c.item.bank,c.source,c.digest]
-    .sql (FFI.Retain.locks "libpq") args fun locks =>
+    lockOrigins c <| .sql (FFI.Retain.locks "libpq") args fun locks =>
       if selectRows locks != some #[#[some ""]] then abort .storage else
-      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata,c.attribution,prior]
+      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata,c.attribution,prior,
+        pgArray (c.source :: c.additional)]
       .sql captureMatch (args ++ fields)
         fun result => match selectRows result with
         | some rows => match prior with
-          | none => captureMatched c dim rows
+          | none => guardOrigins c rows (captureMatched c dim rows)
           | some id => revisionMatched c dim id rows
         | none => abort .storage
 
