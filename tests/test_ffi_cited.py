@@ -31,30 +31,10 @@ def _load_core_ffi_module():
         return mod
 
 
-def _load_local_module(name: str, rel_path: str):
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, _REPO_ROOT / rel_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 _core_ffi = _load_core_ffi_module()
-_cited = _load_local_module("prospecta_cited_mod", "prospecta/cited.py")
 
 
 from tests.lean_tools import toolchain_available as _lean_toolchain_available
-
-
-@dataclass
-class _MockRecalledItem:
-    source: str
-    original_chunk: str
-    created_on: str | None = None
-    exact_snippet: str | None = None
 
 
 class _LeanCitedABI:
@@ -142,47 +122,6 @@ class _LeanCitedABI:
         return json.loads(self._read_and_dec_str(out))
 
 
-class _SubprocessCitedABI:
-    """Fallback proxy when another test already finalized `prospecta_core_init()` in-process."""
-
-    def __init__(self, lib_path: Path) -> None:
-        self._lib_path = str(lib_path)
-
-    def _call(self, method: str, args: list[Any], kwargs: dict[str, Any] | None = None):
-        script = (
-            "import ctypes, json, sys\n"
-            "sys.path.insert(0, '.')\n"
-            "from tests.test_ffi_cited import _LeanCitedABI, _core_ffi\n"
-            "lib = ctypes.CDLL(sys.argv[1])\n"
-            "_core_ffi._bind_base_signatures(lib)\n"
-            "abi = _LeanCitedABI(lib)\n"
-            "payload = json.loads(sys.stdin.read())\n"
-            "res = getattr(abi, payload['method'])(*payload['args'], **payload['kwargs'])\n"
-            "print(json.dumps(res))\n"
-        )
-        proc = subprocess.run(
-            [sys.executable, "-c", script, self._lib_path],
-            input=json.dumps({"method": method, "args": args, "kwargs": kwargs or {}}),
-            cwd=str(_REPO_ROOT),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return json.loads(proc.stdout)
-
-    def match_kind(self, *, exact: bool, lexical: bool, semantic: bool, date: bool = False) -> str | None:
-        return self._call("match_kind", [], {"exact": exact, "lexical": lexical, "semantic": semantic, "date": date})
-
-    def supporting_snippet(self, chunk: str, claim: str) -> str:
-        return self._call("supporting_snippet", [chunk, claim])
-
-    def build_citations(self, req: dict[str, Any]) -> dict[str, Any]:
-        return self._call("build_citations", [req])
-
-    def render_answer(self, req: dict[str, Any]) -> dict[str, Any]:
-        return self._call("render_answer", [req])
-
-
 @unittest.skipUnless(_lean_toolchain_available(), "Pinned Lean + C23 toolchain required")
 class TestFFICitedParity(unittest.TestCase):
     @classmethod
@@ -213,90 +152,6 @@ class TestFFICitedParity(unittest.TestCase):
             assert hasattr(lib, sym), f"Missing exported symbol {sym}"
 
         cls.abi = _LeanCitedABI(lib)
-
-    def test_match_kind_exhaustive_16_combinations_parity(self) -> None:
-        for exact in (False, True):
-            for lexical in (False, True):
-                for semantic in (False, True):
-                    for date in (False, True):
-                        expected = _cited.match_kind(
-                            exact=exact, lexical=lexical, semantic=semantic, date=date
-                        )
-                        actual = self.abi.match_kind(
-                            exact=exact, lexical=lexical, semantic=semantic, date=date
-                        )
-                        self.assertEqual(
-                            actual,
-                            expected,
-                            msg=f"exact={exact}, lexical={lexical}, semantic={semantic}, date={date}",
-                        )
-
-    def test_supporting_snippet_parity(self) -> None:
-        cases = [
-            ("", "anything"),
-            ("   \n\t  ", "anything"),
-            ("Only one sentence without period", "sentence"),
-            ("First sentence. Second sentence about postgres. Third sentence!", "postgres"),
-            ("Alpha beta gamma. Delta epsilon zeta. Alpha beta theta.", "gamma"),
-            ("Tie one apple. Tie two banana.", "tie"),
-            ("Line one\nLine two with target_token_123\nLine three", "TARGET_TOKEN_123"),
-            ("Short. A B C. Long enough words match here.", "a b c"),
-            ("Café ☕ is warm. Tea is green.", "green"),
-        ]
-        for chunk, claim in cases:
-            expected = _cited.supporting_snippet(chunk, claim)
-            actual = self.abi.supporting_snippet(chunk, claim)
-            self.assertEqual(actual, expected, msg=(chunk, claim))
-
-    def test_build_citations_and_render_answer_parity(self) -> None:
-        items = [
-            _MockRecalledItem(
-                source="notes/pg.md",
-                created_on="2026-04-01",
-                original_chunk="Postgres uses pgvector. Hybrid search combines RRF and exact match.",
-                exact_snippet="Hybrid search",
-            ),
-            _MockRecalledItem(
-                source="notes/deploy.md",
-                created_on=None,
-                original_chunk="Docker runs on port 8888!\nSecond line mentions systemd.",
-                exact_snippet=None,
-            ),
-            _MockRecalledItem(
-                source="notes/empty.md",
-                created_on="2026-04-02",
-                original_chunk="   ",
-                exact_snippet=None,
-            ),
-        ]
-        items_json = [
-            {
-                "source": it.source,
-                "created_on": it.created_on,
-                "original_chunk": it.original_chunk,
-                "exact_snippet": it.exact_snippet,
-            }
-            for it in items
-        ]
-
-        answers = [
-            "No citations here.",
-            "Vector search uses pgvector [1]. Deployment uses systemd [2, 1].",
-            "Out of range [0] and [99] and known [3].",
-            "Duplicate [1] then [1, 2] and bad [notnum] and [1, bad].",
-            "Line one claims RRF [1]\nLine two claims port 8888 [2].",
-        ]
-
-        for ans in answers:
-            py_cits = _cited.build_citations(ans, items)
-            lean_resp = self.abi.build_citations({"answer": ans, "items": items_json})
-            self.assertTrue(lean_resp["ok"], msg=lean_resp)
-            self.assertEqual(lean_resp["citations"], py_cits, msg=ans)
-
-            py_rendered = _cited.render_answer(ans, py_cits)
-            lean_rendered = self.abi.render_answer({"answer": ans, "citations": lean_resp["citations"]})
-            self.assertTrue(lean_rendered["ok"], msg=lean_rendered)
-            self.assertEqual(lean_rendered["rendered"], py_rendered, msg=ans)
 
     def test_invalid_json_returns_structured_error(self) -> None:
         for fn in (self.abi.build_citations, self.abi.render_answer):

@@ -5,9 +5,9 @@ chunks (no LLM at write time), retrieved by one SQL query (semantic + stemmed + 
 returned as cited evidence. Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, overlay,
 versioned-doc, skeletal-epoch, and ghost-probe logic is specified and proved in Lean (`spec/lean-toolchain`,
 currently `v4.37.0`, under `spec/ProspectaSpec/`) and linked into `prospecta-serve` (the sole HTTP server)
-and `prospecta-cli` (the terminal interface). The legacy Python library uses the separate compatibility build
-`native/build/libprospecta_core.so`. The C23 host, PostgreSQL/pgvector, external model providers and legacy
-Python library are outside the Lean proof boundary.
+and `prospecta-cli` (the terminal interface). ABI and migration tests use the separate compatibility build
+`native/build/libprospecta_core.so`. The C23 host, PostgreSQL/pgvector, external model providers and
+Python verification fixtures are outside the Lean proof boundary.
 
 `README.md` is the overview; `spec/ProspectaSpec.lean` is the formal source of truth;
 `docs/postgres-hybrid.md` is the normative retrieval design; `PRINCIPLES.md` holds the principles;
@@ -22,7 +22,7 @@ Logo: docs/assets/prospecta-logo.png
 | `spec/` | Lean (`spec/lean-toolchain`) executable engine, proofs, `ProspectaSpec.FFI.*` exports and `ProspectaCli` |
 | `native/` | C23 FFI shim (`prospecta_core_shim.c` -> `libprospecta_core.so`) and bare-metal zero-Python `prospecta-serve` (the sole HTTP server) |
 | `db/migrations/` | Canonical numbered SQL files. Never edit an applied migration. |
-| `prospecta/` | Legacy Python application being retired, not the SDK. There is no Python CLI. |
+| `prospecta/` | Transitional ABI and database test helpers only. No `Memory` application, Python CLI or root wheel. |
 | `deploy/` | Regenerate the compatibility recipe with `cp Dockerfile deploy/Dockerfile.bare`. |
 | `scripts/` | `tier1.sh`, `build_core.sh`, `build_serve.sh`, `build_cli.sh`, `build_common_words.sh` |
 | `docs/`, `skills/` | Architecture, schema, source contract, runbooks, and recall/operating skills |

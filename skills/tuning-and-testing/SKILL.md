@@ -49,8 +49,8 @@ slice small and red first: pool -> cited block -> reranker -> query expansion ->
 - [`docs/eval.md`](../../docs/eval.md): `prospecta-cli eval QUESTIONS.md [--ablate]` scores Stage 1 + 2 (hit@1,
   hit@10, MRR, cover@10) and shows whether the rerank earns its place (it must move a metric by 0.03).
   It never writes to the bank. It does **not** run Mode 1.
-- `tests/test_expand_perf.py` (latency of 20 searches), `tests/test_expand_terms.py`,
-  `tests/test_expand_meaning.py` (terms filter and near-copy collapse), `tests/test_docs_links.py` (docs).
+- `tests/test_engine_expand.py` and `tests/fixtures/search-contract.sh` (compiled expansion,
+  date windows and provider evidence), `tests/test_docs_links.py` (docs).
   How to run them: [`docs/testing.md`](../../docs/testing.md). Never point `PROSPECTA_TEST_PG_URL` at a live bank.
 - The pattern for a model-answered question: hermes-prospecta `tools/time_scope_panel.py` with
   `tests/data/time_scope_panel.json` (`python tools/time_scope_panel.py BEFORE AFTER --runs 3`; it prints

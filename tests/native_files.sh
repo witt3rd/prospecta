@@ -229,6 +229,30 @@ cp "$work/catalog/100_second.sql" "$work/catalog/0100_duplicate.sql"
 expect_exit 1 run migrate --migrations-dir "$work/catalog" --json
 jq -e '.ok==false' "$work/out" >/dev/null
 [[ $(sql 'SELECT count(*) FROM markers') == 1 ]]
+# Populated pre-0004 upgrade, and recovery after 0004 committed but before
+# its post-commit builder. Assert the entire pending sequence, including 0029.
+mkdir "$work/v3"
+cp db/migrations/000{1..3}_*.sql "$work/v3/"
+for old in 3 4; do
+    db="from_v$old"
+    sql "CREATE DATABASE $db"
+    admin "$db" "$cli" migrate --migrations-dir "$work/v3" --json | jq -e '.applied==[1,2,3]'
+    admin "$db" psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO banks(bank_id,embedding_dim) VALUES ('prior',3);
+WITH doc AS (INSERT INTO documents(bank_id,source,original_text,content_hash)
+  VALUES ('prior','first','beacon','fixture') RETURNING id)
+INSERT INTO memory_items(bank_id,document_id,content,original_chunk,metadata,embedding)
+  SELECT 'prior',id,'beacon','beacon','{"chunk_index":0,"start_char":0,"end_char":6}','[1,0,0]' FROM doc;
+SQL
+    if [[ $old == 4 ]]; then
+        admin "$db" psql -Xq -1 -v ON_ERROR_STOP=1 -f db/migrations/0004_*.sql \
+          -c 'INSERT INTO prospecta_schema_version(version) VALUES (4)'
+    fi
+    admin "$db" "$cli" migrate --json | jq -e --argjson v "$old" \
+        '.applied==[range($v+1;30)] and .skipped==[range(1;$v+1)] and .schema_version==29'
+    [[ $(admin "$db" psql -XAtc 'SELECT kind,ordinal,char_end FROM memory_items') == 'chunk|0|6' ]]
+    admin "$db" "$cli" migrate --json | jq -e '.applied==[] and .skipped==[range(1;30)]'
+done
 # Upgrade v19 banks with both empty and manually configured settings. Check
 # the original columns (including timestamps) separately from v21 additions.
 sql 'CREATE DATABASE upgrade'

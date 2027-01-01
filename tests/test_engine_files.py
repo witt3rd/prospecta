@@ -25,25 +25,6 @@ def test_file_selection_before_effects():
                 assert p.reply()['status'] == 'skipped'
 
 
-def test_changed_ignore_rules_and_symlinks(memory_with_bank, tmp_path):
-    m = memory_with_bank
-    root = tmp_path / 'notes'
-    root.mkdir()
-    file = root / 'guide.md'
-    file.write_text('Copper lantern')
-    assert m.index_directory(root).documents_added == 1
-    file.write_text('Do not index')
-    (root / '.memoryignore').write_text('guide.md')
-    other = tmp_path / 'outside.md'
-    other.write_text('Outside the corpus')
-    (root / 'shortcut.md').symlink_to(other)
-    assert m.index_directory(root).memory_items_added == 0
-    with psycopg.connect(m.database_url) as db:
-        assert db.execute('SELECT original_text FROM documents').fetchall() == [('Copper lantern',)]
-    (root / '.memoryignore').write_text('')
-    assert m.index_directory(root).documents_replaced == 1
-
-
 @pytest.fixture
 def files(client, fresh_db):
     embed = _MockEmbedServer(dims=3)
@@ -116,36 +97,3 @@ def test_file_scope_and_rollback(files):
     assert call('files.remove', sources=[path])['removed'] == 1
     assert db.execute('SELECT original_text FROM documents ORDER BY versioned').fetchall() == [
         ('Ordinary update',), ('Version one',)]
-
-
-def test_parser_siblings_commit_together(memory_with_bank, tmp_path):
-    from prospecta._index import ParsedDocument
-    from tests._stub_embedder import stub_embed
-
-    class Parser:
-        file_patterns = ['*.fixture']
-
-        def parse(self, path):
-            for n in range(2):
-                yield ParsedDocument(f'{path.read_bytes()[0]} part {n}', metadata={'project': 'shelf'})
-
-    path = tmp_path / 'book.fixture'
-    path.write_bytes(b'\xff\x00')
-    mem = memory_with_bank
-
-    def index():
-        return mem.index_single_file(path, parsers=[Parser()])
-
-    saved = index()
-    assert (saved.status, saved.items_added) == ('new', 2)
-    assert index().document_ids == saved.document_ids
-    path.write_bytes(b'\xfe\x00')
-    mem._embed = lambda texts: [] if 'part 1' in texts[0] else stub_embed(texts)
-    assert index().status == 'error'
-    with psycopg.connect(mem.database_url, autocommit=True) as db:
-        def stored():
-            return db.execute('SELECT original_chunk FROM memory_items ORDER BY original_chunk').fetchall()
-        assert stored() == [('255 part 0',), ('255 part 1',)]
-        mem._embed = stub_embed
-        assert index().status == 'replaced'
-        assert stored() == [('254 part 0',), ('254 part 1',)]

@@ -21,9 +21,7 @@ from prospecta.db.exact_tsv import (
     COLUMN, INDEX_NAME, LOCK_KEY, ensure_exact_tsv_index, has_exact_tsv_index, indexed_expression,
 )
 from prospecta.db.migrate import get_schema_version, run_migrations
-from prospecta.db.queries import _stage1_statement, stage1_search
 from tests._stub_embedder import EMBED_DIM
-from tests._synthetic_bank import load_bank, random_query_vector, vocabulary
 
 TEXTS = [
     "Deploy v1.2.3 from src/main.rs using config.yaml today.",
@@ -194,89 +192,3 @@ def test_building_the_index_polls_for_its_lock_and_never_blocks_on_it(fresh_db):
 
 # (That the build waits for the other index builders, in one ascending order, is pinned by
 # tests/db/test_builder_locks.py.)
-
-
-# --------------------------------------------------------------------------
-# Stage 1 reads the column: plan, and results equal to the expression form
-# --------------------------------------------------------------------------
-
-@pytest.fixture(scope="module")
-def bank_url(pg_container):
-    """One 10,000-chunk synthetic bank (function words in most chunks) for the plan and
-    equality tests; read-only, so shared."""
-    from tests.conftest import _normalize_url
-    base = _normalize_url(pg_container.get_connection_url())
-    name = f"test_exact_tsv_{int(time.time() * 1000)}"
-    with psycopg.connect(base, autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{name}"')
-    from urllib.parse import urlparse, urlunparse
-    url = urlunparse(urlparse(base)._replace(path=f"/{name}"))
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    run_migrations(url)
-    load_bank(url, "eq", n_chunks=10_000, dim=32, function_words=0.6)
-    with psycopg.connect(url, autocommit=True) as conn:
-        put(conn, "eq", TEXTS, dim=32)
-        conn.execute("ANALYZE memory_items")
-    yield url
-    with psycopg.connect(base, autocommit=True) as conn:
-        conn.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s "
-                     "AND pid <> pg_backend_pid()", (name,))
-        conn.execute(f'DROP DATABASE "{name}"')
-
-
-V = vocabulary()
-EQUALITY_QUERIES = [
-    '"electric dreams"', "electric dreams", "0x80070005", "v1.14", "main.rs", "src/main.rs",
-    "harbour OR crew -lamps", "what did the crew say about the harbour lamps",
-    "the", "the and a of", "to in", V[0], V[20], V[99], f"{V[30]} {V[50]}", f"{V[1500]} OR {V[1501]}",
-    f'"{V[0]} {V[1]}"', "zzzunseen", "ABC-123", "PROSPECTA_DB_POOL_MAX", "",
-]
-
-
-def _old_form(sql: str) -> str:
-    """The statement as it was before 0020: the exact retriever over the expression."""
-    assert f"m.{COLUMN}" in sql
-    return sql.replace(f"m.{COLUMN}", indexed_expression().replace("original_chunk", "m.original_chunk"))
-
-
-def _run(conn, sql, params):
-    with conn.transaction():
-        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-        conn.execute("SET LOCAL hnsw.ef_search = 100")
-        cur = conn.execute(sql, params, prepare=False)
-        cols = [c.name for c in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
-
-
-@pytest.mark.parametrize("query", EQUALITY_QUERIES)
-def test_results_equal_the_expression_form_row_for_row(bank_url, query):
-    sql, params = _stage1_statement(bank_id="eq", query_text=query,
-                                    query_embedding=random_query_vector(32, 3))
-    with psycopg.connect(bank_url) as conn:
-        new = _run(conn, sql, params)
-        old = _run(conn, _old_form(sql), params)
-    assert new == old        # same chunks, same order, same ranks, same scores and snippets
-
-
-def test_the_statement_has_no_copy_of_the_word_rule():
-    sql, _ = _stage1_statement(bank_id="b", query_text="x", query_embedding=[0.1] * 4)
-    assert "translate(" not in sql
-    assert sql.count(f"m.{COLUMN}") == 3         # the rank window, the match, the order
-
-
-@pytest.mark.parametrize("query", ["the", "the and a of", V[99], "0x80070005"])
-def test_stage1_plan_reads_the_stored_vector_and_never_tokenizes(bank_url, query):
-    sql, params = _stage1_statement(bank_id="eq", query_text=query,
-                                    query_embedding=random_query_vector(32, 3))
-    with psycopg.connect(bank_url) as conn:
-        plan = "\n".join(r[0] for r in conn.execute("EXPLAIN (VERBOSE) " + sql, params, prepare=False))
-    assert "to_tsvector" not in plan and "translate" not in plan, plan   # nothing re-tokenizes a chunk
-    assert COLUMN in plan
-
-
-def test_stage1_still_finds_the_planted_needles(bank_url):
-    with psycopg.connect(bank_url) as conn:
-        rows = stage1_search(conn, bank_id="eq", query_text='"electric dreams"',
-                             query_embedding=random_query_vector(32, 3))
-    assert sum(r["exact_rank"] is not None for r in rows) >= 2

@@ -14,7 +14,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 - **Visibility and withdrawal.** The compiled engine checks standing, scope and linked source retractions on ordinary retrieval and dream previews. A bound owner or exact delegate can [withdraw an ordinary shared note](docs/source-contract.md) without deleting its stored text.
 - **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, and offline dream previews. Closed-subgraph queries, cross-bank rollup watermarks and four-gate overlay promotion have Lean policy definitions and storage support, not [public service operations](docs/public-contract.md).
 - **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads, not yet question answering over stored sessions.
-- **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled into `libprospecta_core.so`. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and legacy Python layer lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
+- **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled into `libprospecta_core.so`. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and Python test fixtures lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
 
 ## Three ways to recall
 
@@ -54,8 +54,8 @@ migrations. Use `--entrypoint prospecta-cli` to run the client instead of the se
 
 Use the [public service API](docs/public-contract.md) for application integrations.
 Python clients install **`pip install ./sdk/python`** and import `prospecta_client.Client`.
-The [SDK](sdk/python/README.md) wraps all 25 Lean-declared operations. The root Python
-package is a legacy application, not the SDK. Do not use it for new integrations.
+The [SDK](sdk/python/README.md) wraps all 25 Lean-declared operations. There is no
+root Python application or wheel. `prospecta/` remains only for verification fixtures.
 
 ## Quickstart
 
@@ -229,7 +229,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 
 Honest about what is not there:
 
-- **Sync only (Python library).** All `retain` / `search` / `ask` calls block; Mode 1 runs its searches on threads inside one call.
+- **Python SDK:** calls use synchronous HTTP. The engine, not the client, runs expansion searches in parallel.
 - **English-only stemming.** The stemmed retriever uses `to_tsvector('english', ...)`; the exact retriever (unstemmed `simple`) and the semantic retriever are language-neutral.
 - **pgvector 0.8 or newer.** Stage 1 uses iterative index scans; there is no fallback for an older pgvector.
 - **Embedding-dim change requires a new bank** (`prospecta-cli migrate-bank`).

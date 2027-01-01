@@ -52,15 +52,13 @@ the rule itself is house practice. [`references/restarts-and-live-plugin.md`](re
 
 A value stored in the bank's `recall_config` / `channel_config` **wins over a code default**, so changing a
 default changes only banks that do not pin their own. A new bank stores only `hybrid_chunk` and
-`rerank = cross_encoder`; the model, floor, `top_n` and timeout come from code and environment. A change to
-one bank is a one-row update (`Memory.set_recall_config`; it replaces the whole value) and is read on every
-recall, so it needs no restart. Bank profiles (`task_domain`, `lived_experience`, `staging`) and
+`rerank = cross_encoder`; the model, floor, `top_n` and timeout come from code and environment. Do not use a database client to change recall settings.
+Bank profiles (`task_domain`, `lived_experience`, `staging`) and
 `profile_config` (`recall_allowed`, `auto_retire`, `promote_to`, `retention_days`, `window`) are updated live
 via `prospecta-cli set-profile --local` or `POST /banks/profile` (`lived_experience` never
 allows `auto_retire = true`). Offline consolidation (`prospecta-cli dream --local` / `POST /dream`) is dry-run by default
 (`--apply` / `dry_run: false`); inspect `prospecta-cli stats --local --accounting` before applying. *Evidence:*
-`docs/recall-stages.md` (top), `read_recall_config` in `prospecta/stages.py`, `docs/schema.md` (banks),
-`prospecta/bank_defaults.py`, `docs/source-contract.md`. Resolution order: per call, bank, environment, default.
+`docs/recall-stages.md` (top), `docs/schema.md` (banks), `docs/source-contract.md`. Resolution order: per call, bank, environment, default.
 
 ## Connections
 

@@ -38,7 +38,7 @@ Do not substitute a preflight, another endpoint or a non-strict retry on refusal
   (never more than `max_searches`, 20). Each search covers one piece of surrounding context: the names
   and subsystems, earlier decisions that govern them, earlier work, the people, the dates. *Why:* a
   search is cheap and runs in parallel; one broad search loses the specific ones. *Evidence:* 20
-  searches took 1.55 s against 1.24 s for one (`tests/test_expand_perf.py`, `docs/postgres-hybrid.md`
+  searches took 1.55 s against 1.24 s for one (historical measurement at `8a3e313`, `docs/postgres-hybrid.md`
   point 9).
 - **Each search is a `query` for meaning plus `terms`.** The `query` feeds the semantic and stemmed
   retrievers and the reranker. `terms` are **only** verbatim names, identifiers, acronyms, versions,
@@ -79,8 +79,7 @@ already in the agent's context is excluded in SQL; every item is cited.
   cannot override this. Treat a withheld result as unavailable, not a clean miss.
 - **Superseded notes are excluded by default (`include_superseded=False`).** Notes marked
   `verification_status = 'superseded'` in `note_accounting` are filtered out in Stage 1 unless a caller
-  explicitly opts in (`include_superseded=True` on `Memory.expand_and_recall` / `Memory.recall_for_task` or
-  `"include_superseded": true` on `POST /lookup`). *Why:* retired or replaced notes must not re-enter
+  explicitly opts in (`"include_superseded": true` on `POST /lookup` or `POST /expand`). *Why:* retired or replaced notes must not re-enter
   automatic context unless an audit or replay asks for them.
 - **Banks with `recall_allowed=False` cannot be recalled.** `effective_profile_config(profile,
   profile_config)['recall_allowed']` defaults to `false` on `staging` banks (and `true` on `task_domain`

@@ -13,23 +13,10 @@ from typing import Any
 from prospecta import (  # noqa: E402
     _chunker,
     _core_ffi,
-    _expand,
     _filters,
-    _retain,
     _scorecut,
     bank_defaults,
-    cited,
-    stages,
 )
-from prospecta._parser import parse_frontmatter  # noqa: E402
-from prospecta.db.queries import (  # noqa: E402
-    REVIEW_HARMFUL_MIN,
-    REVIEW_RECALLED_WITHOUT_USE_MIN,
-)
-from prospecta._types import GateDecision, RecalledMemory, SearchSpec  # noqa: E402
-from prospecta.channels import registry as channel_registry  # noqa: E402
-from prospecta.channels.base import Candidate  # noqa: E402
-from prospecta.channels.fusion import FusedDoc, fuse  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC_DIR = REPO_ROOT / "spec"
@@ -330,65 +317,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         ]
         self.assertEqual(batch_resp["batches"], py_batches)
 
-    def test_cited_c23_parity(self) -> None:
-        for exact in (0, 1):
-            for lexical in (0, 1):
-                for semantic in (0, 1):
-                    for date in (0, 1):
-                        resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_cited_match_kind, exact, lexical, semantic, date))
-                        self.assertEqual(
-                            resp["match_kind"],
-                            cited.match_kind(
-                                exact=bool(exact),
-                                lexical=bool(lexical),
-                                semantic=bool(semantic),
-                                date=bool(date),
-                            ),
-                        )
-
-        chunk = "Alpha opened the gate. Beta watched the harbour lights! Gamma slept."
-        claim = "who watched the harbour"
-        snip_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_cited_supporting_snippet, chunk, claim))
-        self.assertEqual(snip_resp["snippet"], cited.supporting_snippet(chunk, claim))
-
-        items_data = [
-            {
-                "source": "harbour.md",
-                "created_on": "2026-01-10",
-                "original_chunk": chunk,
-                "exact_snippet": "<<harbour>> lights",
-            }
-        ]
-        py_items = [
-            RecalledMemory(
-                content=chunk,
-                original_chunk=chunk,
-                source="harbour.md",
-                score=1.0,
-                scores={"hybrid_chunk": 1.0},
-                metadata={},
-                bank_id="bank-c23",
-                document_id="doc-1",
-                created_on="2026-01-10",
-                exact_snippet="<<harbour>> lights",
-            )
-        ]
-        answer = "Beta watched the harbour [1]."
-        py_cits = cited.build_citations(answer, py_items)
-        cits_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_cited_build_citations,
-            {"answer": answer, "items": items_data},
-        )
-        self.assertEqual(cits_resp["citations"], py_cits)
-
-        render_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_cited_render_answer,
-            {"answer": answer, "citations": py_cits},
-        )
-        self.assertEqual(render_resp["rendered"], cited.render_answer(answer, py_cits))
-
     def test_docs_chunker_c23_parity(self) -> None:
         old_text = "line 1\nline 2\nline 3\n"
         new_text = "line 1\nline TWO\nline 3\n"
@@ -407,11 +335,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         val_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_validate_channel_config, json.dumps(stored)))
         self.assertTrue(val_resp["valid"])
         eff_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_effective_channel_config, json.dumps(stored)))
-        self.assertEqual(
-            [e["name"] for e in eff_resp["effective"]],
-            [e["name"] for e in channel_registry.effective_channel_config(stored)],
-        )
-
     def test_dream_effect_order_and_receipts(self) -> None:
         request = dict(bank_id='draft', profile='staging', stored={}, target_bank_id='archive',
                        as_of=1, include_superseded=False, include_harmful=True,
@@ -437,12 +360,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
                 self.lib.prospecta_core_free(ptr)
 
     def test_dream_c23_parity(self) -> None:
-        self.assertEqual(int(self.lib.prospecta_dream_review_harmful_min()), REVIEW_HARMFUL_MIN)
-        self.assertEqual(
-            int(self.lib.prospecta_dream_review_recalled_without_use_min()),
-            REVIEW_RECALLED_WITHOUT_USE_MIN,
-        )
-
         as_of = datetime.date(2026, 4, 15)
         epoch = datetime.date(2026, 1, 1)
         as_of_days = (as_of - epoch).days
@@ -520,77 +437,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         )
         self.assertEqual(cl_resp["status"], "ok")
 
-    def test_expand_c23_parity(self) -> None:
-        cw_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_expand_clean_window,
-            {"date_from": "2026-02", "date_to": None, "today": {"year": 2026, "month": 4, "day": 15}},
-        )
-        self.assertEqual((cw_resp["date_from"], cw_resp["date_to"]), _expand.clean_window("2026-02", None, datetime.date(2026, 4, 15)))
-
-        nt_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_expand_norm_term, ' "HybridChunks" '))
-        self.assertEqual(nt_resp["norm"], _expand._norm(' "HybridChunks" '))
-
-        gt_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_expand_guard_terms,
-            {"searches": [{"query": "harbour", "terms": [], "date_from": None, "date_to": None}], "verbatim_terms": ["HybridChunks"]},
-        )
-        py_gt, py_back = _expand.guard_terms([SearchSpec(query="harbour")], "Check HybridChunks.")
-        self.assertEqual(gt_resp["put_back"], py_back)
-        self.assertEqual(gt_resp["searches"][0]["terms"], list(py_gt[0].terms))
-
-        nd_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_expand_normalize_decision,
-            {"kind": "bool", "value": True},
-        )
-        self.assertTrue(nd_resp["ok"])
-        self.assertEqual(nd_resp["decision"]["skip"], _expand.normalize_decision(True).skip)
-
-        dm_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_expand_deduplicate_by_meaning,
-            {"vectors": [[10, 0], [9, 1], [0, 10]], "order": [0, 1, 2], "threshold": _rat(90, 100)},
-        )
-        py_surv, py_coll = stages.deduplicate_by_meaning([[10.0, 0.0], [9.0, 1.0], [0.0, 10.0]], [0, 1, 2], threshold=0.90)
-        self.assertEqual(dm_resp["survivors"], py_surv)
-        self.assertEqual({int(i): int(twin) for i, twin in dm_resp["collapsed"]}, py_coll)
-
-        m_py = RecalledMemory(
-            content="alpha beta",
-            original_chunk="alpha beta",
-            source="s1.md",
-            score=0.5,
-            scores={"hybrid_chunk": 0.5},
-            metadata={},
-            bank_id="bank-c23",
-            document_id="d1",
-            item_id="i1",
-        )
-        mr_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_expand_merge_records,
-            {
-                "per_search": {
-                    "1": [
-                        {
-                            "document_id": "d1",
-                            "item_id": "i1",
-                            "source": "s1.md",
-                            "original_chunk": "alpha beta",
-                            "score": _rat(1, 2),
-                            "relevance_score": None,
-                            "has_exact_snippet": False,
-                        }
-                    ]
-                },
-            },
-        )
-        py_merged = _expand.merge_records({1: [m_py]}, vectors=None)
-        self.assertTrue(mr_resp["ok"])
-        self.assertEqual([m["document_id"] for m in mr_resp["records"]], [m.document_id for m in py_merged])
-
     def test_filters_ignore_c23_parity(self) -> None:
         cd_resp = _call_c23_json(self.lib, self.lib.prospecta_coerce_date, {"value": "2026-03-14"})
         self.assertEqual(cd_resp["date"], _filters.coerce_date("2026-03-14").isoformat())
@@ -603,36 +449,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
         py_ff = _filters.filter_fields({"created_on": "2026-04-01", "person": " Alice ", "type": "note"})
         self.assertEqual(ff_resp["person"], py_ff["person"])
         self.assertEqual(ff_resp["source_kind"], py_ff["source_kind"])
-
-        def _to_c23_filter_val(v: Any) -> Any:
-            if isinstance(v, datetime.datetime):
-                d = v.date()
-                return {"__date__": {"year": d.year, "month": d.month, "day": d.day}}
-            if isinstance(v, datetime.date):
-                return {"__date__": {"year": v.year, "month": v.month, "day": v.day}}
-            if isinstance(v, dict):
-                return {k: _to_c23_filter_val(val) for k, val in v.items()}
-            if isinstance(v, (list, tuple)):
-                return [_to_c23_filter_val(x) for x in v]
-            return v
-
-        dm_content = "---\nperson: FM\ncreated_on: 2026-04-01\n---\n\nBody text"
-        dm_fm = parse_frontmatter(dm_content).frontmatter or {}
-        dm_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_doc_metadata,
-            {
-                "metadata": _to_c23_filter_val({"person": "Caller"}),
-                "frontmatter": _to_c23_filter_val(dm_fm),
-            },
-        )
-        self.assertEqual(dm_resp["metadata"], _retain._doc_metadata({"person": "Caller"}, dm_content))
-
-        content = "---\nperson: Alice\n---\n\nBody text"
-        parsed_body = parse_frontmatter(content).body
-        py_body, py_off = _retain._body_and_offset(content)
-        bo_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_body_and_offset, content, parsed_body))
-        self.assertEqual((bo_resp["body"], bo_resp["offset"]), (py_body, py_off))
 
         ig_text = "*.tmp\n!keep.tmp\n"
         pats_resp = json.loads(_call_c23_str(self.lib, self.lib.prospecta_parse_ignore_patterns, ig_text))
@@ -647,50 +463,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
 
     def test_fusion_c23_parity(self) -> None:
         self.assertEqual(int(self.lib.prospecta_fusion_default_rrf_k()), 60)
-        py_lists = {
-            "alpha": [
-                Candidate(
-                    document_id="d1",
-                    item_id="i1",
-                    source="s1.md",
-                    channel="alpha",
-                    rank=1,
-                    score=0.9,
-                    evidence=None,
-                )
-            ]
-        }
-        py_fused = fuse(py_lists, {"alpha": 2.0}, k=60, pool=None)
-        f_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_fusion_fuse_json,
-            {
-                "lists": {
-                    "alpha": [
-                        {
-                            "document_id": "d1",
-                            "item_id": "i1",
-                            "source": "s1.md",
-                            "channel": "alpha",
-                            "rank": 1,
-                            "score": _rat(9, 10),
-                            "evidence": None,
-                        }
-                    ]
-                },
-                "weights": {"alpha": _rat(2, 1)},
-                "k": 60,
-                "pool": None,
-            },
-        )
-        self.assertEqual(f_resp["status"], "ok")
-        self.assertEqual(f_resp["fused"][0]["document_id"], py_fused[0].document_id)
-        self.assertAlmostEqual(
-            f_resp["fused"][0]["score"]["num"] / f_resp["fused"][0]["score"]["den"],
-            py_fused[0].score,
-            places=12,
-        )
-
     def test_profile_policy_c23_parity(self) -> None:
         for p in ("task_domain", "lived_experience", "staging"):
             self.assertEqual(int(self.lib.prospecta_validate_bank_profile(p.encode("utf-8"))), 1)
@@ -738,21 +510,17 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
 
     def test_stages_c23_parity(self) -> None:
         cfg = {"depth": "deep", "rerank": {"enabled": True, "stage": "cross_encoder", "top_n": 10, "min_score": 0.15}}
-        stages.validate_recall_config(cfg)
         v_resp = _call_c23_json(self.lib, self.lib.prospecta_stages_validate_recall_config, {"config": cfg})
         self.assertTrue(v_resp["ok"])
         self.assertTrue(v_resp["valid"])
 
         texts = ["alpha beta gamma", "alpha beta gamma", "harbour lantern tide"]
-        py_surv, py_coll = stages.deduplicate_near_copies(texts, [0, 1, 2], threshold=0.88)
         d_resp = _call_c23_json(
             self.lib,
             self.lib.prospecta_stages_deduplicate_near_copies,
             {"texts": texts, "order": [0, 1, 2], "threshold": _rat(88, 100)},
         )
         self.assertTrue(d_resp["ok"])
-        self.assertEqual(d_resp["survivors"], py_surv)
-        self.assertEqual({int(k): v for k, v in d_resp["collapsed"].items()}, py_coll)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,6 @@ from prospecta.db.migrate import get_schema_version, run_migrations
 from prospecta.db.schema import (
     SchemaError, check_schema_writable, scoped_url, validate_schema_name,
 )
-from prospecta.memory import Memory
-from tests._stub_embedder import EMBED_DIM, stub_embed, stub_llm
 from tests.conftest import _normalize_url
 
 
@@ -79,28 +77,6 @@ def test_migrations_touch_only_the_schema(bare_db):
     assert again["applied"] == []
 
 
-def test_two_schemas_side_by_side(bare_db):
-    run_migrations(bare_db, schema="p_one")
-    run_migrations(bare_db, schema="p_two")
-    a = Memory(database_url=bare_db, bank_id="b", embed=stub_embed, schema="p_one")
-    b = Memory(database_url=bare_db, bank_id="b", embed=stub_embed, schema="p_two")
-    a.create_bank("b", embedding_dim=EMBED_DIM)
-    a.retain("alpha only in one", source="s1")
-    b.create_bank("b", embedding_dim=EMBED_DIM)
-    assert a.bank_stats().documents == 1 and b.bank_stats().documents == 0
-    assert [r.content for r in a.recall(["alpha"])] == ["alpha only in one"]
-    assert b.recall(["alpha"]) == []
-    a.close(); b.close()
-
-
-def test_env_schema_is_used(bare_db, monkeypatch):
-    monkeypatch.setenv("PROSPECTA_SCHEMA", "p_env")
-    run_migrations(bare_db)
-    m = Memory(database_url=bare_db, bank_id="b", embed=stub_embed)
-    assert m.schema == "p_env"
-    m.close()
-
-
 def test_refuses_when_schema_not_writable(bare_db):
     run_migrations(bare_db, schema="p_ro")
     with psycopg.connect(bare_db, autocommit=True) as c:
@@ -113,8 +89,6 @@ def test_refuses_when_schema_not_writable(bare_db):
     )
     with pytest.raises(SchemaError, match="not writable"):
         check_schema_writable(ro_url, "p_ro")
-    with pytest.raises(SchemaError, match="not writable"):
-        Memory(database_url=ro_url, bank_id="b", embed=stub_embed, schema="p_ro")
 
 
 def test_refuses_missing_schema_and_missing_vector(bare_db):

@@ -5,8 +5,8 @@ description: Direct search (Mode 2A) and question answering (Mode 2B), and the t
 
 # search-and-ask
 
-`Memory.search` / `recall`, `prospecta-cli search --local` and `POST /lookup {"questions": [...]}` are Mode 2A: Stage 1 +
-Stage 2, no gate, no writer. `Memory.ask` is Mode 2B. Mode 1 ([`recall`](../recall/SKILL.md)) runs the same
+`POST /search`, `POST /recall` and `POST /lookup {"questions": [...]}` are Mode 2A: Stage 1 +
+Stage 2, no gate, no writer. `POST /ask` is Mode 2B. Mode 1 ([`recall`](../recall/SKILL.md)) runs the same
 two stages once per search. Design: [`docs/postgres-hybrid.md`](../../docs/postgres-hybrid.md); settings:
 [`docs/recall-stages.md`](../../docs/recall-stages.md); numbers: [`docs/limits.md`](../../docs/limits.md).
 
@@ -50,8 +50,7 @@ calibrated 0..1 `relevance_score`. Then: notes under the **floor 0.15** are cut;
 (token Jaccard 0.88); the best `top_n` (10) stay (Mode 1 keeps everything above the floor). The floor is
 the only thing that empties a result: if the provider answers and nothing clears it, empty is the answer.
 *Why a cross-encoder:* it reads query and note together, so it grades what Stage 1 only retrieves.
-*Evidence:* `docs/recall-stages.md` (Stage 2). The **timeout is `rerank.timeout_s`, 4 s** (`RERANK_TIMEOUT_S`
-in `prospecta/stages.py`, `docs/limits.md`); read the constant before quoting it.
+*Evidence:* `docs/recall-stages.md` (Stage 2). The **timeout is `rerank.timeout_s`, 4 s** (`spec/ProspectaSpec/Engine/Rerank.lean`, `docs/limits.md`); read the constant before quoting it.
 The reranker answers 503 on roughly 6 in 100 calls on our data (measured 2026-10-17, counts only; Spire measured about 10 in 100;
 the timeout raise was not the cause) and about 3 in 100 time out. So a 503 or 429 is **retried once inside the same budget**
 (`rerank.retries`, default 1, 0 = off; the retry gets the time left, needs 0.5 s): in the realistic run 5 of 8 503s recovered and
@@ -95,10 +94,10 @@ claims; inspect `results`. `unavailable` is not absence. For `cited_unverified`,
 passages yourself: a matching quotation can contradict the generated claim.
 
 Stage 1 + 2 on the question (no gate), then **one** answer from the best `limit` notes (default 8) alone,
-with `[n]` on every statement. `AskResult.citations` ties each `[n]` to its source, date and the verbatim
-sentence that supports it; `rendered` appends `[n] [source | date] "snippet"`. With no evidence the answer
+with `[n]` on every statement. `citations` ties each `[n]` to its source, date and a verbatim
+quotation (not proof of support); `rendered` appends `[n] [source | date] "snippet"`. With no evidence the answer
 is `not in memory` and no model is called. *Why:* an answer that cannot be traced to a sentence is a claim,
-not evidence. *Evidence:* `prospecta/prompts/ask-cited.md`, `Memory.ask`.
+not evidence. *Evidence:* `spec/ProspectaSpec/Engine/Answer.lean`, `tests/fixtures/answer-contract.sh`.
 
 **Stage 3 (optional, off by default):** `ask(sufficiency=True)` or `recall_config.stage3_sufficiency`: the
 decision model scores `evidence_sufficient` (0..3, verdict score / 3); under 0.70 ONE broadened retrieval

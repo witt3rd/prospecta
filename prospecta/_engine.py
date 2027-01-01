@@ -1,12 +1,3 @@
-"""Legacy in-process client port for the compiled command ABI.
-
-Only the host can provide a caller's existing psycopg pool and embed callback.
-SQL, transaction commands, the next effect, and all results come from Lean.
-Do not interpret user-supplied JSON as instructions.
-"""
-from __future__ import annotations
-
-from contextlib import ExitStack
 import ctypes as c
 import json
 
@@ -97,38 +88,3 @@ def session(database_url, command, *, catalog=None, scope=None, **payload):
                 program.resume(**_sql(conn, step, scripts=catalog is not None))
             else:
                 raise RuntimeError('unsupported session effect')
-
-
-def _drive(program, memory, settings):
-    from .db.queries import _vec_literal
-    with ExitStack() as stack:
-        conn = None
-        while True:
-            step = program.inspect()
-            op = step['op']
-            if op == 'reply':
-                if step['status'] != 200:
-                    raise RuntimeError(step['body'])
-                return step['body']
-            elif op == 'sql':
-                if conn is None:
-                    conn = stack.enter_context(memory._pool.connection())
-                program.resume(**_sql(conn, step))
-            elif op == 'embed':
-                try:
-                    vectors = list(memory._embed(step['texts']))
-                    width = len(vectors[0])
-                    if not all(len(v) == width for v in vectors):
-                        raise ValueError('inconsistent vector widths')
-                    rows = [[_vec_literal(v)] for v in vectors]
-                except Exception:
-                    program.resume(success=False)
-                else:
-                    program.resume(rows=rows, value=width)
-            else:
-                raise RuntimeError(f'unsupported embedded effect: {op}')
-
-
-def invoke(memory, command, payload, settings):
-    with Program(command, payload, memory._default_bank_id) as program:
-        return json.loads(_drive(program, memory, settings))

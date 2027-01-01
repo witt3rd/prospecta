@@ -3,13 +3,9 @@ derived from parsed frontmatter and/or retain metadata (migration 0005)."""
 from __future__ import annotations
 
 import datetime as _dt
-import logging
-import os
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
-logger = logging.getLogger(__name__)
 
 
 def _load_core_ffi():
@@ -70,19 +66,6 @@ def coerce_date(value: Any) -> _dt.date | None:
         raise RuntimeError(resp.get("error") or "prospecta_lean_coerce_date failed")
     iso = resp.get("date")
     return _dt.date.fromisoformat(iso) if iso is not None else None
-
-
-def today() -> _dt.date:
-    """The current date in the zone named by PROSPECTA_TIMEZONE (an IANA name such
-    as America/Los_Angeles); UTC when it is unset or not a known zone."""
-    name = os.environ.get("PROSPECTA_TIMEZONE")
-    zone = _dt.timezone.utc
-    if name:
-        try:
-            zone = ZoneInfo(name)
-        except (KeyError, ValueError, OSError):
-            logger.warning("PROSPECTA_TIMEZONE=%r is not a known time zone; using UTC", name)
-    return _dt.datetime.now(zone).date()
 
 
 def filter_fields(*sources: dict | None) -> dict:

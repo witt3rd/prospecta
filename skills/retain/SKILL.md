@@ -5,9 +5,9 @@ description: Writing notes into a Prospecta bank. Use when deciding what to reta
 
 # retain
 
-`Memory.retain(content, source=..., tags=..., metadata=...)` and `prospecta-cli retain --local` write one note. The
+`POST /retain` and `Client.retain(bank=..., content=..., source=...)` write one note. The
 reference is [`docs/schema.md`](../../docs/schema.md), "Write semantics". The compiled engine is
-[`Engine/Notes.lean`](../../spec/ProspectaSpec/Engine/Notes.lean); `prospecta/_retain.py` is legacy.
+[`Engine/Notes.lean`](../../spec/ProspectaSpec/Engine/Notes.lean). For attributed capture use `action:"capture"` and the [in-place contract](../../docs/source-contract.md); it does not replace conflicting observations.
 
 For strict ZDR, use [upgraded service replicas](../../docs/deployment.md#service-processing-boundary)
 and send `require_zdr:true` on every `POST /retain`, including retries. Never downgrade on refusal.
@@ -23,7 +23,7 @@ Never substitute supersession, deletion or a blank replacement. Stop on denial o
   written as `kind = 'chunk'` rows, in one transaction. Nothing calls a model; there is no question
   indexing and no linking. *Why:* a write that calls a model can fail, cost money and drift with the model
   version; a match on the note's own words stays true. *Evidence:* [`PRINCIPLES.md`](../../PRINCIPLES.md)
-  P7 and P20; `docs/observability.md` (`retain_events`: no model call is logged at write time).
+  P7 and P20; `tests/native_archive_dream.sh` checks the actual provider calls.
 - **The write needs only the embedder.** It works offline with local embeddings and no key. *Evidence:*
   [`README.md`](../../README.md), "Offline / keyless retain".
 - **Why the linker and extraction are gone.** The bake-off found nothing that beat plain keyword or
@@ -59,7 +59,7 @@ happened. Pass the real date whenever you know it (a backfill, an import). *Evid
 - **Legacy Python: same content, same source: replace** (the document row stays; its chunks are rewritten). **Same
   content, different source: `DocumentSourceConflictError`**; the caller routes, the library never
   re-binds silently. **New content: a new document.** *Why:* a retry or a re-run must not duplicate
-  notes. *Evidence:* `docs/schema.md`, write semantics steps 1 to 4; `tests/test_retain_roundtrip.py`.
+  notes. *Evidence:* `docs/schema.md`, write semantics steps 1 to 4; `tests/native_archive_dream.sh`.
 - **`tags`** and **`metadata`** are stored with the document. `metadata` is filterable with `@>` through
   `metadata_filter`, and `person` / `source_kind` (frontmatter or metadata) become the filters and the
   cited `kind`.

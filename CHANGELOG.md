@@ -6,6 +6,11 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- **Breaking:** removed the root Python `Memory` application, direct storage and
+  retrieval implementation, shadow recall, event sink, prompts and wheel. Use
+  HTTP or `pip install ./sdk/python`. Existing installations are not upgraded by
+  this change. No stored notes, indexes, event history or migrations were changed.
+
 - Narrow membership candidates before expanding secondary origins. Check the
   complete chunk set in one pass; missing chunks still invalidate the snapshot.
 

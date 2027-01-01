@@ -101,6 +101,31 @@ post banks/profile '{"bank":"identity","profile":"task_domain"}' 500 | jq -e '.o
 get 'banks/profile?bank=identity' | jq -e '.outcome=="found" and .profile=="staging" and .profile_config.auto_retire' >/dev/null
 sql 'DROP TRIGGER reject_change ON isolated.banks' >/dev/null
 echo 'bank receipts: model and dimension conflicts, locked validation and deferred refusal passed'
+
+# Read a pre-existing bank through the compiled service, not a Python ranking oracle.
+# The old question is a stronger textual match than its parent chunk, but is not evidence.
+post banks '{"bank_id":"prior","embedding_dim":3}' >/dev/null
+sql "SET search_path=isolated,public;
+ UPDATE banks SET channel_config='[]' WHERE bank_id='prior';
+ WITH d AS (INSERT INTO documents(bank_id,source,original_text,content_hash,created_on)
+ VALUES ('prior','original','Copper beacon',encode(sha256(convert_to('Copper beacon','UTF8')),'hex'),'2024-04-03') RETURNING id)
+ INSERT INTO memory_items(bank_id,document_id,kind,content,original_chunk,embedding,llm_generated)
+ SELECT 'prior',id,k,t,t,'[1,0,0]',k='question' FROM d CROSS JOIN
+ (VALUES ('chunk','Copper beacon'),('question','Synthetic obsolete marker beacon')) AS seed(k,t)" >/dev/null
+prior_rows() {
+    sql "SELECT b.xmin,d.xmin,m.xmin,d.id,m.id,m.kind,m.original_chunk,m.embedding FROM isolated.banks b
+         JOIN isolated.documents d USING(bank_id) JOIN isolated.memory_items m ON m.document_id=d.id
+         WHERE b.bank_id='prior' ORDER BY m.kind"
+}
+prior_before=$(prior_rows)
+[[ $(wc -l <<<"$prior_before") == 2 ]]
+if sql "SET search_path=isolated,public; UPDATE memory_items SET embedding='[1,0]' WHERE bank_id='prior'" 2>"$work/dimension-error"; then exit 1; fi
+grep -q 'embedding dim mismatch' "$work/dimension-error"
+post search '{"bank":"prior","query":"beacon"}' | jq -e '
+  [.results[].results[]] | length==1 and (.[0] | .source=="original" and .kind=="chunk" and
+    .content=="Copper beacon" and .created_on=="2024-04-03" and (.exact_snippet|contains("beacon")))' >/dev/null
+[[ $(prior_rows) == "$prior_before" ]]
+echo 'prior bank: dimension trigger, mixed-kind retrieval, citations and unchanged rows passed'
 note='{"source":"isolated","content":"Synthetic isolated entry","explain":true,"metadata":{"created_on":"2025-07-04"}}'
 original=$(post retain "$note" | jq -er 'select(.status=="created" and .outcome=="created")|.document_id')
 before=$(wc -l <"$work/routes")

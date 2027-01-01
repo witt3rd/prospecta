@@ -11,7 +11,7 @@ older notes could also answer. When in doubt, no window.
 
 Stage 1 pushes `date_from` / `date_to` into all three retrievers before their slots are cut
 (`docs/postgres-hybrid.md` section 5), so a window the request did not need hides every older note. The
-library already treats a period it cannot trust as no period: `clean_window` in `prospecta/_expand.py`
+engine filters unreliable writer dates: `cleanWindow` in `spec/ProspectaSpec/Expand/Types.lean`
 drops a date that is not real, before 1990, more than a year ahead or reversed ("a wrong window would hide
 the notes, a missing one only widens the search"). The rule extends that stance to a window that is
 well-formed but not wanted.

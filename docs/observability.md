@@ -1,6 +1,6 @@
 # Observability
 
-Prospecta records every load-bearing event in Postgres event tables. The record is durable: you query it later with `psql`, `pgcli` or any Postgres client, not ephemeral stderr that scrolls past. It is the audit trail and the debugging surface in one. `docs/schema.md` has the columns; this page says what each event is and how to read it.
+**Historical operator reference, not a current logging guarantee.** The retired Python `Memory` event sink wrote the records below. Removing that writer does not drop its tables or erase prior rows. The compiled service does not provide an equivalent durable recall trail. Do not infer that a missing row means no recall occurred. Use service receipts and `/accounting` for supported operations; clients must never query storage directly. The SQL examples below describe historical data for authorized operators only, not instructions to log or prune memories.
 
 ## What gets recorded
 
@@ -276,4 +276,4 @@ If trace volume becomes a concern long-term, you have three levers:
 - [`docs/schema.md`](schema.md) — the tables and columns.
 - [`docs/recall-stages.md`](recall-stages.md) — the stages whose records these tables hold.
 - [`PRINCIPLES.md`](../PRINCIPLES.md) — load-bearing principles, including the observability principle.
-- [`prospecta/observability/postgres_sink.py`](../prospecta/observability/postgres_sink.py) — payload contract reference for each event handler.
+- [Retired sink at 8a3e313](https://github.com/witt3rd/prospecta/blob/8a3e313/prospecta/observability/postgres_sink.py) — historical payloads.

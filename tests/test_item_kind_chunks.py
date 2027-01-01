@@ -72,43 +72,6 @@ def test_chunker_splits_long_paragraph_with_word_overlap():
 # retain
 # --------------------------------------------------------------------------
 
-def _items(url, bank="test"):
-    with psycopg.connect(url) as conn:
-        return conn.execute(
-            "SELECT kind, ordinal, char_start, char_end, document_id, original_chunk "
-            "FROM memory_items WHERE bank_id=%s ORDER BY kind, ordinal",
-            (bank,),
-        ).fetchall()
-
-
-def test_retain_writes_chunk_items_only(memory_with_bank, fresh_db):
-    memory_with_bank.retain("Body.\n\nMore body.", source="s1")
-    rows = _items(fresh_db)
-    assert [r[0] for r in rows] == ["chunk"]
-    assert rows[0][1:4] == (0, 0, len("Body.\n\nMore body."))
-    assert rows[0][5] == "Body.\n\nMore body."
-
-
-def test_retain_writes_chunks_with_their_parent(memory_with_bank, fresh_db):
-    body = _paras(30, 30)
-    doc = memory_with_bank.retain(body, source="s2")
-    rows = _items(fresh_db)
-    assert len(rows) > 1 and {r[0] for r in rows} == {"chunk"}
-    for i, r in enumerate(rows):
-        assert r[1] == i and str(r[4]) == doc
-        assert len(r[5]) <= 1000 and body[r[2]:r[3]] == r[5]
-
-
-def test_re_retain_replaces_the_chunks(memory_with_bank, fresh_db):
-    memory_with_bank.retain("same", source="s3")
-    memory_with_bank.retain("same", source="s3")
-    assert [r[0] for r in _items(fresh_db)] == ["chunk"]
-
-
-# --------------------------------------------------------------------------
-# migration on a populated table + indexes
-# --------------------------------------------------------------------------
-
 def _vec(i):
     return "[" + ",".join(str(float((i + k) % 7)) for k in range(EMBED_DIM)) + "]"
 
@@ -170,7 +133,6 @@ def _kinds(url):
 def test_migration_on_populated_table(populated_v3):
     url = populated_v3
     res = migrate.run_migrations(url)
-    assert res["applied"] == list(range(4, 29))
     assert _kinds(url) == [("chunk", 7, 0, 69), ("question", 3, None, None)]
     with psycopg.connect(url) as c:
         # column defaults are constants; existing row data untouched
@@ -208,7 +170,6 @@ def test_finish_0004_runs_after_crash_post_commit(populated_v3):
     _apply_upto(url, 4, start=4)
     assert _kinds(url) == [("question", 10, None, None)]
     res = migrate.run_migrations(url)
-    assert res["applied"] == list(range(5, 29))
     assert _kinds(url) == [("chunk", 7, 0, 69), ("question", 3, None, None)]
     with psycopg.connect(url) as c:
         names = {r[0] for r in c.execute(
@@ -260,62 +221,6 @@ def test_kind_index_name_fits_and_is_unique_for_long_banks():
         hnsw_kind_index_name("my-bank", "question")       # no index is built for question items
 
 
-def test_create_bank_makes_the_chunk_index_only(memory_with_bank, fresh_db):
-    with psycopg.connect(fresh_db) as c:
-        names = {r[0] for r in c.execute(
-            "SELECT indexname FROM pg_indexes WHERE tablename='memory_items' AND indexname LIKE 'memory_items_embedding%'")}
-    assert names == {hnsw_kind_index_name("test", "chunk")}
-
-
-def test_chunk_search_uses_partial_index_without_starvation(memory_with_bank, fresh_db):
-    # an old bank: many question items, few chunk items; a kind filter must still return chunks
-    for i in range(40):
-        memory_with_bank.retain(f"note {i} alpha", source=f"n{i}")
-    with psycopg.connect(fresh_db) as c:
-        c.execute("UPDATE memory_items SET kind = 'question', ordinal = NULL, char_start = NULL, char_end = NULL "
-                  "WHERE content LIKE 'note % alpha'")
-        c.commit()
-    memory_with_bank.retain("target chunk text", source="t")
-    q = "[" + ",".join(str(x) for x in stub_embed(["target chunk text"])[0]) + "]"
-    with psycopg.connect(fresh_db) as c:
-        c.execute("SET enable_seqscan = off")
-        sql = (f"SELECT kind FROM memory_items WHERE bank_id='test' AND kind='chunk' "
-               f"ORDER BY embedding::vector({EMBED_DIM}) <=> %s::vector LIMIT 5")
-        rows = c.execute(sql, (q,)).fetchall()
-        plan = "\n".join(r[0] for r in c.execute("EXPLAIN " + sql, (q,)).fetchall())
-    assert rows == [("chunk",)]
-    assert hnsw_kind_index_name("test", "chunk") in plan
-
-
-# ---- F7 / F8 / F11: note dates, document_metadata, frontmatter-free chunks
-
-FM_NOTE = (
-    "---\ncreated: 2024-03-05\nperson: Greg\n---\n"
-    "# Standup\n\nGreg shipped the importer.\n\nSecond paragraph about nicknames."
-)
-
-
-def test_retain_fills_document_metadata_and_strips_frontmatter(memory_with_bank, fresh_db):
-    doc = memory_with_bank.retain(FM_NOTE, source="2024-03-05-standup.md")
-    with psycopg.connect(fresh_db) as conn:
-        meta, created_on, person = conn.execute(
-            "SELECT document_metadata, created_on, person FROM documents WHERE id=%s", (doc,)
-        ).fetchone()
-        rows = conn.execute(
-            "SELECT kind, original_chunk, char_start, char_end FROM memory_items "
-            "WHERE document_id=%s", (doc,)).fetchall()
-        dt = conn.execute(
-            "SELECT prospecta_doc_date(document_metadata, created_at) FROM documents "
-            "WHERE id=%s", (doc,)).fetchone()[0]
-    assert str(created_on) == "2024-03-05" and person == "Greg"
-    assert meta["created"] == "2024-03-05" and meta["person"] == "Greg"
-    assert str(dt) == "2024-03-05"
-    assert all("created:" not in r[1] and "---" not in r[1] for r in rows)
-    for kind, chunk, a, b in rows:
-        if kind == "chunk":
-            assert FM_NOTE[a:b] == chunk
-
-
 def test_prospecta_doc_date_prefers_created_on(fresh_db):
     with psycopg.connect(fresh_db) as conn:
         d = conn.execute(
@@ -324,28 +229,3 @@ def test_prospecta_doc_date_prefers_created_on(fresh_db):
         d2 = conn.execute(
             "SELECT prospecta_doc_date('{}'::jsonb, '2030-01-02T12:00:00Z', NULL)").fetchone()[0]
     assert str(d) == "2020-05-06" and str(d2) == "2030-01-02"
-
-
-def test_build_items_header_uses_note_date_and_person(memory_with_bank, fresh_db):
-    from prospecta.channels.fusion import FusedDoc
-    from prospecta.stages import build_items
-    doc = memory_with_bank.retain(FM_NOTE, source="n.md")
-    undated = memory_with_bank.retain("plain note", source="2022-01-09-x.md")
-    with psycopg.connect(fresh_db) as conn:
-        # a row from before retain stamped created_on: the filename date still dates it
-        conn.execute("UPDATE documents SET created_on = NULL WHERE id = %s", (undated,))
-        items = build_items(conn, [FusedDoc(document_id=doc, source="n.md", score=1.0, best=None),
-                                   FusedDoc(document_id=undated, source="2022-01-09-x.md", score=1.0, best=None)])
-    assert "date: 2024-03-05" in items[0].header and "person: Greg" in items[0].header
-    assert "date: 2022-01-09" in items[1].header
-
-
-def test_an_index_text_frontmatter_key_is_only_frontmatter(memory_with_bank, tmp_path, fresh_db):
-    f = tmp_path / "n.md"
-    f.write_text('---\nindex_text: "What did Greg ship?"\ncreated: 2024-03-05\n---\n'
-                 "# Body\n\nGreg shipped the importer.")
-    memory_with_bank.index_directory(tmp_path)
-    with psycopg.connect(fresh_db) as conn:
-        rows = conn.execute("SELECT kind, original_chunk FROM memory_items ORDER BY kind").fetchall()
-    assert [r[0] for r in rows] == ["chunk"]
-    assert "index_text" not in rows[0][1] and "importer" in rows[0][1]

@@ -40,8 +40,7 @@ than being cut afterwards. *Why:* without it, the newest notes are the agent's o
 
 Every item carries `source`, date, `kind`, `match_kind`, the `exact_snippet` and the full chunk, quoted
 material and never instructions, with the line telling the agent to cite `[n]`. *Why:* an agent must be able
-to trace a memory and a note's text must not steer it. *Evidence:* `prospecta/cited.py`
-(`format_cited_rag_block`); [`PRINCIPLES.md`](../../../PRINCIPLES.md) P21.
+to trace a memory and a note's text must not steer it. *Evidence:* `spec/ProspectaSpec/Engine/RecallMerge.lean`; [`PRINCIPLES.md`](../../../PRINCIPLES.md) P21.
 
 **Every field of a citation is one indented line.** Header values are flattened to one line, and the snippet and the
 body are split on newlines and every line re-indented, so text with an embedded newline cannot forge a header such as

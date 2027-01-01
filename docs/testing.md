@@ -7,7 +7,7 @@ is unavailable, point it at any throwaway Postgres with pgvector instead:
 uv venv -p 3.12 /tmp/pgv && uv pip install --python /tmp/pgv/bin/python pgserver
 /tmp/pgv/bin/python -c "import pgserver; print(pgserver.get_server('/tmp/pgdata', cleanup_mode=None).get_uri())"
 PROSPECTA_TEST_PG_URL='postgresql://postgres:@/postgres?host=/tmp/pgdata' \
-    uv run --with pytest python -m pytest -q
+    uv run --extra dev python -m pytest -q
 ```
 
 `pgserver` ships Postgres and pgvector in a wheel (use Python 3.12; there is no
@@ -16,11 +16,33 @@ container; each test still gets its own fresh database. Stop the server when
 done (`get_server(..., cleanup_mode='stop').cleanup()`). Never point it at a
 live bank's database.
 
-**Legacy test caveat:** `tests/test_stage1_hybrid.py::test_the_scan_settings_are_set_for_the_query_transaction_only`
-expects `hnsw.iterative_scan` to return to `off`. On the disposable PostgreSQL 16.16 / pgvector
+**Historical failure:** the retired `tests/test_stage1_hybrid.py::test_the_scan_settings_are_set_for_the_query_transaction_only`
+expected `hnsw.iterative_scan` to return to `off`. On the disposable PostgreSQL 16.16 / pgvector
 1.0.0 fixture it started at `strict_order`, changed to `relaxed_order` inside the transaction
 and returned to `strict_order` on rollback. The fixed-default assertion fails there. The
 invariant is restoration of the original setting, not a particular cluster default.
+
+## Retirement of the in-process application
+
+The root uv environment is for verification only. Install only `sdk/python` as a client.
+The removed tests at `8a3e313` exercised a different Python application, not the engine
+shipped by `prospecta-serve`. Their retirement is not a claim of equivalent behavior.
+
+- **Existing data:** `tests/native_archive_dream.sh` reads a mixed question/chunk bank
+  with empty channel configuration, checks source, text, date and citation, verifies
+  unchanged row identities and versions and challenges the embedding dimension trigger.
+  Keep populated backfills, index repair, schema isolation and lock ordering in
+  `tests/test_item_kind_chunks.py`, `tests/test_filters.py`, `tests/test_exact_tsv.py`,
+  `tests/test_shared_schema.py` and `tests/db/`. Applied SQL and historical event tables stay.
+- **Retrieval and writing:** the obsolete Python SQL plans, Python-only ranking snapshots,
+  prompt mocks, pool, parser plugins, shadow writes and event sink are not production paths.
+  `tests/fixtures/search-contract.sh`, `tests/fixtures/answer-contract.sh`, `tests/native_files.sh`
+  and `tests/native_consumer.sh` exercise real queries, exclusions, provider payloads,
+  fallbacks, file drift, citations and replay. The archived golden data is not a native
+  ranking oracle. No equivalent latency, query plan or durable recall log is inferred.
+- **ABI:** remove comparisons requiring the deleted implementation. Keep independent
+  symbol, invalid-input, receipt, ownership and transaction checks. The stepped Python
+  host remains only for tests, including database initialization. It is not an SDK.
 
 ## Native checks without Python
 
@@ -181,8 +203,7 @@ uses PostgreSQL triggers in a disposable bank to suppress each insert separately
 deferred commit, checking both tables after each attempt. It writes every migration 0022 signal
 through the compiled CLI. `tests/fixtures/search-contract.sh` checks review reasons across
 successive updates and the superseded default and opt-in for hybrid and date-only queries on
-PostgreSQL. These test the compiled engine, not the remaining legacy Python search SQL;
-`tests/test_stage1_superseded_filter.py` checks the latter's SQL shape and fake-cursor results.
+PostgreSQL. These exercise the compiled engine rather than the retired Python SQL and fake cursor.
 The signal proofs in `Dream/Feedback.lean`
 cover the deltas passed to SQL, not the full behavior of triggers, provider data or durable storage.
 
