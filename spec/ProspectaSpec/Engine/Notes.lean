@@ -294,13 +294,24 @@ structure Capture where
   kind : String
   checkOnly : Bool
   preview : Bool
+  attributeTo : Cell
+  attribution : String
 
 def captureRequest (body : Value) : Except String Capture := do
   let .obj fields := body | throw "invalid capture"
-  unless fields.all (fun f => ["action","bank","source","content","tags","metadata","created_on","check_only"].contains f.1) do
+  unless fields.all (fun f => ["action","bank","source","content","tags","metadata","created_on","check_only","attribute_to"].contains f.1) do
     throw "invalid capture fields"
   let .bool checkOnly := go fields "check_only" (.bool false) | throw "invalid check_only"
+  let target ← match fields.lookup "attribute_to" with
+    | none => pure none
+    | some (.str id) => do
+      unless !id.isEmpty && !checkOnly && get body "action" == .str "capture" do
+        throw "attribute_to requires a capture target"
+      pure (some id)
+    | _ => throw "invalid attribute_to"
   let .obj md := get body "metadata" | throw "capture metadata required"
+  unless (md.lookup "also").isNone && (md.lookup "source").isNone do
+    throw "source and also are reserved attribution fields"
   let some kind := str? (get (.obj md) "kind") | throw "capture kind required"
   unless !kind.isEmpty && (str? (get (.obj md) "audience_key")).isSome do throw "invalid capture scope"
   let filters := md.filter fun f => ["kind","audience_key","project","person","era","author"].contains f.1
@@ -314,22 +325,33 @@ def captureRequest (body : Value) : Except String Capture := do
   let .arr tags := get v "tags" | throw "missing tags"
   return ⟨⟨bank, text, 0, jsonText (.obj filters), pgArray (tags.filterMap str?)⟩, source,
     String.fromUTF8! (FFI.Digest.digestHex text.toUTF8), jsonText (.obj md), str? day,
-    str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture"⟩
+    str? (get (.obj md) "person"), kind, checkOnly, get body "action" == .str "preview_capture", target,
+    jsonText (.obj (("source", .str source) :: md))⟩
 
 -- Keep the original row, including additional stored attribution. Compare the
 -- complete supplied fields rather than using JSON containment on nested arrays.
+-- An attribution describes this exact passage, not a second retrieval key.
 def captureMatch := "WITH candidates AS MATERIALIZED (SELECT *" ++ ordinary ++ "
  AND (source=$2 OR content_hash=$3) ORDER BY id LIMIT 2 FOR UPDATE),
- items AS MATERIALIZED (SELECT i.document_id,i.bank_id,i.kind,i.metadata,i.standing,i.visibility_scope,i.provenance_refs
- FROM memory_items i JOIN candidates c ON c.id=i.document_id
+ items AS MATERIALIZED (SELECT i.document_id,i.bank_id,i.kind,i.metadata,i.standing,i.visibility_scope,
+   i.scope_id,i.acl_principals,i.provenance_refs FROM memory_items i JOIN candidates c ON c.id=i.document_id
  ORDER BY i.id FOR UPDATE OF i)
- SELECT d.id::text,(d.source=$2 AND d.content_hash=$3 AND d.original_text=$4 AND d.tags=$5::text[]
+ SELECT d.id::text, CASE WHEN d.content_hash=$3 AND d.original_text=$4 AND d.tags=$5::text[]
  AND d.created_on IS NOT DISTINCT FROM $6::date AND d.person IS NOT DISTINCT FROM $7::text AND d.source_kind=$8
- AND NOT EXISTS (SELECT FROM jsonb_each($9::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
  AND " ++ Provenance.activeDocumentSql ++ " AND EXISTS (SELECT FROM items m WHERE m.document_id=d.id)
  AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND
    (m.bank_id<>d.bank_id OR m.kind<>'chunk' OR m.metadata IS DISTINCT FROM $10::jsonb OR NOT (" ++
-   Provenance.activeChunkSql ++ ")))) FROM candidates d"
+   Provenance.activeChunkSql ++ "))) THEN CASE
+ WHEN d.source=$2 AND NOT EXISTS (SELECT FROM jsonb_each($9::jsonb) f
+   WHERE d.document_metadata->f.key IS DISTINCT FROM f.value) THEN 't'
+ WHEN d.source<>$2 AND d.document_metadata->'project' IS NOT DISTINCT FROM $10::jsonb->'project'
+   AND NOT EXISTS (SELECT FROM jsonb_each($10::jsonb) f WHERE d.document_metadata->f.key IS DISTINCT FROM f.value)
+   AND " ++ Provenance.unprotectedSql "d" ++ "
+   AND NOT EXISTS (SELECT FROM items m WHERE m.document_id=d.id AND NOT (" ++ Provenance.unprotectedSql "m" ++ "))
+   AND jsonb_typeof(COALESCE(d.document_metadata->'also','[]'))='array'
+ THEN (SELECT CASE WHEN count(*)=0 THEN 'attach' WHEN count(*)=1 AND bool_and(a=$11::jsonb) THEN 'present' END
+       FROM jsonb_array_elements(d.document_metadata->'also') a WHERE a->>'source'=$2)
+ END END FROM candidates d"
 
 def captureCommit (id status : String) : Program :=
   .sql "COMMIT" [] (publish ⟨200, FFI.Retain.reply id status⟩)
@@ -358,9 +380,24 @@ def previewCapture (body : String) : Program :=
 
 def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.run do
   match rows with
-  | #[#[some id,some "t"]] => return captureCommit id "unchanged"
-  | #[] =>
+  | #[#[some id,some "t"]] =>
+    if c.attributeTo.isSome then return abort .stale
+    return captureCommit id "unchanged"
+  | #[#[some id,some "present"]] =>
+    if c.attributeTo.any (· != id) then return abort .stale
+    return captureCommit id "unchanged"
+  | #[#[some id,some "attach"]] =>
     if c.checkOnly then return abort .stale
+    if c.preview then return captureCommit id "would_attribute"
+    if c.attributeTo != some id then return abort .stale
+    return .sql "UPDATE documents SET document_metadata=jsonb_set(document_metadata,'{also}',
+      COALESCE(document_metadata->'also','[]'::jsonb) || jsonb_build_array($3::jsonb)), updated_at=now()
+      WHERE bank_id=$1 AND id=$2::uuid AND NOT versioned AND standing='active' RETURNING id::text"
+      [c.item.bank,id,c.attribution] fun result =>
+        if result.any (fun r => r.tag == "UPDATE 1" && r.rows == #[#[some id]]) then
+          captureCommit id "attributed" else abort .storage
+  | #[] =>
+    if c.checkOnly || c.attributeTo.isSome then return abort .stale
     if c.preview then return captureSpace c.item.bank dim (previewCapture c.item.body)
     let some (sql, _, _) := FFI.Retain.sqlStep .insert | return abort .storage
     return captureSpace c.item.bank dim <|
@@ -375,13 +412,29 @@ def captureMatched (c : Capture) (dim : Nat) (rows : Array Row) : Program := Id.
 /-- docs/source-contract.md: “A matching capture only confirms the existing ID.”
 Assumes the locked query's equality and visibility witness. -/
 theorem capture_replay (c : Capture) (dim : Nat) (id : String) :
-    captureMatched c dim #[#[some id,some "t"]] = captureCommit id "unchanged" := rfl
+    captureMatched {c with attributeTo := none} dim #[#[some id,some "t"]] = captureCommit id "unchanged" := rfl
+
+/-- docs/source-contract.md: a proposed attribution never creates a missing
+    target. Assumes an empty locked result, not a prediction about SQL. -/
+theorem attribution_missing (c : Capture) (dim : Nat) (id : String) :
+    captureMatched {c with attributeTo := some id, checkOnly := false} dim #[] = abort .stale := rfl
+
+theorem attribution_check_only (c : Capture) (dim : Nat) (id : String) :
+    captureMatched {c with checkOnly := true} dim #[#[some id,some "attach"]] = abort .stale := rfl
+
+theorem attribution_preview (c : Capture) (dim : Nat) (id : String) :
+    captureMatched {c with checkOnly := false, preview := true} dim #[#[some id,some "attach"]] =
+      captureCommit id "would_attribute" := rfl
+
+theorem attribution_requires_target (c : Capture) (dim : Nat) (id : String) :
+    captureMatched {c with attributeTo := none, checkOnly := false, preview := false} dim
+      #[#[some id,some "attach"]] = abort .stale := rfl
 
 /-- docs/source-contract.md: preview on an absent observation only checks the
     bank's embedding space and counts inputs, never entering the insert path.
     Assumes a truthful empty result from the locked matching query. -/
 theorem preview_absent (c : Capture) (dim : Nat) :
-    captureMatched {c with preview := true, checkOnly := false} dim #[] =
+    captureMatched {c with preview := true, checkOnly := false, attributeTo := none} dim #[] =
       captureSpace c.item.bank dim (previewCapture c.item.body) := rfl
 
 theorem preview_finishes (body : String) :
@@ -393,14 +446,14 @@ theorem missing_capture_check (c : Capture) (dim : Nat) :
     captureMatched {c with checkOnly := true} dim #[] = abort .stale := rfl
 
 theorem capture_mismatch (c : Capture) (dim : Nat) (id : String) :
-    captureMatched c dim #[#[some id,some "f"]] = abort .stale := rfl
+    captureMatched c dim #[#[some id,none]] = abort .stale := rfl
 
 def capture (env : Banks.Environment) (c : Capture) : Program :=
   Banks.ensure env c.item.bank false fun dim => beginChecked false fun _ =>
     let args : List Cell := [c.item.bank,c.source,c.digest]
     .sql (FFI.Retain.locks "libpq") args fun locks =>
       if selectRows locks != some #[#[some ""]] then abort .storage else
-      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata]
+      let fields : List Cell := [c.item.body,c.item.tags,c.day,c.person,c.kind,c.metadata,c.item.metadata,c.attribution]
       .sql captureMatch (args ++ fields)
         fun result => match selectRows result with
         | some rows => captureMatched c dim rows

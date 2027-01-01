@@ -545,8 +545,39 @@ for pair in east:original west:fresh; do
     as_actor owner-fixture search "$(jq -cn --arg key "${pair%:*}" '{bank:"vault",query:"prism",kind:"note",allowed_audience_keys:[$key],date_to:"2024-01-01"}')" 200
     jq -e --arg src "fixture:${pair#*:}" '[.results[].results[].source]==[$src]' "$work/result" >/dev/null
 done
+# Attribute an identical observation explicitly, without rewriting the text,
+# changing the indexed scope, replacing another origin or calling a provider.
+copy=$(jq -c '.source="fixture:copy"|.metadata.revision="copy-1"|.metadata.doc_key="second"' <<<"$observed")
+preview=$(jq -c '.action="preview_capture"' <<<"$copy")
+attach=$(jq -c --arg id "$old" '.attribute_to=$id' <<<"$copy")
+calls=$(wc -l <"$work/routes")
+as_actor owner-fixture retain "$copy" 409
+as_actor owner-fixture retain "$preview" 200
+jq -e --arg id "$old" '.status=="would_attribute" and .document_id==$id' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$preview")" 409
+as_actor owner-fixture retain "$(jq -c '.metadata.also=[]' <<<"$preview")" 400
+for change in '.metadata.audience_key="other"' '.metadata.project="private"' '.tags=[]' '.created_on=null' \
+              '.attribute_to="00000000-0000-4000-8000-000000000000"' '.content="Copper prism!"'; do
+    as_actor owner-fixture retain "$(jq -c "$change" <<<"$attach")" 409
+done
+[[ $(original_rows) == "$prior" ]]
+chunk_before=$(sql "SELECT xmin,to_jsonb(m) FROM memory_items m WHERE document_id='$old'")
+as_actor owner-fixture retain "$attach" 200
+jq -e --arg id "$old" '.status=="attributed" and .document_id==$id' "$work/result" >/dev/null
+[[ $(sql "SELECT document_metadata->'also'->0->>'source',document_metadata->'also'->1->>'doc_key',
+ original_text,source FROM documents WHERE id='$old'") == 'other|second|Copper prism|fixture:original' ]]
+attached=$(original_rows)
+as_actor owner-fixture retain "$attach" 200
+jq -e '.status=="unchanged"' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$preview")" 200
+jq -e '.status=="unchanged"' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.metadata.revision="copy-2"' <<<"$attach")" 409
+[[ $(original_rows) == "$attached" && $(sql "SELECT xmin,to_jsonb(m) FROM memory_items m WHERE document_id='$old'") == "$chunk_before" ]]
 sql "UPDATE documents SET standing='retracted' WHERE id='$old'" >/dev/null
 as_actor owner-fixture retain "$observed" 409
+as_actor owner-fixture retain "$attach" 409
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+echo 'attribution: pinned owner target, original provenance retained, no widening, no re-embedding, exact replay and withdrawal passed'
 sql "UPDATE banks SET embedding_model_id=NULL WHERE bank_id='vault'" >/dev/null
 echo 'capture: in-place replay, preserved rows, independent scope, withdrawal and new ordinary write passed'
 start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["profile",[]],["accounting",[]]]' <<<"$owner")"

@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Attributed capture can explicitly append an origin to an exact, same-scope
+  match by document ID. No change to primary citations, chunks or embeddings.
+
 - `POST /retain` with `action:"preview_capture"` checks for conflicts and reports the
   pending embedding input size without writing notes or calling providers.
 
