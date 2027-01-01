@@ -190,6 +190,25 @@ post dream "$dream" | jq -e '.status=="ok" and .dry_run and .notes_scanned==1 an
 post dream '{"bank":"trial","dry_run":false}' 403 | jq -e '.error=="dream apply not authorized" and .outcome=="denied" and (has("summary") or has("proposals")|not)'
 echo 'service: persisted epoch discovery, witness configuration, dry run and scheduled dream passed'
 
+# docs/postgres-hybrid.md: verify the actual SQL, not the separate Fusion ABI.
+# The fixture returns [1,0,0]. Semantic ranks are 1,2,3; 'walking' matches
+# only the stem lane, and the repeated exact word leads both lexical lanes.
+post banks '{"bank_id":"lanes","embedding_dim":3}' >/dev/null
+post retain '{"bank":"lanes","source":"semantic","content":"copper beacon"}' >/dev/null
+post retain '{"bank":"lanes","source":"stem","content":"walking"}' >/dev/null
+post retain '{"bank":"lanes","source":"all","content":"walk walk walk"}' >/dev/null
+sql "UPDATE memory_items i SET embedding=CASE d.source WHEN 'semantic' THEN '[1,0,0]'::vector
+     WHEN 'stem' THEN '[0,1,0]'::vector ELSE '[-1,0,0]'::vector END
+     FROM documents d WHERE d.id=i.document_id AND d.bank_id='lanes'" >/dev/null
+post search '{"bank":"lanes","query":"walk"}' >"$work/lanes"
+jq -e 'def near($n): (.-$n|fabs)<1e-10;
+  .results[0].results as $r | .degraded and .reason=="reranker_unavailable" and
+  ([$r[].source]==["all","stem","semantic"]) and
+  ($r[0].relevance_score|near(0.45/63+0.25/61+0.30/61)) and
+  ($r[1].relevance_score|near(0.45/62+0.25/62)) and
+  ($r[2].relevance_score|near(0.45/61))' "$work/lanes" >/dev/null
+echo 'ranking: independent weighted three-lane scores and fallback order passed'
+
 # The PostgreSQL snapshot must preserve both edges: A–B via pgvector
 # (decimal cosine exactly at the threshold), B–C only via exact_tsv.
 post banks '{"bank_id":"hybrid","embedding_dim":3}' >/dev/null

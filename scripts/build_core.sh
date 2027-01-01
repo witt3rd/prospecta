@@ -77,18 +77,19 @@ fi
 # Collect generated C files for ProspectaSpec (root + core + FFI modules) and vbm-json LeanJson.Compat
 VBM_JSON_IR_DIR="${ROOT_DIR}/vendor/vbm-json/.lake/build/ir"
 VBM_LLM_IR_DIR="${ROOT_DIR}/vendor/vbm-llm/.lake/build/ir"
-# Only the transitive production imports of the embedding codec, never proofs.
-C_FILES=("${ROOT_DIR}/vendor/vbm-memory/.lake/build/ir/VbmMemory/"{Scope,Authority,Privacy,Procedural}.c
+# Link only the runtime leaves of the vendored libraries, not their proof suites.
+C_FILES=("${ROOT_DIR}/vendor/vbm-rank/.lake/build/ir/VbmRank/Batch.c"
+         "${ROOT_DIR}/vendor/vbm-memory/.lake/build/ir/VbmMemory/"{Scope,Authority,Privacy,Procedural}.c
          "${ROOT_DIR}/vendor/vbm-docstore/.lake/build/ir/VbmDocstore/"{Types,Delta,Store,Access}.c
          "${VBM_JSON_IR_DIR}/LeanJson/"{Policy,Value,Print,Grammar,Reference,Parse,Tape,PrintBytes}.c
          "${VBM_LLM_IR_DIR}/VbmLlm/"{Fault,Wire,OpenAI/Response,OpenAI/Request,OpenAI/Embeddings}.c)
-if [ -f "${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c" ]; then
-  C_FILES+=("${SPEC_DIR}/.lake/build/ir/ProspectaSpec.c")
-fi
+# Lake still checks the proof barrel ProspectaSpec.lean and Scorecut.Proofs.
+# Neither is a host entry point. Linking their initializers would pull in the
+# proof-only VbmRankProofs.Batch import even though all its terms erase.
 while IFS= read -r c_file; do
   # Lake leaves generated C behind when a Lean module moves or is retired.
   rel="${c_file#${SPEC_DIR}/.lake/build/ir/}"
-  [[ -f "$SPEC_DIR/${rel%.c}.lean" ]] || continue
+  [[ -f "$SPEC_DIR/${rel%.c}.lean" && $rel != ProspectaSpec/Scorecut/Proofs.c ]] || continue
   C_FILES+=("${c_file}")
 done < <(find "${SPEC_DIR}/.lake/build/ir/ProspectaSpec" -name '*.c' | sort)
 

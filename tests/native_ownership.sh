@@ -43,6 +43,10 @@ for sym in LeanJson_parseFast LeanJson_printBytes VbmDocstore_sha256 VbmLlm_Open
         echo "review VBM call path: missing $sym definition or reference" >&2; exit 1;
     }
 done
+# An ABI-only call does not demonstrate adoption by the reranker.
+awk '/^RELOCATION RECORDS FOR / {rerank=($0 ~ /Engine_Rerank_run/)}
+     rerank && /_VbmRank_(splitBatches|packRev)/ {found=1}
+     END {exit !found}' "$work/refs" || { echo 'missing VBM rerank batching call'; exit 1; }
 if grep -Eq 'LeanJsonSimd|VbmSimd|vbm_simd' "$work/symbols" "$work/refs"; then
     echo 'SIMD symbols detected: update the capability review with path and performance evidence.'
 else

@@ -55,6 +55,25 @@ def receipts : Except String Unit := do
     let .done reply := send (some "fixture") | throw "missing payload"
     let body ← Json.parse reply.body
     unless body.getObjValD "query" == .str expected do throw "wrong query format"
+  -- Exercise the provider boundary, not a second call to the batcher. An
+  -- oversized first candidate must reach the wire intact and alone. A failed
+  -- receipt for the next batch must fall back to the complete original list.
+  let [hit] := hits | throw "expected one candidate"
+  let large := String.ofList (List.replicate 128000 'x')
+  let cfg := Json.mkObj [("rerank", Json.mkObj [("enabled",.bool true),("stage",.str "cross_encoder")])]
+  let .model .rerank send := Rerank.run Program.post cfg none none q
+      [{hit with source := "big", content := large}, hit] (fun hs why =>
+        .done ⟨200, if why.isSome && hs.map (·.source) == ["big", "fixture"] then "fallback" else "bad"⟩)
+    | throw "missing batch model"
+  let .post .rerank first _ resume := send (some "fixture") | throw "missing first batch"
+  let .arr #[.str a] := (← Json.parse first).getObjValD "documents" | throw "first batch size"
+  unless a.endsWith ("\n" ++ large) do throw "oversized input clipped"
+  let .post .rerank second _ finish := resume ⟨200, 0, some r#"{"results":[{"index":0,"relevance_score":1}]}"#⟩
+    | throw "missing second batch"
+  let .arr #[.str b] := (← Json.parse second).getObjValD "documents" | throw "second batch size"
+  unless b.endsWith "\nCopper lantern" do throw "second input lost"
+  let .done fallback := finish ⟨200, 0, some r#"{"results":[]}"#⟩ | throw "incomplete receipt accepted"
+  unless fallback.body == "fallback" do throw "partial scores published"
   for bad in [Json.null, .bool true, .str "", .str "auto"] do
     let .done reply := run [("query_format", bad)] | throw "invalid format reached provider"
     unless reply.body == "invalid_rerank_config" do throw "unreported format error"

@@ -2,6 +2,7 @@ module
 
 public import ProspectaSpec.Scorecut.Types
 import ProspectaSpec.ExactRat
+import VbmRankProofs.Batch
 
 @[expose] public section
 
@@ -257,147 +258,16 @@ theorem estimateTokensFromLen_pos (n : Nat) : 0 < estimateTokensFromLen n := by
 theorem estimateTokens_pos (s : String) : 0 < estimateTokens s :=
   estimateTokensFromLen_pos s.length
 
-private theorem batchTokens_append {α : Type} (tokensOf : α → Nat) (xs ys : List α) :
-    batchTokens tokensOf (xs ++ ys) = batchTokens tokensOf xs + batchTokens tokensOf ys := by
-  unfold batchTokens
-  rw [List.foldl_append]
-  suffices h : ∀ (init : Nat) (zs : List α),
-      zs.foldl (fun acc x => acc + tokensOf x) init = init + zs.foldl (fun acc x => acc + tokensOf x) 0 by
-    exact h (xs.foldl (fun acc x => acc + tokensOf x) 0) ys
-  intro init zs
-  induction zs generalizing init with
-  | nil => simp
-  | cons z zs ih =>
-    simp only [List.foldl_cons, Nat.zero_add]
-    rw [ih (init + tokensOf z), ih (tokensOf z)]
-    omega
+/-- vbm-rank docs/spec.md §4, specialized to the estimated token cost used by
+    Engine.Rerank.run. The estimate is not a provider's token count. -/
+theorem rerank_batches (q : String) (texts : List String) :
+    let budget := rerankBatchTokens - estimateTokens q
+    let batches := splitBatches estimateTokens budget texts
+    batches.flatten = texts ∧ ∀ b ∈ batches, b ≠ [] ∧
+      (b.length ≤ 1 ∨ (b.map estimateTokens).sum ≤ budget) :=
+  VbmRank.splitBatches_spec estimateTokens _ texts
 
-private theorem splitBatchesAux_flatten {α : Type} (tokensOf : α → Nat) (budget : Nat)
-    (curRev : List α) (used : Nat) (accRev : List (List α)) (rest : List α) :
-    (splitBatchesAux tokensOf budget curRev used accRev rest).flatten =
-      accRev.reverse.flatten ++ curRev.reverse ++ rest := by
-  induction rest generalizing curRev used accRev with
-  | nil =>
-    unfold splitBatchesAux
-    cases curRev with
-    | nil => simp
-    | cons c cs => simp
-  | cons it rest ih =>
-    unfold splitBatchesAux
-    dsimp
-    split
-    · rw [ih [it] (tokensOf it) (curRev.reverse :: accRev)]
-      simp [List.reverse_cons, List.append_assoc]
-    · rw [ih (it :: curRev) (used + tokensOf it) accRev]
-      simp [List.reverse_cons, List.append_assoc]
-
-/-- Non-truncation: flattening `splitBatches` recovers the exact input list in order. -/
-theorem splitBatches_flatten {α : Type} (tokensOf : α → Nat) (budget : Nat) (items : List α) :
-    (splitBatches tokensOf budget items).flatten = items := by
-  unfold splitBatches
-  rw [splitBatchesAux_flatten]
-  simp
-
-private theorem splitBatchesAux_all_nonempty {α : Type} (tokensOf : α → Nat) (budget : Nat)
-    (curRev : List α) (used : Nat) (accRev : List (List α)) (rest : List α)
-    (hacc : ∀ b ∈ accRev, b ≠ []) :
-    ∀ b ∈ splitBatchesAux tokensOf budget curRev used accRev rest, b ≠ [] := by
-  induction rest generalizing curRev used accRev with
-  | nil =>
-    unfold splitBatchesAux
-    cases curRev with
-    | nil =>
-      simp only [List.isEmpty_nil, ↓reduceIte, List.mem_reverse]
-      exact hacc
-    | cons c cs =>
-      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.mem_reverse, List.mem_cons]
-      intro b hb
-      rcases hb with rfl | hb_acc
-      · simp
-      · exact hacc b hb_acc
-  | cons it rest ih =>
-    unfold splitBatchesAux
-    dsimp
-    split
-    · next hsplit =>
-      apply ih
-      intro b hb
-      simp only [List.mem_cons] at hb
-      rcases hb with rfl | hb_acc
-      · cases curRev with
-        | nil => simp at hsplit
-        | cons c cs => simp
-      · exact hacc b hb_acc
-    · exact ih _ _ _ hacc
-
-/-- Every batch produced by `splitBatches` is non-empty. -/
-theorem splitBatches_all_nonempty {α : Type} (tokensOf : α → Nat) (budget : Nat) (items : List α) :
-    ∀ b ∈ splitBatches tokensOf budget items, b ≠ [] := by
-  unfold splitBatches
-  exact splitBatchesAux_all_nonempty tokensOf budget [] 0 [] items (fun _ h => by contradiction)
-
-private theorem splitBatchesAux_budget_invariant {α : Type} (tokensOf : α → Nat) (budget : Nat)
-    (curRev : List α) (used : Nat) (accRev : List (List α)) (rest : List α)
-    (hused : used = batchTokens tokensOf curRev.reverse)
-    (hcur : curRev.reverse.length ≤ 1 ∨ batchTokens tokensOf curRev.reverse ≤ budget)
-    (hacc : ∀ b ∈ accRev, b.length ≤ 1 ∨ batchTokens tokensOf b ≤ budget) :
-    ∀ b ∈ splitBatchesAux tokensOf budget curRev used accRev rest,
-      b.length ≤ 1 ∨ batchTokens tokensOf b ≤ budget := by
-  induction rest generalizing curRev used accRev with
-  | nil =>
-    unfold splitBatchesAux
-    cases curRev with
-    | nil =>
-      simp only [List.isEmpty_nil, ↓reduceIte, List.mem_reverse]
-      exact hacc
-    | cons c cs =>
-      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.mem_reverse, List.mem_cons]
-      intro b hb
-      rcases hb with rfl | hb_acc
-      · exact hcur
-      · exact hacc b hb_acc
-  | cons it rest ih =>
-    unfold splitBatchesAux
-    dsimp
-    split
-    · apply ih [it] (tokensOf it) (curRev.reverse :: accRev)
-      · simp [batchTokens]
-      · left; simp
-      · intro b hb
-        simp only [List.mem_cons] at hb
-        rcases hb with rfl | hb_acc
-        · exact hcur
-        · exact hacc b hb_acc
-    · next hnot =>
-      apply ih (it :: curRev) (used + tokensOf it) accRev
-      · rw [List.reverse_cons, batchTokens_append, ← hused]
-        simp [batchTokens]
-      · cases curRev with
-        | nil =>
-          left; simp
-        | cons c cs =>
-          right
-          have hle : used + tokensOf it ≤ budget := by
-            simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, decide_eq_true_eq] at hnot
-            exact Nat.le_of_not_lt hnot
-          rw [List.reverse_cons, batchTokens_append, ← hused]
-          have hit : batchTokens tokensOf [it] = tokensOf it := by simp [batchTokens]
-          rw [hit]
-          exact hle
-      · exact hacc
-
-/-- Every batch either fits within `budget` tokens, or is a singleton lone item
-    that exceeded `budget` on its own (never clipped). -/
-theorem splitBatches_batch_bound {α : Type} (tokensOf : α → Nat) (budget : Nat) (items : List α) :
-    ∀ b ∈ splitBatches tokensOf budget items,
-      b.length ≤ 1 ∨ batchTokens tokensOf b ≤ budget := by
-  unfold splitBatches
-  apply splitBatchesAux_budget_invariant tokensOf budget [] 0 [] items
-  · rfl
-  · left; simp
-  · intro _ h; contradiction
-
-/-- Non-vacuity witness for `splitBatches` matching `tests/test_scorecut.py`. -/
+/-- Oversized candidates survive between two ordinary batches. -/
 theorem splitBatches_witness :
     splitBatches estimateTokensFromLen 250 [400, 400, 4000, 40] = [[400, 400], [4000], [40]] := by
   decide

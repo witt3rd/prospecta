@@ -14,7 +14,6 @@ from prospecta import (  # noqa: E402
     _chunker,
     _core_ffi,
     _filters,
-    _scorecut,
     bank_defaults,
 )
 
@@ -57,20 +56,6 @@ def _bind_unified_c23_abi(lib: ctypes.CDLL) -> ctypes.CDLL:
     lib.prospecta_core_free.restype = None
     lib.prospecta_core_ping.argtypes = []
     lib.prospecta_core_ping.restype = ctypes.c_int32
-
-    # Scorecut
-    lib.prospecta_scorecut_estimate_tokens_len.argtypes = [ctypes.c_uint64]
-    lib.prospecta_scorecut_estimate_tokens_len.restype = ctypes.c_uint64
-    lib.prospecta_scorecut_resolve_depth.argtypes = [ctypes.c_int32, ctypes.c_int32]
-    lib.prospecta_scorecut_resolve_depth.restype = ctypes.c_int32
-    for sym in (
-        "prospecta_scorecut_pool_min_rel_json",
-        "prospecta_scorecut_rel_cut_json",
-        "prospecta_scorecut_split_batches_json",
-    ):
-        fn = getattr(lib, sym)
-        fn.argtypes = c_str_out_1
-        fn.restype = ctypes.c_void_p
 
     # Cited
     lib.prospecta_cited_match_kind.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8]
@@ -264,58 +249,6 @@ class TestUnifiedC23ABIParityAllModules(unittest.TestCase):
     def setUpClass(cls) -> None:
         _core_ffi.reset_cache_for_tests()
         cls.lib = _bind_unified_c23_abi(_core_ffi.load_core_library(auto_build=True, verify_abi=True))
-
-    def test_scorecut_c23_parity(self) -> None:
-        for n in (0, 1, 4, 40, 4000):
-            self.assertEqual(
-                int(self.lib.prospecta_scorecut_estimate_tokens_len(n)),
-                _scorecut.estimate_tokens("x" * n),
-            )
-        code_to_str = {-1: None, 0: "standard", 1: "deep"}
-        str_to_code = {"standard": 0, "deep": 1}
-        for d_code, d_str in code_to_str.items():
-            for cfg_code, cfg_str in code_to_str.items():
-                cfg = None if cfg_str is None else {"depth": cfg_str}
-                self.assertEqual(
-                    int(self.lib.prospecta_scorecut_resolve_depth(d_code, cfg_code)),
-                    str_to_code[_scorecut.resolve_depth(d_str, cfg)],
-                )
-        self.assertEqual(int(self.lib.prospecta_scorecut_resolve_depth(99, -1)), -1)
-
-        pool_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_scorecut_pool_min_rel_json,
-            {"depth": "deep", "cfg_explicit": _rat(25, 100), "cfg_depth": "standard"},
-        )
-        self.assertEqual(pool_resp["status"], "ok")
-        self.assertAlmostEqual(
-            pool_resp["pool_min_rel"]["num"] / pool_resp["pool_min_rel"]["den"],
-            _scorecut.pool_min_rel("deep", {"depth": "standard", "rerank": {"min_rel_score": 0.25}}),
-            places=12,
-        )
-
-        rel_items = [("a", (10, 1)), ("b", (2, 1)), ("c", (1, 1))]
-        rel_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_scorecut_rel_cut_json,
-            {"rel": _rat(15, 100), "items": [{"id": i, "score": _rat(*s)} for i, s in rel_items]},
-        )
-        self.assertEqual(rel_resp["status"], "ok")
-        py_kept = [i for i, _ in _scorecut.rel_cut([(i, n / d) for i, (n, d) in rel_items], lambda x: x[1], 0.15)]
-        self.assertEqual(rel_resp["kept_ids"], py_kept)
-
-        batch_items = [("a", 400), ("b", 400), ("c", 4000), ("d", 40)]
-        batch_resp = _call_c23_json(
-            self.lib,
-            self.lib.prospecta_scorecut_split_batches_json,
-            {"budget_tokens": 250, "items": [{"id": i, "char_len": ln} for i, ln in batch_items]},
-        )
-        self.assertEqual(batch_resp["status"], "ok")
-        py_batches = [
-            [i for i, _ in b]
-            for b in _scorecut.split_batches([(i, "x" * ln) for i, ln in batch_items], lambda x: x[1], budget_tokens=250)
-        ]
-        self.assertEqual(batch_resp["batches"], py_batches)
 
     def test_docs_chunker_c23_parity(self) -> None:
         old_text = "line 1\nline 2\nline 3\n"

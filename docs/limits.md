@@ -36,8 +36,8 @@ removed graph, linker, reader / hop and BM25 code are in git history.
 
 | Limit | Where | Value | Why | Kind |
 |---|---|---|---|---|
-| Rerank pool | `recall_config.rerank.min_rel_score`, depths `standard` 0.15 / `deep` 0.05 (`depth=`, `recall_config.depth`, `docs/recall-stages.md`) | fused score >= **0.15 x the best fused score** (`POOL_MIN_REL`, `_scorecut.py`), 0.05 for `deep` | the pool decides only the size of the RERANK input: it is every fused note at or above the relative score, never a count. With Stage 1's reserved slots it admits the whole fused 50 in practice | tuning |
-| Cross-encoder request size | `stages.py` `RERANK_BATCH_TOKENS` | 32,000 tokens (est. 4 chars / token) | `qwen/qwen3-reranker-8b` reads 41K tokens; the rest is margin for tokenizer variance, the instruction and the query. A larger pool goes out as several requests (scores are calibrated, so they merge); a lone note is never cut | design |
+| Rerank pool | `recall_config.rerank.min_rel_score`, depths `standard` 0.15 / `deep` 0.05 (`depth=`, `recall_config.depth`, `docs/recall-stages.md`) | fused score >= **0.15 x the best fused score** (`Scorecut.poolMinRelStandard`), 0.05 for `deep` | the pool decides only the size of the RERANK input: it is every fused note at or above the relative score, never a count. With Stage 1's reserved slots it admits the whole fused 50 in practice | tuning |
+| Cross-encoder request size | `Scorecut.rerankBatchTokens`, `VbmRank.splitBatches` | 32,000 tokens (est. 4 chars / token) | `qwen/qwen3-reranker-8b` reads 41K tokens; the rest is margin for tokenizer variance, the instruction and the query. A larger pool goes out as several requests (scores are calibrated, so they merge); a lone note is never cut | design |
 | Score floor | `rerank.min_score` | 0.15 | an absolute cut on the calibrated 0..1 score; the only thing that empties a result | tuning |
 | `top_n` | `rerank.top_n` | 10 | the notes kept after the floor and the near-copy collapse (Mode 1 keeps every note above the floor) | ours-config |
 | Timeout | `rerank.timeout_s` | 4 s | latency bound on an optional stage; failure keeps the Stage 1 order | ours-config |

@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "«land-ledger»",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../../.land/tool/lean",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«vbm-rank»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

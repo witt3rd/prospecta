@@ -1,5 +1,9 @@
 # Testing without Docker
 
+**Ranking evidence.** `tests/native_abi.sh` uses Ruby with Fiddle and JSON (test only) to load the shared library with eager symbol resolution. Fixed expected scalar, JSON, Unicode, cutoff and batch receipts replace the Python scorecut adapter calling the same Lean exports on both sides. `tests/SearchContract.lean` checks intact oversized evidence and fallback after a malformed later response. `tests/native_ownership.sh` checks the compiled reranker references the shared batcher; neither symbol presence nor a proof about estimated costs certifies a provider's token count.
+
+`tests/native_archive_dream.sh` separately exercises PostgreSQL on three invented notes. With reranking unavailable, it checks semantic, stemmed and exact contributions and final order against independently calculated scores. This is a boundary example, not a proof of SQL equivalence or a relevance benchmark.
+
 The suite normally starts a `pgvector/pgvector:pg16` testcontainer. Where Docker
 is unavailable, point it at any throwaway Postgres with pgvector instead:
 

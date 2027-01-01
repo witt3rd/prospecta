@@ -1,0 +1,2 @@
+# The concurrent gates of tier1.sh whose own output carries their count: `NAME REGEX` (one capture group = the number of cases the gate executed; ../../.land/tool/bin/ran-evidence check-dir).
+axiom-gate axiom gate: ([0-9]+) constants checked

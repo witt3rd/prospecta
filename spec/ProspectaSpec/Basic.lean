@@ -39,7 +39,7 @@ theorem toString_ofString? {s : String} {p : BankProfile}
 
 end BankProfile
 
-/-- Recall depth presets (`prospecta/_scorecut.py:DEPTHS`). -/
+/-- Recall depth presets for the rerank pool. -/
 inductive RecallDepth where
   | standard
   | deep

@@ -89,4 +89,45 @@ cp "$ir" "$copy"
 grep '^LEAN_EXPORT .* prospecta_lean_ping(.*);$' "$ir" >>"$copy"
 if check >"$work/out" 2>&1; then exit 1; fi
 grep -q 'duplicate compiler declaration' "$work/out"
-echo "ABI: $(wc -l <"$work/linked") compiled FFI declarations matched; drift controls passed"
+# Independent consumer of the public C ABI. Fixed expectations, not a second
+# call through the corresponding Lean export. Exercise ownership on errors too.
+LD_BIND_NOW=1 ruby -EUTF-8 -rfiddle/import -rjson - "$lib" <<'RUBY'
+# encoding: UTF-8
+module Core
+  extend Fiddle::Importer
+  dlload ARGV.fetch(0)
+  extern 'void prospecta_core_free(void*)'
+  extern 'uint64_t prospecta_scorecut_estimate_tokens_len(uint64_t)'
+  extern 'int32_t prospecta_scorecut_resolve_depth(int32_t,int32_t)'
+  %w[pool_min_rel rel_cut split_batches].each { |f| extern "void* prospecta_scorecut_#{f}_json(const char*)" }
+end
+def check(op, input, expected)
+  ptr = Core.public_send("prospecta_scorecut_#{op}_json", input.is_a?(String) ? input : JSON.generate(input))
+  raise "null #{op}" if ptr.null?
+  begin
+    reply = JSON.parse(ptr.to_s, symbolize_names: true)
+    raise "wrong #{op} receipt: #{reply}" unless reply.slice(*expected.keys) == expected
+  ensure
+    Core.prospecta_core_free(ptr)
+  end
+end
+raise unless [0,3,4,4000,4294967296].map { |n| Core.prospecta_scorecut_estimate_tokens_len(n) } == [1,1,2,1001,1073741825]
+[[-1,-1,0],[-1,1,1],[0,1,0],[1,0,1],[99,-1,-1],[-1,-2,-1]].each do |a,b,result|
+  raise unless Core.prospecta_scorecut_resolve_depth(a,b) == result
+end
+%w[pool_min_rel rel_cut split_batches].each { |op| check(op, '{', status: 'error') }
+check(:pool_min_rel, {depth:'ultra'}, status:'error')
+check(:pool_min_rel, {}, status:'ok', pool_min_rel:{num:3,den:20})
+check(:pool_min_rel, {depth:'deep',cfg_explicit:{num:1,den:4}}, status:'ok', pool_min_rel:{num:1,den:20})
+check(:pool_min_rel, {depth:nil,cfg_depth:'deep',cfg_explicit:{num:1,den:4}}, status:'ok', pool_min_rel:{num:1,den:4})
+items = [100,20,15,14].map { |n| {id:n.to_s,score:{num:n,den:1}} }
+check(:rel_cut, {rel:{num:15,den:100},items:items}, status:'ok', kept_ids:%w[100 20 15])
+check(:rel_cut, {rel:{num:1,den:0},items:items}, status:'error')
+check(:rel_cut, {rel:{num:0,den:1},items:items}, status:'ok', kept_ids:%w[100 20 15 14])
+negative = [-2,-5].map { |n| {id:n.to_s,score:{num:n,den:1}} }
+check(:rel_cut, {rel:{num:1,den:2},items:negative}, status:'ok', kept_ids:%w[-2 -5])
+items = [400,400,4000,40].zip(%w[a 雪 c d]).map { |n,id| {id:id,char_len:n} }
+check(:split_batches, {budget_tokens:202,items:items}, status:'ok', batches:[%w[a 雪],['c'],['d']])
+check(:split_batches, {budget_tokens:0,items:[]}, status:'ok', batches:[])
+RUBY
+echo "ABI: $(wc -l <"$work/linked") compiled FFI declarations matched; drift and scorecut controls passed"

@@ -1,0 +1,9 @@
+name = "vbm-rank"
+scope = "Reciprocal rank fusion (RRF), multi-channel weighted ranking, deterministic tie-breaking, and score cutoffs."
+kind = "library"
+status = "incubating"
+license = "Apache-2.0"
+consumers = ["prospecta"]
+
+[links]
+docs = "lib/vbm-rank/docs"

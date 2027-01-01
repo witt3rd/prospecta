@@ -23,3 +23,7 @@ path = "../vendor/vbm-llm"
 [[require]]
 name = "vbm-docstore"
 path = "../vendor/vbm-docstore"
+
+[[require]]
+name = "vbm-rank"
+path = "../vendor/vbm-rank"

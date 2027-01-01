@@ -34,7 +34,7 @@ def decodeDepthOptField (j : Json) (k : String) : Except String (Option RecallDe
     | some d => .ok (some d)
     | none => .error s!"invalid RecallDepth: {s}"
 
-/-- Scalar token estimate for a character length (`prospecta/_scorecut.py:estimate_tokens`). -/
+/-- Scalar token estimate for a character length. -/
 @[export prospecta_lean_scorecut_estimate_tokens_len]
 def leanEstimateTokensLen (charLen : UInt64) : UInt64 :=
   UInt64.ofNat (estimateTokensFromLen charLen.toNat)
