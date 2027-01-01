@@ -13,7 +13,7 @@ Most agent memory systems ask an LLM to summarize or extract facts on every writ
 - **Cited evidence, never unattributed prose.** Every recalled hit and synthesized answer carries its `source`, `created_on`, `match_kind`, `relevance_score`, and a verbatim highlighted snippet, formatted as quoted material rather than instructions.
 - **Visibility and withdrawal.** The compiled engine checks standing, scope and linked source retractions on ordinary retrieval and dream previews. A bound owner or exact delegate can [withdraw an ordinary shared note](docs/source-contract.md) without deleting its stored text.
 - **Full memory lifecycle.** Multi-tenant bank profiles (`task_domain`, `lived_experience` that never auto-retires, `staging` that refuses recall until promoted), recall feedback & accounting ledgers, reverse-delta versioned context docs with SHA-256 verification and `expected_rev` CAS, and offline dream previews. Closed-subgraph queries, cross-bank rollup watermarks and four-gate overlay promotion have Lean policy definitions and storage support, not [public service operations](docs/public-contract.md).
-- **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads, not yet question answering over stored sessions.
+- **Session archives.** Store and retrieve compact session segments by agent, session and sequence number. The native server supports direct reads and an opt-in [Ghost Probe](docs/queryable-memory.md) over indexed sessions.
 - **Lean 4–verified pure core + bare-metal C23 server.** Pure policy, scoring, fusion, chunking, ACL, provenance, graph, dreaming, versioned-doc, epoch, and ghost-probe logic is specified and proved (zero `sorry`, zero `axiom`, zero `partial`) under `spec/ProspectaSpec/` using the Lean toolchain pinned in `spec/lean-toolchain` (`v4.37.0`), compiled into `libprospecta_core.so`. For example, `POST /docs/get` line-range reading runs `DocsStore.Read.replay` and `DocsStore.sliceDocLines` (proved lossless and bounded in `spec/ProspectaSpec/DocsStore/Proofs.lean`, e.g. `sliceDocLines_concat_adjacent` and `sliceDocLines_bounded_by_limit`) via `FFI.DocRead.reply`. The sole HTTP server is the C23 binary `prospecta-serve`; the C23 host, PostgreSQL/pgvector, external model providers, and Python test fixtures lie outside the Lean proof boundary. See [capability and reuse audit](docs/capabilities.md) and [execution ownership](docs/ownership.md) for what is executed versus still in transition.
 
 ## Three ways to recall
@@ -29,7 +29,7 @@ PostgreSQL query. The cross-encoder reranks eligible chunks, not entire document
 
 ## Status & Requirements
 
-**v2.0.1** (migrations `0001`–`0026`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). Configure model endpoints on the service, not in each client.
+**v3.0.0** (migrations `0001`–`0029`). Release notes: `CHANGELOG.md` and [GitHub Releases](https://github.com/witt3rd/prospecta/releases) (prebuilt `linux-x86_64` tarballs with `prospecta-serve`, `prospecta-cli`, and `libprospecta_core.so`). Configure model endpoints on the service, not in each client.
 
 - **Substrate:** PostgreSQL with `pgvector` **0.8 or newer** (Stage 1 uses iterative index scans).
 - **Models:** See the [service processing boundary](docs/deployment.md#service-processing-boundary). Preserve the bank's embedding space. The SDK needs no model libraries or provider keys.
@@ -192,7 +192,7 @@ Filters on a lookup: `date_from`, `date_to`, `excluded_sources` (the anti-echo l
 
 `POST /epochs/put` stores a deterministic projection of session turns in PostgreSQL. It returns 503 if storage is unavailable. `POST /epochs/get` reads by `bank`, `agent_id`, `session_id` and `epoch_seq`. A source retracted in that bank hides dependent epochs. The caller owns any external raw archive referenced by an escape pointer.
 
-On `main`, `POST /ghost-probe` (`ghost.probe`) searches the separate lexical archive index from migration 0027. Probing is off by default. Enabling it can send authorized skeletal text to explicitly configured providers. See [archive setup, access policy and failure behavior](docs/queryable-memory.md) before enabling. A degraded result does not mean that a search found no matches. Inline epoch metadata is a preview only.
+`POST /ghost-probe` (`ghost.probe`) searches the separate lexical archive index from migration 0027. Probing is off by default. Enabling it can send authorized skeletal text to explicitly configured providers. See [archive setup, access policy and failure behavior](docs/queryable-memory.md) before enabling. A degraded result does not mean that a search found no matches. Inline epoch metadata is a preview only.
 
 ## Observability
 
@@ -206,7 +206,7 @@ Every load-bearing event is recorded in Postgres event tables, a durable audit t
 |---|---|
 | [`docs/postgres-hybrid.md`](docs/postgres-hybrid.md) | **The architecture**: the modes, the stages, the lexical engine, the SQL, the call sequence |
 | [`docs/recall-stages.md`](docs/recall-stages.md) | `channel_config` / `recall_config`: Stage 1 params, Stage 2, the models, Mode 1 settings, Stage 3, depth, the cited-evidence contract |
-| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0026 (profiles, accounting, versioned docs, ACL/provenance/KG/overlays, queryable epochs & ghost probes) |
+| [`docs/schema.md`](docs/schema.md) | the tables, indexes, write semantics and migrations 0001 to 0029 (profiles, accounting, versioned docs, ACL/provenance/KG/overlays, queryable epochs & ghost probes) |
 | [`docs/limits.md`](docs/limits.md) | every numeric limit and why it is there |
 | [`docs/observability.md`](docs/observability.md) | the event tables, the `psql` cheat sheet, tracers |
 | [`docs/bank-isolation.md`](docs/bank-isolation.md) | why one bank's size no longer slows another: the per-bank HNSW and GIN indexes |

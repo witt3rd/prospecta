@@ -6,6 +6,18 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
+Prospecta now runs as a standalone native memory engine. Use `prospecta-serve`,
+`prospecta-cli` and the public HTTP API. The optional `prospecta-client` wheel
+is a transport client, not a drop-in replacement for the Python `Memory` class.
+
+**Upgrading from 2.0.1:** back up first. Apply pending migrations `0027`–`0029`
+(epoch search, document indexing jobs and feedback identity). Keep the bank and
+embedding space; no corpus import or re-embedding is required. Upgrade all readers
+and writers before enabling `revise_capture`. Review [service configuration](docs/deployment.md),
+including provider routing and grants, and audit any direct C ABI consumers.
+
 - **Breaking:** removed the root Python `Memory` application, direct storage and
   retrieval implementation, shadow recall, event sink, prompts and wheel. Use
   HTTP or `pip install ./sdk/python`. Existing installations are not upgraded by
