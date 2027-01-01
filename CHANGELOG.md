@@ -6,6 +6,9 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Added owner-only `capture_members` to inspect current source identities and
+  content digests without returning passage text or calling a provider.
+
 - Added opt-in, predecessor-bound edits for single-origin attributed notes.
   Current search and dream exclude past projections without deleting them.
   Upgrade every reader and writer before granting `revise_capture`.

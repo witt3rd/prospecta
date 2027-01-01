@@ -505,6 +505,45 @@ def capture (env : Banks.Environment) (c : Capture) (prior : Cell := none) : Pro
           | some id => revisionMatched c dim id rows
         | none => abort .storage
 
+-- Exact, top-level metadata membership in one statement snapshot. Include
+-- secondary origins only under their own attributes, never the parent's.
+-- A matched but inaccessible row invalidates the snapshot, not a subtraction.
+def membersSql := "WITH current_docs AS (SELECT *" ++ ordinary ++ "
+ AND NOT (retain_params ? 'capture_successor'))
+ SELECT a.attrs->>$2::text,a.source,d.id::text,d.content_hash,a.secondary,
+ (" ++ Provenance.unprotectedSql "d" ++ " AND jsonb_typeof(d.document_metadata->'audience_key')='string'
+  AND d.content_hash=encode(sha256(convert_to(d.original_text,'UTF8')),'hex')
+  AND EXISTS (SELECT FROM memory_items m WHERE m.document_id=d.id)
+  AND NOT EXISTS (SELECT FROM memory_items m WHERE m.document_id=d.id AND
+    (m.bank_id<>d.bank_id OR m.kind<>'chunk' OR NOT (" ++ Provenance.unprotectedSql "m" ++ ")
+     OR m.metadata->'audience_key' IS DISTINCT FROM d.document_metadata->'audience_key'
+     OR m.metadata->'project' IS DISTINCT FROM d.document_metadata->'project')))
+ FROM current_docs d CROSS JOIN LATERAL (
+   SELECT d.document_metadata,d.source,false
+   UNION ALL SELECT x,x->>'source',true FROM jsonb_array_elements(d.document_metadata->'also') x
+ ) a(attrs,source,secondary)
+ WHERE jsonb_typeof(a.attrs->$2::text)='string' AND a.attrs->>$2::text=ANY($3::text[])
+ ORDER BY 1,2,3,5"
+
+def member (row : Row) : Option Value := do
+  let #[some value,some source,some id,some digest,some secondary,some "t"] := row | none
+  guard (!source.isEmpty && (secondary == "t" || secondary == "f"))
+  return .obj [("value",.str value),("source",.str source),("document_id",.str id),
+    ("content_hash",.str digest),("secondary",.bool (secondary == "t"))]
+
+def membershipReply (receipt : Option Result) : Program := Id.run do
+  let some rows := selectRows receipt | return refuse .storage
+  let some members := rows.toList.mapM member | return refuse .stale
+  return .done ⟨200, jsonText (.obj [("status",.str "current"),("members",.arr members)])⟩
+
+theorem membership_unavailable : membershipReply none = refuse .storage := rfl
+
+def captureMembers (bank field : String) (values : List String) : Program :=
+  .sql Banks.checkSql [bank] fun receipt => match selectRows receipt with
+  | some #[#[some _]] => .sql membersSql [bank,field,pgArray values] membershipReply
+  | some #[] => .done (Banks.missing bank)
+  | _ => refuse .storage
+
 inductive WithdrawalGuard where
   | ordinary (expected : Cell)
   | head (rev : Nat)

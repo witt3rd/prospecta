@@ -26,6 +26,7 @@ For ordinary capture and diagnostics the deployment can add any subset of these 
 | `["retain",[]]` | Ordinary `POST /retain` on an existing bank, including refresh and replacement. Retention cannot create a bank or promote a note. `create:true` is refused. Withdrawal is a separate permission. |
 | `["profile",[]]` | `GET /banks/profile` for this bank, including configuration. No changes or listing. |
 | `["accounting",[]]` | `GET /accounting?bank=…` including review identifiers and sources. All-bank accounting is always denied on a bound listener. |
+| `["capture_members",[]]` | Read current attributed origins by exact string metadata. Exposes source names, IDs and digests and permits metadata membership tests across the bank. Only for a trusted bank owner; independent of write permission. |
 | `["revise_capture",[]]` | With `retain` only: explicit same-source edits by predecessor ID. Before enabling, retire every reader/writer that ignores `retain_params.capture_successor`, including rollback binaries. Old readers may surface both copies. |
 | `["withdraw_head",[]]` | Versioned withdrawal with an exact document ID and `expected_rev`. Ordinary grants do not authorize versioned withdrawal. Use only for explicit decisions, not scheduled ingestion. |
 | `["index_status",[]]` | `POST /docs/index-status` requires explicit owner opt-in for the addressed bank. Returns head revision and index coverage, not a reindex permission. |

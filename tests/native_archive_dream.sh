@@ -632,7 +632,31 @@ as_actor owner-fixture retain "$(jq -c '.check_only=true' <<<"$preview")" 200
 jq -e '.status=="unchanged"' "$work/result" >/dev/null
 as_actor owner-fixture retain "$(jq -c '.metadata.revision="copy-2"' <<<"$attach")" 409
 [[ $(original_rows) == "$attached" && $(sql "SELECT xmin,to_jsonb(m) FROM memory_items m WHERE document_id='$old'") == "$chunk_before" ]]
+# Read membership without quoting history or treating a hidden match as absence.
+members='{"action":"capture_members","bank":"vault","field":"audience_key","values":["west","east"]}'
+as_actor owner-fixture retain "$members" 403
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$(jq -c '.[3]=[["capture_members",[]]]' <<<"$owner")"
+as_actor owner-fixture retain "$edit" 403
+as_actor owner-fixture retain "$(jq -c '.bank="trial"' <<<"$members")" 403
+as_actor owner-fixture retain "$(jq -c '.values=[]' <<<"$members")" 400
+as_actor owner-fixture retain "$(jq -c '.values=[1]' <<<"$members")" 400
+as_actor owner-fixture retain "$(jq -c '.values=["missing"]' <<<"$members")" 200
+jq -e '.status=="current" and .members==[]' "$work/result" >/dev/null
+as_actor owner-fixture retain "$members" 200
+current_id=$(sql "SELECT id FROM documents WHERE source='fixture:fresh' AND NOT (retain_params ? 'capture_successor')")
+jq -e --arg old "$old" --arg id "$current_id" '.status=="current" and (.members|length)==3 and
+  [.members[]|[.value,.source,.document_id,.secondary]]==[["east","fixture:copy",$old,true],["east","fixture:original",$old,false],["west","fixture:fresh",$id,false]] and
+  all(.members[]; (.content_hash|length)==64 and (keys|length)==5)' "$work/result" >/dev/null
+as_actor owner-fixture retain "$(jq -c '.field="doc_key"|.values=["second"]' <<<"$members")" 200
+jq -e '[.members[].source]==["fixture:copy"]' "$work/result" >/dev/null
+sql "UPDATE memory_items SET standing='disputed' WHERE document_id='$old'" >/dev/null
+as_actor owner-fixture retain "$members" 409
+sql "UPDATE memory_items SET standing='active' WHERE document_id='$old'" >/dev/null
 sql "UPDATE documents SET standing='retracted' WHERE id='$old'" >/dev/null
+as_actor owner-fixture retain "$members" 409
+[[ $(wc -l <"$work/routes") == "$calls" ]]
+echo 'membership: owner-only, exact primary and secondary origins, no history, hidden conflict, zero provider calls passed'
+start "$current" PROSPECTA_ACTOR_TOKEN=owner-fixture PROSPECTA_AUTHORITY="$revision_owner"
 as_actor owner-fixture retain "$observed" 409
 as_actor owner-fixture retain "$attach" 409
 [[ $(wc -l <"$work/routes") == "$calls" ]]

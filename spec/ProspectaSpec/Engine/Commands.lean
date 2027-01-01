@@ -32,6 +32,7 @@ inductive Command where
   | indexStatus (bank source : String)
   | docTick
   | retain (note : Notes.Note)
+  | captureMembers (bank field : String) (values : List String)
   | capture (request : Notes.Capture)
   | revise (request : Notes.Capture) (prior : String)
   | withdraw (request : Notes.Withdrawal)
@@ -62,7 +63,7 @@ def execute (env : Banks.Environment) (cfg : Configuration.Inputs) : Command →
     | _ => .done ⟨204,""⟩
   | .retain note => Notes.run env note
   | .capture c => Notes.capture env c
-  | .revise .. | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
+  | .captureMembers .. | .revise .. | .withdraw _ => denied  -- only mediated dispatch can enter the transaction
   | .lookup request => Search.run request
   | .expand input => Expansion.run input
   | .builder p => p
@@ -175,6 +176,15 @@ def decodeBody (route : Routes.Route) (bank : String) (body : Value) : Except St
   | .retain =>
     let .obj fields := body | throw "request body must be a JSON object"
     if (fields.lookup "action").isNone then return .retain (← Notes.decode body bank false)
+    if get body "action" == .str "capture_members" then
+      unless fields.all (fun f => ["action","bank","field","values"].contains f.1) do throw "invalid membership fields"
+      let some b := str? (get body "bank") | throw "missing bank"
+      let some field ← optionalText body "field" | throw "missing field"
+      let .arr vs := get body "values" | throw "missing values"
+      let some values := vs.mapM str? | throw "invalid membership value"
+      if field.isEmpty || values.isEmpty || values.any (fun v => v.isEmpty || v.contains '\x00') then
+        throw "empty membership selector"
+      return .captureMembers (← validateBank b) field values
     if get body "action" == .str "capture" || get body "action" == .str "preview_capture" then
       return .capture (← Notes.captureRequest body)
     if get body "action" == .str "revise_capture" || get body "action" == .str "preview_revision" then
@@ -350,6 +360,7 @@ def permits (b : Authority.Binding) : Command → Bool
     let target := Authority.Target.epoch k.agent k.session k.seq
     b.permits k.bank target .read && (!writing || b.permits k.bank target .write)
   | .indexStatus bank _ => b.ownerOp bank .indexStatus
+  | .captureMembers bank .. => b.ownerOp bank .captureMembers
   | .capture c => b.ownerOp c.item.bank .retain
   | .revise c _ => b.ownerOp c.item.bank .retain && b.ownerOp c.item.bank .reviseCapture
   | .retain n => !n.create && !n.promotion && b.ownerOp n.bank .retain
@@ -385,6 +396,12 @@ theorem head_withdrawal_scoped (b : Authority.Binding) (bank source id : String)
       (b.skill = none ∧ .withdrawHead ∈ b.enabled) ∧ b.rules.owner (bank, .collection) = some b.actor :=
   Authority.ownerOp_iff b bank .withdrawHead
 
+/-- docs/deployment.md: discovery is independent of write permission. -/
+theorem capture_members_scoped (b : Authority.Binding) (bank field : String) (values : List String) :
+    permits b (.captureMembers bank field values) = true ↔
+      (b.skill = none ∧ .captureMembers ∈ b.enabled) ∧ b.rules.owner (bank, .collection) = some b.actor :=
+  Authority.ownerOp_iff b bank .captureMembers
+
 theorem author_independent (b : Authority.Binding) (bank source : String) (x y : Value) :
     permits b (.docs ⟨.put,bank,source,x⟩) = permits b (.docs ⟨.put,bank,source,y⟩) := rfl
 
@@ -393,6 +410,7 @@ def mediated (env : Banks.Environment) (cfg : Configuration.Inputs)
   if permits actor cmd then
     match actor.skill, cmd with
     | none, .withdraw w => Notes.withdraw w
+    | none, .captureMembers bank field values => Notes.captureMembers bank field values
     | none, .revise c id => Notes.capture env c (some id)
     | some s, .docs r => Procedure.run actor s r cfg.documents
     | some _, .sources ⟨_, _, .check⟩ | some _, .docTick | none, _ => execute env cfg cmd
