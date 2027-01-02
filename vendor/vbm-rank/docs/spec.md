@@ -100,3 +100,5 @@ Validated score cutoff (`0 ≤ minScore`) and optional `topK` cap, constructed v
    - Deterministic tie-breaking: output ordering is total, deterministic, and independent of channel permutation.
 
 4. **Budgeted batching (`VbmRank.Batch`)**: `splitBatches` greedily packs consecutive items by a caller-supplied natural cost and budget. Flattening returns the original ranked list, with no empty batch and no over-budget batch containing more than one item. This contract does not certify cost estimates or provider acceptance.
+
+5. **Relative score cut (`VbmRank.Relative`)**: given a total preorder, zero and caller-defined scaling, every nonempty list has an attained maximum (last representation on ties). Keep the whole list for a nonpositive maximum or factor. Otherwise keep exactly the items at or above the scaled maximum, in order with duplicates. A non-increasing scale on positive maxima preserves a best item. No normalization or rounding rule is assumed.

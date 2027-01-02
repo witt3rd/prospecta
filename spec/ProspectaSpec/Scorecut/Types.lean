@@ -1,7 +1,8 @@
 module
 
-public import ProspectaSpec.Basic
+public import ProspectaSpec.ExactRat
 public import VbmRank.Batch
+public import VbmRank.Relative
 
 @[expose] public section
 
@@ -44,25 +45,12 @@ def poolMinRel (depth : Option RecallDepth) (cfgExplicit : Option ExactRat)
     | some r => r
     | none => depthMinRel (resolveDepth none cfgDepth)
 
-def maxRat (a b : ExactRat) : ExactRat :=
-  if ExactRat.le a b then b else a
+/-- Keep exact cross-products, including ties between unreduced fractions. -/
+def relative : VbmRank.Relative ExactRat :=
+  ⟨ExactRat.zero, ExactRat.le, ExactRat.mul, ExactRat.le_total, ExactRat.le_trans⟩
 
-/-- Best score, or none for an empty list. incubating: candidate vbm-rank -/
-def bestScore? {α : Type} (score : α → ExactRat) : List α → Option ExactRat
-  | [] => none
-  | x :: xs => some (xs.foldl (fun acc y => maxRat acc (score y)) (score x))
-
-/-- Keep scores at or above `rel * best` in input order. If either factor is
-    nonpositive, retain the whole list. incubating: candidate vbm-rank -/
-def relCut {α : Type} (score : α → ExactRat) (rel : ExactRat) (items : List α) : List α :=
-  match bestScore? score items with
-  | none => []
-  | some best =>
-    if ExactRat.le best ExactRat.zero || ExactRat.le rel ExactRat.zero then
-      items
-    else
-      let cut := ExactRat.mul rel best
-      items.filter (fun x => ExactRat.le cut (score x))
+abbrev bestScore? {α : Type} (score : α → ExactRat) := relative.best? score
+abbrev relCut {α : Type} (score : α → ExactRat) := relative.cut score
 
 def estimateTokensFromLen (charLen : Nat) : Nat :=
   charLen / charsPerToken + 1

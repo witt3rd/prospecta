@@ -1,14 +1,11 @@
 module
 
 public import ProspectaSpec.Scorecut.Types
-import ProspectaSpec.ExactRat
 import VbmRankProofs.Batch
+import VbmRankProofs.Relative
 
 @[expose] public section
-
 namespace ProspectaSpec.Scorecut
-
-/-! ## Depth & pool_min_rel theorems -/
 
 theorem poolMinRel_explicit_depth (d : RecallDepth) (cfgExplicit : Option ExactRat)
     (cfgDepth : Option RecallDepth) :
@@ -18,242 +15,60 @@ theorem poolMinRel_default_standard :
     poolMinRel none none none = poolMinRelStandard := rfl
 
 theorem poolMinRel_deep_lt_standard :
-    ExactRat.lt poolMinRelDeep poolMinRelStandard = true := by
-  decide
+    ExactRat.lt poolMinRelDeep poolMinRelStandard = true := by decide
 
-/-! ## maxRat and bestScore? theorems -/
+section
+variable {α : Type} (score : α → ExactRat) (rel : ExactRat) (items : List α) (best : ExactRat)
 
-theorem maxRat_ge_left (a b : ExactRat) : ExactRat.le a (maxRat a b) = true := by
-  unfold maxRat
-  split
-  · assumption
-  · exact ExactRat.le_refl a
-
-theorem maxRat_ge_right (a b : ExactRat) : ExactRat.le b (maxRat a b) = true := by
-  unfold maxRat
-  split
-  · exact ExactRat.le_refl b
-  · next h =>
-    rcases ExactRat.le_total a b with hab | hba
-    · contradiction
-    · exact hba
-
-theorem maxRat_mem_or (a b : ExactRat) : maxRat a b = a ∨ maxRat a b = b := by
-  unfold maxRat
-  split
-  · exact Or.inr rfl
-  · exact Or.inl rfl
-
-private theorem foldl_maxRat_ge_init {α : Type} (score : α → ExactRat) (init : ExactRat) (xs : List α) :
-    ExactRat.le init (xs.foldl (fun acc y => maxRat acc (score y)) init) = true := by
-  induction xs generalizing init with
-  | nil => exact ExactRat.le_refl init
-  | cons y ys ih =>
-    simp only [List.foldl_cons]
-    exact ExactRat.le_trans (maxRat_ge_left init (score y)) (ih (maxRat init (score y)))
-
-private theorem foldl_maxRat_ge_mem {α : Type} (score : α → ExactRat) (init : ExactRat) (xs : List α) :
-    ∀ x ∈ xs, ExactRat.le (score x) (xs.foldl (fun acc y => maxRat acc (score y)) init) = true := by
-  induction xs generalizing init with
-  | nil => intro x hx; contradiction
-  | cons y ys ih =>
-    intro x hx
-    simp only [List.foldl_cons]
-    simp only [List.mem_cons] at hx
-    rcases hx with rfl | hx_ys
-    · exact ExactRat.le_trans (maxRat_ge_right init (score x)) (foldl_maxRat_ge_init score (maxRat init (score x)) ys)
-    · exact ih (maxRat init (score y)) x hx_ys
-
-private theorem foldl_maxRat_witness {α : Type} (score : α → ExactRat) (x0 : α) (xs : List α) :
-    ∃ w ∈ x0 :: xs, xs.foldl (fun acc y => maxRat acc (score y)) (score x0) = score w := by
-  suffices h : ∀ (init : ExactRat) (w0 : α) (rest : List α),
-      (init = score w0) →
-      ∃ w, (w = w0 ∨ w ∈ rest) ∧ rest.foldl (fun acc y => maxRat acc (score y)) init = score w by
-    rcases h (score x0) x0 xs rfl with ⟨w, hw, heq⟩
-    refine ⟨w, ?_, heq⟩
-    simpa [List.mem_cons] using hw
-  intro init w0 rest hinit
-  induction rest generalizing init w0 with
-  | nil => exact ⟨w0, Or.inl rfl, hinit⟩
-  | cons y ys ih =>
-    simp only [List.foldl_cons]
-    rcases maxRat_mem_or init (score y) with h_left | h_right
-    · have h_next : maxRat init (score y) = score w0 := h_left.trans hinit
-      rcases ih (maxRat init (score y)) w0 h_next with ⟨w, hw, heq⟩
-      refine ⟨w, ?_, heq⟩
-      rcases hw with rfl | h_ys
-      · exact Or.inl rfl
-      · exact Or.inr (List.mem_cons_of_mem y h_ys)
-    · rcases ih (maxRat init (score y)) y h_right with ⟨w, hw, heq⟩
-      refine ⟨w, ?_, heq⟩
-      rcases hw with rfl | h_ys
-      · exact Or.inr (List.mem_cons_self ..)
-      · exact Or.inr (List.mem_cons_of_mem y h_ys)
-
-theorem bestScore?_ge_all {α : Type} (score : α → ExactRat) (items : List α) (best : ExactRat)
-    (hbest : bestScore? score items = some best) :
-    ∀ x ∈ items, ExactRat.le (score x) best = true := by
-  cases items with
-  | nil => simp [bestScore?] at hbest
-  | cons x0 xs =>
-    simp only [bestScore?, Option.some.injEq] at hbest
-    subst hbest
-    intro x hx
-    simp only [List.mem_cons] at hx
-    rcases hx with rfl | hx_xs
-    · exact foldl_maxRat_ge_init score (score x) xs
-    · exact foldl_maxRat_ge_mem score (score x0) xs x hx_xs
-
-theorem bestScore?_witness {α : Type} (score : α → ExactRat) (items : List α) (best : ExactRat)
-    (hbest : bestScore? score items = some best) :
-    ∃ w ∈ items, score w = best := by
-  cases items with
-  | nil => simp [bestScore?] at hbest
-  | cons x0 xs =>
-    simp only [bestScore?, Option.some.injEq] at hbest
-    rcases foldl_maxRat_witness score x0 xs with ⟨w, hw, heq⟩
-    exact ⟨w, hw, heq.symm.trans hbest⟩
-
-/-! ## relCut theorems -/
-
-theorem relCut_nil {α : Type} (score : α → ExactRat) (rel : ExactRat) :
-    relCut score rel [] = [] := rfl
-
-theorem relCut_sublist {α : Type} (score : α → ExactRat) (rel : ExactRat) (items : List α) :
-    (relCut score rel items).Sublist items := by
-  unfold relCut
-  cases bestScore? score items with
-  | none => exact List.nil_sublist items
-  | some best =>
-    dsimp
-    split
-    · exact List.Sublist.refl items
-    · exact List.filter_sublist
-
-theorem relCut_mem_imp {α : Type} (score : α → ExactRat) (rel : ExactRat) (items : List α)
-    {x : α} (hx : x ∈ relCut score rel items) : x ∈ items :=
-  (relCut_sublist score rel items).mem hx
-
-theorem relCut_nonpositive_basis {α : Type} (score : α → ExactRat) (rel : ExactRat)
-    (items : List α) (best : ExactRat) (hbest : bestScore? score items = some best)
-    (hbasis : ExactRat.le best ExactRat.zero = true ∨ ExactRat.le rel ExactRat.zero = true) :
-    relCut score rel items = items := by
-  unfold relCut
-  rw [hbest]
-  dsimp
-  rcases hbasis with hb | hr
-  · simp [hb]
-  · simp [hr]
-
-theorem relCut_sound {α : Type} (score : α → ExactRat) (rel : ExactRat)
-    (items : List α) (best : ExactRat) (hbest : bestScore? score items = some best)
-    (hbest_pos : ExactRat.le best ExactRat.zero = false)
-    (hrel_pos : ExactRat.le rel ExactRat.zero = false) :
-    ∀ x ∈ relCut score rel items, ExactRat.le (ExactRat.mul rel best) (score x) = true := by
-  unfold relCut
-  rw [hbest]
-  dsimp
-  simp [hbest_pos, hrel_pos]
-
-theorem relCut_complete {α : Type} (score : α → ExactRat) (rel : ExactRat)
-    (items : List α) (best : ExactRat) (hbest : bestScore? score items = some best)
-    {x : α} (hx : x ∈ items) (hscore : ExactRat.le (ExactRat.mul rel best) (score x) = true) :
-    x ∈ relCut score rel items := by
-  unfold relCut
-  rw [hbest]
-  dsimp
-  split
-  · exact hx
-  · exact List.mem_filter.mpr ⟨hx, hscore⟩
-
-theorem relCut_keeps_best {α : Type} (score : α → ExactRat) (rel : ExactRat)
-    (items : List α) (hrel_le_one : ExactRat.le rel ExactRat.one = true)
-    (hnonempty : items ≠ []) :
-    ∃ w ∈ relCut score rel items, ∀ x ∈ items, ExactRat.le (score x) (score w) = true := by
+/-- vbm-rank docs/spec.md §5: the selected maximum is an actual score, not
+    a synthetic bound. No normalization of equal fractions is assumed. -/
+theorem maximum_spec (h : bestScore? score items = some best) :
+    (∃ w ∈ items, score w = best) ∧ ∀ x ∈ items, ExactRat.le (score x) best = true := by
   cases items with
   | nil => contradiction
-  | cons x0 xs =>
-    let best := xs.foldl (fun acc y => maxRat acc (score y)) (score x0)
-    have hbest_eq : bestScore? score (x0 :: xs) = some best := rfl
-    rcases bestScore?_witness score (x0 :: xs) best hbest_eq with ⟨w, hw_mem, hw_score⟩
-    have hge : ∀ x ∈ x0 :: xs, ExactRat.le (score x) (score w) = true := by
-      intro x hx
-      rw [hw_score]
-      exact bestScore?_ge_all score (x0 :: xs) best hbest_eq x hx
-    refine ⟨w, ?_, hge⟩
-    unfold relCut
-    rw [hbest_eq]
-    dsimp
-    by_cases hcond : ExactRat.le best ExactRat.zero = true ∨ ExactRat.le rel ExactRat.zero = true
-    · have hb_or : (ExactRat.le best ExactRat.zero || ExactRat.le rel ExactRat.zero) = true := by
-        rcases hcond with h1 | h2
-        · simp [h1]
-        · simp [h2]
-      simp [hb_or, hw_mem]
-    · have hb_false : ExactRat.le best ExactRat.zero = false := by
-        cases h : ExactRat.le best ExactRat.zero with
-        | false => rfl
-        | true => exact absurd (Or.inl h) hcond
-      have hr_false : ExactRat.le rel ExactRat.zero = false := by
-        cases h : ExactRat.le rel ExactRat.zero with
-        | false => rfl
-        | true => exact absurd (Or.inr h) hcond
-      have hb_pos : 0 < best.num := by
-        have hnot : ¬(best.num * Int.ofNat 1 ≤ Int.ofNat 0 * Int.ofNat best.den) :=
-          of_decide_eq_false hb_false
-        have hnot' : ¬(best.num ≤ 0) := by
-          simpa using hnot
-        exact Int.lt_of_not_ge hnot'
-      have h_mul_le : ExactRat.le (ExactRat.mul rel best) (score w) = true := by
-        rw [hw_score]
-        exact ExactRat.mul_le_left hb_pos hrel_le_one
-      simp [hb_false, hr_false, hw_mem, h_mul_le]
+  | cons a rest =>
+    obtain ⟨w, hw, eq, top⟩ := relative.best_spec score a rest
+    have e := Option.some.inj (eq.symm.trans h)
+    exact ⟨⟨w, hw, e⟩, e ▸ top⟩
 
-/-! ## Non-vacuity witness theorems -/
+theorem relCut_sublist : (relCut score rel items).Sublist items :=
+  relative.cut_sublist score rel items
 
-/-- Non-vacuity witness for `ExactRat.le_trans` and `ExactRat.mul_le_left`. -/
-theorem exactRat_le_mul_witness :
-    let a := ExactRat.ofNat 4
-    let b : ExactRat := { num := 1, den := 2, den_pos := by decide }
-    let c := ExactRat.ofNat 5
-    (0 < a.num) ∧ ExactRat.le b ExactRat.one = true ∧ ExactRat.le (ExactRat.mul b a) a = true ∧
-      ExactRat.le (ExactRat.mul b a) c = true := by
-  decide
+/-- docs/limits.md, Rerank pool: inclusive threshold, in input order.
+    A nonpositive maximum or factor disables the cut. This is the pure
+    selection used after score decoding, not a claim about provider scores. -/
+theorem relCut_spec (h : bestScore? score items = some best) :
+    relCut score rel items =
+      if ExactRat.le best ExactRat.zero || ExactRat.le rel ExactRat.zero then items
+      else items.filter (fun x => ExactRat.le (ExactRat.mul rel best) (score x)) :=
+  relative.cut_spec score rel best items h
 
-/-- Non-vacuity witness for `bestScore?_ge_all` and `bestScore?_witness`. -/
-theorem bestScore?_witness_example :
-    bestScore? ExactRat.ofNat [3, 10, 5] = some (ExactRat.ofNat 10) ∧
-      (∀ x ∈ [3, 10, 5], ExactRat.le (ExactRat.ofNat x) (ExactRat.ofNat 10) = true) := by
-  decide
+theorem relCut_keeps_best (hrel : ExactRat.le rel ExactRat.one = true) (hne : items ≠ []) :
+    ∃ w ∈ relCut score rel items, ∀ x ∈ items, ExactRat.le (score x) (score w) = true := by
+  apply relative.keeps_best score rel items hne
+  intro b hb
+  change ExactRat.le b ExactRat.zero = false at hb
+  apply ExactRat.mul_le_left _ hrel
+  have nonpos : ¬(b.num * Int.ofNat 1 ≤ Int.ofNat 0 * Int.ofNat b.den) := of_decide_eq_false hb
+  exact Int.lt_of_not_ge (by simpa using nonpos)
 
-theorem relCut_witness_standard :
-    relCut (fun n => ExactRat.ofNat n) poolMinRelStandard [10, 9, 5, 4, 3, 2, 1] = [10, 9, 5, 4, 3, 2] := by
-  decide
+end
 
-theorem relCut_witness_half :
-    relCut (fun n => ExactRat.ofNat n) { num := 1, den := 2, den_pos := by decide } [10, 9, 5, 4, 3] = [10, 9, 5] := by
-  decide
+/-- The best is not first, the exact boundary repeats, and deep retains a
+    candidate standard drops. Both real thresholds satisfy the best-item bound. -/
+theorem relCut_depth_witness :
+    let xs := [15, 4, 100, 5, 15]
+    bestScore? ExactRat.ofNat xs = some (ExactRat.ofNat 100) ∧
+    ExactRat.le poolMinRelStandard ExactRat.one = true ∧ ExactRat.le poolMinRelDeep ExactRat.one = true ∧
+    relCut ExactRat.ofNat poolMinRelStandard xs = [15, 100, 15] ∧
+    relCut ExactRat.ofNat poolMinRelDeep xs = [15, 100, 5, 15] := by decide
 
-/-- Non-vacuity witness for `relCut_nonpositive_basis`: when `best ≤ 0` or `rel ≤ 0`, all items are kept. -/
 theorem relCut_nonpositive_basis_witness :
     relCut ExactRat.ofInt poolMinRelStandard [-3, -1, 0] = [-3, -1, 0] ∧
-      relCut ExactRat.ofNat ExactRat.zero [10, 5, 1] = [10, 5, 1] := by
-  decide
+      relCut ExactRat.ofNat ExactRat.zero [10, 5, 1] = [10, 5, 1] := by decide
 
-/-- Non-vacuity witness for `relCut_sound`, `relCut_complete`, and `relCut_keeps_best`. -/
-theorem relCut_keeps_best_witness :
-    let rel : ExactRat := { num := 1, den := 2, den_pos := by decide }
-    let items := [10, 5, 4]
-    ExactRat.le rel ExactRat.one = true ∧
-      relCut ExactRat.ofNat rel items = [10, 5] ∧
-      10 ∈ relCut ExactRat.ofNat rel items := by
-  decide
-
-/-! ## Non-truncation batching theorems (splitBatches) -/
-
-theorem estimateTokensFromLen_pos (n : Nat) : 0 < estimateTokensFromLen n := by
-  unfold estimateTokensFromLen
-  exact Nat.succ_pos _
+theorem estimateTokensFromLen_pos (n : Nat) : 0 < estimateTokensFromLen n :=
+  Nat.succ_pos _
 
 theorem estimateTokens_pos (s : String) : 0 < estimateTokens s :=
   estimateTokensFromLen_pos s.length
@@ -273,5 +88,4 @@ theorem splitBatches_witness :
   decide
 
 end ProspectaSpec.Scorecut
-
 end

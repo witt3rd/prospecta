@@ -41,8 +41,30 @@ def expect (p : Program) (outcome : String) (status := 200) : Except String Valu
     unless text v "block" == "" && !raw.contains "Copper" do throw "leaked evidence"
   return v
 
+-- The same decoded Stage 1 rows cross two different cutoffs. Check the
+-- provider payload and the worker receipt, not another call to the cut.
+def relativeBoundary (p : Plan) : Except String Unit := do
+  let row := fun (id value : String) => (#[id,id,id,none,id,"{}",none,"1",none,none,value,none,none,"0",toString id.length] : Row)
+  let rows := #[row "best" "0.3", row "half" "0.15", row "below" "0.149999",
+    row "standard" "0.045", row "middle" "0.044999", row "deep" "0.015", row "low" "0.014999"]
+  let some hits := FFI.Lookup.hits rows | throw "invalid decimal fixture"
+  let cfg ← Compat.Json.parse r#"{"rerank":{"enabled":true,"stage":"cross_encoder"}}"#
+  let standard := ["best", "half", "below", "standard"]
+  for (depth, ids) in [(none, standard), (some RecallDepth.deep, standard ++ ["middle", "deep"])] do
+    let .model .rerank send := Rerank.run Program.post cfg none depth "lamp" hits (fun _ _ => .done ⟨500,""⟩)
+      | throw "reranker did not select a model"
+    let .post .rerank raw _ _ := send (some "fixture") | throw "no reranker payload"
+    let .ok body := parseFast raw.toUTF8 | throw "bad payload"
+    unless get body "documents" == .arr (ids.map fun id => .str (id ++ "\n" ++ id)) do
+      throw "incorrect rerank pool at decimal boundary"
+  let .done reply ← sql (pack p rows hits false (some .unavailable)) "ROLLBACK"
+    | throw "missing fallback receipt"
+  let some result := unpack 0 {query := "lamp"} reply.body | throw "bad fallback receipt"
+  unless result.items.map (·.1.itemId) == ["best", "half"] do throw "incorrect fallback boundary"
+
 def check : Except String Unit := do
   let p ← plan
+  relativeBoundary p
   let hit : Row := #["ok", found]
   let empty : Row := #["ok", blank]
   let late : Row := #["late", none]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Add `Relative.cut` for caller-supplied score representations. Prove maximum attainment and dominance, stable filtering, and best-item retention under a non-increasing scale.
+
 ## 0.2.0
 
 - Add opt-in lossless batching of ordered candidates with caller-defined costs. Prove exact reconstruction, nonempty batches and the singleton exception to the budget bound.

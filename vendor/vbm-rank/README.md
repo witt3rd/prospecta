@@ -2,7 +2,7 @@
 
 Reciprocal rank fusion (RRF), multi-channel weighted ranking, deterministic tie-breaking, and score cutoffs in exact `Rat`/`Nat` arithmetic, **proved in Lean 4** with an `Init`-only core.
 
-> **Status: incubating (`0.2.0`).** Unscored in the public registry yet; what is proved and what is trusted is recorded in [`docs/proof-ledger.md`](docs/proof-ledger.md) and [`docs/trust-ledger.md`](docs/trust-ledger.md).
+> **Status: incubating (`0.3.0`).** Unscored in the public registry yet; what is proved and what is trusted is recorded in [`docs/proof-ledger.md`](docs/proof-ledger.md) and [`docs/trust-ledger.md`](docs/trust-ledger.md).
 
 ## Why it exists
 
@@ -12,6 +12,7 @@ Retrieval and search pipelines combine ranked lists from multiple channels (BM25
 
 ## Modules
 
+- `VbmRank.Relative`: `cut` filters against a scaled maximum without changing input order. Supply zero, comparison, scaling, totality and transitivity. No conversion to floating point is required.
 - `VbmRank.Batch`: `splitBatches` preserves every ranked item in order, keeping an oversized item alone. Supply the cost function and budget in the same units.
 - `VbmRank.Types`: `DocId`, `Refusal`, `Limits`, `RrfConfig`, `RankedItem`, `Channel`, `CutoffConfig` with validated smart constructors (`RrfConfig.make`, `Channel.make`, `CutoffConfig.make`).
 - `VbmRank.Rrf`: exact `rrfTerm`, `addScore`, `accumulateList`, `rrfFuseLists`, `sortRankedItems`, and limit-checked `fuseRrf`.

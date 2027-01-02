@@ -3,4 +3,4 @@ vbm-json https://github.com/witt3rd/vbm vbm-json/v0.2.4 98a9a74a707c31b48579e42e
 vbm-llm https://github.com/witt3rd/vbm vbm-llm/v0.4.1 6893a25aa49b834658b0f5d8a7dd7fe6b8baa65e lib/vbm-llm 7ac805487c9678bb57e89b2e57399ba433e16c1098868594314726a0e90a5c9e root
 vbm-docstore https://github.com/witt3rd/vbm vbm-docstore/v0.2.0 86eced2602eda78a078b61b7ec16f2007bd8c1b1 lib/vbm-docstore f3e9fbfe531316a89d679c4d79e3214ffc946d85886bc05500a069becd4392de root
 vbm-memory https://github.com/witt3rd/vbm vbm-docstore/v0.2.0 86eced2602eda78a078b61b7ec16f2007bd8c1b1 lib/vbm-memory 6bc8504804423cac92409f868a61ead7ba14513f8189310ac2c225ec4aea2719 dep
-vbm-rank https://github.com/witt3rd/vbm.git vbm-rank/v0.2.0 86d7e180639a3d263dd033b73dcb08076875923a lib/vbm-rank 728e76f4e1085e8740609779957e39aa393965bbc01a1f6680cc731c6b15102b root
+vbm-rank https://github.com/witt3rd/vbm.git vbm-rank/v0.3.0 9dd238fcb669688eeab64ca4691b53bc729837bf lib/vbm-rank bdc685240401e753a6a27075bfe1ba00ae02da0ccc383580176d772a69700bc1 root

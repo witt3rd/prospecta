@@ -122,6 +122,8 @@ check(:pool_min_rel, {depth:'deep',cfg_explicit:{num:1,den:4}}, status:'ok', poo
 check(:pool_min_rel, {depth:nil,cfg_depth:'deep',cfg_explicit:{num:1,den:4}}, status:'ok', pool_min_rel:{num:1,den:4})
 items = [100,20,15,14].map { |n| {id:n.to_s,score:{num:n,den:1}} }
 check(:rel_cut, {rel:{num:15,den:100},items:items}, status:'ok', kept_ids:%w[100 20 15])
+ties = [[3,20],[1,8],[1,1],[15,100]].each_with_index.map { |(n,d),i| {id:i.to_s,score:{num:n,den:d}} }
+check(:rel_cut, {rel:{num:15,den:100},items:ties}, status:'ok', kept_ids:%w[0 2 3])
 check(:rel_cut, {rel:{num:1,den:0},items:items}, status:'error')
 check(:rel_cut, {rel:{num:0,den:1},items:items}, status:'ok', kept_ids:%w[100 20 15 14])
 negative = [-2,-5].map { |n| {id:n.to_s,score:{num:n,den:1}} }

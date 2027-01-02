@@ -6,7 +6,8 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
-- Rerank batching uses `vbm-rank` 0.2.0. Preserve the public scorecut ABI,
+- Rerank batching and relative cuts for reranking and fallback recall use
+  `vbm-rank` 0.3.0. Preserve the public scorecut ABI,
   remove its Python test adapter, and check actual PostgreSQL ranking and
   oversized batch handling independently. ABI checks now use Ruby Fiddle.
 
