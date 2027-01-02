@@ -63,13 +63,6 @@ typedef enum {
 
 typedef struct jmin_val jmin_val_t;
 
-/* Lean-validated projection, owned by the caller (release with jmin_free). */
-jmin_val_t *prospecta_lookup_request(const jmin_val_t *body, const char *bank);
-jmin_val_t *prospecta_dream_request(const jmin_val_t *body, const char *bank, const char *today);
-jmin_val_t *prospecta_feedback_request(const jmin_val_t *body, const char *bank);
-jmin_val_t *prospecta_retain_request(const jmin_val_t *body, const char *bank);
-jmin_val_t *prospecta_doc_request(const jmin_val_t *body, const char *path, const char *bank);
-
 typedef struct {
     size_t offset;
     char msg[128];

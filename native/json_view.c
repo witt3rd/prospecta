@@ -24,21 +24,6 @@ static lean_object *retain(const jmin_val_t *v) {
     lean_inc((lean_object *)v);
     return (lean_object *)v;
 }
-jmin_val_t *prospecta_lookup_request(const jmin_val_t *body, const char *bank) {
-    return (jmin_val_t *)prospecta_lean_lookup_request(retain(body), lean_mk_string(bank));
-}
-jmin_val_t *prospecta_dream_request(const jmin_val_t *body, const char *bank, const char *today) {
-    return (jmin_val_t *)prospecta_lean_dream_request(retain(body), lean_mk_string(bank), lean_mk_string(today));
-}
-jmin_val_t *prospecta_feedback_request(const jmin_val_t *body, const char *bank) {
-    return (jmin_val_t *)prospecta_lean_feedback_request(retain(body), lean_mk_string(bank));
-}
-jmin_val_t *prospecta_retain_request(const jmin_val_t *body, const char *bank) {
-    return (jmin_val_t *)prospecta_lean_retain_request(retain(body), lean_mk_string(bank));
-}
-jmin_val_t *prospecta_doc_request(const jmin_val_t *body, const char *path, const char *bank) {
-    return (jmin_val_t *)prospecta_lean_doc_request(retain(body), lean_mk_string(path), lean_mk_string(bank));
-}
 static lean_object *entries(const jmin_val_t *v) { return lean_ctor_get((lean_object *)v, 2); }
 static lean_object *pair(const jmin_val_t *v, size_t i) { return lean_array_uget_borrowed(entries(v), i); }
 static const char *text(lean_object *s, size_t *len) {

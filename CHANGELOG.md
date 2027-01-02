@@ -6,6 +6,13 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Removed seven internal `libprospecta_core.so` exports: `prospecta_lookup_request`,
+  `prospecta_dream_request`, `prospecta_feedback_request`, `prospecta_retain_request`,
+  `prospecta_doc_request`, `prospecta_ep_retain_sha256_bytes` and
+  `prospecta_ep_retain_sha256_hex`. These were not in the distributed
+  `prospecta_core.h`. Callers using private headers or looking up these symbols
+  dynamically must switch before upgrading. No public C, CLI or HTTP API change.
+
 - Rerank batching and relative cuts for reranking and fallback recall use
   `vbm-rank` 0.3.0. Preserve the public scorecut ABI,
   remove its Python test adapter, and check actual PostgreSQL ranking and

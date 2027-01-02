@@ -7,7 +7,6 @@
 #include "engine_exports.h"
 #include <math.h>
 #include "embed_client.h"
-#include "ep_retain_crypto.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -104,28 +103,6 @@ static lean_object *string_array(const char *const *texts, size_t count) {
     lean_object *a = lean_mk_empty_array_with_capacity(lean_box(count));
     for (size_t i = 0; i < count; ++i) a = lean_array_push(a, lean_mk_string(texts[i]));
     return a;
-}
-
-static bool digest_into(const void *bytes, size_t n, void *out, size_t width,
-                        lean_object *(*fn)(lean_object *)) {
-    if (!out || (!bytes && n) || prospecta_core_init() != 0) return false;
-    lean_object *input = lean_alloc_sarray(1, n, n);
-    if (n) memcpy(lean_sarray_cptr(input), bytes, n);
-    lean_object *result = fn(input);
-    bool ok = lean_sarray_size(result) == width;
-    if (ok) memcpy(out, lean_sarray_cptr(result), width);
-    lean_dec(result);
-    return ok;
-}
-
-bool prospecta_ep_retain_sha256_bytes(const uint8_t *data, size_t len, uint8_t out[32]) {
-    return digest_into(data, len, out, 32, prospecta_lean_digest_bytes);
-}
-
-bool prospecta_ep_retain_sha256_hex(const char *text, size_t len, char out[65]) {
-    if (!digest_into(text, len, out, 64, prospecta_lean_digest_hex)) return false;
-    out[64] = 0;
-    return true;
 }
 
 char *prospecta_embed_request(const char *url, const char *model, const char *const *texts,
