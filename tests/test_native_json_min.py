@@ -112,10 +112,6 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_sb_append_fmt.argtypes = [ctypes.POINTER(_JminSb), ctypes.c_char_p]
         lib.jmin_sb_append_fmt.restype = ctypes.c_bool
 
-        # JSON-escaped serialization signatures
-        lib.jmin_escape_json_str.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
-        lib.jmin_escape_json_str.restype = ctypes.c_void_p
-
         # Parser & DOM signatures
         lib.jmin_parse.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(_JminErr)]
         lib.jmin_parse.restype = ctypes.c_void_p
@@ -142,14 +138,8 @@ class TestNativeJsonMin(unittest.TestCase):
         lib.jmin_arr_get.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
         lib.jmin_arr_get.restype = ctypes.c_void_p
 
-        lib.jmin_obj_len.argtypes = [ctypes.c_void_p]
-        lib.jmin_obj_len.restype = ctypes.c_size_t
         lib.jmin_obj_get.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         lib.jmin_obj_get.restype = ctypes.c_void_p
-        lib.jmin_obj_key_at.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
-        lib.jmin_obj_key_at.restype = ctypes.c_void_p
-        lib.jmin_obj_val_at.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        lib.jmin_obj_val_at.restype = ctypes.c_void_p
 
         lib.jmin_obj_get_str.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
         lib.jmin_obj_get_str.restype = ctypes.c_char_p
@@ -201,20 +191,6 @@ class TestNativeJsonMin(unittest.TestCase):
             self.assertTrue(lib.jmin_sb_append_fmt(ctypes.byref(sb), b"%03d,", i))
         lib.jmin_sb_free(ctypes.byref(sb))
 
-    def test_json_escaped_serialization(self) -> None:
-        lib = self._lib
-        assert lib is not None
-
-        raw = b'a"b\\c\x00\x01\x08\x0c\n\r\t\x1f-utf8-\xc3\xa9'
-        escaped_ptr = lib.jmin_escape_json_str(raw, len(raw))
-        escaped = self._take_cstr(escaped_ptr)
-        expected = r'"a\"b\\c\u0000\u0001\b\f\n\r\t\u001f-utf8-\u00e9"'.replace("\\u00e9", "\u00e9")
-        self.assertEqual(escaped, expected)
-        self.assertEqual(json.loads(escaped), raw.decode("utf-8"))
-
-        # NULL string to jmin_escape_json_str -> ""
-        self.assertEqual(self._take_cstr(lib.jmin_escape_json_str(None, 0)), '""')
-
     def test_parse_and_accessors_roundtrip(self) -> None:
         lib = self._lib
         assert lib is not None
@@ -237,7 +213,6 @@ class TestNativeJsonMin(unittest.TestCase):
         self.assertTrue(root, msg=f"parse failed: {err.msg.decode()}")
         try:
             self.assertEqual(lib.jmin_type(root), 5)  # JMIN_OBJ
-            self.assertEqual(lib.jmin_obj_len(root), len(doc))
             self.assertTrue(lib.jmin_is_null(lib.jmin_obj_get(root, b"null")))
             self.assertTrue(lib.jmin_obj_get_bool(root, b"bool_t", False))
             self.assertFalse(lib.jmin_obj_get_bool(root, b"bool_f", True))

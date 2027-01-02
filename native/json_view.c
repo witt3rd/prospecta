@@ -64,15 +64,10 @@ bool jmin_as_f64(const jmin_val_t *v, double *out) {
     return true;
 }
 size_t jmin_arr_len(const jmin_val_t *v) { return jmin_type(v)==JMIN_ARR ? lean_array_size(entries(v)) : 0; }
-size_t jmin_obj_len(const jmin_val_t *v) { return jmin_type(v)==JMIN_OBJ ? lean_array_size(entries(v)) : 0; }
 static const jmin_val_t *child(const jmin_val_t *v, size_t i) {
     return (const jmin_val_t *)lean_ctor_get(pair(v,i), 1);
 }
 const jmin_val_t *jmin_arr_get(const jmin_val_t *v, size_t i) { return i < jmin_arr_len(v) ? child(v,i) : NULL; }
-const jmin_val_t *jmin_obj_val_at(const jmin_val_t *v, size_t i) { return i < jmin_obj_len(v) ? child(v,i) : NULL; }
-const char *jmin_obj_key_at(const jmin_val_t *v, size_t i, size_t *len) {
-    return i < jmin_obj_len(v) ? text(lean_ctor_get(pair(v,i), 0), len) : NULL;
-}
 const jmin_val_t *jmin_obj_get(const jmin_val_t *v, const char *key) {
     if (!key || jmin_type(v) != JMIN_OBJ) return NULL;
     size_t slot = prospecta_lean_json_slot(retain(v), lean_mk_string(key));
@@ -104,11 +99,4 @@ jmin_val_t *jmin_parse(const char *src, size_t n, jmin_err_t *err) {
 void jmin_free(jmin_val_t *v) { if (v) lean_dec((lean_object *)v); }
 char *jmin_serialize(const jmin_val_t *v) {
     return v ? copy_bytes(prospecta_lean_json_print(retain(v))) : NULL;
-}
-char *jmin_pretty(const jmin_val_t *v) {
-    return v ? copy_bytes(prospecta_lean_json_pretty(retain(v))) : NULL;
-}
-char *jmin_escape_json_str(const char *s, size_t n) {
-    if (prospecta_core_init()!=0) return NULL;
-    return copy_bytes(prospecta_lean_json_escape(bytes(s,s ? n : 0)));
 }

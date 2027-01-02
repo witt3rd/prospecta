@@ -85,6 +85,12 @@ The CLI uses the lookup operation for both forms of `search`, because it builds 
 
 The five internal request adapters and two digest wrappers listed in the [changelog](../CHANGELOG.md) were removed after the HTTP/SDK cutover. Against `698f789`, the rebuilt service and CLI matched byte-for-byte. The shared library lost only those seven names, none declared in the distributed `prospecta_core.h`. No direct references were found in the first-party consumers checked; that does not rule out external callers using private headers or dynamic lookup. The underlying Lean decoders and digest exports remain. [Native ABI tests](../tests/native_abi.sh) check declarations, linked names and initializer reachability, including negative controls.
 
+### JSON ownership
+
+The parser and compact printer already use `vbm-json`. `FFI.NativeJson.project` keeps an indexed view for borrowed strings and children; its preservation theorem concerns the underlying Lean value, not the C layout or lifetime. `FFI.Engine.inspectHost` also builds these views directly from typed effects. The host still checks finite numeric representation and migration receipts still use `jmin_serialize`. Private object iteration, pretty printing and separate string quoting were retired. `tests/native_abi.sh` checks the compact serializer after releasing the original view, including duplicate keys, UTF-8 and all control bytes.
+
+The remaining `jmin_sb_*` buffers are **not** a second JSON encoder: `native/cli_http.c` assembles URLs, error messages and curl response bytes, and `native/pg_vector.h` formats PostgreSQL vector literals. Replacing these needs transport and vector evidence, not just JSON round trips. The upstream tape uses offsets and lengths rather than borrowed C strings; its [header](../vendor/vbm-json/include/vbm_json.h) does not promise concurrent calls. Do not substitute it without resolving ownership, depth and concurrency differences.
+
 ### Current native setting reads
 
 Names only, no values. `tests/native_ownership.sh` compares this list to literal reads in tracked C and the setting names returned by the Lean provider binding. It does not infer other indirect keys, shell defaults, provider libraries' own environment or separate clients.

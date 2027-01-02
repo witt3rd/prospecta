@@ -42,12 +42,6 @@ __attribute__((format(printf, 2, 3)))
 #endif
 bool jmin_sb_append_fmt(jmin_sb_t *sb, const char *fmt, ...);
 
-/**
- * Return a newly allocated JSON-quoted & escaped string (caller must free()).
- * Returns NULL on OOM. If `s == NULL`, treats it as `""`.
- */
-char *jmin_escape_json_str(const char *s, size_t len);
-
 /* =========================================================================
  * Opaque VBM JSON view (jmin_val_t)
  * ========================================================================= */
@@ -97,10 +91,7 @@ const char *jmin_as_str(const jmin_val_t *v, size_t *out_len);
 size_t jmin_arr_len(const jmin_val_t *v);
 const jmin_val_t *jmin_arr_get(const jmin_val_t *v, size_t idx);
 
-size_t jmin_obj_len(const jmin_val_t *v);
 const jmin_val_t *jmin_obj_get(const jmin_val_t *v, const char *key);
-const char *jmin_obj_key_at(const jmin_val_t *v, size_t idx, size_t *out_len);
-const jmin_val_t *jmin_obj_val_at(const jmin_val_t *v, size_t idx);
 
 /* Typed object-field helpers with fallback defaults */
 const char *jmin_obj_get_str(const jmin_val_t *obj, const char *key, const char *def);
@@ -109,7 +100,6 @@ int64_t jmin_obj_get_i64(const jmin_val_t *obj, const char *key, int64_t def);
 
 /* DOM serialization */
 char *jmin_serialize(const jmin_val_t *v);
-char *jmin_pretty(const jmin_val_t *v);
 
 #ifdef __cplusplus
 }

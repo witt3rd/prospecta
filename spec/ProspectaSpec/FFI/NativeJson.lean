@@ -51,27 +51,6 @@ def kind (view : View) : UInt8 :=
 @[export prospecta_lean_json_print]
 def render (view : View) : ByteArray := printBytes view.value
 
-/-- CLI layout preserves input order and repeated members. VBM prints every scalar. -/
-def cliLayout : Nat → String → View → String
-  | 0, _, v => String.fromUTF8! (render v)
-  | n + 1, indent, v@(.node raw _ cs) =>
-    if cs.isEmpty then String.fromUTF8! (render v) else
-    let (l, r, obj) := match raw with
-      | .obj _ => ("{", "}", true)
-      | _ => ("[", "]", false)
-    let pad := indent ++ "  "
-    let parts := cs.toList.map fun (key, child) =>
-      let name := if obj then String.fromUTF8! (printBytes (.str key)) ++ ": " else ""
-      pad ++ name ++ cliLayout n pad child
-    l ++ "\n" ++ String.intercalate ",\n" parts ++ "\n" ++ indent ++ r
-
-@[export prospecta_lean_json_pretty]
-def pretty (view : View) : ByteArray := (cliLayout 129 "" view).toUTF8
-
-@[export prospecta_lean_json_escape]
-def quoteBytes (bytes : ByteArray) : ByteArray :=
-  if ByteArray.validateUTF8 bytes then escapeString bytes else ByteArray.empty
-
 /-- Return a one-based slot (zero for missing); later bindings shadow earlier ones. -/
 @[export prospecta_lean_json_slot]
 def slot (view : View) (key : String) : USize := Id.run do

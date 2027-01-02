@@ -6,6 +6,12 @@ All notable changes to Prospecta are recorded here, newest first. The format fol
 
 ## [Unreleased]
 
+- Retired internal JSON helpers `jmin_obj_len`, `jmin_obj_key_at`,
+  `jmin_obj_val_at`, `jmin_pretty`, `jmin_escape_json_str` and the private
+  `prospecta_lean_json_pretty` and `prospecta_lean_json_escape` exports.
+  These are not in the distributed C header. Private dynamic callers must
+  switch before upgrading. The compact wire format and HTTP API are unchanged.
+
 - Removed seven internal `libprospecta_core.so` exports: `prospecta_lookup_request`,
   `prospecta_dream_request`, `prospecta_feedback_request`, `prospecta_retain_request`,
   `prospecta_doc_request`, `prospecta_ep_retain_sha256_bytes` and

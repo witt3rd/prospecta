@@ -97,9 +97,27 @@ module Core
   extend Fiddle::Importer
   dlload ARGV.fetch(0)
   extern 'void prospecta_core_free(void*)'
+  extern 'void* jmin_parse(const char*, size_t, void*)'
+  extern 'void* jmin_serialize(void*)'
+  extern 'void jmin_free(void*)'
   extern 'uint64_t prospecta_scorecut_estimate_tokens_len(uint64_t)'
   extern 'int32_t prospecta_scorecut_resolve_depth(int32_t,int32_t)'
   %w[pool_min_rel rel_cut split_batches].each { |f| extern "void* prospecta_scorecut_#{f}_json(const char*)" }
+end
+# Compare the actual compact serializer against independent escaping, including
+# every control byte. Keep repeated keys in order and read the owned copy after
+# freeing the view; a borrowed pointer or a truncated string is not a receipt.
+text = (0..31).map(&:chr).join + "\"\\é雪"
+wire = %Q({"k":"","k":#{JSON.generate(text)}})
+root = Core.jmin_parse(wire, wire.bytesize, nil)
+raise 'parse failed' if root.null?
+copy = Core.jmin_serialize(root)
+Core.jmin_free(root)
+raise 'serialization failed' if copy.null?
+begin
+  raise 'incorrect JSON bytes' unless copy.to_s.b == wire.b
+ensure
+  Core.prospecta_core_free(copy)
 end
 def check(op, input, expected)
   ptr = Core.public_send("prospecta_scorecut_#{op}_json", input.is_a?(String) ? input : JSON.generate(input))
@@ -132,4 +150,4 @@ items = [400,400,4000,40].zip(%w[a 雪 c d]).map { |n,id| {id:id,char_len:n} }
 check(:split_batches, {budget_tokens:202,items:items}, status:'ok', batches:[%w[a 雪],['c'],['d']])
 check(:split_batches, {budget_tokens:0,items:[]}, status:'ok', batches:[])
 RUBY
-echo "ABI: $(wc -l <"$work/linked") compiled FFI declarations matched; drift and scorecut controls passed"
+echo "ABI: $(wc -l <"$work/linked") compiled FFI declarations matched; drift, JSON and scorecut controls passed"
